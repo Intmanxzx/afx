@@ -121,14 +121,14 @@ export async function issueDrawer(issueId) {
     el("h3", {}, "事件"), el("ul", { class: "timeline" }, issue.events.map(e => el("li", {}, `${time(e.at)} · ${e.actor} · ${e.kind}`, e.to_status ? ` → ${STATUS_LABEL[e.to_status] || e.to_status}` : "", e.detail ? el("div", { class: "muted" }, e.detail) : null))));
 }
 function roundTaskStatus(task) {
-  const states = {pass:["ok", "通过"], fail:["bad", "失败"], invalid:["warn", "无效"],
+  const states = {unknown:["gray", "未知"], pass:["ok", "通过"], fail:["bad", "失败"], invalid:["warn", "无效"],
     skip:["gray", "跳过"], pending:["gray", "待执行"], leased:["info", "执行中"],
     done:["gray", "已完成"], cancelled:["gray", "已取消"]};
   const [tone, text] = states[task.result || task.status] || ["gray", task.result || task.status || "未知"];
   return el("span", {class:"chip " + tone}, text);
 }
 function roundTaskDetail(task) {
-  const detail = task.detail || "";
+  const detail = task.detail === "reference_worker_failed" ? "CPU参考异常" : task.detail || "";
   const destination = /^→ *([A-Z][0-9]+)$/.exec(detail);
   if (destination) return el("a", {href:"#", onclick:e => {
     e.preventDefault(); issueDrawer(destination[1]);

@@ -194,3 +194,25 @@ def test_noaf_receipt_waits_for_audit_commit(tmp_path, monkeypatch):
     monkeypatch.setattr(retest_queue, 'skipped_evidence', lambda _: [{'environment': observed}])
     assert retest_queue._synchronize(client, tmp_path) == 1
     assert api.call.call_args.args[2]['coverage_environment'] == observed
+
+
+def test_interrupted_reference_receipt_retries_before_delivery(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import pytest
+    from autofusex.client import retest_queue, platform_transport, daemon
+    task = dict(task_id=206, lease_id='lease', case_source='nnsmith')
+    saved = dict(queue=str(tmp_path/'tasks.sqlite'), task_ids=['local'])
+    api = Mock()
+    api.call.side_effect = [{'tasks': [task]}, RuntimeError('offline'), {'tasks': [task]}, {}]
+    client = SimpleNamespace(api=api, devices=['npu:0'], identity=lambda: {})
+    monkeypatch.setattr(platform_transport, 'fresh_installed', lambda: {'af-mlir': {'version': '1'}})
+    monkeypatch.setattr(daemon, 'request', lambda *a: saved)
+    ledger = Mock(); ledger.get.return_value = dict(state='interrupted', reason='reference_worker_failed')
+    monkeypatch.setattr(retest_queue, 'TaskLedger', lambda _: ledger)
+    with pytest.raises(RuntimeError, match='offline'):
+        retest_queue._synchronize(client, tmp_path)
+    assert not saved.get('delivered')
+    assert retest_queue._synchronize(client, tmp_path) == 1
+    assert api.call.call_args.args[2]['terminal_reason'] == 'reference_worker_failed'
+    assert saved['delivered']

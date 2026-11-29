@@ -291,3 +291,20 @@ def test_case_assignment_balances_tasks_and_ignores_skipped_cases(tmp_path):
     conn = w.store.reader()
     owners = {r[0]: r[1] for r in conn.execute('SELECT c.case_key,t.assigned_user FROM retest_tasks t JOIN cases c USING(case_id)')}
     assert owners == {seed(2): 'dev', seed(3): 'root', seed(4): 'root'}
+
+
+def test_reference_worker_failure_is_unknown_terminal_result(tmp_path):
+    w = World(tmp_path)
+    w.upload([item('reference-original', 1)])
+    retests.create_manual(w.store, w.client, dict(request_key='reference-retest',
+        case_keys=[seed(1)], backends=['af-mlir']))
+    task = w.claim_tasks()[0]
+    receipt = dict(request_key='reference-receipt', lease_id=task['lease_id'],
+                   installed=INSTALLED, exec_uuids=[], terminal_reason='reference_worker_failed')
+    result = retests.complete(w.store, w.client, task['task_id'], dict(receipt))
+    assert result['result'] == 'unknown'
+    assert retests.complete(w.store, w.client, task['task_id'], dict(receipt)) == result
+    row = w.store.reader().execute('SELECT status,result,detail,lease_id FROM retest_tasks WHERE task_id=?', (task['task_id'],)).fetchone()
+    assert tuple(row) == ('done', 'unknown', 'reference_worker_failed', None)
+    batch = retests.list_manual(w.store, w.client)[0]
+    assert batch['unknown'] == 1 and batch['running'] == 0 and batch['failed'] == 0
