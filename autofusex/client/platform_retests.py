@@ -126,7 +126,7 @@ def run(home):
     from autofusex.client.platform_transport import API, Client
     from autofusex.execution.environment import collect
     from autofusex.execution.scheduling.devices import device_inventory_info
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     from autofusex.client.store import Store
     home = Path(home)
     retest_dir = retest_directory(home)
