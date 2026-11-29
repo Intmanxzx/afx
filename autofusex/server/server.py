@@ -193,7 +193,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
             if length is not None and not length.isdigit():
                 raise HTTPError(400, 'invalid', 'invalid Content-Length')
             path = request.url.path
-            limit = (16 * 1024 * 1024 if path in {'/api/retests', '/api/regression/pins'} else MAX_UPLOAD_BODY if path in {'/api/client/executions','/api/source-cases','/api/source-results'} or path.startswith('/api/source-jobs/') else
+            limit = (16 * 1024 * 1024 if path in {'/api/retests', '/api/regression/pins'} else MAX_UPLOAD_BODY if path in {'/api/client/executions','/api/source-cases','/api/source-results','/api/baize/imports'} or path.startswith('/api/source-jobs/') else
                      MAX_HEARTBEAT_BODY if path == '/api/client/heartbeat' else MAX_BODY)
             if length is not None and int(length) > limit:
                 raise HTTPError(413, 'too_large', f'body exceeds {limit} bytes')
@@ -476,6 +476,16 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     @route('/api/ops/efficiency')
     def efficiency(client_id: Optional[int] = None, principal=Depends(identity)):
         return _success(ops.efficiency(store, client_id))
+
+    @route('/api/baize/imports', 'POST')
+    def baize_import(body: m.BaizeSource, principal=Depends(writer)):
+        from autofusex.server import baize_imports
+        return _success(baize_imports.upload(store, principal, data(body)))
+
+    @route('/api/baize/imports')
+    def baize_list(after: str = '', limit: int = Query(default=100, ge=1, le=200), principal=Depends(writer)):
+        from autofusex.server import baize_imports
+        return _success(baize_imports.listing(store, principal, after=after, limit=limit))
 
     @route('/api/source-cases', 'POST')
     def source_case(body: m.SourceBundle, principal=Depends(writer)):

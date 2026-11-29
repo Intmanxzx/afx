@@ -267,6 +267,11 @@ class SourceBundle(Payload):
     files: dict[str, str]
 
 
+class BaizeSource(Payload):
+    path: str = Field(min_length=1, max_length=1024)
+    data: str = Field(max_length=700000)
+
+
 class SourceJob(RequestKey):
     spec: dict[str, Any]
 

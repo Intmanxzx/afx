@@ -9,6 +9,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog='afx case')
     parser.add_argument('--data-dir')
     sub = parser.add_subparsers(dest='command', required=True)
+    scan = sub.add_parser('scan-baize', help='extract Baize Torch assets without executing the test harness')
+    scan.add_argument('path')
+    scan.add_argument('--report', help='write the complete per-file report')
     add = sub.add_parser('import', help='copy a Python script or source package into the local registry')
     add.add_argument('path'); add.add_argument('--script'); add.add_argument('--entry')
     add.add_argument('--name'); add.add_argument('--source', choices=('manual','baize_torch','baize_tf'), default='manual')
@@ -29,7 +32,14 @@ def main(argv=None):
         if index+1<len(argv):argv=['--data-dir',argv[index+1],*argv[:index],*argv[index+2:]]
     args = parser.parse_args(argv); home = data_home(args.data_dir)
     try:
-        if args.command == 'import':
+        if args.command == 'scan-baize':
+            from autofusex.workloads.baize.assets import scan
+            result = scan(home / 'baize', args.path)
+            if args.report:
+                from pathlib import Path
+                Path(args.report).write_text(json.dumps(result, indent=2, ensure_ascii=False))
+            result = {key: value for key, value in result.items() if key != 'items'}
+        elif args.command == 'import':
             result = registry.register(home, args.path, script=args.script, entry=args.entry, name=args.name,
                                        origin=args.source, workload=args.workload)
         elif args.command == 'list': result = registry.list_cases(home)
