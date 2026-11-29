@@ -39,16 +39,15 @@ def submit(home, task, *, independent=False):
     binding = json.loads((directory / 'tasks.sqlite.results.json').read_text())
     seed = Seed.parse(task['case_key'])
     ex = spec['execution']; perf = spec['evaluation']['performance']
-    evaluation = EvaluationConfig(performance=perf['enabled'], warmup_steps=perf['warmup_steps'], measured_steps=perf['measured_steps'])
+    from autofusex.execution.task_policy import evaluation_for, execution_for
+    evaluation = evaluation_for(spec)
     batch = 'platform-retest:' + str(task['task_id']) + ':' + task['lease_id']
     tasks = []
     for backend in task['backends']:
         if backend == 'cpu':
             continue
         identity = str(uuid.uuid5(uuid.NAMESPACE_URL, batch + ':' + backend))
-        execution = ExecutionConfig(backend, ex['devices'][0], budget.compile_threads,
-            scheduling='staged', static_only=ex['static_only'] or not seed.dynamic,
-            batch_id=batch, save_results=True)
+        execution = execution_for(spec, backend, budget, batch, seed=seed)
         tasks.append((seed, execution, evaluation, identity))
     if not tasks:
         raise ValueError('retest has no executable backend')
@@ -61,7 +60,7 @@ def submit(home, task, *, independent=False):
 
 def standalone(store, task, record):
     """Prepare a finite replay queue when no fuzz executor owns a run."""
-    from autofusex.execution.scheduling.budgets import Budget, write_policy
+    from autofusex.execution.scheduling.budgets import write_policy
     spec = json.loads((store.home / 'task.json').read_text())
     ex = spec['execution']; perf = spec['evaluation']['performance']
     devices = execution_devices(ex['devices'])
@@ -69,27 +68,34 @@ def standalone(store, task, record):
     if group:
         import hashlib
         group_key = hashlib.sha256(json.dumps(group[0], sort_keys=True).encode()).hexdigest()[:24]
-        directory = record.parent / ('group-' + group_key)
+        # New admissions use the shared policy; old receipts keep their exact
+        # queue paths so in-flight work is never rewritten during an upgrade.
+        directory = record.parent / ('shared-group-' + group_key)
     else:
         directory = record.parent / ('queue-' + str(task['task_id']) + '-' + task['lease_id'])
     directory.mkdir(exist_ok=True)
     ledger = TaskLedger(directory / 'tasks.sqlite')
-    budget = Budget(cpu_workers=max(1, len(devices) * 2), compile_threads=1)
-    write_policy(ledger, budget)
+    from autofusex.execution.task_policy import resolve_resources, budget_for, evaluation_for, execution_for
+    ex['devices'] = devices
+    ex.setdefault('backends', task['backends'])
+    budget = read_policy(ledger)
+    if budget is None:
+        resolve_resources(store.home, spec)
+        budget = budget_for(spec)
+        write_policy(ledger, budget)
     seed = Seed.parse(task['case_key'])
-    evaluation = EvaluationConfig(performance=perf['enabled'], warmup_steps=perf['warmup_steps'], measured_steps=perf['measured_steps'])
+    evaluation = evaluation_for(spec)
     tasks = []
     for backend in task['backends']:
         if backend == 'cpu':
             continue
         identity = str(uuid.uuid5(uuid.NAMESPACE_URL, str(directory) + ':' + str(task['task_id']) + ':' + task['lease_id'] + ':' + backend))
-        execution = ExecutionConfig(backend, devices[0], 1, scheduling='staged',
-            static_only=ex['static_only'] or not seed.dynamic, batch_id=json.dumps(group) if group else task['run_uuid'], save_results=True)
+        execution = execution_for(spec, backend, budget, json.dumps(group) if group else task['run_uuid'], seed=seed)
         tasks.append((seed, execution, evaluation, identity))
     if not tasks:
         raise ValueError('retest has no executable backend')
     saved = dict(lease_id=task['lease_id'], queue=str(ledger.path), database=str(directory/'results.sqlite'),
-                 evidence_version=1, standalone=True, task_ids=[t[3] for t in tasks], devices=devices,
+                 evidence_version=1, standalone=True, task_ids=[t[3] for t in tasks], devices=devices, timeout=ex.get('timeout', '120s'),
                  specifications=[(str(t[0]), asdict(t[1]), asdict(t[2]), t[3]) for t in tasks])
     atomic(record, saved)
     return admit(record, saved)
@@ -181,8 +187,8 @@ def _synchronize(client, home):
         ledger = TaskLedger(Path(saved['queue']))
         if saved.get('standalone'):
             saved = admit(retest_directory(home) / ('task-' + str(task['task_id']) + '.json'), saved)
-            from autofusex.workloads.fuzz.scheduling.hosting import launch
-            launch(ledger, saved['database'], [], foreground=True, devices=saved['devices'])
+            from autofusex.execution.task_policy import run_queue
+            run_queue(ledger, saved['database'], [], devices=saved['devices'], timeout=saved.get('timeout', '120s'))
         rows = [ledger.get(identity) for identity in saved['task_ids']]
         if all(row['state'] in {'completed', 'cancelled'} for row in rows) and any(row['state'] == 'cancelled' for row in rows):
             reason = '; '.join(sorted({row['reason'] or 'cancelled' for row in rows if row['state'] == 'cancelled'}))
