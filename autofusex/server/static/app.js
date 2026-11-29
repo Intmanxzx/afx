@@ -17,6 +17,7 @@ import "./page-repair.js";
 import "./page-knowledge.js";
 import "./page-profile.js";
 import "./page-ops.js";
+import "./page-full-regression.js";
 import "./page-models.js";
 import "./page-users.js";
 
