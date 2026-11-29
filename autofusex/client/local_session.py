@@ -30,7 +30,21 @@ def _local_manifest(existing=None):
 
 def start(manager, dump=None, fuzz_only=False):
     store=manager.store
-    spec=load(store.home/'task.json')
+    processes = manager.processes
+    if fuzz_only:
+        with store.connect() as db:
+            processes = {run: process for run, process in manager.processes.items()
+                         if (row := db.execute('SELECT spec FROM runs WHERE id=?', (run,)).fetchone())
+                         and json.loads(row['spec']).get('spec', {}).get('kind') == 'fuzz_task'}
+    if processes:
+        if dump is not None:
+            with store.connect() as db:
+                current = [json.loads(row['spec'])['spec']['execution'].get('dump',False) for row in db.execute("SELECT spec FROM runs WHERE state IN ('running','preparing','paused','pausing')")]
+            if any(value != dump for value in current):
+                raise ValueError('dump mode differs from active task; use afx restart --dump')
+        return dict(state='running',run_ids=list(processes))
+    from autofusex.client.startup_configuration import current
+    spec = current(store) or load(store.home/'task.json')
     if dump is not None:
         if type(dump) is not bool: raise ValueError('dump must be boolean')
         spec['execution']['dump']=dump
@@ -48,18 +62,5 @@ def start(manager, dump=None, fuzz_only=False):
             manifest = _local_manifest()
         with store.connect() as db:
             db.execute("INSERT OR REPLACE INTO environments VALUES (?,?,?,'ready')",('local','local',canonical(manifest)))
-    processes = manager.processes
-    if fuzz_only:
-        with store.connect() as db:
-            processes = {run: process for run, process in manager.processes.items()
-                         if (row := db.execute('SELECT spec FROM runs WHERE id=?', (run,)).fetchone())
-                         and json.loads(row['spec']).get('spec', {}).get('kind') == 'fuzz_task'}
-    if processes:
-        if dump is not None:
-            with store.connect() as db:
-                current = [json.loads(row['spec'])['spec']['execution'].get('dump',False) for row in db.execute("SELECT spec FROM runs WHERE state IN ('running','preparing','paused','pausing')")]
-            if any(value != dump for value in current):
-                raise ValueError('dump mode differs from active task; use afx restart --dump')
-        return dict(state='running',run_ids=list(processes))
     from autofusex.client.tasks import start as start_task
-    return start_task(store,spec,'local-start:'+str(uuid.uuid4()),manager.processes)
+    return start_task(store,spec,'local-start:'+str(uuid.uuid4()),manager.processes, configuration_fetched=True)

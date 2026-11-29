@@ -54,3 +54,35 @@ def run_queue(ledger, database, tasks, *, devices, timeout, budget=None, campaig
     from autofusex.workloads.fuzz.scheduling.hosting import launch
     return launch(ledger, database, tasks, foreground=True, budget=budget, devices=devices,
                   timeout=quantity(timeout), campaign=campaign, preserve_campaign=preserve_campaign)
+
+
+def refresh_queue_runtime(ledger, budget, devices, *, persist=True):
+    """Caller owns queue and admission locks. Preserve task identity and progress."""
+    import json
+    from autofusex.execution.scheduling.budgets import write_policy
+    from autofusex.execution.scheduling.placement import initialize
+    budget.admit(ledger.path.parent)
+    def update(ex):
+        ex['compile_threads'] = budget.compile_threads
+        if ex['device'] != 'cpu':
+            if not devices:
+                raise ValueError('no available NPU devices')
+            if ex['device'] not in devices:
+                ex['device'] = devices[0]
+        return ex
+    with ledger._connection() as db:
+        initialize(db)
+        for row in db.execute("SELECT id,execution FROM tasks WHERE state='pending'").fetchall():
+            ex = update(json.loads(row['execution']))
+            db.execute('UPDATE tasks SET execution=? WHERE id=?', (json.dumps(ex), row['id']))
+            if ex['device'] != 'cpu':
+                db.execute('INSERT OR REPLACE INTO task_devices VALUES (?,?)', (row['id'], json.dumps(devices)))
+        if persist and db.execute("SELECT 1 FROM sqlite_master WHERE name='campaign'").fetchone():
+            row = db.execute('SELECT payload FROM campaign WHERE id=1').fetchone()
+            if row:
+                payload = json.loads(row[0])
+                payload['configs'] = [update(ex) for ex in payload['configs']]
+                payload['devices'] = devices
+                db.execute('UPDATE campaign SET payload=? WHERE id=1', (json.dumps(payload),))
+    if persist:
+        write_policy(ledger, budget)

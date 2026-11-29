@@ -22,7 +22,7 @@ from autofusex.contracts.serialization import fingerprint
 from autofusex.execution.storage.lifecycle import stamp
 
 
-def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_alive=None, admission_lock=None):
+def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_alive=None, admission_lock=None, runtime=None):
     from autofusex.workloads.fuzz.scheduling.supervisor import _bind_results, _reconcile, _tasks, _validate_task
     from autofusex.execution.scheduling.ownership import own_queue
     from autofusex.execution.scheduling.budgets import read_policy, Budget, group_rss, scratch_size
@@ -32,9 +32,16 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
     budget = read_policy(ledger) or Budget()
     ownership = own_queue(ledger) if _owned_fd is None else nullcontext(_owned_fd)
     with ownership as fd, tempfile.TemporaryDirectory(prefix='.stage-window-',dir=ledger.path.parent) as scratch:
+        if runtime is not None:
+            from autofusex.execution.task_policy import refresh_queue_runtime
+            from autofusex.contracts.configuration import quantity
+            with admission_lock if admission_lock is not None else nullcontext():
+                budget = runtime['budget']
+                refresh_queue_runtime(ledger, budget, runtime['devices'])
+            timeout = quantity(runtime['timeout'])
         _bind_results(ledger,database)
         summary = dict(_reconcile(ledger,database),completed=0,failed=0,cancelled=0,record_failed=0,skipped=0)
-        names = set()
+        names = set(runtime['devices']) if runtime is not None else set()
         exclude_ops = []
         ops = []
         for task in _tasks(ledger):
@@ -211,6 +218,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
         def jobs(s,lease):
             case=cases[s.case_id];session=sessions.get(s.session_id)
             config=json.loads(session.task['execution']) if session else asdict(ExecutionConfig('cpu','cpu',budget.compile_threads,scheduling='staged'))
+            config['compile_threads'] = budget.compile_threads
             ev=json.loads(session.task['evaluation']) if session else json.loads(case.tasks[0]['evaluation'])
             job={'kind':s.kind.value,'directory':case.directory,'bundle':case.bundle,'config':config,'evaluation':ev}
             if s.kind==Kind.GENERATE:
@@ -388,6 +396,8 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                         budget.admit(database.parent)
                         if control == 'run':
                             refill(ledger,target_pending=budget.cpu_workers)
+                        if runtime is not None:
+                            refresh_queue_runtime(ledger, budget, runtime['devices'], persist=False)
                         pending=[t for t in _tasks(ledger) if t['state']=='pending']
                         if not pending:break
                         # Keep a pinned-card backlog from filling the entire Case

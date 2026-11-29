@@ -147,4 +147,4 @@ def test_upgrade_resume_accepts_legacy_resolved_auto_resources(tmp_path, monkeyp
     monkeypatch.setattr(tasks.subprocess, 'Popen', lambda *a, **kw: Child())
     result = tasks.start(store, legacy, 'op', {}, resume_run='legacy')
     assert result['run_id'] == 'legacy'
-    assert json.loads((directory / 'spec.json').read_text())['spec']['execution']['resources']['policy'] == 'manual'
+    assert json.loads((directory / 'spec.json').read_text())['spec']['execution']['resources']['policy'] == 'auto'

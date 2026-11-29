@@ -62,7 +62,7 @@ def test_session_override_is_ephemeral(tmp_path,monkeypatch):
     (tmp_path/'task.json').write_text(json.dumps(spec))
     (tmp_path/'client.json').write_text(json.dumps(dict(mode='local')))
     captured=[]
-    monkeypatch.setattr(tasks,'start',lambda store,spec,*args:captured.append(spec) or dict(run_id='x'))
+    monkeypatch.setattr(tasks,'start',lambda store,spec,*args,**kwargs:captured.append(spec) or dict(run_id='x'))
     manager=SimpleNamespace(store=store,processes={})
     start(manager,dump=True)
     assert captured[-1]['execution']['dump'] is True
