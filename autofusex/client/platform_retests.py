@@ -142,6 +142,13 @@ def run(home):
         devices = task.get('execution', {}).get('devices') or available['devices']
         if 'all' in devices:
             devices = available['devices']
+        if not devices:
+            # The probe can fail transiently while CANN is initializing; the
+            # runner must still resolve the requested all-device selection.
+            import torch
+            devices = ['npu:' + str(i) for i in range(torch.npu.device_count())]
+        if not devices:
+            raise RuntimeError('no visible NPU devices for retest')
         api = JournalAPI(API(config['endpoint'], config['token'], timeout=15), retest_dir/'claims.json')
         from autofusex.client.paths import results_database
         client = Client(api, str(results_database(home)), retest_dir/'upload.sqlite', devices=devices)

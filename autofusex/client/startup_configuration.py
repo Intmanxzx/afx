@@ -17,10 +17,11 @@ def current(store):
     # Older platform configurations may omit devices (or return null). Keep
     # the installation's last known device selection in that case so managed
     # retest startup cannot crash before claiming work.
-    if spec.get('execution', {}).get('devices') is None:
+    selected = spec.get('execution', {}).get('devices')
+    if selected is None or selected == ['all']:
         previous = json.loads((store.home / 'task.json').read_text()) if (store.home / 'task.json').exists() else {}
         devices = previous.get('execution', {}).get('devices')
-        if devices:
+        if devices and devices != ['all']:
             spec.setdefault('execution', {})['devices'] = devices
     atomic(store.home / 'task.json', spec)
     store.put('config_state', dict(revision=effective['revision'], source=effective['source']))
