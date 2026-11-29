@@ -58,7 +58,7 @@ export async function render() {
   const content = el("div");
   if (q) content.append(el("div", { class: "filter-note" }, "已过滤：", el("span", { class: "mono" }, q),
     el("button", { onclick: () => go(page, { ...Object.fromEntries(params), q: null }) }, "清除")));
-  const visualKeys = new Set(["results", "backends", "chips", "categories", "treatment", "status", "scope", "page"]);
+  const visualKeys = new Set(["sources", "results", "backends", "chips", "categories", "treatment", "status", "scope", "page"]);
   const samePage = view && view.page === page && view.content.isConnected;
   const visualChange = samePage && [...new Set([...params.keys(), ...view.params.keys()])]
     .every(key => visualKeys.has(key) || params.get(key) === view.params.get(key));

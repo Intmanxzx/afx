@@ -120,7 +120,7 @@ def index(root):
         raise
 
 
-def listing(store, principal, *, after='', limit=100, q='', state='', page=1, sort='desc', user='', op='', dtype='', category=''):
+def listing(store, principal, *, after='', limit=100, q='', state='', page=1, sort='desc', user='', op='', dtype='', category='', keys_only=False):
     import shlex
     if not 1 <= limit <= 200 or len(q) > 256 or page < 1 or sort not in {'asc', 'desc'}:
         raise ValueError('invalid import filters')
@@ -150,6 +150,8 @@ def listing(store, principal, *, after='', limit=100, q='', state='', page=1, so
             field,sep,value=token.partition(':')
             term(field if sep else 'path',value if sep else token,negative)
         where=' AND '.join(clauses)
+        if keys_only:
+            return {'case_keys':['B:'+r[0] for r in db.execute('SELECT key FROM imports WHERE '+where+' ORDER BY key',args)]}
         total=db.execute('SELECT count(*) FROM imports WHERE '+where,args).fetchone()[0]
         counts=dict(db.execute("SELECT state,count(*) FROM imports WHERE state='extracted' GROUP BY state"))
         facets={field:[r[0] for r in db.execute('SELECT DISTINCT value FROM imports,json_each('+fields[field]+") WHERE state='extracted' ORDER BY value")] for field in ('user','op','dtype','category')}
@@ -166,3 +168,40 @@ def listing(store, principal, *, after='', limit=100, q='', state='', page=1, so
                     next_cursor=items[-1]['import_key'] if items and offset+limit<total else None)
     finally:
         db.close()
+
+
+def register_for_retest(store, principal, keys):
+    """Register selected shared assets without running their factory on the server."""
+    from autofusex.server.ingest import Ingestor, validate_case
+    selected = [key for key in keys if key.startswith('B:')]
+    if not selected:
+        return
+    root = directory(store, principal)
+    db = index(root)
+    cases = []
+    try:
+        for key in dict.fromkeys(selected):
+            row = db.execute("SELECT record FROM imports WHERE key=? AND state='extracted'", (key[2:],)).fetchone()
+            if row is None:
+                # Existing externally registered Baize cases remain usable.
+                if store.reader().execute('SELECT 1 FROM cases WHERE case_key=?', (key,)).fetchone():
+                    continue
+                raise ValueError('Baize case not found: ' + key)
+            record = json.loads(row[0])
+            code = (root/'extracted'/record['extraction_sha256']/'factory.py').read_text()
+            if hashlib.sha256(code.encode()).hexdigest() != record['extraction_sha256']:
+                raise ValueError('Baize factory checksum mismatch')
+            features = record['features']
+            cases.append(validate_case(dict(case_key=key, case_source='baize_torch',
+                graph_fingerprint=record['specification_sha256'], shape_count=1,
+                op_types=features['ops'], dtypes=features['dtypes'], external_ref=record['path'],
+                features={'op_display':features.get('op_display', []), 'op_category':features.get('categories', [])},
+                spec=dict(format='baize-factory/1', code=code, sha256=record['extraction_sha256'],
+                          fingerprint=record['specification_sha256'], features=features,
+                          environment=record.get('environment', {}), path=record['path']))))
+    finally:
+        db.close()
+    ingestor = Ingestor(store)
+    with store.write() as conn:
+        for case in cases:
+            ingestor._case(conn, case, store.setting(conn, 'perf.tie_threshold'))

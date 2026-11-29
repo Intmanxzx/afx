@@ -540,3 +540,8 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .baize-dropzone-plus { font-size: 56px; font-weight: 300; line-height: 1; color: var(--accent); }
 .baize-dropzone-title { font-size: 16px; font-weight: 600; }
 .baize-dropzone-hint { font-size: 13px; color: var(--muted); }
+
+/* Shared list layout keeps both pagers equally spaced from the content. */
+.paginated-list { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.paginated-list > .list-pagination { margin: 0; }
+.paginated-list > .list-pagination:empty { display: none; }

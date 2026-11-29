@@ -167,7 +167,7 @@ def _synchronize(client, home):
         'request_key': 'claim-' + str(uuid.uuid4()),
         'machine_id': env.get('installation_id') or __import__('socket').gethostname(),
         'npu_arch': env.get('device_model') or 'unknown',
-        'installed': installed, 'coverage_environment': env, 'limit': 20, 'group_case': True})['tasks']
+        'installed': installed, 'case_sources':['nnsmith','baize_torch'], 'coverage_environment': env, 'limit': 20, 'group_case': True})['tasks']
     prepared = {}
     for task in tasks:
         if task.get('execution_group') and task['case_source'] == 'nnsmith':
@@ -176,6 +176,11 @@ def _synchronize(client, home):
             prepared[task['task_id']] = request(home, {'action': 'platform_retest', 'task': task})
     finished = 0
     for task in tasks:
+        if task['case_source'] == 'baize_torch':
+            from autofusex.client.baize_retests import synchronize as replay_baize
+            replay_baize(client, home, task, installed)
+            finished += 1
+            continue
         if task['case_source'] != 'nnsmith':
             continue
         if reject_changed_task(client, task, installed):

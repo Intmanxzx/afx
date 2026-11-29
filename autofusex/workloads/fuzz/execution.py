@@ -30,13 +30,18 @@ def execute(bundle, adapter, evaluation, *, deferred=False, outputs=None, shape_
 
 
 def _execute(bundle, adapter, evaluation, *, deferred=False, outputs=None, shape_starts=None):
-    result = {"seed": str(bundle.spec.seed), "workload_id": workload_id(bundle),
-              "oracle_id": oracle_id(bundle), "backend": adapter.name, "shape_results": [],
-              "_timings": {}, "_diagnostics": {"version":1,"shapes":{}}, "compile_mode": "combined", "preview": True, "evaluation": asdict(evaluation)}
-    if hasattr(adapter, "config"):
-        result["execution"] = asdict(adapter.config)
-    from autofusex.workloads.fuzz.case_spec import encode
-    result.setdefault('execution', {})['case_spec'] = encode(bundle.spec)
+    identity = getattr(adapter, 'case_identity', None)
+    if identity is None:
+        from autofusex.workloads.fuzz.case_spec import encode
+        identity = dict(seed=str(bundle.spec.seed), workload_id=workload_id(bundle),
+                        oracle_id=oracle_id(bundle), case_spec=encode(bundle.spec))
+    result = {key: identity[key] for key in ('seed', 'workload_id', 'oracle_id')}
+    result.update(backend=adapter.name, shape_results=[], _timings={},
+                  _diagnostics={"version":1,"shapes":{}}, compile_mode="combined", preview=True,
+                  evaluation=asdict(evaluation))
+    result['execution'] = asdict(adapter.config) if hasattr(adapter, 'config') else {}
+    if 'case_spec' in identity:
+        result['execution']['case_spec'] = identity['case_spec']
     if hasattr(adapter, 'cpu_reference'):
         result['oracle_id'] = 'torch-eager-cpu/1'
     stage = "capability"

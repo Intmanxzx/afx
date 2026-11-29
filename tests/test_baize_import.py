@@ -222,3 +222,13 @@ def test_library_time_features_search_and_skip(tmp_path, monkeypatch):
     assert library.listing(store,user,q='-op:torch.abs')['total'] == 1
     assert result['counts'] == {'extracted': 2}
     assert upload('old.py',SOURCE,4000)['uploaded_at'] == 1000
+
+
+def test_baize_replay_uses_shared_execution(tmp_path):
+    from autofusex.workloads.baize.replay import execute_case
+    extracted = extract(SOURCE)
+    task = dict(case_key='B:test',backends=['cpu'],spec=dict(format='baize-factory/1',code=extracted['code'],sha256=extracted['fingerprint']))
+    result = execute_case(task,tmp_path,'cpu')
+    assert result['results'][0]['status']=='ok'
+    assert result['results'][0]['shape_results'][0]['correctness']=='pass'
+    assert result['manifest']['shape_count']==1

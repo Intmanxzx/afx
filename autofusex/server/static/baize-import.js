@@ -2,7 +2,7 @@
 import { el, api } from './core.js';
 
 export function baizeImportPanel(onImported = () => {}) {
-  const status = el('p', {role:'status'}, '支持多个 Python 文件或目录。来源：baize；仅提取 Torch 用例。');
+  const status = el('p', {role:'status', hidden:true});
   const output = el('div');
   const files = el('input', {type:'file', accept:'.py', multiple:true, hidden:true, tabIndex:-1});
   let busy = false;
@@ -12,6 +12,7 @@ export function baizeImportPanel(onImported = () => {}) {
     let count = 0, extracted = 0, skipped = 0, unsupported = 0, failed = 0;
     const failures = [];
     output.replaceChildren();
+    status.hidden = false;
     status.textContent = '正在导入…';
     try {
       for (const {file, path} of entries) {
@@ -72,7 +73,7 @@ export function baizeImportPanel(onImported = () => {}) {
         for (const entry of entries) gathered.push(...await walk(entry));
         await upload(gathered);
       } else await upload([...event.dataTransfer.files].map(file => ({file,path:file.name})));
-    } catch (error) {status.textContent = error.message;}
+    } catch (error) {status.hidden = false; status.textContent = error.message;}
   };
   return el('section', {class:'panel'}, el('h2', {}, '导入 Baize Torch 用例'),
     drop, files, status,

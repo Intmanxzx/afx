@@ -20,6 +20,19 @@ export function select(options, value, onchange, attrs = {}) {
   return s;
 }
 
+export function paginatedList(content, onchange, subject = "用例") {
+  const top = el("div", { class: "list-pagination" });
+  const bottom = el("div", { class: "list-pagination" });
+  const element = el("div", { class: "paginated-list" }, top, content, bottom);
+  return { element, update(current, pages, total) {
+    for (const [position, target] of [["顶部", top], ["底部", bottom]]) {
+      const nav = pagination(current, pages, total, onchange, subject);
+      nav.setAttribute("aria-label", subject + "列表" + position + "分页");
+      target.replaceChildren(nav);
+    }
+  }};
+}
+
 export function pagination(current, pages, total, onchange, subject = "问题") {
   const nav = el("nav", { class: "issue-pagination", "aria-label": subject + "列表分页" },
     el("span", { class: "muted small", role: "status" }, `共 ${fmt(total)} 条 · 共 ${fmt(pages)} 页 · 当前第 ${pages ? current : 0} 页`));

@@ -110,6 +110,9 @@ def reusable_coverage(conn, task, key):
 
 def claim(store: Store, principal: Principal, body: dict):
     principal.require_write()
+    sources = body.get('case_sources', ['nnsmith'])
+    if not isinstance(sources, list) or not sources or not set(sources) <= {'nnsmith', 'baize_torch'}:
+        raise IssueError('invalid', 'unsupported retest case sources')
     machine_id, arch = body.get("machine_id"), body.get("npu_arch")
     if not isinstance(machine_id, str) or not 1 <= len(machine_id) <= 128:
         raise IssueError("invalid", "machine_id is required")
@@ -136,8 +139,9 @@ def claim(store: Store, principal: Principal, body: dict):
                 "ON r.issue_id=t.issue_id AND r.round_no=t.round_no WHERE t.status='pending' AND t.npu_arch=? "
                 "AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
                 "OR t.required_version='*') AND (t.issue_id<>'' OR t.assigned_user=?) "
+                "AND t.case_id IN (SELECT case_id FROM cases WHERE case_source IN (" + ','.join('?' for _ in sources) + ")) "
                 "ORDER BY t.task_id LIMIT ?",
-                (arch, backend, version, sha, principal.user_id,
+                (arch, backend, version, sha, principal.user_id, *sources,
                  max(1, limit // len(installed)) if body.get('group_case') else limit - len(tasks))).fetchall()
             for row in rows:
                 if len(tasks) >= limit:
@@ -422,6 +426,8 @@ def create_manual(store: Store, principal: Principal, body: dict):
         users = list(dict.fromkeys(users))
     else:
         users = [principal.user_id]
+    from autofusex.server.baize_imports import register_for_retest
+    register_for_retest(store, principal, keys)
     request_key = body.get("request_key")
 
     def action(conn):
@@ -443,6 +449,11 @@ def create_manual(store: Store, principal: Principal, body: dict):
                     arches = [r[0] for r in conn.execute(
                         "SELECT DISTINCT npu_arch FROM execution_heads WHERE case_id=? "
                         "AND backend<>'cpu' AND npu_arch<>'' ORDER BY npu_arch", (case_id,))]
+                if not arches and conn.execute("SELECT case_source FROM cases WHERE case_id=?", (case_id,)).fetchone()[0] == 'baize_torch':
+                    arches = [r[0] for r in conn.execute(
+                        "SELECT DISTINCT npu_arch FROM clients WHERE user_id=? AND deleted_at IS NULL "
+                        "AND last_seen_at>? AND npu_arch IS NOT NULL AND npu_arch<>'' AND npu_arch<>'unknown'",
+                        (assigned_user, now - 300000))]
                 if not arches:
                     skipped.append(case_id)
                     continue

@@ -482,6 +482,11 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         from autofusex.server import baize_imports
         return _success(baize_imports.upload(store, principal, data(body)))
 
+    @route('/api/baize/selection')
+    def baize_selection(q: QueryText = None, user: str = '', op: str = '', dtype: str = '', category: str = '', principal=Depends(writer)):
+        from autofusex.server import baize_imports
+        return _success(baize_imports.listing(store, principal, q=q or '', user=user, op=op, dtype=dtype, category=category, keys_only=True))
+
     @route('/api/baize/imports')
     def baize_list(after: str = '', limit: int = Query(default=100, ge=1, le=200),
                    q: str = Query(default='', max_length=256), state: str = '', page: int = Query(default=1, ge=1), sort: str = 'desc', user: str = '', op: str = '', dtype: str = '', category: str = '', principal=Depends(identity)):
