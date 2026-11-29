@@ -14,6 +14,12 @@ from autofusex.client.paths import retest_directory
 
 
 def submit(home, task, *, independent=False):
+    from autofusex.client.cleanup import retest_access
+    with retest_access(home):
+        return _submit(home, task, independent=independent)
+
+
+def _submit(home, task, *, independent=False):
     store = Store(home)
     record_dir = retest_directory(store.home)
     record = record_dir / ('task-' + str(int(task['task_id'])) + '.json')
@@ -148,8 +154,8 @@ def synchronize(client, home, *, executor=None, tasks=None):
     from autofusex.client.upgrade_drain import BUSY
     if Store(home).get('client_switch', {}).get('state') in BUSY:
         return 0
-    from autofusex.client.cleanup import access
-    with access(home):
+    from autofusex.client.cleanup import access, retest_access
+    with access(home), retest_access(home):
         return _synchronize(client, home, executor=executor, tasks=tasks)
 
 

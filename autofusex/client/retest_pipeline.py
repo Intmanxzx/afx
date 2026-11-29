@@ -118,7 +118,7 @@ def unfinished(home, tasks):
 
 
 def run(client, home):
-    from autofusex.client.cleanup import access
+    from autofusex.client.cleanup import retest_access
     from autofusex.client.platform_transport import fresh_installed
     from autofusex.client.retest_queue import synchronize
     home = Path(home)
@@ -141,7 +141,7 @@ def run(client, home):
     signal.signal(signal.SIGTERM, terminate)
     try:
         while True:
-            with access(home):
+            with retest_access(home):
                 executor.check()
                 tasks = client.api.pending()
                 accepting = enabled(home)

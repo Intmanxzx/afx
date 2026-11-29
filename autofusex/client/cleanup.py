@@ -29,6 +29,19 @@ def access(home, *, exclusive=False):
         yield
 
 
+@contextmanager
+def retest_access(home, *, exclusive=False):
+    """Fence retest receipt changes independently of ordinary task activity."""
+    with (Path(home) / 'retest-retention.lock').open('a') as lock:
+        fcntl.flock(lock, (fcntl.LOCK_EX | fcntl.LOCK_NB) if exclusive else fcntl.LOCK_SH)
+        yield
+
+
+def retry_delay(report):
+    """Retry contention promptly; successful sweeps retain the hourly cadence."""
+    return 30 if report.get('lock_busy') else 3600
+
+
 def reader(function):
     @wraps(function)
     def wrapped(store, *args, **kwargs):
@@ -184,6 +197,9 @@ def _runs(store, days, now, report):
                 db.execute('UPDATE runs SET result=? WHERE id=?', (canonical(summary), identity))
             report['runs_removed'] += 1
             report['bytes_removed'] += size
+        except BlockingIOError:
+            report['lock_busy'] += 1
+            report['runs_skipped'] += 1
         except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
             report['runs_skipped'] += 1
     # Only our durable journal authorizes finishing an interrupted deletion.
@@ -238,6 +254,9 @@ def _debug(store, days, now, report):
                         if root.is_symlink():
                             raise ValueError('symlink debug root')
                         legacy.rename(root / ('legacy-' + str(uuid.uuid4())))
+        except BlockingIOError:
+            report['lock_busy'] += 1
+            report['debug_skipped'] += 1
         except (OSError, ValueError):
             report['debug_skipped'] += 1
     if not days or not root.exists():
@@ -294,6 +313,7 @@ def _debug(store, days, now, report):
                             directory.rename(trash)
                     remove(trash, size, files)
             except BlockingIOError:
+                report['lock_busy'] += 1
                 report['debug_active'] += 1
             except (OSError, ValueError):
                 report['debug_skipped'] += 1
@@ -304,7 +324,7 @@ def sweep(store, now=None):
     report = dict(at=now, state='ok', runs_removed=0, runs_skipped=0,
                   debug_files_removed=0, debug_active=0, debug_skipped=0, bytes_removed=0,
                   retest_queues_removed=0, retest_receipts_removed=0,
-                  update_artifacts_removed=0, artifacts_skipped=0)
+                  update_artifacts_removed=0, artifacts_skipped=0, lock_busy=0)
     try:
         configured = settings(store)
         report['policy'] = configured
