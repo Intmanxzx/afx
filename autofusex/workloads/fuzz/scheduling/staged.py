@@ -22,7 +22,7 @@ from autofusex.contracts.serialization import fingerprint
 from autofusex.execution.storage.lifecycle import stamp
 
 
-def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None):
+def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_alive=None, admission_lock=None):
     from autofusex.workloads.fuzz.scheduling.supervisor import _bind_results, _reconcile, _tasks, _validate_task
     from autofusex.execution.scheduling.ownership import own_queue
     from autofusex.execution.scheduling.budgets import read_policy, Budget, group_rss, scratch_size
@@ -380,44 +380,45 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None):
                     from autofusex.execution.runtime import atomic
                     atomic(ledger.path.parent / 'state.json', {'state': 'running'})
                 # Bounded Case window; no infinite queue or unbounded outputs.
-                while control in {'run', 'reconfigure'} and len(cases)<budget.cpu_workers and len(completed_attempts)<100:
-                    if control_path.exists() and json.loads(control_path.read_text()).get('action') == 'upgrade':
-                        break
-                    budget.admit(ledger.path.parent)
-                    budget.admit(database.parent)
-                    if control == 'run':
-                        refill(ledger,target_pending=budget.cpu_workers)
-                    pending=[t for t in _tasks(ledger) if t['state']=='pending']
-                    if not pending:break
-                    # Keep a pinned-card backlog from filling the entire Case
-                    # window while another compatible device has no work.
-                    pressure = {}
-                    for active in cases.values():
-                        for task in active.tasks:
-                            if not task.get('done'):
-                                for device in candidates(ledger, task):
-                                    pressure[device] = pressure.get(device, 0) + 1
-                    priorities = ledger.priorities()
-                    first = min(pending, key=lambda t: (-priorities.get(t["id"], 0), min(
-                        (pressure.get(d, 0) for d in candidates(ledger, t)), default=0)))
-                    ex=json.loads(first['execution'])
-                    peers=[t for t in pending if t['seed']==first['seed'] and json.loads(t['execution']).get('batch_id')==ex.get('batch_id') and t['evaluation']==first['evaluation']]
-                    # Repeated same-backend seed executions are distinct Cases.
-                    selected=[];seen=set()
-                    for t in peers:
-                        backend=json.loads(t['execution'])['backend']
-                        if backend not in seen:selected.append(t);seen.add(backend)
-                    claimed=[ledger.claim(t['id']) for t in selected];claimed=[t for t in claimed if t]
-                    if not claimed:continue
-                    with ledger._connection() as conn:
-                        for t in claimed:t['try_count']=conn.execute('SELECT count FROM task_tries_v1 WHERE task_id=?',(t['id'],)).fetchone()[0]
-                    identity=str(uuid.uuid4());directory=Path(scratch)/identity;directory.mkdir(mode=0o700)
-                    admitted=stamp()
-                    if not cases and not completed_attempts:window_start=admitted
-                    case=Case(identity,first['seed'],admitted,claimed,str(directory));cases[identity]=case
-                    for t in claimed:
-                        ss=BackendSession(str(uuid.uuid4()),t);sessions[ss.identity]=ss
-                    stage(Kind.GENERATE,case)
+                with admission_lock if admission_lock is not None else nullcontext():
+                    while control in {'run', 'reconfigure'} and len(cases)<budget.cpu_workers and len(completed_attempts)<100:
+                        if control_path.exists() and json.loads(control_path.read_text()).get('action') == 'upgrade':
+                            break
+                        budget.admit(ledger.path.parent)
+                        budget.admit(database.parent)
+                        if control == 'run':
+                            refill(ledger,target_pending=budget.cpu_workers)
+                        pending=[t for t in _tasks(ledger) if t['state']=='pending']
+                        if not pending:break
+                        # Keep a pinned-card backlog from filling the entire Case
+                        # window while another compatible device has no work.
+                        pressure = {}
+                        for active in cases.values():
+                            for task in active.tasks:
+                                if not task.get('done'):
+                                    for device in candidates(ledger, task):
+                                        pressure[device] = pressure.get(device, 0) + 1
+                        priorities = ledger.priorities()
+                        first = min(pending, key=lambda t: (-priorities.get(t["id"], 0), min(
+                            (pressure.get(d, 0) for d in candidates(ledger, t)), default=0)))
+                        ex=json.loads(first['execution'])
+                        peers=[t for t in pending if t['seed']==first['seed'] and json.loads(t['execution']).get('batch_id')==ex.get('batch_id') and t['evaluation']==first['evaluation']]
+                        # Repeated same-backend seed executions are distinct Cases.
+                        selected=[];seen=set()
+                        for t in peers:
+                            backend=json.loads(t['execution'])['backend']
+                            if backend not in seen:selected.append(t);seen.add(backend)
+                        claimed=[ledger.claim(t['id']) for t in selected];claimed=[t for t in claimed if t]
+                        if not claimed:continue
+                        with ledger._connection() as conn:
+                            for t in claimed:t['try_count']=conn.execute('SELECT count FROM task_tries_v1 WHERE task_id=?',(t['id'],)).fetchone()[0]
+                        identity=str(uuid.uuid4());directory=Path(scratch)/identity;directory.mkdir(mode=0o700)
+                        admitted=stamp()
+                        if not cases and not completed_attempts:window_start=admitted
+                        case=Case(identity,first['seed'],admitted,claimed,str(directory));cases[identity]=case
+                        for t in claimed:
+                            ss=BackendSession(str(uuid.uuid4()),t);sessions[ss.identity]=ss
+                        stage(Kind.GENERATE,case)
                 for case in list(cases.values()):
                     stopped=any(ledger.get(t['id'])['state']=='stop_requested' for t in case.tasks if not t.get('done'))
                     if stopped:
@@ -485,7 +486,10 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None):
                         from autofusex.execution.storage.stage_facts import finish_window
                         finish_window(database,window_id,window_start,pool,{k:v-window_summary.get(k,0) for k,v in summary.items()})
                         completed_attempts.clear();window_id=str(uuid.uuid4());window_start=stamp();window_summary=dict(summary)
-                    if not refill(ledger,target_pending=budget.cpu_workers) and not any(t["state"] == "pending" for t in _tasks(ledger)):break
+                    if not refill(ledger,target_pending=budget.cpu_workers) and not any(t["state"] == "pending" for t in _tasks(ledger)):
+                        if keep_alive is None or not keep_alive():
+                            break
+                        time.sleep(.2)
                 time.sleep(.02)
             from autofusex.execution.storage.stage_facts import finish_window
             finish_window(database,window_id,window_start,pool,{k:v-window_summary.get(k,0) for k,v in summary.items()})
