@@ -14,6 +14,8 @@
 
 签名发布通过 `afx release stage/activate` 校验并缓存 wheel，再进入同一安装机制。缓存是安装制品，不是另一套可运行客户端。
 
+自动升级下载目标版和回退版时默认使用官方 PyPI（`https://pypi.org/simple`），避免机器默认镜像尚未同步新版本而升级失败。需要使用其他源时，可通过 `afx client update VERSION --index-url URL` 显式指定。此默认源修复位于 daemon，不需要更新 supervisor 或迁移协议。尚未安装此修复的旧客户端，首次升级需执行 `afx client update VERSION --index-url https://pypi.org/simple`；仅更新平台服务端不会改变旧客户端的下载源。
+
 supervisor 固定代码保存在数据目录的 `supervisor/v2`，协议版本为 3。旧 supervisor 或不同解释器的客户端仍在运行时，新启动会被拒绝，需先完成停机。普通客户端升级不覆盖稳定 supervisor 快照。
 
 ## 旧安装接入
