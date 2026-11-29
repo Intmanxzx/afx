@@ -348,7 +348,7 @@ def test_mlir_runtime_reuse_is_explicit_and_not_compile_split():
     (True, 'error', 0, 1024, 0, 0, 'case_error'),
     (True, 'unsupported', 0, 1024, 0, 0, 'case_error'),
     (True, 'ok', 15, 1024, 0, 0, 'max_tasks'),
-    (True, 'ok', 0, 300*1024**2, 0, 0, 'rss_growth'),
+    (True, 'ok', 0, 5*1024**3, 0, 0, 'memory_budget'),
     (True, 'ok', 0, 1024, 17*1024**2, 0, 'device_resident'),
     (True, 'ok', 0, 1024, 0, 3*1024**3, 'scratch'),
 ])
@@ -357,7 +357,7 @@ def test_compiled_runtime_reuse_preserves_recycling_guards(tmp_path, monkeypatch
     from types import SimpleNamespace
     from autofusex.workloads.fuzz.scheduling import pool as module
     from autofusex.execution.scheduling import budgets
-    pool = Pool(Budget(cpu_workers=1), tmp_path, 0, [])
+    pool = Pool(Budget(cpu_workers=1), tmp_path, 0, [], max_tasks=16)
     worker = dict(socket=SimpleNamespace(settimeout=lambda _: None), identity='worker',
                   child=SimpleNamespace(pid=123), count=count, rss_floor=1024,
                   scratch=SimpleNamespace(name=str(tmp_path)), busy=False)
@@ -423,7 +423,7 @@ def test_nested_retest_queue_reports_to_client_home(tmp_path, monkeypatch):
     assert not (home/'retest'/'runtime').exists()
 
 
-def test_record_to_torch_initialization_has_fixed_separate_rss_baseline(tmp_path, monkeypatch):
+def test_worker_memory_budget_allows_initialization_but_bounds_growth(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from autofusex.workloads.fuzz.scheduling import pool as module
     from autofusex.execution.scheduling import budgets
@@ -437,16 +437,69 @@ def test_record_to_torch_initialization_has_fixed_separate_rss_baseline(tmp_path
     monkeypatch.setattr(pool,'_retire',lambda w:retired.append(w))
     monkeypatch.setattr(module,'send',lambda *a:None)
     monkeypatch.setattr(module,'receive',lambda *a:dict(ok=True,value={}))
-    samples=iter([200,1100,1200,1200,1400])
+    samples=iter([200,1100,1200,1200,5000])
     monkeypatch.setattr(budgets,'group_rss',lambda pid:next(samples)*1024**2)
     monkeypatch.setattr(budgets,'scratch_size',lambda _:0)
     try:
         for kind in ['record','compare','record','generate']:
             response=pool._run('stage',('cpu','cpu',1),{'kind':kind},30)
             assert not retired
-        assert response['rss_baseline_bytes']==1100*1024**2
+        assert response['rss_limit_bytes'] <= 4*1024**3
         pool._run('stage',('cpu','cpu',1),{'kind':'reference'},30)
         assert retired==[worker]
-        assert pool.stats['recycled']=={'rss_growth':1}
+        assert pool.stats['recycled']=={'memory_budget':1}
     finally:
         pool.close()
+
+
+def test_unlimited_worker_survives_more_than_100_stages(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from autofusex.workloads.fuzz.scheduling import pool as module
+    from autofusex.execution.scheduling import budgets
+    pool=Pool(Budget(cpu_workers=1),tmp_path,0,[])
+    worker=dict(key=('cpu','cpu',1,False),socket=SimpleNamespace(settimeout=lambda _:None),
+                identity='worker',child=SimpleNamespace(pid=123,poll=lambda:None),
+                count=0,rss_floor=None,scratch=SimpleNamespace(name=str(tmp_path)),busy=False)
+    pool.workers.append(worker)
+    monkeypatch.setattr(module,'send',lambda *a:None)
+    monkeypatch.setattr(module,'receive',lambda *a:dict(ok=True,value={}))
+    monkeypatch.setattr(budgets,'group_rss',lambda _:1024**3)
+    monkeypatch.setattr(budgets,'scratch_size',lambda _:0)
+    monkeypatch.setattr(pool,'_retire',lambda _:None)
+    try:
+        for i in range(105):pool._run(str(i),worker['key'],{'kind':'generate'},30)
+        assert worker['count']==105 and pool.stats['reused']==105
+        assert pool.stats['recycled']=={}
+    finally:pool.close()
+
+
+def test_worker_count_zero_allowed_negative_rejected():
+    assert Budget().worker_max_tasks==0
+    assert Budget(worker_max_tasks=0).worker_max_tasks==0
+    for value in [-1,False,1.5]:
+        with pytest.raises(ValueError):Budget(worker_max_tasks=value)
+
+
+def test_worker_rss_limit_is_capped_by_pool_share(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from autofusex.workloads.fuzz.scheduling import pool as module
+    from autofusex.execution.scheduling import budgets
+    pool=Pool(Budget(cpu_workers=2,compile_threads=4),tmp_path,0,[])
+    pool.memory_capacity=8*1024**3
+    worker=dict(socket=SimpleNamespace(settimeout=lambda _:None),identity='worker',
+                child=SimpleNamespace(pid=123),count=0,rss_floor=None,
+                scratch=SimpleNamespace(name=str(tmp_path)),busy=False)
+    pool.workers.append(worker)
+    monkeypatch.setattr(pool,'_worker',lambda _:worker)
+    monkeypatch.setattr(pool,'_retire',lambda _:None)
+    monkeypatch.setattr(module,'send',lambda *a:None)
+    monkeypatch.setattr(module,'receive',lambda *a:dict(ok=True,value={'persistent_runtime':True}))
+    samples=iter([4*1024**3,4*1024**3+1])
+    monkeypatch.setattr(budgets,'group_rss',lambda _:next(samples))
+    monkeypatch.setattr(budgets,'scratch_size',lambda _:0)
+    try:
+        response=pool._run('stage',('af-mlir','npu:0',4),{'kind':'first_call_combined'},30)
+        assert response['rss_limit_bytes']==4*1024**3 and not pool.stats['recycled']
+        pool._run('stage',('af-mlir','npu:0',4),{'kind':'first_call_combined'},30)
+        assert pool.stats['recycled']=={'memory_budget':1}
+    finally:pool.close()

@@ -20,12 +20,14 @@ class Budget:
     cpu_workers: int = 1
     memory_budget_bytes: int = None
     cache_budget_bytes: int = None
-    worker_max_tasks: int = 16
+    worker_max_tasks: int = 0
     device_budget_bytes: int = None
     disk_reserve_bytes: int = 64 * 1024 * 1024
 
     def __post_init__(self):
         for key, value in asdict(self).items():
+            if key == 'worker_max_tasks' and type(value) is int and value == 0:
+                continue
             if value is None and key in {'memory_budget_bytes', 'cache_budget_bytes','device_budget_bytes'}:
                 continue
             if type(value) is not int or value < 1:

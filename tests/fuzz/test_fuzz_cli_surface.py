@@ -57,7 +57,7 @@ def test_run_defaults_to_infinite_unsaved_and_save_is_per_task(tmp_path, monkeyp
     monkeypatch.setattr('autofusex.workloads.fuzz.scheduling.hosting.launch', launch)
     assert main(['run', '--fg']) == 0
     configs, evaluation, count, devices, excluded, sampling, ops, budget = observed[-1]['campaign']
-    assert ops is None and budget['worker_max_tasks'] == 16
+    assert ops is None and budget['worker_max_tasks'] == 0
     assert sampling['dim_dist_mode'] == 'half_normal'
     assert sampling['dim_max'] == 131072
     assert count is None and observed[-1]['foreground']

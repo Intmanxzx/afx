@@ -6,7 +6,7 @@ from autofusex.contracts.execution import ExecutionConfig, EvaluationConfig
 
 def resolve_resources(home, spec):
     requested = spec['execution'].setdefault('resources', {'policy': 'auto'})
-    requested.setdefault('worker_max_tasks', 100)
+    requested.setdefault('worker_max_tasks', 0)
     if requested.get('policy', 'auto') == 'auto':
         from autofusex.execution.resources import npu_resource_plan
         memory = requested.get('memory_budget')

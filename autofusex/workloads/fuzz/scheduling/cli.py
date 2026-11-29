@@ -41,7 +41,7 @@ def register(sub, maintenance):
             parser.add_argument('--backend', action='append', choices=('cpu', 'eager-npu', 'triton-npu', 'af-legacy', 'af-mlir'))
             parser.add_argument('--device', action='append', help='logical npu:index; repeat for multiple cards; default: all visible NPUs')
             parser.add_argument('--device-memory-bytes',type=int,help='per physical NPU admission/peak memory budget')
-            parser.add_argument('--worker-max-tasks',type=int,default=16,help='recycle a stage runtime after N stages; 1 disables reuse')
+            parser.add_argument('--worker-max-tasks',type=int,default=0,help='recycle after N stages; 0 disables count-based recycling (default); 1 disables reuse')
             parser.add_argument('--scheduling', choices=('combined','staged'), default='staged', help='stage DAG or rollback to combined whole-worker execution')
             parser.add_argument('--workers', type=int, help='maximum concurrent workers (CPU and NPU combined)')
             parser.add_argument('--compile-threads', type=int, help=__import__('argparse').SUPPRESS)
@@ -68,7 +68,7 @@ _CONTINUE_CONFLICTS = {
     'value_dist_mode': None, 'max_elem_per_tensor': None, 'max_nodes': None, 'generation_timeout': None,
     'dynamic_variants': None, 'method': None, 'exclude_op': None, 'ops': None, 'backend': None,
     'device': None, 'auto_resources': None, 'count': None, 'static_only': False, 'performance': False,
-    'worker_max_tasks': 16, 'workers': None, 'compile_threads': None, 'device_memory_bytes': None,
+    'worker_max_tasks': 0, 'workers': None, 'compile_threads': None, 'device_memory_bytes': None,
     'scheduling': 'staged', 'save': False, 'dump': False,
 }
 
@@ -190,7 +190,7 @@ def dispatch(args):
     budget = Budget.configured(config or adaptive_defaults(home), args.compile_threads)
     from dataclasses import replace
     if args.workers is not None: budget=replace(budget,cpu_workers=args.workers)
-    budget=replace(budget,worker_max_tasks=getattr(args,'worker_max_tasks',16))
+    budget=replace(budget,worker_max_tasks=getattr(args,'worker_max_tasks',0))
     if getattr(args,'device_memory_bytes',None) is not None:budget=replace(budget,device_budget_bytes=args.device_memory_bytes)
     from autofusex.execution.scheduling.devices import select_devices
     devices=select_devices(args.device)

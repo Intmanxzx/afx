@@ -52,7 +52,7 @@ print(json.dumps(out))'''
 
 
 class Pool:
-    def __init__(self, budget, directory, inherited_fd, devices, *, max_tasks=16, debug_home=None):
+    def __init__(self, budget, directory, inherited_fd, devices, *, max_tasks=0, debug_home=None):
         from autofusex.execution.resources import resource_inventory
         inventory = resource_inventory(directory)
         self.budget = budget
@@ -123,7 +123,7 @@ class Pool:
 
     def _worker(self, key):
         for worker in self.workers:
-            if not worker['busy'] and worker['key']==key and worker['count']<self.max_tasks and worker['child'].poll() is None:
+            if not worker['busy'] and worker['key']==key and (not self.max_tasks or worker['count']<self.max_tasks) and worker['child'].poll() is None:
                 self.stats['reused'] += 1
                 return worker
         # Evict idle incompatible workers rather than growing a pool per backend.
@@ -203,18 +203,11 @@ class Pool:
             from autofusex.execution.scheduling.budgets import group_rss, scratch_size
             rss = group_rss(worker['child'].pid)
             response['rss_bytes'] = rss
-            # Record jobs do not initialize Torch. Their lightweight RSS must
-            # not become the leak baseline for a later first Torch stage.
-            # Keep a fixed baseline for each of these two initialization
-            # profiles; never reset it on each case or graph.
-            floors = worker.setdefault('rss_floors', {})
-            profile = 'record' if job['kind'] == 'record' and 'execution' not in floors else 'execution'
-            if not floors and worker.get('rss_floor') is not None:
-                floors[profile] = worker['rss_floor']
-            floors.setdefault(profile, rss)
-            worker['rss_floor'] = floors[profile]
-            response['rss_profile'] = profile
-            response['rss_baseline_bytes'] = floors[profile]
+            # Use the same per-process estimate as automatic resource planning.
+            # The total pool budget remains an independent running-time guard.
+            rss_limit = min((1 + key[2]) * 2 * 1024**3,
+                            self.memory_capacity // self.budget.cpu_workers)
+            response['rss_limit_bytes'] = rss_limit
             device_resident = response.get('value',{}).get('device_memory_bytes') or 0
             # Only a successfully cleaned adapter may opt into runtime reuse.
             # Missing capability reports retain the conservative isolation policy.
@@ -225,8 +218,8 @@ class Pool:
             reason = ('isolated' if isolated_session else
                       'stage_failed' if not response['ok'] and job['kind'] != 'generate' else
                       'case_error' if not case_skipped and response.get('value',{}).get('result',{}).get('status') in {'error','unsupported'} else
-                      'max_tasks' if worker['count']>=self.max_tasks else
-                      'rss_growth' if rss > worker['rss_floor']+256*1024**2 else
+                      'max_tasks' if self.max_tasks and worker['count']>=self.max_tasks else
+                      'memory_budget' if rss > rss_limit else
                       'device_resident' if device_resident > 16*1024**2 else
                       'scratch' if scratch_size(worker['scratch'].name) > self.cache_capacity//max(1,self.budget.cpu_workers) else None)
             recycle = reason is not None
