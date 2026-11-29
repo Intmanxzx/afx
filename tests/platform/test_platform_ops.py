@@ -242,7 +242,7 @@ def test_manual_retest_runs_on_any_build_and_updates_head(world):
     assert next(e for e in head if e["exec_uuid"] == "exec-retest01")["is_head"]
     batch = retests.list_manual(store, client)[0]
     assert batch["passed"] == 1
-    task = batch["items"][0]
+    task = retests.list_manual_batch(store, client, "b1")["items"][0]
     assert task["case_key"] == seed(5)
     assert task["result"] == "pass"
     assert task["executions"] == [{"exec_uuid": "exec-retest01", "backend": "af-mlir"}]

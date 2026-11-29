@@ -238,28 +238,61 @@ export async function pinGlobal(keys) {
   catch (err) { alert(err.message); }
 }
 const expandedRetestBatches = new Set();
+const RETEST_PAGE_SIZE = 20;
+
+function retestTaskTable(items) {
+  return el("table", { class: "grid" },
+    el("thead", {}, el("tr", {}, ["Seed", "平台", "芯片", "分配用户", "状态", "结果详情"].map(t => el("th", {}, t)))),
+    el("tbody", {}, (items || []).map(t => el("tr", {},
+      el("td", {}, el("a", { class: "mono small", href: "#case?key=" + encodeURIComponent(t.case_key), onclick: e => { e.preventDefault(); openCase(t.case_key); } }, t.case_key)),
+      el("td", {}, t.backends.split(",").map(label).join(" / ")),
+      el("td", {}, archLabel(t.npu_arch)),
+      el("td", {}, t.assigned_user || "—"),
+      el("td", {}, ({ pass: "通过", fail: "失败", unknown: "未知", invalid: "无效", skip: "跳过" }[t.result] || { pending: "待执行", leased: "执行中", done: "已完成", invalid: "无效" }[t.status] || t.status),
+        t.detail ? el("div", { class: "muted small" }, t.detail === "reference_worker_failed" ? "CPU参考异常" : t.detail) : null),
+      el("td", {}, t.executions.length ? t.executions.map(x => el("a", { href: "#case?key=" + encodeURIComponent(t.case_key) + "&exec=" + encodeURIComponent(x.exec_uuid), style: { marginRight: "10px" } }, label(x.backend) + " 详情")) : "暂无执行结果")
+    ))));
+}
+
+function loadRetestBatch(container, batch) {
+  let requestNo = 0;
+  const load = async page => {
+    const request = ++requestNo;
+    container.replaceChildren(el("div", { class: "muted small" }, "正在加载任务列表…"));
+    try {
+      const detail = await api("/api/retests/batch/" + encodeURIComponent(batch) + qs({ page, limit: RETEST_PAGE_SIZE }));
+      if (!container.isConnected || request !== requestNo) return;
+      container.replaceChildren(
+        el("div", { class: "muted small" }, (detail.assignments || []).map(a => a.user_id + ": " + a.tasks + " 个任务").join(" · ")),
+        retestTaskTable(detail.items),
+        pagination(detail.page, detail.pages, detail.tasks, targetPage => load(targetPage), "任务"));
+    } catch (err) {
+      if (!container.isConnected || request !== requestNo) return;
+      container.replaceChildren(errorBox(err), el("button", { class: "mini-btn", onclick: () => load(page) }, "重试"));
+    }
+  };
+  return load;
+}
+
 async function renderRetests(root) {
   const rows = await api("/api/retests");
   const body = el("tbody");
   for (const r of rows) {
     const detailId = "retest-details-" + encodeURIComponent(r.batch);
-    const detail = el("tr", { class: "retest-details", id: detailId },
-      el("td", { colspan: 9 }, el("div", { class: "retest-details-inner" },
-          el("div", { class: "muted small" }, (r.assignments || []).map(a => a.user_id + ": " + a.tasks + " 个任务").join(" · ")),
-          r.items_truncated ? el("div", { class: "muted small" }, "仅显示前 100 个任务，统计包含整个批次。") : null,
-          el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["Seed", "后端 / 芯片", "状态", "结果详情"].map(t => el("th", {}, t)))),
-            el("tbody", {}, (r.items || []).map(t => el("tr", {},
-              el("td", {}, el("a", { class: "mono small", href: "#case?key=" + encodeURIComponent(t.case_key), onclick: e => { e.preventDefault(); openCase(t.case_key); } }, t.case_key)),
-              el("td", {}, t.backends.split(",").map(label).join(" / "), el("div", { class: "muted small" }, archLabel(t.npu_arch)), el("div", { class: "muted small" }, "分配用户：" + (t.assigned_user || "—"))),
-              el("td", {}, ({ pass: "通过", fail: "失败", unknown: "未知", invalid: "无效", skip: "跳过" }[t.result] || { pending: "待执行", leased: "执行中", done: "已完成", invalid: "无效" }[t.status] || t.status),
-                t.detail ? el("div", { class: "muted small" }, t.detail === "reference_worker_failed" ? "CPU参考异常" : t.detail) : null),
-              el("td", {}, t.executions.length ? t.executions.map(x => el("a", { href: "#case?key=" + encodeURIComponent(t.case_key) + "&exec=" + encodeURIComponent(x.exec_uuid), style: { marginRight: "10px" } }, label(x.backend) + " 详情")) : "暂无执行结果")
-            )))))));
+    const batchDetails = el("div", { class: "retest-details-inner" });
+    const detail = el("tr", { class: "retest-details", id: detailId }, el("td", { colspan: 9 }, batchDetails));
     detail.hidden = !expandedRetestBatches.has(r.batch);
+    const loadBatch = loadRetestBatch(batchDetails, r.batch);
+    let loaded = false;
+    if (!detail.hidden) { loaded = true; loadBatch(1); }
     const toggle = el("button", { class: "retest-batch-toggle mono small", "aria-controls": detailId,
       "aria-expanded": String(!detail.hidden), title: r.batch, onclick: () => {
         detail.hidden = !detail.hidden;
-        if (detail.hidden) expandedRetestBatches.delete(r.batch); else expandedRetestBatches.add(r.batch);
+        if (detail.hidden) expandedRetestBatches.delete(r.batch);
+        else {
+          expandedRetestBatches.add(r.batch);
+          if (!loaded) { loaded = true; loadBatch(1); }
+        }
         toggle.setAttribute("aria-expanded", String(!detail.hidden));
       } }, el("span", { class: "retest-chevron", "aria-hidden": "true" }, "▶"), (r.batch || "").slice(0, 12));
     body.append(el("tr", {}, el("td", {}, toggle), el("td", {}, time(r.created_at)),

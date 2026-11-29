@@ -66,7 +66,15 @@ def test_bulk_over_old_limits_and_bounded_listing(tmp_path):
         backends=['af-mlir'], user_ids=['dev']))
     assert result['tasks'] == 601
     batch = retests.list_manual(w.store, w.admin)[0]
-    assert batch['items_truncated'] and len(batch['items']) == 100
+    assert batch['items_truncated'] and batch['items'] == []
+    first = retests.list_manual_batch(w.store, w.admin, 'large')
+    second = retests.list_manual_batch(w.store, w.admin, 'large', page=2)
+    last = retests.list_manual_batch(w.store, w.admin, 'large', page=7)
+    assert (first['page'], first['pages'], len(first['items'])) == (1, 7, 100)
+    assert (second['page'], len(second['items'])) == (2, 100)
+    assert second['items'][0]['task_id'] == first['items'][-1]['task_id'] + 1
+    assert (last['page'], len(last['items'])) == (7, 1)
+    assert retests.list_manual_batch(w.store, w.admin, 'large', page=999)['page'] == 7
     assert regression.add_pins(w.store, w.admin, dict(request_key='pins', scope='global', case_keys=keys))['pinned'] == 601
 
 
@@ -87,6 +95,13 @@ def test_http_bulk_selection_and_assignment(tmp_path):
         case_keys=keys * 3000, backends=['af-mlir'], user_ids=['dev']))
     assert response.status_code == 200, response.text
     assert response.json()['data']['tasks'] == 1
+    response = client.get('/api/retests/batch/http-large', params={'page': 1, 'limit': 100}, headers=headers)
+    assert response.status_code == 200, response.text
+    detail = response.json()['data']
+    assert (detail['page'], detail['pages'], detail['tasks'], len(detail['items'])) == (1, 1, 1, 1)
+    dev_headers = {'Authorization': 'Bearer ' + auth.issue_token(w.store, 'dev')}
+    response = client.get('/api/retests/batch/http-large', params={'page': 1, 'limit': 100}, headers=dev_headers)
+    assert response.status_code == 404
 
 
 def test_existing_tasks_migrate_to_requesting_user(tmp_path):

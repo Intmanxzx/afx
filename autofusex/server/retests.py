@@ -461,34 +461,80 @@ def create_manual(store: Store, principal: Principal, body: dict):
     return idempotent(store, principal, "retest-manual", body.pop("request_key", None), body, action)
 
 
+def _retest_executions(conn, tasks: list[dict]) -> None:
+    """Attach execution links for a bounded page of tasks in one query."""
+    if not tasks:
+        return
+    by_task = {task["task_id"]: task for task in tasks}
+    marks = ",".join("?" for _ in by_task)
+    for task in tasks:
+        task["executions"] = []
+    for row in conn.execute(
+        f"SELECT x.task_id, e.exec_uuid, e.backend FROM retest_task_execs x "
+        f"JOIN executions e ON e.exec_id=x.exec_id WHERE x.task_id IN ({marks}) "
+        "ORDER BY x.task_id, e.exec_id", tuple(by_task)):
+        by_task[row["task_id"]]["executions"].append(
+            {"exec_uuid": row["exec_uuid"], "backend": row["backend"]})
+
+
 def list_manual(store: Store, principal: Principal, limit: int = 50) -> list:
+    """Return compact batch summaries; task details are fetched per expanded batch."""
     if principal.anonymous:
         return []
-    rows = store.reader().execute(
+    conn = store.reader()
+    batches = [dict(r) for r in conn.execute(
         "SELECT batch, MIN(created_at) AS created_at, COUNT(*) AS tasks, "
         "SUM(status IN ('pending','leased')) AS running, SUM(result='pass') AS passed, "
-        "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, SUM(result='invalid' OR status='invalid') AS invalid "
+        "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, "
+        "SUM(result='invalid' OR status='invalid') AS invalid "
         "FROM retest_tasks WHERE requested_by=? AND batch IS NOT NULL GROUP BY batch "
-        "ORDER BY MIN(task_id) DESC LIMIT ?", (principal.user_id, limit)).fetchall()
-    batches = [dict(r) for r in rows]
-    conn = store.reader()
+        "ORDER BY MIN(task_id) DESC LIMIT ?", (principal.user_id, limit)).fetchall()]
+    assignments = {batch["batch"]: [] for batch in batches}
+    if batches:
+        marks = ",".join("?" for _ in batches)
+        for row in conn.execute(
+            "SELECT batch, assigned_user AS user_id, COUNT(*) AS tasks FROM retest_tasks "
+            f"WHERE requested_by=? AND batch IN ({marks}) GROUP BY batch, assigned_user "
+            "ORDER BY assigned_user", (principal.user_id, *[b["batch"] for b in batches])):
+            assignments[row["batch"]].append(dict(row))
     for batch in batches:
-        tasks = conn.execute(
-            "SELECT t.task_id, c.case_key, t.backends, t.npu_arch, t.status, t.result, t.detail, t.assigned_user "
-            "FROM retest_tasks t JOIN cases c ON c.case_id=t.case_id "
-            "WHERE t.requested_by=? AND t.batch=? ORDER BY t.task_id LIMIT 100",
-            (principal.user_id, batch['batch'])).fetchall()
-        batch['items_truncated'] = batch['tasks'] > 100
-        batch['assignments'] = [dict(r) for r in conn.execute(
-            "SELECT assigned_user AS user_id, COUNT(*) AS tasks FROM retest_tasks "
-            "WHERE requested_by=? AND batch=? GROUP BY assigned_user",
-            (principal.user_id, batch['batch']))]
-        batch['items'] = []
-        for row in tasks:
-            task = dict(row)
-            task['executions'] = [dict(e) for e in conn.execute(
-                "SELECT e.exec_uuid, e.backend FROM retest_task_execs x "
-                "JOIN executions e ON e.exec_id=x.exec_id WHERE x.task_id=? ORDER BY e.exec_id",
-                (task['task_id'],))]
-            batch['items'].append(task)
+        batch["assignments"] = assignments[batch["batch"]]
+        batch["items"] = []
+        batch["items_truncated"] = batch["tasks"] > 100
     return batches
+
+
+def list_manual_batch(store: Store, principal: Principal, batch: str, page: int = 1, limit: int = 100) -> dict:
+    """Return one requester-owned manual retest batch with one page of task details."""
+    if principal.anonymous:
+        raise IssueError("not_found", "retest batch not found", 404)
+    if not isinstance(batch, str) or not batch:
+        raise IssueError("invalid", "batch is required")
+    if isinstance(page, bool) or not isinstance(page, int) or page < 1 \
+            or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+        raise IssueError("invalid", "page must be positive and limit must be 1..200")
+    conn = store.reader()
+    row = conn.execute(
+        "SELECT batch, MIN(created_at) AS created_at, COUNT(*) AS tasks, "
+        "SUM(status IN ('pending','leased')) AS running, SUM(result='pass') AS passed, "
+        "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, "
+        "SUM(result='invalid' OR status='invalid') AS invalid "
+        "FROM retest_tasks WHERE requested_by=? AND batch=? GROUP BY batch",
+        (principal.user_id, batch)).fetchone()
+    if row is None:
+        raise IssueError("not_found", "retest batch not found", 404)
+    result = dict(row)
+    pages = max(1, (result["tasks"] + limit - 1) // limit)
+    page = min(page, pages)
+    items = [dict(task) for task in conn.execute(
+        "SELECT t.task_id, c.case_key, t.backends, t.npu_arch, t.status, t.result, t.detail, t.assigned_user "
+        "FROM retest_tasks t JOIN cases c ON c.case_id=t.case_id "
+        "WHERE t.requested_by=? AND t.batch=? ORDER BY t.task_id LIMIT ? OFFSET ?",
+        (principal.user_id, batch, limit, (page - 1) * limit)).fetchall()]
+    _retest_executions(conn, items)
+    result.update(page=page, page_size=limit, pages=pages, items=items,
+                  assignments=[dict(assignment) for assignment in conn.execute(
+                      "SELECT assigned_user AS user_id, COUNT(*) AS tasks FROM retest_tasks "
+                      "WHERE requested_by=? AND batch=? GROUP BY assigned_user ORDER BY assigned_user",
+                      (principal.user_id, batch))])
+    return result
