@@ -188,7 +188,7 @@ def test_auto_plan_explains_unused_cpu_capacity(monkeypatch):
     plan = resources.npu_resource_plan('.', 2, SimpleNamespace(memory_budget_bytes=105*1024**3))
     assert plan['selected'] == {'cpu_workers': 8, 'compile_threads': 4}
     assert plan['target_workers'] == 8
-    assert plan['version'] == 4 and plan['reasons'] and plan['inventory']['host_cpu_count'] == 40
+    assert plan['version'] == 5 and plan['reasons'] and plan['inventory']['host_cpu_count'] == 40
 
 
 def test_auto_plan_clamps_stale_machine_budgets(monkeypatch):
@@ -202,8 +202,8 @@ def test_auto_plan_clamps_stale_machine_budgets(monkeypatch):
     plan = resources.npu_resource_plan('.', 2, SimpleNamespace(
         memory_budget_bytes=100*1024**3, cache_budget_bytes=20*1024**3))
     assert plan['budget_limits'] == {
-        'memory_budget_bytes': 8*1024**3, 'cache_budget_bytes': 2*1024**3}
-    assert plan['selected'] == {'cpu_workers':2,'compile_threads':1}
+        'memory_budget_bytes': 16*1024**3 * 95 // 100, 'cache_budget_bytes': 2*1024**3}
+    assert plan['selected'] == {'cpu_workers':3,'compile_threads':1}
 
 
 @pytest.mark.parametrize('configured', [None, 100*1024**3])
@@ -244,7 +244,7 @@ def test_plan_reports_budget_corrections(monkeypatch):
 
 @pytest.mark.parametrize('cores,memory_gib,expected', [
     (36, 105, (8, 4)), (32, 80, (8, 4)),
-    (31, 72, (8, 3)), (36, 64, (8, 3)), (36, 16, (4, 1)),
+    (31, 72, (8, 3)), (36, 64, (8, 3)), (36, 16, (4, 1)), (28, 35, (8, 1)),
 ])
 def test_worker_depth_policy_keeps_cpu_and_memory_bounds(monkeypatch, cores, memory_gib, expected):
     from types import SimpleNamespace
@@ -253,7 +253,39 @@ def test_worker_depth_policy_keeps_cpu_and_memory_bounds(monkeypatch, cores, mem
     monkeypatch.setattr(resources, 'resource_inventory', lambda _: {
         'cpu_worker_ceiling': cores, 'effective_memory_bytes': memory*2})
     plan = resources.npu_resource_plan('.', 2, SimpleNamespace(memory_budget_bytes=memory))
-    assert plan['version'] == 4
+    assert plan['version'] == 5
     assert (plan['selected']['cpu_workers'], plan['selected']['compile_threads']) == expected
     assert expected[0]*expected[1] <= cores
     assert expected[0]*(expected[1]+1)*2*1024**3 <= memory
+
+
+def test_joint_plan_bounds_and_overlap_across_resource_sizes(monkeypatch):
+    from types import SimpleNamespace
+    from autofusex.execution import resources
+    gib = 1024**3
+    for devices in (1, 2, 4, 8):
+        for cores in (1, 3, 8, 28, 36, 64):
+            for memory_gib in (4, 8, 16, 35, 64, 105):
+                memory = memory_gib * gib
+                monkeypatch.setattr(resources, 'resource_inventory', lambda _: {
+                    'cpu_worker_ceiling': cores, 'effective_memory_bytes': memory * 2})
+                selected = resources.npu_resource_plan('.', devices, SimpleNamespace(
+                    memory_budget_bytes=memory))['selected']
+                workers, threads = selected['cpu_workers'], selected['compile_threads']
+                assert 1 <= threads <= 8
+                assert workers * threads <= cores
+                assert workers * (threads + 1) * 2 * gib <= memory
+                assert min(devices * 2, cores, memory_gib // 4) <= workers <= devices * 4
+
+
+@pytest.mark.parametrize('cap_gib,expected', [(None, (8, 3)), (35, (8, 1))])
+def test_ninety_five_percent_memory_respects_explicit_cap(monkeypatch, cap_gib, expected):
+    from types import SimpleNamespace
+    from autofusex.execution import resources
+    gib = 1024**3
+    monkeypatch.setattr(resources, 'resource_inventory', lambda _: {
+        'cpu_worker_ceiling': 28, 'effective_memory_bytes': 70*gib})
+    plan = resources.npu_resource_plan('.', 2, SimpleNamespace(
+        memory_budget_bytes=cap_gib*gib if cap_gib else None))
+    assert plan['memory_budget_bytes'] == (cap_gib*gib if cap_gib else 70*gib * 95 // 100)
+    assert (plan['selected']['cpu_workers'], plan['selected']['compile_threads']) == expected

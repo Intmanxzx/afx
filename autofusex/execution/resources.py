@@ -157,8 +157,8 @@ def adaptive_defaults(home):
 def npu_resource_plan(home, devices, budget):
     """Explainable startup heuristic, not an online optimizer or hard isolation.
 
-    Prefer four workers per NPU to overlap CPU compilation with device work,
-    then distribute compiler threads within effective CPU and RAM limits.
+    Prioritize worker count, then compiler threads within CPU and RAM limits,
+    targeting four workers per NPU when resources permit.
     This is a throughput-oriented starting point, not a universal optimum.
     """
     if type(devices) is not int or devices < 0:
@@ -167,10 +167,10 @@ def npu_resource_plan(home, devices, budget):
     cores = inventory.get('cpu_worker_ceiling') or 1
     available_memory = inventory.get('effective_memory_bytes')
     # A setup made on a larger machine must not carry an impossible RAM/disk
-    # budget into a new container. Keep half of detected RAM as headroom.
+    # budget into a new container. Keep 5% of detected RAM as headroom.
     gib = 1024**3
     configured_memory = budget.memory_budget_bytes
-    memory = max(1, available_memory//2) if available_memory else None
+    memory = max(1, available_memory * 95 // 100) if available_memory else None
     if memory is not None and configured_memory is not None:
         memory = min(memory, configured_memory)
     # A saved cap is not evidence of current capacity. Unknown RAM permits
@@ -185,7 +185,7 @@ def npu_resource_plan(home, devices, budget):
     # RSS estimates are a startup guard, never a guarantee for arbitrary graphs.
     memory_threads = max(1, planning_memory//(workers*2*gib)-1)
     threads = max(1, min(8 if devices else 1, cores//workers, memory_threads))
-    reasons = ['target four workers per NPU to overlap compilation and device execution'
+    reasons = ['prioritize worker depth, then compiler threads within CPU/RAM limits'
                if devices else 'bound CPU-only workers by effective CPU and RAM',
                'cap compile fan-out at eight; retain CPU/RAM admission and bounded worker reuse',
                'bound workers × compile_threads by effective CPU and estimated RSS budget']
@@ -207,7 +207,7 @@ def npu_resource_plan(home, devices, budget):
         reasons.append('compile fan-out reduced by CPU capacity or the conservative RAM estimate')
     corrections = {key: {'configured': getattr(budget, key, None), 'selected': value}
                    for key, value in budget_limits.items() if getattr(budget, key, None) != value}
-    return {'version': 4, 'mode': 'auto', 'inventory': inventory,
+    return {'version': 5, 'mode': 'auto', 'inventory': inventory,
             'budget_corrections': corrections,
             'budget_limits': budget_limits,
             'devices': devices, 'memory_budget_bytes': memory,
