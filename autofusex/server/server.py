@@ -555,6 +555,11 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def failed_retest_selection():
         return _success(retests.failed_selection(store))
 
+    @route('/api/retests/batch/{batch:path}')
+    def retest_batch(batch: str, page: int = Query(ge=1), limit: int = Query(100, ge=1, le=200),
+                     principal=Depends(identity)):
+        return _success(retests.list_manual_batch(store, principal, batch, page, limit))
+
     @route('/api/retests')
     def retest_list(principal=Depends(identity)):
         return _success(retests.list_manual(store, principal))
