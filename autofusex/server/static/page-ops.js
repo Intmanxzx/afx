@@ -331,7 +331,6 @@ async function taskConfigurationPanel() {
       const generationTimeout=field(advanced,"生成超时（秒）",gen,"timeout",null,60); generationTimeout.value=parseInt(gen.timeout||60,10)||60; controls.push(()=>gen.timeout=Math.max(1,Number(generationTimeout.value))+"s");
       help["执行环境"] = "客户端已安装的执行环境；local 表示客户端本地默认环境。"; field(advanced,"执行环境",config,"environment",["local"],"local");
       help["执行超时（秒）"] = "单个用例从执行开始到结束的最长时间。"; const executionTimeout=field(advanced,"执行超时（秒）",config.execution,"timeout",null,120); executionTimeout.value=parseInt(config.execution.timeout||120,10)||120; controls.push(()=>config.execution.timeout=Math.max(1,Number(executionTimeout.value))+"s");
-      help["Worker 回收阶段数"] = "每个 Worker 最多连续处理多少个任务，达到后回收重启，用于控制内存增长。"; field(advanced,"Worker 回收阶段数",config.execution.resources,"worker_max_tasks",null,100);
       const save=el("select",{},[["true","保存"],["false","不保存"]].map(([v,t])=>el("option",{value:v},t))); save.value=String(config.results.save);
       advanced.append(el("label",{class:"config-field"},el("span",{class:"config-label"},"保存本地结果"),el("span",{class:"config-help"},help["保存本地结果"]),save)); controls.push(()=>config.results.save=save.value==="true");
       help["预热次数"] = "每个 Shape 先执行的预热次数，结果不计入性能统计。"; field(advanced,"预热次数",config.evaluation.performance,"warmup_steps",null,3);

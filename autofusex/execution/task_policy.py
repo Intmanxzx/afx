@@ -6,7 +6,7 @@ from autofusex.contracts.execution import ExecutionConfig, EvaluationConfig
 
 def resolve_resources(home, spec):
     requested = spec['execution'].setdefault('resources', {'policy': 'auto'})
-    requested.setdefault('worker_max_tasks', 100)
+    requested.pop('worker_max_tasks', None)  # Ignore retired settings in persisted tasks.
     if requested.get('policy', 'auto') == 'auto':
         from autofusex.execution.resources import npu_resource_plan
         memory = requested.get('memory_budget')
@@ -33,7 +33,6 @@ def resolve_resources(home, spec):
 def budget_for(spec):
     r = spec['execution']['resources']
     return Budget(cpu_workers=r['workers'], compile_threads=r['compile_threads'],
-                  worker_max_tasks=r['worker_max_tasks'],
                   memory_budget_bytes=int(quantity(r['memory_budget'])) if r.get('memory_budget') else None)
 
 

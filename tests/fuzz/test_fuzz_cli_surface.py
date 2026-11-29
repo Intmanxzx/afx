@@ -57,7 +57,7 @@ def test_run_defaults_to_infinite_unsaved_and_save_is_per_task(tmp_path, monkeyp
     monkeypatch.setattr('autofusex.workloads.fuzz.scheduling.hosting.launch', launch)
     assert main(['run', '--fg']) == 0
     configs, evaluation, count, devices, excluded, sampling, ops, budget = observed[-1]['campaign']
-    assert ops is None and budget['worker_max_tasks'] == 16
+    assert ops is None and 'worker_max_tasks' not in budget
     assert sampling['dim_dist_mode'] == 'half_normal'
     assert sampling['dim_max'] == 131072
     assert count is None and observed[-1]['foreground']
@@ -83,7 +83,7 @@ def test_continue_reuses_the_saved_campaign_without_retyping_flags(tmp_path, mon
         observed.append(kwargs)
         return {'state': 'test'}
     monkeypatch.setattr('autofusex.workloads.fuzz.scheduling.hosting.launch', launch)
-    assert main(['run', '--fg', '--backend', 'af-legacy', '--tensor-scale', 'small', '--worker-max-tasks', '4']) == 0
+    assert main(['run', '--fg', '--backend', 'af-legacy', '--tensor-scale', 'small']) == 0
     assert 'note: replacing' not in capsys.readouterr().err  # nothing saved yet on the first launch
     first = observed[-1]['campaign']
     assert main(['run', '--continue', '--fg']) == 0
@@ -93,7 +93,7 @@ def test_continue_reuses_the_saved_campaign_without_retyping_flags(tmp_path, mon
     assert [c.compile_threads for c in second[0]] == [c.compile_threads for c in first[0]]
     assert second[0][0].batch_id != first[0][0].batch_id  # relaunch still gets its own grouping id
     assert second[5] == first[5]  # sampling profile ('small') preserved exactly
-    assert second[7] == first[7] == {**first[7], 'worker_max_tasks': 4}  # budget preserved
+    assert second[7] == first[7]  # budget preserved
     # Replacing a still-live saved campaign without --continue is flagged, not silent.
     assert main(['run', '--fg', '--backend', 'af-mlir']) == 0
     assert 'note: replacing the saved campaign' in capsys.readouterr().err

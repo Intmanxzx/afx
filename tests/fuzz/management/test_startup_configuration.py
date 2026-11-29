@@ -16,7 +16,7 @@ def test_managed_start_fetches_each_time_and_preserves_task(tmp_path, monkeypatc
     (tmp_path/'client.json').write_text(json.dumps(dict(mode='managed',endpoint='https://fixture.invalid',token='fixture')))
     spec = validate(dict(schema_version=1,kind='fuzz_task',environment='local',workload=dict(mode='generate')))
     latest = copy.deepcopy(spec)
-    latest['execution']['resources'] = dict(policy='manual',workers=8,compile_threads=3,worker_max_tasks=100)
+    latest['execution']['resources'] = dict(policy='manual',workers=8,compile_threads=3)
     api = Mock()
     api.call.return_value = dict(config=latest,revision='new',source='administrator_default')
     monkeypatch.setattr('autofusex.client.platform_transport.API', lambda *a, **k: api)
@@ -43,10 +43,10 @@ def test_queue_refresh_preserves_results_identity_and_claims(tmp_path, monkeypat
     ledger.complete(done,claim['claim'])
     before = dict(ledger.get(done))
     seed_before = ledger.get(pending)['seed']
-    refresh_queue_runtime(ledger, Budget(cpu_workers=8,compile_threads=3,worker_max_tasks=100), ['npu:0'])
+    refresh_queue_runtime(ledger, Budget(cpu_workers=8,compile_threads=3), ['npu:0'])
     row = ledger.get(pending)
     assert row['state'] == 'pending' and row['seed'] == seed_before
     assert json.loads(row['execution'])['compile_threads'] == 3
     assert json.loads(row['execution'])['device'] == 'npu:0'
     assert dict(ledger.get(done)) == before
-    assert read_policy(ledger).worker_max_tasks == 100
+    assert not hasattr(read_policy(ledger), 'worker_max_tasks')

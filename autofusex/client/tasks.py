@@ -60,7 +60,7 @@ def start(store,spec,operation_id,processes,resume_run=None, configuration_fetch
             if current is not None:
                 spec['execution'][key] = current['execution'][key]
         if current is None:
-            spec['execution']['resources'] = {'policy': 'auto', 'worker_max_tasks': 100}
+            spec['execution']['resources'] = {'policy': 'auto'}
     prepared=prepare(store,spec)
     from autofusex.workloads.fuzz.scheduling.hosting import status
     from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
