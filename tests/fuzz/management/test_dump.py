@@ -75,7 +75,7 @@ def test_pool_separates_dump_modes_and_creates_no_default_debug_tree(tmp_path,mo
     from autofusex.workloads.fuzz.scheduling.pool import Pool
     from autofusex.execution.scheduling.budgets import Budget
     monkeypatch.setenv('AFX_TASK_HOME',str(tmp_path))
-    pool=Pool(Budget(cpu_workers=1),tmp_path,0,[],max_tasks=10)
+    pool=Pool(Budget(cpu_workers=1),tmp_path,0,[])
     try:
         off=pool._worker(('af-mlir','npu:0',1,False))
         assert off['debug_lease'] is None and not (tmp_path/'debug').exists()

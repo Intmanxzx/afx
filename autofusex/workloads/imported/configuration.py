@@ -14,11 +14,16 @@ SCHEMA = obj(dict(schema_version=enum(1), kind=enum('imported_task', 'model_task
                        devices=DEVICES, timeout=DURATION, resources=RESOURCE)),
     results=obj(dict(save=BOOL, upload=BOOL))), ('schema_version','kind','environment','workload'))
 DEFAULTS = dict(execution=dict(backends=['af-legacy'], devices=['all'], timeout='1h',
-                               resources=dict(policy='manual', workers=1, compile_threads=1, worker_max_tasks=1)),
+                               resources=dict(policy='manual', workers=1, compile_threads=1)),
                 results=dict(save=True, upload=True))
 
 
 def validate(value):
+    import copy
+    value = copy.deepcopy(value)
+    resources = value.get("execution", {}).get("resources", {})
+    if isinstance(resources, dict):
+        resources.pop("worker_max_tasks", None)
     if len(canonical(value).encode()) > MAX_BYTES: raise ValueError('configuration exceeds 64 KiB')
     for error in Draft202012Validator(SCHEMA).iter_errors(value):
         raise ValueError('%s: %s' % ('.'.join(map(str,error.absolute_path)), error.message[:500]))

@@ -174,7 +174,6 @@ afx status
 | `--auto-resources` / `--fixed-resources` | 自动计算资源或使用固定资源；互斥 |
 | `--workers N` | CPU/NPU 合计最大并发 worker 数 |
 | `--device-memory-bytes N` | 每张物理 NPU 的内存预算 |
-| `--worker-max-tasks N` | 阶段运行时回收间隔，默认 0（不限次数）；1 禁用复用。内存预算与异常保护仍有效 |
 | `--scheduling {staged,combined}` | 默认 `staged` |
 | `--static-only` / `--perf` | 仅基础形状样本 / 请求精确性能指标 |
 | `--save` / `--dump` | 保存结果 / 开启编译调试产物，两者独立且默认关闭 |

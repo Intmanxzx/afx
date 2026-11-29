@@ -52,7 +52,7 @@ print(json.dumps(out))'''
 
 
 class Pool:
-    def __init__(self, budget, directory, inherited_fd, devices, *, max_tasks=0, debug_home=None):
+    def __init__(self, budget, directory, inherited_fd, devices, *, debug_home=None):
         from autofusex.execution.resources import resource_inventory
         inventory = resource_inventory(directory)
         self.budget = budget
@@ -63,7 +63,6 @@ class Pool:
         self.cpu_capacity = budget.cpu_workers * budget.compile_threads
         self.memory_capacity = budget.memory_budget_bytes or max(512*1024**2, (inventory['effective_memory_bytes'] or 8*1024**3)//2)
         self.cache_capacity = budget.cache_budget_bytes or min(2*1024**3, inventory['disk_free_bytes']//4)
-        self.max_tasks = max_tasks
         # Worker lifecycle counters: why runtimes were thrown away (published with the run snapshot).
         self.stats = {'spawned': 0, 'reused': 0, 'recycled': {}}
         self.workers = []
@@ -123,7 +122,7 @@ class Pool:
 
     def _worker(self, key):
         for worker in self.workers:
-            if not worker['busy'] and worker['key']==key and (not self.max_tasks or worker['count']<self.max_tasks) and worker['child'].poll() is None:
+            if not worker['busy'] and worker['key']==key and worker['child'].poll() is None:
                 self.stats['reused'] += 1
                 return worker
         # Evict idle incompatible workers rather than growing a pool per backend.
@@ -218,7 +217,6 @@ class Pool:
             reason = ('isolated' if isolated_session else
                       'stage_failed' if not response['ok'] and job['kind'] != 'generate' else
                       'case_error' if not case_skipped and response.get('value',{}).get('result',{}).get('status') in {'error','unsupported'} else
-                      'max_tasks' if self.max_tasks and worker['count']>=self.max_tasks else
                       'memory_budget' if rss > rss_limit else
                       'device_resident' if device_resident > 16*1024**2 else
                       'scratch' if scratch_size(worker['scratch'].name) > self.cache_capacity//max(1,self.budget.cpu_workers) else None)

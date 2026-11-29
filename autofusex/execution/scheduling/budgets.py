@@ -20,14 +20,11 @@ class Budget:
     cpu_workers: int = 1
     memory_budget_bytes: int = None
     cache_budget_bytes: int = None
-    worker_max_tasks: int = 0
     device_budget_bytes: int = None
     disk_reserve_bytes: int = 64 * 1024 * 1024
 
     def __post_init__(self):
         for key, value in asdict(self).items():
-            if key == 'worker_max_tasks' and type(value) is int and value == 0:
-                continue
             if value is None and key in {'memory_budget_bytes', 'cache_budget_bytes','device_budget_bytes'}:
                 continue
             if type(value) is not int or value < 1:
@@ -44,7 +41,7 @@ class Budget:
                 raise ValueError('CLI compile threads exceed setup budget')
             cap = compile_threads
         return cls(compile_threads=cap, **{key: config[key] for key in
-            ('cpu_workers','memory_budget_bytes','cache_budget_bytes','device_budget_bytes','worker_max_tasks') if key in config})
+            ('cpu_workers','memory_budget_bytes','cache_budget_bytes','device_budget_bytes') if key in config})
 
     def admit(self, path, task=None):
         inventory = resource_inventory(path)
@@ -119,7 +116,11 @@ def policy_path(ledger):
 
 def read_policy(ledger):
     path = policy_path(ledger)
-    return Budget(**json.loads(path.read_text())) if path.exists() else None
+    if not path.exists():
+        return None
+    saved = json.loads(path.read_text())
+    saved.pop('worker_max_tasks', None)  # Compatibility with old queue sidecars.
+    return Budget(**saved)
 
 
 def write_policy(ledger, budget):

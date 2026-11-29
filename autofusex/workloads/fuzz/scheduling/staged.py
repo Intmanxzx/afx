@@ -56,7 +56,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                     policy=json.loads(row[0]);names.update(policy.get('devices',[]))
                     exclude_ops=[] if policy.get('ops') else policy.get('exclude_ops',[])
                     ops=policy.get('ops',[])
-        pool = Pool(budget,scratch,fd,discover(sorted(names)),max_tasks=budget.worker_max_tasks,
+        pool = Pool(budget,scratch,fd,discover(sorted(names)),
                     debug_home=os.environ.get('AFX_TASK_HOME', home))
         if budget.device_budget_bytes:
             for device in pool.devices: device.capacity=min(device.capacity,budget.device_budget_bytes)

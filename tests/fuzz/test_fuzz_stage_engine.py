@@ -347,7 +347,6 @@ def test_mlir_runtime_reuse_is_explicit_and_not_compile_split():
     (None, 'ok', 0, 1024, 0, 0, 'isolated'),
     (True, 'error', 0, 1024, 0, 0, 'case_error'),
     (True, 'unsupported', 0, 1024, 0, 0, 'case_error'),
-    (True, 'ok', 15, 1024, 0, 0, 'max_tasks'),
     (True, 'ok', 0, 5*1024**3, 0, 0, 'memory_budget'),
     (True, 'ok', 0, 1024, 17*1024**2, 0, 'device_resident'),
     (True, 'ok', 0, 1024, 0, 3*1024**3, 'scratch'),
@@ -357,7 +356,7 @@ def test_compiled_runtime_reuse_preserves_recycling_guards(tmp_path, monkeypatch
     from types import SimpleNamespace
     from autofusex.workloads.fuzz.scheduling import pool as module
     from autofusex.execution.scheduling import budgets
-    pool = Pool(Budget(cpu_workers=1), tmp_path, 0, [], max_tasks=16)
+    pool = Pool(Budget(cpu_workers=1), tmp_path, 0, [])
     worker = dict(socket=SimpleNamespace(settimeout=lambda _: None), identity='worker',
                   child=SimpleNamespace(pid=123), count=count, rss_floor=1024,
                   scratch=SimpleNamespace(name=str(tmp_path)), busy=False)
@@ -427,7 +426,7 @@ def test_worker_memory_budget_allows_initialization_but_bounds_growth(tmp_path, 
     from types import SimpleNamespace
     from autofusex.workloads.fuzz.scheduling import pool as module
     from autofusex.execution.scheduling import budgets
-    pool=Pool(Budget(cpu_workers=1),tmp_path,0,[],max_tasks=100)
+    pool=Pool(Budget(cpu_workers=1),tmp_path,0,[])
     worker=dict(socket=SimpleNamespace(settimeout=lambda _:None),identity='worker',
                 child=SimpleNamespace(pid=123),count=0,rss_floor=None,
                 scratch=SimpleNamespace(name=str(tmp_path)),busy=False)
@@ -473,12 +472,6 @@ def test_unlimited_worker_survives_more_than_100_stages(tmp_path, monkeypatch):
     finally:pool.close()
 
 
-def test_worker_count_zero_allowed_negative_rejected():
-    assert Budget().worker_max_tasks==0
-    assert Budget(worker_max_tasks=0).worker_max_tasks==0
-    for value in [-1,False,1.5]:
-        with pytest.raises(ValueError):Budget(worker_max_tasks=value)
-
 
 def test_worker_rss_limit_is_capped_by_pool_share(tmp_path, monkeypatch):
     from types import SimpleNamespace
@@ -503,3 +496,13 @@ def test_worker_rss_limit_is_capped_by_pool_share(tmp_path, monkeypatch):
         pool._run('stage',('af-mlir','npu:0',4),{'kind':'first_call_combined'},30)
         assert pool.stats['recycled']=={'memory_budget':1}
     finally:pool.close()
+
+
+def test_retired_worker_count_is_ignored_in_queue_policy(tmp_path):
+    from autofusex.execution.scheduling.budgets import read_policy,policy_path
+    from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
+    ledger=TaskLedger(tmp_path/'tasks.sqlite')
+    policy_path(ledger).write_text(json.dumps({'cpu_workers':1,'compile_threads':4,'worker_max_tasks':100}))
+    restored=read_policy(ledger)
+    assert restored.compile_threads==4
+    assert not hasattr(restored,'worker_max_tasks')
