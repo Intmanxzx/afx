@@ -292,19 +292,18 @@ def delete_client(store: Store, principal: Principal, client_id: int):
     return {"client_id": client_id, "deleted": True}
 
 
-def summary(store: Store, principal: Principal | None = None, scope: str = "mine") -> dict:
+def summary(store: Store, principal: Principal | None = None, scope: str = "all") -> dict:
     """Fleet summary. Throughput is counted from the stored executions (by when they ran, CPU
     baselines excluded) so it matches the overview; heartbeat counters would also count re-uploads
-    and backfills in the hour they arrive. Live runtime snapshots are returned only for the
-    viewer's own clients (admins may ask for scope=all)."""
+    and backfills in the hour they arrive. Fleet data is public; scope=mine is an
+    optional display filter, independent of command permissions."""
     _reconcile_update_timeouts(store)
     conn = store.reader()
     now = now_ms()
     hour = now // 3_600_000
     viewer = principal.user_id if principal is not None and not principal.anonymous else None
-    # The operations dashboard is public read-only. Anonymous viewers may see
-    # fleet aggregates; mutation routes still require authentication.
-    see_all = scope == "all" and principal is not None and (principal.anonymous or principal.role == "admin")
+    # All viewers may see the fleet; mutation routes still enforce ownership.
+    see_all = scope == "all"
     ran = {}
     for row in conn.execute(
             "SELECT client_id, COUNT(*) AS executions, COALESCE(SUM(run_kind<>'fuzz'),0) AS retests FROM executions "

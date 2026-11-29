@@ -470,7 +470,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(issues.merge(store, principal, issue_id, data(body)))
 
     @route('/api/ops/summary')
-    def summary(scope: RequiredValue = 'mine', principal=Depends(identity)):
+    def summary(scope: RequiredValue = 'all', principal=Depends(identity)):
         return _success(ops.summary(store, principal, scope))
 
     @route('/api/ops/efficiency')

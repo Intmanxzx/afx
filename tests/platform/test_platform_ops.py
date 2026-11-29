@@ -478,10 +478,10 @@ def test_display_names_history_spec_and_windows(tmp_path):
     assert reply["windows_accepted"] == ["w1"]
     a = next(c for c in ops.summary(store, client)["clients"] if c["display_name"] == "张三-npu0")
     assert a["runtime"][0]["run_id"] == "r1" and a["mine"]
-    # runtime snapshots are private to their owner unless an admin asks for everything
+    # Public fleet visibility does not change client ownership.
     a = next(c for c in ops.summary(store)["clients"] if c["display_name"] == "张三-npu0")
-    assert a["runtime"] == [] and not a["mine"]
-    assert next(c for c in ops.summary(store, admin)["clients"] if c["display_name"] == "张三-npu0")["runtime"] == []
+    assert a["runtime"] and not a["mine"]
+    assert next(c for c in ops.summary(store, admin, "mine")["clients"] if c["display_name"] == "张三-npu0")["runtime"] == []
     assert next(c for c in ops.summary(store, admin, "all")["clients"] if c["display_name"] == "张三-npu0")["runtime"]
     assert ops.efficiency(store)["windows"][0]["client_name"] == "张三-npu0"
 
