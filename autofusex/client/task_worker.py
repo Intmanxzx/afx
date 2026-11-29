@@ -23,12 +23,9 @@ def main(path):
     from dataclasses import replace
     from autofusex.client.artifacts import atomic
     from autofusex.contracts.configuration import quantity
-    from autofusex.contracts.execution import ExecutionConfig, EvaluationConfig
     from autofusex.workloads.fuzz.contracts import Seed
     from autofusex.workloads.fuzz.generation.runtime import source_evidence
     from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
-    from autofusex.execution.scheduling.budgets import Budget
-    from autofusex.workloads.fuzz.scheduling.hosting import launch
     from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
     prepared=json.loads(Path(path).read_text());spec=prepared['spec'];directory=Path(prepared['directory'])
     state=directory/'state.json'
@@ -41,16 +38,13 @@ def main(path):
         from autofusex.execution.environment import collect
         collect()
         source_evidence()
-        ex=spec['execution'];resources=ex['resources'];limits=prepared['policy']['resources']
-        budget=Budget(cpu_workers=resources.get('workers',limits['max_workers']),
-                      compile_threads=resources.get('compile_threads',limits['max_compile_threads']),
-                      worker_max_tasks=resources['worker_max_tasks'],
-                      memory_budget_bytes=int(quantity(resources.get('memory_budget',limits.get('memory_budget')))) if resources.get('memory_budget',limits.get('memory_budget')) else None)
+        ex=spec['execution']
+        from autofusex.execution.task_policy import budget_for, evaluation_for, execution_for
+        budget = budget_for(spec)
         ledger=TaskLedger(directory/'tasks.sqlite');database=directory/'results.sqlite'
-        performance=spec['evaluation']['performance']
-        evaluation=EvaluationConfig(performance=performance['enabled'],warmup_steps=performance['warmup_steps'],measured_steps=performance['measured_steps'])
-        configs=[ExecutionConfig(backend,'cpu' if backend=='cpu' else ex['devices'][0],budget.compile_threads,
-                                 scheduling='staged',static_only=ex['static_only'],batch_id=prepared['run_id']+':'+str(prepared.get('epoch',0)),save_results=spec['results']['save'],dump=ex.get('dump',False)) for backend in ex['backends']]
+        evaluation = evaluation_for(spec)
+        configs = [execution_for(spec, backend, budget, prepared['run_id']+':'+str(prepared.get('epoch',0)))
+                   for backend in ex['backends']]
         workload=spec['workload'];campaign=None;tasks=[]
         if workload['mode']=='replay':
             tasks=[(str(Seed.parse(seed)),replace(config,static_only=ex['static_only'] or Seed.parse(seed).version in {3,5}),evaluation,None)
@@ -65,7 +59,8 @@ def main(path):
         if prepared.get('resume_queue'):
             tasks=[]; campaign=None
         atomic(state,dict(state='running'))
-        result=launch(ledger,database,tasks,foreground=True,budget=budget,devices=ex['devices'] if any(c.backend!='cpu' for c in configs) else [],campaign=campaign,preserve_campaign=bool(prepared.get('resume_queue')),timeout=quantity(ex['timeout']))
+        from autofusex.execution.task_policy import run_queue
+        result=run_queue(ledger,database,tasks,budget=budget,devices=ex['devices'] if any(c.backend!='cpu' for c in configs) else [],campaign=campaign,preserve_campaign=bool(prepared.get('resume_queue')),timeout=ex['timeout'])
         if json.loads((directory/'control.json').read_text()).get('action')=='reconfigure':
             return 75
         atomic(state,dict(state='completed',result=result))

@@ -31,19 +31,8 @@ def prepare(store, spec):
     platform_client=json.loads(client_path.read_text()) if client_path.exists() else {}
     if spec['results']['upload'] and not store.get('credential') and platform_client.get('mode')!='managed':
         raise ValueError('result upload requires a paired device')
-    if requested['policy']=='auto':
-        from autofusex.execution.resources import npu_resource_plan
-        from autofusex.execution.scheduling.budgets import Budget
-        device_count=len(spec['execution']['devices']) if any(b!='cpu' for b in spec['execution']['backends']) else 0
-        configured_memory=requested.get('memory_budget')
-        plan=npu_resource_plan(store.home,device_count,Budget(memory_budget_bytes=int(quantity(configured_memory)) if configured_memory else None))
-        if plan['budget_limits'].get('memory_budget_bytes'):
-            requested['memory_budget']=str(plan['budget_limits']['memory_budget_bytes'])+'B'
-        defaults=plan['selected']
-        requested.update(workers=defaults['cpu_workers'], compile_threads=defaults['compile_threads'])
-    else:
-        requested.setdefault('workers', 1)
-        requested.setdefault('compile_threads', 1)
+    from autofusex.execution.task_policy import resolve_resources
+    resolve_resources(store.home, spec)
     # Freeze this task's resolved budget, independently of persistent policy.
     resources = dict(allowed_devices=spec['execution']['devices'],
                      max_workers=requested['workers'], max_compile_threads=requested['compile_threads'])
