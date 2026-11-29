@@ -231,7 +231,7 @@ class Manager:
             try:
                 while not self.stop.is_set():
                     server.handle_request();self.tick()
-                    from autofusex.client.cleanup import settings, sweep
+                    from autofusex.client.cleanup import settings, sweep, retry_delay
                     if time.monotonic() >= next_cleanup_config:
                         try: configured = settings(store)
                         except Exception: configured = None
@@ -240,7 +240,7 @@ class Manager:
                             next_cleanup = 0
                         next_cleanup_config = time.monotonic()+10
                     if cleaning and cleaning.done():
-                        try: cleaning.result()
+                        try: next_cleanup=time.monotonic()+retry_delay(cleaning.result())
                         except Exception as exc: store.put('cleanup_state',dict(state='error',error=type(exc).__name__))
                         cleaning=None
                     if cleaning is None and time.monotonic() >= next_cleanup:

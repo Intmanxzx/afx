@@ -241,3 +241,30 @@ def test_retest_retention_requires_all_receipts_and_idle_queue(tmp_path):
     report = sweep(store, NOW)
     assert report['retest_queues_removed'] == 1 and report['retest_receipts_removed'] == 2
     assert not directory.exists()
+
+
+def test_global_reader_does_not_block_unrelated_artifacts(tmp_path):
+    store=Store(tmp_path)
+    old=tmp_path/'update-artifacts'/'obsolete';old.mkdir(parents=True)
+    (old/'package.whl').write_text('wheel');age(old)
+    records=tmp_path/'retest';records.mkdir()
+    receipt=records/'task-1.json'
+    receipt.write_text(json.dumps(dict(delivered=True,queue=str(records/'queue-old'/'tasks.sqlite'),database=str(records/'queue-old'/'results.sqlite'))))
+    age(records)
+    with access(tmp_path):
+        report=sweep(store,NOW)
+    assert report['update_artifacts_removed']==1
+    assert report['retest_receipts_removed']==1
+    assert not old.exists() and not receipt.exists()
+
+
+def test_retest_contention_retries_without_blocking_upgrade_cleanup(tmp_path):
+    from autofusex.client.cleanup import retest_access, retry_delay
+    store=Store(tmp_path)
+    old=tmp_path/'update-artifacts'/'obsolete';old.mkdir(parents=True)
+    (old/'package.whl').write_text('wheel');age(old)
+    with retest_access(tmp_path):
+        report=sweep(store,NOW)
+    assert report['lock_busy']==1 and retry_delay(report)==30
+    assert report['update_artifacts_removed']==1
+    assert retry_delay(sweep(store,NOW))==3600
