@@ -79,6 +79,21 @@ class JournalAPI:
     def __init__(self, api, path):
         self.api, self.path = api, path
 
+    def pending(self):
+        return json.loads(self.path.read_text()).get('tasks', []) if self.path.exists() else []
+
+    def claim_more(self, body):
+        """Persist additional claims without losing outstanding receipts."""
+        from autofusex.client.artifacts import atomic
+        saved = json.loads(self.path.read_text()) if self.path.exists() else {}
+        request = saved.get('request') or body
+        atomic(self.path, dict(saved, request=request))
+        result = self.api.call('POST', '/api/client/retests/claim', request)
+        tasks = {t['task_id']: t for t in saved.get('tasks', [])}
+        tasks.update((t['task_id'], t) for t in result['tasks'])
+        atomic(self.path, {'tasks': list(tasks.values())})
+        return result
+
     def call(self, method, route, body=None, **kwargs):
         from autofusex.client.artifacts import atomic
         from autofusex.client.platform_transport import APIError
@@ -100,7 +115,7 @@ class JournalAPI:
                 result = {'state': 'lease_lost'}
             saved = json.loads(self.path.read_text()) if self.path.exists() else {}
             task_id = int(route.split('/')[-2])
-            atomic(self.path, {'tasks': [t for t in saved.get('tasks', []) if t['task_id'] != task_id]})
+            atomic(self.path, dict(saved, tasks=[t for t in saved.get('tasks', []) if t['task_id'] != task_id]))
             return result
         return self.api.call(method, route, body, **kwargs)
 
@@ -133,8 +148,8 @@ def run(home):
         # Do not borrow an identity from an unrelated historical results database.
         client.identity = lambda: dict(client.env)
         try:
-            from autofusex.client.retest_queue import synchronize
-            print(json.dumps({'finished': synchronize(client, home)}), flush=True)
+            from autofusex.client.retest_pipeline import run as run_pipeline
+            run_pipeline(client, home)
         finally:
             client.state.conn.close()
 

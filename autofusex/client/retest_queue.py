@@ -143,17 +143,17 @@ def completed(saved):
     return [row['attempt_id'] for row in rows]
 
 
-def synchronize(client, home):
+def synchronize(client, home, *, executor=None, tasks=None):
     """Coordinate remote leases and receipts without starting execution processes."""
     from autofusex.client.upgrade_drain import BUSY
     if Store(home).get('client_switch', {}).get('state') in BUSY:
         return 0
     from autofusex.client.cleanup import access
     with access(home):
-        return _synchronize(client, home)
+        return _synchronize(client, home, executor=executor, tasks=tasks)
 
 
-def _synchronize(client, home):
+def _synchronize(client, home, *, executor=None, tasks=None):
     from autofusex.client.platform_transport import Mapper, upload_new, fresh_installed
     from autofusex.client.daemon import request
     installed = fresh_installed()
@@ -163,29 +163,41 @@ def _synchronize(client, home):
     if not installed or not client.devices:
         return 0
     env = client.identity()
-    tasks = client.api.call('POST', '/api/client/retests/claim', {
-        'request_key': 'claim-' + str(uuid.uuid4()),
-        'machine_id': env.get('installation_id') or __import__('socket').gethostname(),
-        'npu_arch': env.get('device_model') or 'unknown',
-        'installed': installed, 'coverage_environment': env, 'limit': 20, 'group_case': True})['tasks']
+    if tasks is None:
+        tasks = client.api.call('POST', '/api/client/retests/claim', {
+            'request_key': 'claim-' + str(uuid.uuid4()),
+            'machine_id': env.get('installation_id') or __import__('socket').gethostname(),
+            'npu_arch': env.get('device_model') or 'unknown',
+            'installed': installed, 'coverage_environment': env, 'limit': 20, 'group_case': True})['tasks']
     prepared = {}
-    for task in tasks:
-        if task.get('execution_group') and task['case_source'] == 'nnsmith':
-            if reject_changed_task(client, task, installed):
-                continue
-            prepared[task['task_id']] = request(home, {'action': 'platform_retest', 'task': task})
+    from contextlib import nullcontext
+    with executor.condition if executor is not None else nullcontext():
+        for task in tasks:
+            if (executor is not None or task.get('execution_group')) and task['case_source'] == 'nnsmith':
+                if reject_changed_task(client, task, installed):
+                    continue
+                record = retest_directory(home) / ('task-' + str(task['task_id']) + '.json')
+                saved = json.loads(record.read_text()) if record.exists() else {}
+                if executor is not None and saved.get('lease_id') == task['lease_id']:
+                    prepared[task['task_id']] = saved
+                else:
+                    prepared[task['task_id']] = request(home, {'action': 'platform_retest', 'task': task})
+        if executor is not None:
+            executor.submit_all(prepared.values())
     finished = 0
     for task in tasks:
         if task['case_source'] != 'nnsmith':
             continue
-        if reject_changed_task(client, task, installed):
+        if executor is None and reject_changed_task(client, task, installed):
             finished += 1
+            continue
+        if executor is not None and task['task_id'] not in prepared:
             continue
         saved = prepared.get(task['task_id']) or request(home, {'action': 'platform_retest', 'task': task})
         if saved.get('delivered'):
             continue
         ledger = TaskLedger(Path(saved['queue']))
-        if saved.get('standalone'):
+        if saved.get('standalone') and executor is None:
             saved = admit(retest_directory(home) / ('task-' + str(task['task_id']) + '.json'), saved)
             from autofusex.execution.task_policy import run_queue
             run_queue(ledger, saved['database'], [], devices=saved['devices'], timeout=saved.get('timeout', '120s'))

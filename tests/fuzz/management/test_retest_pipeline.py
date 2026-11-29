@@ -1,0 +1,133 @@
+import json
+import threading
+from unittest.mock import Mock
+
+import pytest
+
+from autofusex.client.platform_retests import JournalAPI
+from autofusex.client.retest_pipeline import Executor
+from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
+from autofusex.contracts.execution import ExecutionConfig, EvaluationConfig
+
+
+def test_refill_recovers_lost_response_without_losing_receipts(tmp_path):
+    api = Mock()
+    api.call.side_effect = [dict(tasks=[dict(task_id=1)]), OSError('offline'),
+                           {}, dict(tasks=[dict(task_id=2)])]
+    path = tmp_path/'claims.json'
+    journal = JournalAPI(api, path)
+    journal.claim_more(dict(request_key='first'))
+    with pytest.raises(OSError):
+        journal.claim_more(dict(request_key='second'))
+    journal.call('POST', '/api/client/retests/1/complete', {})
+    restarted = JournalAPI(api, path)
+    restarted.claim_more(dict(request_key='third'))
+    assert api.call.call_args.args[2]['request_key'] == 'second'
+    assert restarted.pending() == [dict(task_id=2)]
+    assert 'request' not in json.loads(path.read_text())
+
+
+def test_executor_keeps_pool_while_coordinator_adds_next_batch(tmp_path, monkeypatch):
+    from autofusex.workloads.fuzz.scheduling import staged
+    ledger = TaskLedger(tmp_path/'tasks.sqlite')
+    seed = 'F0SQR0WLFHGE5JG59LC7NA60RQ1'
+    first = ledger.enqueue(seed, ExecutionConfig('cpu', 'cpu'), EvaluationConfig())
+    entered = threading.Event()
+    release = threading.Event()
+    observed = []
+
+    def drain(queue, database, *, keep_alive, admission_lock, **kwargs):
+        row = queue.claim(first)
+        queue.complete(first, row['claim'])
+        entered.set()
+        assert release.wait(5)
+        assert keep_alive()
+        with admission_lock:
+            rows = queue.page()['items']
+            for item in rows:
+                if item['state'] == 'pending':
+                    observed.append(item['id'])
+                    row = queue.claim(item['id'])
+                    queue.complete(item['id'], row['claim'])
+    fake = Mock(side_effect=drain)
+    monkeypatch.setattr(staged, 'drain', fake)
+    executor = Executor()
+    saved = dict(standalone=True, queue=str(ledger.path), database=str(tmp_path/'results.sqlite'))
+    try:
+        executor.submit_all([saved])
+        assert entered.wait(5)
+        with executor.condition:
+            second = ledger.enqueue(seed, ExecutionConfig('cpu', 'cpu'), EvaluationConfig())
+            executor.submit_all([saved])
+        release.set()
+        # Wait for fake drain completion, without stopping keep_alive early.
+        executor.thread.join(.1)
+    finally:
+        release.set()
+        executor.close()
+    assert observed == [second]
+    assert fake.call_count == 1
+
+
+def test_coordinator_claims_ahead_while_receipts_are_pending(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from autofusex.client import retest_pipeline as pipeline, retest_queue, platform_transport
+    tasks = []
+    claims = []
+    rounds = []
+    api = Mock()
+    api.pending.side_effect = lambda: list(tasks)
+    def claim(body):
+        claims.append(body)
+        start = len(tasks)
+        tasks.extend(dict(task_id=i) for i in range(start, start+20))
+        return dict(tasks=tasks[-20:])
+    api.claim_more.side_effect = claim
+    client = SimpleNamespace(api=api, identity=lambda: {'device_model':'test'})
+    monkeypatch.setattr(pipeline, 'enabled', lambda home: True)
+    monkeypatch.setattr(pipeline, 'unfinished', lambda home, values: len(values))
+    monkeypatch.setattr(platform_transport, 'fresh_installed', lambda: {'af-mlir':{}})
+    monkeypatch.setattr(pipeline, 'Executor', Mock)
+    monkeypatch.setattr(pipeline.time, 'sleep', lambda _: None)
+    def sync(client, home, *, executor, tasks):
+        rounds.append(len(tasks))
+        if len(rounds)==3:
+            raise RuntimeError('end probe')
+        return 0
+    monkeypatch.setattr(retest_queue, 'synchronize', sync)
+    with pytest.raises(RuntimeError, match='end probe'):
+        pipeline.run(client, tmp_path)
+    assert rounds == [20, 40, 40]
+    assert len(claims)==2
+
+
+def test_executor_shutdown_interrupts_owned_tasks(tmp_path, monkeypatch):
+    from autofusex.workloads.fuzz.scheduling import staged
+    ledger = TaskLedger(tmp_path/'tasks.sqlite')
+    identity = ledger.enqueue('F0SQR0WLFHGE5JG59LC7NA60RQ1', ExecutionConfig('cpu','cpu'), EvaluationConfig())
+    ready = threading.Event()
+    def drain(queue, database, **kwargs):
+        row = queue.claim(identity)
+        ready.set()
+        import time
+        deadline = time.monotonic()+5
+        while queue.get(identity)['state'] != 'stop_requested':
+            assert time.monotonic()<deadline
+            time.sleep(.01)
+        queue.interrupt(identity,row['claim'],'user_stop')
+    monkeypatch.setattr(staged,'drain',drain)
+    executor = Executor()
+    executor.submit_all([dict(standalone=True,queue=str(ledger.path),database=str(tmp_path/'results.sqlite'))])
+    assert ready.wait(5)
+    executor.cancel()
+    executor.close()
+    assert ledger.get(identity)['state']=='interrupted'
+
+
+def test_refill_preserves_existing_tasks(tmp_path):
+    api = Mock()
+    api.call.side_effect = [dict(tasks=[dict(task_id=1)]), dict(tasks=[dict(task_id=2)])]
+    journal = JournalAPI(api,tmp_path/'claims.json')
+    journal.claim_more(dict(request_key='one'))
+    journal.claim_more(dict(request_key='two'))
+    assert journal.pending()==[dict(task_id=1),dict(task_id=2)]

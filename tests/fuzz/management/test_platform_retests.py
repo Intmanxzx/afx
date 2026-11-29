@@ -8,7 +8,7 @@ from autofusex.client.store import Store
 
 @pytest.mark.parametrize('selection, expected', [(['npu:1'], ['npu:1']), (['all'], ['npu:0','npu:1'])])
 def test_retests_use_task_devices_without_trust(tmp_path, monkeypatch, selection, expected):
-    from autofusex.client import platform_transport, retest_queue
+    from autofusex.client import platform_transport, retest_pipeline
     from autofusex.execution import environment
     from autofusex.execution.scheduling import devices
     (tmp_path/'client.json').write_text(json.dumps(dict(endpoint='https://fixture.invalid', token='fixture')))
@@ -18,7 +18,7 @@ def test_retests_use_task_devices_without_trust(tmp_path, monkeypatch, selection
     monkeypatch.setattr(platform_transport, 'Client', create)
     monkeypatch.setattr(devices, 'device_inventory_info', lambda: dict(devices=['npu:0','npu:1'], model='fixture'))
     monkeypatch.setattr(environment, 'collect', lambda *args: {})
-    monkeypatch.setattr(retest_queue, 'synchronize', lambda *args: 0)
+    monkeypatch.setattr(retest_pipeline, 'run', lambda *args: 0)
     retests.run(tmp_path)
     assert create.call_args.kwargs['devices']==expected
     assert not (tmp_path/'trust.json').exists()
