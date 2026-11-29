@@ -551,6 +551,10 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def upload(request: Request, body: m.Upload, principal=Depends(writer)):
         return _success(ingestor.upload(principal, data(body), request.state.raw))
 
+    @route('/api/retests/failed-selection', dependencies=[Depends(writer)])
+    def failed_retest_selection():
+        return _success(retests.failed_selection(store))
+
     @route('/api/retests')
     def retest_list(principal=Depends(identity)):
         return _success(retests.list_manual(store, principal))

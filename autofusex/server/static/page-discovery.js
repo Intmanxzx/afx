@@ -178,10 +178,10 @@ function pivotTable(groups, selected, updateBar) {
   return el("table", { class: "grid" }, el("thead", {}, el("tr", {}, el("th", {}, "用例"), el("th", {}, "批次"), backends.map(b => el("th", {}, label(b))))), body);
 }
 
-export async function retestDrawer(keys, groups) {
+export async function retestDrawer(keys, groups, options = {}) {
   const known = new Set(groups.flatMap(g => g.executions.map(e => e.backend)).filter(b => b !== "cpu"));
-  const backends = Object.keys(BACKEND_LABEL).filter(b => b !== "cpu");
-  const checks = backends.map(b => el("label", {}, el("input", { type: "checkbox", value: b, checked: known.size ? known.has(b) : b === "af-mlir" }), " ", label(b)));
+  const backends = options.backends || Object.keys(BACKEND_LABEL).filter(b => b !== "cpu");
+  const checks = backends.map(b => el("label", {}, el("input", { type: "checkbox", value: b, checked: options.backends ? true : known.size ? known.has(b) : b === "af-mlir" }), " ", label(b)));
   const force = el("input", { type: "checkbox" });
   const reps = el("input", { type: "number", min: 1, max: 5, value: 1, style: { width: "80px" } });
   const out = el("div");
@@ -220,7 +220,7 @@ export async function retestDrawer(keys, groups) {
         userChecks.push(input); return el("label", {}, input, " ", u.user_id);
       });
       userPanel.replaceChildren(el("h3", {}, "复跑用户"),
-        el("div", { class: "muted small" }, "任务平均分配到所选用户；更换客户端后仍可领取。用户需要有匹配后端和芯片的客户端。"),
+        el("div", { class: "muted small" }, "按 case 分配到所选用户，同一 case 的所有后端和重复执行归属同一用户，按任务量均衡；更换客户端后仍可领取。用户需要有匹配后端和芯片的客户端。"),
         el("div", { class: "toolbar" },
           el("button", { onclick: () => userChecks.forEach(i => { i.checked = true; }) }, "全选"),
           el("button", { onclick: () => userChecks.forEach(i => { i.checked = false; }) }, "清空选择")),

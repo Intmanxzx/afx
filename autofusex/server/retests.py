@@ -376,6 +376,26 @@ def round_tasks(store: Store, issue_id: str, round_no: int) -> list:
 
 
 # -- manual retests from the discovery page (design 6.3) -------------------------
+def failed_selection(store: Store) -> dict:
+    """Select unique cases with a currently failing AF head on any chip."""
+    rows = store.reader().execute(
+        "SELECT c.case_key, e.backend, e.function_status, e.accuracy_status "
+        "FROM execution_heads h JOIN executions e ON e.exec_id=h.exec_id "
+        "JOIN cases c ON c.case_id=h.case_id "
+        "WHERE h.backend IN ('af-legacy','af-mlir') AND "
+        "(e.function_status IN ('build_fail','gen_fail','ascgraph_fail','compile_fail','runtime_fail','timeout') "
+        "OR e.accuracy_status='fail') ORDER BY c.case_id, e.backend, h.npu_arch")
+    keys = {}
+    counts = {b: {"function": 0, "accuracy": 0} for b in ('af-legacy', 'af-mlir')}
+    for row in rows:
+        keys[row['case_key']] = None
+        if row['function_status'] not in ('pass', 'unsupported'):
+            counts[row['backend']]['function'] += 1
+        if row['accuracy_status'] == 'fail':
+            counts[row['backend']]['accuracy'] += 1
+    return {"case_keys": list(keys), "cases": len(keys), "counts": counts}
+
+
 def create_manual(store: Store, principal: Principal, body: dict):
     """Re-run cases on assigned users' matching clients; results become current heads."""
     principal.require_write()
