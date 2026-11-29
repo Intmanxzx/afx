@@ -21,7 +21,8 @@ TERMINAL = {'completed', 'cancelled', 'interrupted'}
 
 
 class Executor:
-    def __init__(self):
+    def __init__(self, runtime=None):
+        self.runtime = runtime
         self.condition = threading.Condition()
         self.queues = {}
         self.stopping = False
@@ -61,7 +62,8 @@ class Executor:
                     pending = db.execute("SELECT 1 FROM tasks WHERE state IN ('pending','running','stop_requested') LIMIT 1").fetchone()
                 if pending:
                     drain(ledger, saved['database'], timeout=quantity(saved.get('timeout', '120s')),
-                          keep_alive=lambda: self._keep_alive(queue), admission_lock=self.condition)
+                          keep_alive=lambda: self._keep_alive(queue), admission_lock=self.condition,
+                          runtime=self.runtime)
                 with self.condition:
                     # Admission can race the empty-queue exit. Recheck under the
                     # same mutex as submit_all before discarding this queue.
@@ -122,7 +124,15 @@ def run(client, home):
     # Retention must not remove receipts/databases while the execution thread
     # is using them between network synchronization calls.
     with access(home):
-        executor = Executor()
+        runtime = None
+        if getattr(client, 'startup_spec', None) is not None:
+            import copy
+            from autofusex.execution.task_policy import resolve_resources, budget_for
+            spec = copy.deepcopy(client.startup_spec)
+            spec['execution']['devices'] = list(client.devices)
+            resolve_resources(home, spec)
+            runtime = dict(budget=budget_for(spec), devices=list(client.devices), timeout=spec['execution']['timeout'])
+        executor = Executor(runtime)
         next_claim = 0.0
         previous = signal.getsignal(signal.SIGTERM)
         def terminate(signum, frame):

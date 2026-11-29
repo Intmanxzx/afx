@@ -127,6 +127,7 @@ def run(home):
     from autofusex.execution.environment import collect
     from autofusex.execution.scheduling.devices import device_inventory_info
     logging.basicConfig(level=logging.INFO)
+    from autofusex.client.store import Store
     home = Path(home)
     retest_dir = retest_directory(home)
     with (retest_dir / 'runner.lock').open('a') as lock:
@@ -135,7 +136,8 @@ def run(home):
         except BlockingIOError:
             return
         config = json.loads((home / 'client.json').read_text())
-        task = json.loads((home / 'task.json').read_text())
+        from autofusex.client.startup_configuration import current
+        task = current(Store(home)) or json.loads((home / 'task.json').read_text())
         devices = task['execution']['devices']
         available = device_inventory_info()
         if 'all' in devices:
@@ -143,6 +145,7 @@ def run(home):
         api = JournalAPI(API(config['endpoint'], config['token'], timeout=15), retest_dir/'claims.json')
         from autofusex.client.paths import results_database
         client = Client(api, str(results_database(home)), retest_dir/'upload.sqlite', devices=devices)
+        client.startup_spec = task
         client.env = collect(home)
         client.env['device_model'] = available['model']
         # Do not borrow an identity from an unrelated historical results database.

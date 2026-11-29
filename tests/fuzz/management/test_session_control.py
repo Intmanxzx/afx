@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 from autofusex.client.store import Store
 from autofusex.client.artifacts import atomic
@@ -52,9 +53,10 @@ def test_session_switches_devices_without_creating_trust(tmp_path, monkeypatch):
     from autofusex.client import execution_runtime
     manager=SimpleNamespace(store=Store(tmp_path), processes={})
     atomic(tmp_path/'client.json', dict(mode='managed'))
+    monkeypatch.setattr('autofusex.client.startup_configuration.current', lambda store: json.loads((store.home/'task.json').read_text()))
     monkeypatch.setattr(execution_runtime, 'facts', lambda *args: {'inventory': {'devices': ['npu:0','npu:1']}})
     resolved=[]
-    def start(store, spec, operation, processes):
+    def start(store, spec, operation, processes, **kwargs):
         resolved.append(tasks.prepare(store, spec)['spec'])
         return {'run_id':str(len(resolved))}
     monkeypatch.setattr(tasks, 'start', start)

@@ -97,6 +97,9 @@ def launch(ledger, database, specifications, *, timeout=120, foreground=False, s
     from autofusex.execution.scheduling.budgets import Budget, read_policy, write_policy
     with own_queue(ledger) as fd:
         effective_budget = budget or read_policy(ledger) or Budget()
+        if budget is not None and devices is not None:
+            from autofusex.execution.task_policy import refresh_queue_runtime
+            refresh_queue_runtime(ledger, budget, devices or [])
         effective_budget.admit(ledger.path.parent)
         effective_budget.admit(database.parent)
         for seed, execution, evaluation, identity in prepared:
