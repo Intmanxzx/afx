@@ -43,11 +43,13 @@ PAGES.discovery = async (root, params) => {
   const viewControls = el("div", { style: { marginLeft: "auto", display: "flex", gap: "8px", alignItems: "center" } },
     select([["expanded", "展开视图"], ["pivot", "后端透视"]], view, v => { store.set(VIEW_KEY, v); render(); }),
     el("button", { onclick: () => { colpick.classList.toggle("hidden"); if (colpick.classList.contains("hidden")) delete panel.dataset.custom; else panel.dataset.custom = "1"; } }, "显示列"));
-  panel.append(colpick, pagerTop, table, more);
+  const selectionError = el("div", { role: "status" });
+  panel.append(el("p", { class: "muted small" }, "按数据筛选和搜索条件选择用例；选择全部包含所有分页，选中后点击复测 / 全量回归。"), selectionError, colpick, pagerTop, table, more);
   let selecting = false;
   let selectionGeneration = 0;
   const clearSelection = () => { selectionGeneration++; selected.clear(); redraw(); updateBar(); };
   const selectAll = el("button", { title: "选择当前筛选命中的全部用例（包括其他页）", onclick: async () => {
+    selectionError.replaceChildren();
     const generation = ++selectionGeneration;
     selecting = true; selectAll.disabled = true; selectAll.textContent = "选择中…";
     panel.dataset.custom = "1";
@@ -56,7 +58,7 @@ PAGES.discovery = async (root, params) => {
       if (!panel.isConnected || generation !== selectionGeneration) return;
       selected.clear(); for (const key of result.case_keys) selected.add(key);
       redraw();
-    } catch (err) { alert(err.message); }
+    } catch (err) { if (panel.isConnected) selectionError.replaceChildren(errorBox(err)); }
     finally { selecting = false; selectAll.disabled = false; selectAll.textContent = "选择全部"; if (panel.isConnected) updateBar(); }
   } }, "选择全部");
   panel.insertBefore(el("div", { class: "toolbar" }, selectAll,
@@ -76,7 +78,7 @@ PAGES.discovery = async (root, params) => {
     if (selected.size || selecting) panel.dataset.custom = "1"; else delete panel.dataset.custom;  // keep the selection through auto refresh
     if (!selected.size) return hideActionBar();
     showActionBar(el("span", {}, `已选 ${selected.size} 个用例`),
-      el("button", { onclick: () => retestDrawer([...selected], groups) }, "复测"),
+      el("button", { onclick: () => retestDrawer([...selected], groups) }, "复测 / 全量回归"),
       isAdmin() ? el("button", { onclick: () => pinGlobal([...selected]) }, "加入回归集") : null,
       el("button", { onclick: clearSelection }, "取消"));
   };
