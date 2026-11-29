@@ -238,14 +238,16 @@ export async function pinGlobal(keys) {
   catch (err) { alert(err.message); }
 }
 const expandedRetestBatches = new Set();
-const RETEST_PAGE_SIZE = 100;
+const RETEST_PAGE_SIZE = 20;
 
 function retestTaskTable(items) {
   return el("table", { class: "grid" },
-    el("thead", {}, el("tr", {}, ["Seed", "后端 / 芯片", "状态", "结果详情"].map(t => el("th", {}, t)))),
+    el("thead", {}, el("tr", {}, ["Seed", "平台", "芯片", "分配用户", "状态", "结果详情"].map(t => el("th", {}, t)))),
     el("tbody", {}, (items || []).map(t => el("tr", {},
       el("td", {}, el("a", { class: "mono small", href: "#case?key=" + encodeURIComponent(t.case_key), onclick: e => { e.preventDefault(); openCase(t.case_key); } }, t.case_key)),
-      el("td", {}, t.backends.split(",").map(label).join(" / "), el("div", { class: "muted small" }, archLabel(t.npu_arch)), el("div", { class: "muted small" }, "分配用户：" + (t.assigned_user || "—"))),
+      el("td", {}, t.backends.split(",").map(label).join(" / ")),
+      el("td", {}, archLabel(t.npu_arch)),
+      el("td", {}, t.assigned_user || "—"),
       el("td", {}, ({ pass: "通过", fail: "失败", unknown: "未知", invalid: "无效", skip: "跳过" }[t.result] || { pending: "待执行", leased: "执行中", done: "已完成", invalid: "无效" }[t.status] || t.status),
         t.detail ? el("div", { class: "muted small" }, t.detail === "reference_worker_failed" ? "CPU参考异常" : t.detail) : null),
       el("td", {}, t.executions.length ? t.executions.map(x => el("a", { href: "#case?key=" + encodeURIComponent(t.case_key) + "&exec=" + encodeURIComponent(x.exec_uuid), style: { marginRight: "10px" } }, label(x.backend) + " 详情")) : "暂无执行结果")
