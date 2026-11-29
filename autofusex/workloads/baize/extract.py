@@ -7,6 +7,10 @@ import symtable
 VERSION = 1
 
 
+class SkippedFramework(ValueError):
+    """A recognized framework outside the Torch-only import scope."""
+
+
 def environment_before(tree, function, statement):
     """Record literal assignments in execution order; reject conditional settings."""
     values = {}
@@ -63,6 +67,14 @@ def extract(source):
                             and k.value.value == 'pytorch' for k in call.keywords)):
                 calls.append((function, call))
     if not calls:
+        modules = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules.update(alias.name.split('.')[0] for alias in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                modules.add((node.module or '').split('.')[0])
+        if 'tensorflow' in modules and not modules.intersection({'torch', 'torch_npu'}):
+            raise SkippedFramework('已跳过：TensorFlow 用例；当前仅导入 Torch 用例')
         raise ValueError('no explicit PyTorch run_af entry')
     if len(calls) != 1:
         raise ValueError('multiple run_af calls need separate variants')

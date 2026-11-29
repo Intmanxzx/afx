@@ -54,6 +54,17 @@ def test_reject_tensorflow_and_nested_entry():
         extract(nested)
 
 
+def test_tensorflow_is_skipped_but_mixed_torch_is_not(tmp_path):
+    source = "import tensorflow as tf\ndef build_graph(x):\n    return tf.abs(x)\n"
+    record = register(tmp_path, 'tf.py', source.encode())
+    assert record['state'] == 'skipped'
+    assert record['framework'] == 'tensorflow'
+    record = register(tmp_path, 'mixed.py', ('import torch\n' + source).encode())
+    assert record['state'] == 'unsupported'
+    record = register(tmp_path, 'torch.py', ('import tensorflow as tf\n' + SOURCE).encode())
+    assert record['state'] == 'extracted'
+
+
 def test_assets_preserve_provenance_and_repeated_scan(tmp_path):
     source = tmp_path / 'input'
     source.mkdir()

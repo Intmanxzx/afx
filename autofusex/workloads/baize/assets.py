@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path, PurePosixPath
 
 from autofusex.client.artifacts import atomic
-from .extract import extract, VERSION
+from .extract import extract, VERSION, SkippedFramework
 
 MAX_SOURCE_BYTES = 512 * 1024
 
@@ -52,6 +52,8 @@ def register(root, relative, raw):
         record.update(state='extracted', extraction_sha256=code_digest, environment=extracted['environment'])
         specification = dict(extraction_sha256=code_digest, environment=extracted['environment'], converter_version=VERSION)
         record['specification_sha256'] = hashlib.sha256(json.dumps(specification, sort_keys=True).encode()).hexdigest()
+    except SkippedFramework as exc:
+        record.update(state='skipped', framework='tensorflow', reason=str(exc))
     except (SyntaxError, ValueError, UnicodeError) as exc:
         record.update(state='unsupported', reason=str(exc))
     return record
@@ -76,6 +78,7 @@ def scan(root, source):
     identity = hashlib.sha256(json.dumps(records, sort_keys=True).encode()).hexdigest()
     report = dict(source='baize', batch_id=identity, converter_version=VERSION, items=records,
                   extracted=sum(r['state'] == 'extracted' for r in records),
+                  skipped=sum(r['state'] == 'skipped' for r in records),
                   unsupported=sum(r['state'] == 'unsupported' for r in records))
     batches = Path(root) / 'batches'
     batches.mkdir(parents=True, exist_ok=True)

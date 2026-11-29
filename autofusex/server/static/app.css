@@ -532,3 +532,11 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .issue-case-meta { margin-top: 5px; }
 .issue-cases summary { cursor: pointer; color: var(--muted); white-space: nowrap; }
 .issue-cases details[open] { min-width: 180px; }
+
+.baize-dropzone { width: 100%; min-height: 240px; margin: 12px 0; padding: 32px 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; border: 2px dashed var(--line); border-radius: 16px; background: var(--panel-2); color: var(--text); cursor: pointer; transition: border-color .15s, background .15s; }
+.baize-dropzone:hover, .baize-dropzone.is-dragging { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
+.baize-dropzone:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.baize-dropzone:disabled { opacity: .6; cursor: wait; }
+.baize-dropzone-plus { font-size: 56px; font-weight: 300; line-height: 1; color: var(--accent); }
+.baize-dropzone-title { font-size: 16px; font-weight: 600; }
+.baize-dropzone-hint { font-size: 13px; color: var(--muted); }
