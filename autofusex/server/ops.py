@@ -63,6 +63,22 @@ def _reconcile_update_timeouts(store):
                          (json.dumps({'state': 'failed', 'version': row['target_afx_version'], 'phase': failed_phase, 'failed_at': now}), row['client_id']))
 
 
+def retest_activity(client, runtime, now):
+    """Separate enabled/leased work from recent execution evidence."""
+    if not client['online']:
+        return 'offline'
+    fresh = [run for run in runtime
+             if isinstance(run.get('age'), (int, float))
+             and 0 <= run['age'] + max(0, now - (client.get('runtime_at') or 0)) / 1000 <= 180]
+    if client.get('busy'):
+        if any(run.get('state') == 'running' and run.get('active_cases', 0) > 0 for run in fresh):
+            return 'running'
+        return 'waiting_receipt' if fresh else 'unknown'
+    state = client.get('workload_states', {}).get('retest', {}).get('state')
+    return {'running': 'idle', 'stopped': 'stopped', 'stopping': 'stopping',
+            'error': 'error'}.get(state, 'unknown')
+
+
 def is_online(last_heartbeat_at, now):
     return last_heartbeat_at is not None and now - last_heartbeat_at <= ONLINE_MS
 
@@ -336,6 +352,7 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
         item["runtime"] = raw_runtime if mine else []
         item["mine"] = viewer is not None and item["user_id"] == viewer
         item["online"] = is_online(item["last_heartbeat_at"], now)
+        item["retest_activity"] = retest_activity(item, raw_runtime, now)
         totals = conn.execute(
             f"SELECT {', '.join(f'COALESCE(SUM({n}),0) AS {n}' for n in COUNTERS)} FROM metric_rollups "
             "WHERE client_id=? AND hour>?", (item["client_id"], hour - 24)).fetchone()

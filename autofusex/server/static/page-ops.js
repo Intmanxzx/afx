@@ -12,20 +12,21 @@ PAGES.ops = async (root, params) => {
     ["复测队列", `${fmt(data.retest_queue.pending || 0)} 等待 / ${fmt(data.retest_queue.leased || 0)} 执行中`], ["数据库", mb.toFixed(1) + " MB"]].map(([k, v, tip]) =>
     el("div", { class: "tile", "data-tooltip": tip }, el("div", { class: "v" }, v), el("div", { class: "k" }, k)))));
   const makeClientRows = () => data.clients.map(c => el("tr", {},
-    el("td", {}, el("span", { class: "chip " + (c.online ? "ok" : "gray") }, c.online ? (c.busy ? "复测中" : "在线") : "离线")),
+    el("td", {}, el("span", { class: "chip " + (c.online ? "ok" : "gray") }, c.online ? "在线" : "离线")),
     el("td", {}, el("b", {}, c.display_name || "—")),
-    el("td", { class: "small", style: { maxWidth: "280px", overflowWrap: "anywhere" }, "data-tooltip": c.client_home || "客户端尚未上报目录" }, c.client_home || "未上报"),
+    el("td", { class: "small", style: { width: "160px", maxWidth: "160px", whiteSpace: "normal", overflowWrap: "anywhere" }, "data-tooltip": c.client_home || "客户端尚未上报目录" }, c.client_home || "未上报"),
     el("td", {}, archLabel(c.npu_arch)),
     el("td", {}, c.card_count == null ? "未上报" : fmt(c.card_count)),
     el("td", {}, c.afx_version || "—", c.afx_version && data.latest_afx_version && c.afx_version !== data.latest_afx_version ? el("span", { class: "chip warn", style: { marginLeft: "4px" } }, "落后") : null,
       c.target_afx_version && c.update_status ? el("span", { class: "chip info" }, ({queued:"等待升级",running:"升级中",activating:"切换中"})[c.update_status.state] || "升级中") : null,
       c.target_afx_version ? el("span", { class: "chip info", style: { marginLeft: "4px" } }, "→ " + c.target_afx_version) : null),
-    el("td", { class: "small" }, Object.entries(c.backend_versions).filter(([, v]) => v).map(([k, v]) => `${label(k)} ${v}`).join(" · ") || "—"),
-    el("td", {}, clientControls(c, data.latest_afx_version)),
+    el("td", { class: "small", style: { maxWidth: "180px", whiteSpace: "normal", overflowWrap: "anywhere" } }, Object.values(c.backend_versions).some(Boolean) ? Object.entries(c.backend_versions).filter(([, v]) => v).map(([k, v]) => el("div", {}, `${label(k)} ${v}`)) : "—"),
+    el("td", {}, clientControls(c, data.latest_afx_version, "status")),
+    el("td", {}, clientControls(c, data.latest_afx_version, "actions")),
     el("td", { class: "small", "data-tooltip": "客户端主动上报的心跳时间；在线状态按此字段判断" }, c.last_heartbeat_at ? time(c.last_heartbeat_at) : "未收到心跳")
   ));
-  const clientsTable = el("table", { class: "grid" },
-    el("thead", {}, el("tr", {}, ["状态", "节点", "客户端目录", "芯片", "可见 NPU 数", "afx", "后端版本", "操作", "最后心跳"].map(t => el("th", {}, t)))),
+  const clientsTable = el("table", { class: "grid client-fleet" },
+    el("thead", {}, el("tr", {}, ["状态", "节点", "客户端目录", "芯片", "NPU数", "afx", "后端版本", "执行状态", "操作", "最后心跳"].map(t => el("th", {}, t)))),
     el("tbody", {}, makeClientRows())
   );
   const latestVersion = el("span", { class: "small", "aria-live": "polite" }, "最新版本 " + (data.latest_afx_version || "暂未获取"));
@@ -100,7 +101,7 @@ PAGES.ops = async (root, params) => {
   area.append(nav,body); root.append(area);
   await select(params.get("tab") || "tasks",params.get("job"),false);
 };
-function clientControls(client, latestVersion) {
+function clientControls(client, latestVersion, part = null) {
   const fresh = client.online && client.daemon_state_at && Date.now() - client.daemon_state_at < 300000;
   const state = { running: "运行中", stopped: "已停止" }[client.daemon_state];
   let status = el("span", { class: "chip " + (fresh && client.daemon_state === "running" ? "ok" : "gray"),
@@ -108,15 +109,15 @@ function clientControls(client, latestVersion) {
     state ? (fresh ? state : "上次状态：" + state) : "状态未上报");
   if (client.workload_states?.fuzz && client.workload_states?.retest) {
     const labels = { running: "已开启", stopped: "已停止", stopping: "停止中", error: "异常" };
-    status = el("span", {style: {display: "inline-flex", gap: "4px"}},
+    status = el("span", {style: {display: "inline-flex", flexDirection: "column", alignItems: "flex-start", gap: "4px"}},
       ...[["fuzz", "Fuzz"], ["retest", "复测"]].map(([name, label]) => {
         const value = client.workload_states[name].state;
         return el("span", {class: "chip " + (fresh && value === "running" ? "ok" : "gray")},
-          `${fresh ? "" : "上次状态："}${label}：${labels[value] || "未知"}`);
+          `${fresh ? "" : "上次状态："}${label}：${name === "retest" && fresh ? ({running: "执行中", waiting_receipt: "等待回执", idle: "已开启，空闲", unknown: "待确认"}[client.retest_activity] || labels[value] || "未知") : labels[value] || "未知"}`);
       }));
   }
-  if (!me || !(isAdmin() || client.mine)) return status;
-  const actions = el("div", { style: { display: "flex", gap: "4px", flexWrap: "nowrap", whiteSpace: "nowrap", width: "max-content" } });
+  if (!me || !(isAdmin() || client.mine)) return part === "actions" ? el("span", {}, "—") : status;
+  const actions = el("div", { style: { display: "flex", gap: "4px", flexWrap: "wrap", maxWidth: "145px" } });
   const supported = !!client.workload_states?.fuzz && !!client.workload_states?.retest;
   for (const [workload, label] of [["fuzz", "fuzz"], ["retest", "复测"]]) {
     const pending = client.workload_controls?.[workload];
@@ -150,12 +151,12 @@ function clientControls(client, latestVersion) {
     catch (err) { button.disabled = false; alert(err.message); }
   } }, "删除"));
   const pending = { running: "启动中（等待回执）", stopped: "停止中（等待回执）", restart: "重启中（等待回执）" }[client.target_daemon_state];
-  const statuses = el("div", { style: { display: "flex", gap: "4px", alignItems: "center", flexWrap: "nowrap", whiteSpace: "nowrap", width: "max-content" } },
+  const statuses = el("div", { style: { display: "flex", flexDirection: "column", gap: "4px", alignItems: "flex-start" } },
     status, ...Object.entries(client.workload_controls || {}).map(([name, command]) =>
       el("span", {class: "chip info"}, `${name === "fuzz" ? "Fuzz" : "复测"}${command.state === "running" ? "启动" : "停止"}中（等待回执）`)), pending ? el("span", { class: "chip info" }, pending) : null,
     client.target_afx_version && client.update_status?.phase === "stop_timeout" ? el("span", { class: "chip danger" }, "停止失败") : null,
     client.target_afx_version && client.update_status?.phase === "upgrade_timeout" ? el("span", { class: "chip danger" }, "升级失败") : null);
-  return el("div", {}, statuses, actions);
+  return part === "status" ? statuses : part === "actions" ? actions : el("div", {}, statuses, actions);
 }
 // One bar per hour for the last 48 hours, counted by unique case IDs when they ran.
 function hourly(series) {
