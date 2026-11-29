@@ -96,9 +96,11 @@ class Pool:
             return None
         if sum(x['cpu_tokens'] for x in active_leases)+r.cpu_tokens > self.cpu_capacity:
             return None
-        if sum(x['memory_bytes'] for x in active_leases)+r.memory_bytes > self.memory_capacity:
+        # Suspended producers still retain tensors and scratch allocations;
+        # only their CPU admission token is released.
+        if sum(x['memory_bytes'] for x in self.leases.values())+r.memory_bytes > self.memory_capacity:
             return None
-        if sum(x['cache_bytes'] for x in active_leases)+r.cache_bytes > self.cache_capacity:
+        if sum(x['cache_bytes'] for x in self.leases.values())+r.cache_bytes > self.cache_capacity:
             return None
         busy = {x['device_uuid'] for x in self.leases.values() if x.get('device_held', True)}
         # Ready-to-execute sessions take priority over new compilation. Suspended
