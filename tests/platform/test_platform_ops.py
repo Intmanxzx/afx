@@ -28,6 +28,20 @@ from autofusex.server.store import Store, now_ms
 ENV = {"cann": "8.2", "backend_version": "0.3.0"}
 
 
+def test_retest_activity_requires_fresh_active_execution():
+    client = dict(online=True, busy=True, runtime_at=1000000,
+                  workload_states={'retest': {'state': 'running'}})
+    runtime = [dict(state='running', age=1, active_cases=0)]
+    assert ops.retest_activity(client, runtime, 1000000) == 'waiting_receipt'
+    runtime[0]['active_cases'] = 2
+    assert ops.retest_activity(client, runtime, 1000000) == 'running'
+    assert ops.retest_activity(client, runtime, 1200000) == 'unknown'
+    client['busy'] = False
+    assert ops.retest_activity(client, runtime, 1000000) == 'idle'
+    client['online'] = False
+    assert ops.retest_activity(client, runtime, 1000000) == 'offline'
+
+
 def seed(n):
     return _short(n)
 

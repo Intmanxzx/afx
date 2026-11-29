@@ -247,6 +247,25 @@ def _synchronize(client, home, *, executor=None, tasks=None):
                 run_override={'run_uuid': task['run_uuid'][:64], 'kind': task['run_kind']})
         finally:
             mapper.conn.close()
+        # Permanent upload failures must release the lease instead of filling
+        # the admission window forever. Preserve the reason, not a test result.
+        failed = {i: statuses[i] for i in dict.fromkeys(auxiliary + ids)
+                  if statuses.get(i) in {'environment', 'skipped', 'rejected', 'conflict'}}
+        if failed:
+            details = []
+            for identity, status in failed.items():
+                row = client.state.conn.execute(
+                    'SELECT reason FROM rejected WHERE attempt_id=?', (identity,)).fetchone()
+                details.append(str(row[0]) if row else status)
+            reason = 'upload_failed: ' + '; '.join(sorted(set(details)))
+            client.api.call('POST', f"/api/client/retests/{task['task_id']}/complete", {
+                'request_key': f"upload-failed-{task['task_id']}-{task['lease_id'][:8]}",
+                'lease_id': task['lease_id'], 'exec_uuids': [], 'installed': installed,
+                'terminal_reason': reason[:500], 'coverage_environment': env})
+            saved['delivered'] = True
+            atomic(retest_directory(home) / ('task-' + str(task['task_id']) + '.json'), saved)
+            finished += 1
+            continue
         uploaded = [i for i in ids if statuses.get(i) in {'accepted', 'duplicate'}]
         if len(uploaded) != len(ids) or any(statuses.get(i) not in {'accepted','duplicate'} for i in auxiliary):
             continue
