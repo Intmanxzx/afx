@@ -11,7 +11,7 @@ PAGES.ops = async (root, params) => {
   root.append(el("div", { class: "tiles" }, [["在线客户端", fmt(data.online_clients)], ["近 24 小时执行", fmt(data.executions_24h), "按执行发生时间统计，不含 CPU 基线；含复测"], ["待上传", fmt(data.pending_uploads)],
     ["复测队列", `${fmt(data.retest_queue.pending || 0)} 等待 / ${fmt(data.retest_queue.leased || 0)} 执行中`], ["数据库", mb.toFixed(1) + " MB"]].map(([k, v, tip]) =>
     el("div", { class: "tile", "data-tooltip": tip }, el("div", { class: "v" }, v), el("div", { class: "k" }, k)))));
-  const clientRows = data.clients.map(c => el("tr", {},
+  const makeClientRows = () => data.clients.map(c => el("tr", {},
     el("td", {}, el("span", { class: "chip " + (c.online ? "ok" : "gray") }, c.online ? (c.busy ? "复测中" : "在线") : "离线")),
     el("td", {}, el("b", {}, c.display_name || "—")),
     el("td", { class: "small", style: { maxWidth: "280px", overflowWrap: "anywhere" }, "data-tooltip": c.client_home || "客户端尚未上报目录" }, c.client_home || "未上报"),
@@ -26,10 +26,24 @@ PAGES.ops = async (root, params) => {
   ));
   const clientsTable = el("table", { class: "grid" },
     el("thead", {}, el("tr", {}, ["状态", "节点", "客户端目录", "芯片", "可见 NPU 数", "afx", "后端版本", "操作", "最后心跳"].map(t => el("th", {}, t)))),
-    el("tbody", {}, clientRows)
+    el("tbody", {}, makeClientRows())
   );
+  const latestVersion = el("span", { class: "small", "aria-live": "polite" }, "最新版本 " + (data.latest_afx_version || "暂未获取"));
+  const versionError = el("span", { class: "small", role: "alert" });
+  const refreshVersion = el("button", { class: "mini-btn", type: "button", "aria-label": "刷新客户端最新版本", onclick: async () => {
+    refreshVersion.disabled = true;
+    refreshVersion.textContent = "查询中…";
+    versionError.textContent = "";
+    try {
+      const result = await api("/api/ops/client-version");
+      data.latest_afx_version = result.latest_afx_version;
+      latestVersion.textContent = "最新版本 " + data.latest_afx_version;
+      clientsTable.tBodies[0].replaceChildren(...makeClientRows());
+    } catch (err) { versionError.textContent = err.message; }
+    finally { refreshVersion.disabled = false; refreshVersion.textContent = "刷新"; }
+  } }, "刷新");
   const clientsPanel = el("section", { class: "panel" },
-    el("h2", {}, "客户端", el("span", { class: "spacer" }), data.latest_afx_version ? el("span", { class: "small" }, "最新版本 " + data.latest_afx_version) : null),
+    el("h2", {}, "客户端", el("span", { class: "spacer" }), latestVersion, refreshVersion, versionError),
     el("div", { class: "table-wrap" }, clientsTable)
   );
   root.append(clientsPanel);
