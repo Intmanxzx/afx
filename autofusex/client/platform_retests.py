@@ -138,8 +138,8 @@ def run(home):
         config = json.loads((home / 'client.json').read_text())
         from autofusex.client.startup_configuration import current
         task = current(Store(home)) or json.loads((home / 'task.json').read_text())
-        devices = task['execution']['devices']
         available = device_inventory_info()
+        devices = task.get('execution', {}).get('devices') or available['devices']
         if 'all' in devices:
             devices = available['devices']
         api = JournalAPI(API(config['endpoint'], config['token'], timeout=15), retest_dir/'claims.json')
