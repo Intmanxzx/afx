@@ -210,9 +210,10 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
         if terminal_reason:
             if exec_uuids:
                 raise IssueError("invalid", "terminal_reason cannot accompany executions")
-            conn.execute("UPDATE retest_tasks SET status='invalid',result='invalid',detail=?,finished_at=?, "
+            result = 'unknown' if terminal_reason == 'reference_worker_failed' else 'invalid'
+            conn.execute("UPDATE retest_tasks SET status=?,result=?,detail=?,finished_at=?, "
                          "lease_id=NULL,lease_expires_at=NULL WHERE task_id=?",
-                         (terminal_reason, now_ms(), task_id))
+                         ('done' if result == 'unknown' else 'invalid', result, terminal_reason, now_ms(), task_id))
             if terminal_reason == 'no_autofuse_coverage' and task['required_backend'] in {'af-mlir', 'af-legacy'} and task['case_revision'] is not None:
                 # A receipt is a new observation, never a rewrite of an execution.
                 proven = any(isinstance(e.get('autofuse_coverage'), dict)
@@ -238,7 +239,7 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                     event(conn, task['issue_id'], principal.user_id, 'environment_changed', None, None,
                           f"round {task['round_no']}: remaining tasks invalidated; submit a new verification")
                 _maybe_finish(conn, task["issue_id"], task["round_no"])
-            return {"task_id": task_id, "result": "invalid", "detail": terminal_reason}
+            return {"task_id": task_id, "result": result, "detail": terminal_reason}
         rows = []
         for exec_uuid in dict.fromkeys(exec_uuids):
             row = conn.execute("SELECT * FROM executions WHERE exec_uuid=?", (exec_uuid,)).fetchone()
@@ -319,7 +320,7 @@ def _maybe_finish(conn, issue_id, round_no) -> None:
     rnd = conn.execute("SELECT * FROM issue_rounds WHERE issue_id=? AND round_no=?", (issue_id, round_no)).fetchone()
     if rnd is None or rnd["finished_at"] is not None:
         return
-    passed, failed, invalid = counts.get("pass", 0), counts.get("fail", 0), counts.get("invalid", 0)
+    passed, failed, invalid = counts.get("pass", 0), counts.get("fail", 0), counts.get("invalid", 0) + counts.get("unknown", 0)
     skipped = counts.get("skip", 0)
     outcome = "failed" if failed else ("invalid" if invalid else "passed")
     conn.execute("UPDATE issue_rounds SET finished_at=?, outcome=?, pass_count=?, fail_count=?, invalid_count=? "
@@ -466,7 +467,7 @@ def list_manual(store: Store, principal: Principal, limit: int = 50) -> list:
     rows = store.reader().execute(
         "SELECT batch, MIN(created_at) AS created_at, COUNT(*) AS tasks, "
         "SUM(status IN ('pending','leased')) AS running, SUM(result='pass') AS passed, "
-        "SUM(result='fail') AS failed, SUM(result='invalid' OR status='invalid') AS invalid "
+        "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, SUM(result='invalid' OR status='invalid') AS invalid "
         "FROM retest_tasks WHERE requested_by=? AND batch IS NOT NULL GROUP BY batch "
         "ORDER BY MIN(task_id) DESC LIMIT ?", (principal.user_id, limit)).fetchall()
     batches = [dict(r) for r in rows]

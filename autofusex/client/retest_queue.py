@@ -190,8 +190,8 @@ def _synchronize(client, home):
             from autofusex.execution.task_policy import run_queue
             run_queue(ledger, saved['database'], [], devices=saved['devices'], timeout=saved.get('timeout', '120s'))
         rows = [ledger.get(identity) for identity in saved['task_ids']]
-        if all(row['state'] in {'completed', 'cancelled'} for row in rows) and any(row['state'] == 'cancelled' for row in rows):
-            reason = '; '.join(sorted({row['reason'] or 'cancelled' for row in rows if row['state'] == 'cancelled'}))
+        if all(row['state'] in {'completed', 'cancelled', 'interrupted'} for row in rows) and any(row['state'] in {'cancelled', 'interrupted'} for row in rows):
+            reason = '; '.join(sorted({row['reason'] or row['state'] for row in rows if row['state'] in {'cancelled', 'interrupted'}}))
             evidence = skipped_evidence(saved)
             # The async fact writer commits after the ledger cancellation.
             if reason == 'no_autofuse_coverage' and saved.get('evidence_version') == 1 and not evidence:
