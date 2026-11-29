@@ -473,6 +473,10 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def summary(scope: RequiredValue = 'all', principal=Depends(identity)):
         return _success(ops.summary(store, principal, scope))
 
+    @route('/api/ops/client-version')
+    def client_version(principal=Depends(identity)):
+        return _success({'latest_afx_version': ops.latest_pypi_version(store, refresh=True)})
+
     @route('/api/ops/efficiency')
     def efficiency(client_id: Optional[int] = None, principal=Depends(identity)):
         return _success(ops.efficiency(store, client_id))
