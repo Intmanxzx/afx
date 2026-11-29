@@ -30,14 +30,28 @@ def upload(store, principal, body):
     record['uploaded_by'] = principal.user_id
     enrich(root, record)
     db = index(root)
+    updated = False
     try:
         with db:
             db.execute('BEGIN IMMEDIATE')
+            if record['state'] == 'extracted':
+                same_name = db.execute("SELECT record FROM imports WHERE state='extracted' AND json_extract(record,'$.name')=? ORDER BY key LIMIT 1", (record['name'],)).fetchone()
+                if same_name:
+                    old = json.loads(same_name[0])
+                    if old['source_sha256'] == record['source_sha256']:
+                        return dict(old, duplicate=True)
+                    key = record['import_key'] = old['import_key']
+                    record['updated_at'] = record['uploaded_at']
+                    record['updated_by'] = principal.user_id
+                    updated = True
+                existing = db.execute("SELECT record FROM imports WHERE state='extracted' AND json_extract(record,'$.source_sha256')=? ORDER BY key LIMIT 1", (record['source_sha256'],)).fetchone()
+                if existing and not updated:
+                    return dict(json.loads(existing[0]), duplicate=True)
             save_record(db, record)
             atomic(root / 'records' / (key + '.json'), record)
     finally:
         db.close()
-    return record
+    return dict(record, updated=True) if updated else record
 
 
 def save_record(db, record):
@@ -71,6 +85,7 @@ def index(root):
         db.execute('BEGIN IMMEDIATE')
         db.execute('CREATE TABLE IF NOT EXISTS imports (key TEXT PRIMARY KEY, path TEXT NOT NULL, state TEXT NOT NULL, record TEXT NOT NULL)')
         db.execute('CREATE INDEX IF NOT EXISTS imports_state ON imports(state,key)')
+        db.execute("CREATE INDEX IF NOT EXISTS imports_source ON imports(json_extract(record,'$.source_sha256')) WHERE state='extracted'")
         db.execute('CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY)')
         if not db.execute("SELECT 1 FROM metadata WHERE key='migrated'").fetchone():
             for path in sorted((root / 'records').glob('*.json')):

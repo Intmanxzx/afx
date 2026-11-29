@@ -9,7 +9,7 @@ export function baizeImportPanel(onImported = () => {}) {
   async function upload(entries) {
     if (busy) return;
     busy = true; files.disabled = drop.disabled = true;
-    let count = 0, extracted = 0, skipped = 0, unsupported = 0, failed = 0;
+    let count = 0, extracted = 0, skipped = 0, unsupported = 0, failed = 0, duplicates = 0, updated = 0;
     const failures = [];
     output.replaceChildren();
     status.hidden = false;
@@ -23,15 +23,17 @@ export function baizeImportPanel(onImported = () => {}) {
           let binary = '';
           for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
           const result = await api('/api/baize/imports', {method:'POST', body:{path, data:btoa(binary)}});
-          if (result.state === 'extracted') extracted++;
+          if (result.duplicate) duplicates++;
+          else if (result.updated) updated++;
+          else if (result.state === 'extracted') extracted++;
           else if (result.state === 'skipped') {
             skipped++;
           } else {unsupported++; failures.push({path, reason:result.reason || '无法提取 Torch 用例'});}
         } catch (error) { failed++; failures.push({path, reason:error.message || '上传失败'}); }
-        count++; status.textContent = `已处理 ${count} 个文件：提取 ${extracted}，跳过 ${skipped}，不支持 ${unsupported}，上传失败 ${failed}`;
+        count++; status.textContent = `已处理 ${count} 个文件：新增 ${extracted}，更新 ${updated} 个用例，已存在 ${duplicates}，跳过 ${skipped}，不支持 ${unsupported}，上传失败 ${failed}`;
       }
     } finally {
-      status.textContent = `导入完成：已处理 ${count} 个文件，提取 ${extracted}，跳过 ${skipped}，失败 ${unsupported + failed}`;
+      status.textContent = `导入完成：已处理 ${count} 个文件，新增 ${extracted}，更新 ${updated} 个用例，已存在 ${duplicates}，跳过 ${skipped}，失败 ${unsupported + failed}`;
       if (failures.length) {
         const body = el('tbody');
         for (const {path, reason} of failures) body.append(el('tr', {}, el('td', {}, path), el('td', {}, reason)));

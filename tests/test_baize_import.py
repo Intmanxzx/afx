@@ -125,11 +125,16 @@ def test_web_import_is_shared_and_contributors_are_preserved(tmp_path):
     store = SimpleNamespace(dir=tmp_path)
     alice, bob = Principal('alice', 'developer', 1), Principal('bob', 'developer', 2)
     body = dict(path='folder/test.py', data=base64.b64encode(SOURCE.encode()).decode())
-    assert upload(store, alice, body) == upload(store, alice, body)
+    first = upload(store, alice, body)
+    assert upload(store, alice, body) == dict(first, duplicate=True)
     assert len(listing(store, alice)['items']) == 1
     assert len(listing(store, bob)['items']) == 1
     shared = upload(store, bob, body)
-    assert shared['contributors'] == ['alice', 'bob']
+    assert shared['duplicate'] is True
+    assert shared['contributors'] == ['alice']
+    assert upload(store, bob, dict(body, path='renamed.py'))['duplicate'] is True
+    assert listing(store, bob)['total'] == 1
+    assert 'duplicate' not in listing(store, bob)['items'][0]
     assert len(listing(store, ANONYMOUS)['items']) == 1
     with pytest.raises(AuthError):
         upload(store, ANONYMOUS, body)
@@ -163,7 +168,7 @@ def test_library_migration_filters_and_pagination(tmp_path):
     user = Principal('alice', 'developer', 1)
     records = []
     for name in ('a.py', 'b.py', 'nested/c.py'):
-        records.append(upload(store, user, dict(path=name, data=base64.b64encode(SOURCE.encode()).decode())))
+        records.append(upload(store, user, dict(path=name, data=base64.b64encode((SOURCE+'\n# '+name).encode()).decode())))
     root = directory(store, user)
     (root / 'index.sqlite').unlink()
     first = listing(store, user, limit=2)
@@ -232,3 +237,29 @@ def test_baize_replay_uses_shared_execution(tmp_path):
     assert result['results'][0]['status']=='ok'
     assert result['results'][0]['shape_results'][0]['correctness']=='pass'
     assert result['manifest']['shape_count']==1
+
+
+def test_same_name_updates_stable_case_and_failed_extract_keeps_previous(tmp_path):
+    import base64
+    from types import SimpleNamespace
+    from autofusex.server.auth import Principal
+    from autofusex.server.baize_imports import upload, listing
+    store = SimpleNamespace(dir=tmp_path)
+    alice, bob = Principal('alice','developer',1), Principal('bob','developer',2)
+    def send(user,path,source):
+        return upload(store,user,dict(path=path,data=base64.b64encode(source.encode()).decode()))
+    first=send(alice,'folder/case.py',SOURCE)
+    changed=SOURCE.replace('return x + 1','return torch.abs(x)')
+    result=send(bob,'other/case.py',changed)
+    assert result['updated'] is True
+    assert result['import_key']==first['import_key']
+    assert result['uploaded_at']==first['uploaded_at']
+    assert result['updated_by']=='bob'
+    assert result['source_sha256']!=first['source_sha256']
+    assert result['features']['ops']==['torch.abs']
+    assert listing(store,alice)['total']==1
+    assert send(bob,'other/case.py',changed)['duplicate'] is True
+    assert send(bob,'other/case.py','def broken(')['state']=='unsupported'
+    current=listing(store,alice)['items'][0]
+    assert current['source_sha256']==result['source_sha256']
+    assert 'updated' not in current
