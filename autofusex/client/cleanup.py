@@ -29,6 +29,19 @@ def access(home, *, exclusive=False):
         yield
 
 
+@contextmanager
+def retest_access(home, *, exclusive=False):
+    """Fence retest receipt changes independently of ordinary task activity."""
+    with (Path(home) / 'retest-retention.lock').open('a') as lock:
+        fcntl.flock(lock, (fcntl.LOCK_EX | fcntl.LOCK_NB) if exclusive else fcntl.LOCK_SH)
+        yield
+
+
+def retry_delay(report):
+    """Retry contention promptly; successful sweeps retain the hourly cadence."""
+    return 30 if report.get('lock_busy') else 3600
+
+
 def reader(function):
     @wraps(function)
     def wrapped(store, *args, **kwargs):
@@ -184,6 +197,9 @@ def _runs(store, days, now, report):
                 db.execute('UPDATE runs SET result=? WHERE id=?', (canonical(summary), identity))
             report['runs_removed'] += 1
             report['bytes_removed'] += size
+        except BlockingIOError:
+            report['lock_busy'] += 1
+            report['runs_skipped'] += 1
         except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
             report['runs_skipped'] += 1
     # Only our durable journal authorizes finishing an interrupted deletion.
@@ -220,6 +236,29 @@ def debug_worker(home):
 
 def _debug(store, days, now, report):
     root = store.home / 'debug'
+    legacy = store.home / 'autofuse_compile_debug'
+    if days and legacy.exists():
+        # Migration uses the same admission fence as deletion. Old workers may
+        # still write this path, so wait until all managed queues are idle.
+        try:
+            with access(store.home, exclusive=True), _queue_idle(store.home / 'tasks'), ExitStack() as queues:
+                for queue in (store.home / 'retest').glob('*/tasks.sqlite'):
+                    queues.enter_context(_queue_idle(queue.parent))
+                with store.connect() as db:
+                    busy = db.execute("SELECT 1 FROM runs WHERE state NOT IN ('completed','failed','stopped','cancelled') LIMIT 1").fetchone()
+                with (store.home / 'managed-task.lock').open('a') as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    if not busy and not legacy.is_symlink():
+                        _measure(legacy)
+                        root.mkdir(exist_ok=True)
+                        if root.is_symlink():
+                            raise ValueError('symlink debug root')
+                        legacy.rename(root / ('legacy-' + str(uuid.uuid4())))
+        except BlockingIOError:
+            report['lock_busy'] += 1
+            report['debug_skipped'] += 1
+        except (OSError, ValueError):
+            report['debug_skipped'] += 1
     if not days or not root.exists():
         return
     if root.is_symlink():
@@ -274,6 +313,7 @@ def _debug(store, days, now, report):
                             directory.rename(trash)
                     remove(trash, size, files)
             except BlockingIOError:
+                report['lock_busy'] += 1
                 report['debug_active'] += 1
             except (OSError, ValueError):
                 report['debug_skipped'] += 1
@@ -282,12 +322,16 @@ def _debug(store, days, now, report):
 def sweep(store, now=None):
     now = time.time() if now is None else now
     report = dict(at=now, state='ok', runs_removed=0, runs_skipped=0,
-                  debug_files_removed=0, debug_active=0, debug_skipped=0, bytes_removed=0)
+                  debug_files_removed=0, debug_active=0, debug_skipped=0, bytes_removed=0,
+                  retest_queues_removed=0, retest_receipts_removed=0,
+                  update_artifacts_removed=0, artifacts_skipped=0, lock_busy=0)
     try:
         configured = settings(store)
         report['policy'] = configured
         _debug(store, configured['debug_days'], now, report)
         _runs(store, configured['runs_days'], now, report)
+        from autofusex.client.retention_artifacts import sweep_artifacts
+        sweep_artifacts(store, configured['runs_days'], now, report)
     except Exception as exc:
         # Paths and exception text can contain private data.
         report.update(state='error', error=type(exc).__name__)

@@ -79,6 +79,21 @@ class JournalAPI:
     def __init__(self, api, path):
         self.api, self.path = api, path
 
+    def pending(self):
+        return json.loads(self.path.read_text()).get('tasks', []) if self.path.exists() else []
+
+    def claim_more(self, body):
+        """Persist additional claims without losing outstanding receipts."""
+        from autofusex.client.artifacts import atomic
+        saved = json.loads(self.path.read_text()) if self.path.exists() else {}
+        request = saved.get('request') or body
+        atomic(self.path, dict(saved, request=request))
+        result = self.api.call('POST', '/api/client/retests/claim', request)
+        tasks = {t['task_id']: t for t in saved.get('tasks', [])}
+        tasks.update((t['task_id'], t) for t in result['tasks'])
+        atomic(self.path, {'tasks': list(tasks.values())})
+        return result
+
     def call(self, method, route, body=None, **kwargs):
         from autofusex.client.artifacts import atomic
         from autofusex.client.platform_transport import APIError
@@ -100,7 +115,7 @@ class JournalAPI:
                 result = {'state': 'lease_lost'}
             saved = json.loads(self.path.read_text()) if self.path.exists() else {}
             task_id = int(route.split('/')[-2])
-            atomic(self.path, {'tasks': [t for t in saved.get('tasks', []) if t['task_id'] != task_id]})
+            atomic(self.path, dict(saved, tasks=[t for t in saved.get('tasks', []) if t['task_id'] != task_id]))
             return result
         return self.api.call(method, route, body, **kwargs)
 
@@ -111,7 +126,8 @@ def run(home):
     from autofusex.client.platform_transport import API, Client
     from autofusex.execution.environment import collect
     from autofusex.execution.scheduling.devices import device_inventory_info
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+    from autofusex.client.store import Store
     home = Path(home)
     retest_dir = retest_directory(home)
     with (retest_dir / 'runner.lock').open('a') as lock:
@@ -120,7 +136,8 @@ def run(home):
         except BlockingIOError:
             return
         config = json.loads((home / 'client.json').read_text())
-        task = json.loads((home / 'task.json').read_text())
+        from autofusex.client.startup_configuration import current
+        task = current(Store(home)) or json.loads((home / 'task.json').read_text())
         devices = task['execution']['devices']
         available = device_inventory_info()
         if 'all' in devices:
@@ -128,13 +145,14 @@ def run(home):
         api = JournalAPI(API(config['endpoint'], config['token'], timeout=15), retest_dir/'claims.json')
         from autofusex.client.paths import results_database
         client = Client(api, str(results_database(home)), retest_dir/'upload.sqlite', devices=devices)
+        client.startup_spec = task
         client.env = collect(home)
         client.env['device_model'] = available['model']
         # Do not borrow an identity from an unrelated historical results database.
         client.identity = lambda: dict(client.env)
         try:
-            from autofusex.client.retest_queue import synchronize
-            print(json.dumps({'finished': synchronize(client, home)}), flush=True)
+            from autofusex.client.retest_pipeline import run as run_pipeline
+            run_pipeline(client, home)
         finally:
             client.state.conn.close()
 

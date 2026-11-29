@@ -203,7 +203,18 @@ class Pool:
             from autofusex.execution.scheduling.budgets import group_rss, scratch_size
             rss = group_rss(worker['child'].pid)
             response['rss_bytes'] = rss
-            worker['rss_floor'] = worker['rss_floor'] or rss
+            # Record jobs do not initialize Torch. Their lightweight RSS must
+            # not become the leak baseline for a later first Torch stage.
+            # Keep a fixed baseline for each of these two initialization
+            # profiles; never reset it on each case or graph.
+            floors = worker.setdefault('rss_floors', {})
+            profile = 'record' if job['kind'] == 'record' and 'execution' not in floors else 'execution'
+            if not floors and worker.get('rss_floor') is not None:
+                floors[profile] = worker['rss_floor']
+            floors.setdefault(profile, rss)
+            worker['rss_floor'] = floors[profile]
+            response['rss_profile'] = profile
+            response['rss_baseline_bytes'] = floors[profile]
             device_resident = response.get('value',{}).get('device_memory_bytes') or 0
             # Only a successfully cleaned adapter may opt into runtime reuse.
             # Missing capability reports retain the conservative isolation policy.

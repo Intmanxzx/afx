@@ -44,19 +44,23 @@ def prepare(store, spec):
 
 
 @reader
-def start(store,spec,operation_id,processes,resume_run=None):
+def start(store,spec,operation_id,processes,resume_run=None, configuration_fetched=False):
     if store.get('client_switch', {}).get('state') in {'draining', 'staging', 'requested', 'stage_failed'}:
         raise ValueError('client upgrade blocks task admission')
-    # Runs written by older clients may have auto policy together with the
-    # resolved worker/thread values that were added during preparation.  New
-    # validation correctly rejects that combination for fresh submissions,
-    # but resuming such a durable run must preserve its already selected
-    # resources across an upgrade.
-    if resume_run:
+    from autofusex.client.startup_configuration import apply
+    if not configuration_fetched:
+        spec = apply(store, spec)
+    resources = spec.get('execution', {}).get('resources', {})
+    if resume_run and resources.get('policy') == 'auto' and any(k in resources for k in ('workers', 'compile_threads')):
+        # Local resumes also use the current requested resources, never a resolved snapshot.
+        from autofusex.client.configuration import load
+        current = load(store.home / 'task.json') if (store.home / 'task.json').exists() else None
         spec = json.loads(json.dumps(spec))
-        resources = spec.get('execution', {}).get('resources', {})
-        if resources.get('policy') == 'auto' and any(k in resources for k in ('workers', 'compile_threads')):
-            resources['policy'] = 'manual'
+        for key in ('resources', 'devices', 'timeout'):
+            if current is not None:
+                spec['execution'][key] = current['execution'][key]
+        if current is None:
+            spec['execution']['resources'] = {'policy': 'auto', 'worker_max_tasks': 100}
     prepared=prepare(store,spec)
     from autofusex.workloads.fuzz.scheduling.hosting import status
     from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger

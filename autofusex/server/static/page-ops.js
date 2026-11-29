@@ -1,13 +1,12 @@
 "use strict";
 // 平台运维: client fleet, per-user throughput, hourly chart, platform settings and
 // per-user task configuration.
-import { el, svg, api, qs, rkey, store, FLEET_SCOPE_KEY, time, fmt, label, archLabel, BACKEND_LABEL } from "./core.js";
+import { el, svg, api, rkey, time, fmt, label, archLabel, BACKEND_LABEL } from "./core.js";
 import { PAGES, render, openCase, go } from "./router.js";
 import { me, isAdmin } from "./auth.js";
 
 PAGES.ops = async (root, params) => {
-  const fleetScope = isAdmin() || !me ? "all" : store.get(FLEET_SCOPE_KEY, "all");
-  const data = await api("/api/ops/summary" + qs({ scope: fleetScope === "all" ? "all" : null }));
+  const data = await api("/api/ops/summary?scope=all");
   const mb = Object.values(data.db_bytes).reduce((a, b) => a + b, 0) / 1048576;
   root.append(el("div", { class: "tiles" }, [["在线客户端", fmt(data.online_clients)], ["近 24 小时执行", fmt(data.executions_24h), "按执行发生时间统计，不含 CPU 基线；含复测"], ["待上传", fmt(data.pending_uploads)],
     ["复测队列", `${fmt(data.retest_queue.pending || 0)} 等待 / ${fmt(data.retest_queue.leased || 0)} 执行中`], ["数据库", mb.toFixed(1) + " MB"]].map(([k, v, tip]) =>

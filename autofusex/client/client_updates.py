@@ -6,6 +6,7 @@ import logging
 from autofusex.client.artifacts import command
 
 LOG = logging.getLogger('autofusex.client_update')
+DEFAULT_INDEX_URL = 'https://pypi.org/simple'
 
 
 def _canonical_version(value):
@@ -61,7 +62,8 @@ def stage(store, payload, processes, operation_id=None, switch=None, target_whee
             continue
         args = [sys.executable, '-m', 'pip', 'download', '--only-binary=:all:',
                 '--dest', str(wheelhouse), 'autofusex==' + release]
-        if payload.get('index_url'): args.extend(['--index-url', payload['index_url']])
+        # Host pip mirrors may lag behind the release advertised by the platform.
+        args.extend(['--index-url', payload.get('index_url') or DEFAULT_INDEX_URL])
         args.extend(payload.get('extra_args', []))
         command(args, timeout=1800)
     target = dict(version=version, python=sys.executable, wheels=str(root/'target'))

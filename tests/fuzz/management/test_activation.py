@@ -8,6 +8,25 @@ from autofusex.client.activation import select, finish, ready
 from autofusex.client import client_updates
 
 
+@pytest.mark.parametrize('index_url', [None, 'https://packages.example.org/simple'])
+def test_staging_selects_source_for_target_and_rollback(tmp_path, monkeypatch, index_url):
+    store = Store(tmp_path)
+    store.put('supervisor_protocol', 3)
+    commands = []
+    monkeypatch.setenv('PIP_INDEX_URL', 'https://stale-mirror.example.org/simple')
+    monkeypatch.setattr(client_updates, 'command', lambda argv, **kw: commands.append(argv))
+    monkeypatch.setattr('importlib.metadata.version', lambda name: '0.8.2')
+    payload = {'version': '0.8.3'}
+    if index_url:
+        payload['index_url'] = index_url
+    client_updates.stage(store, payload, {})
+    assert len(commands) == 2
+    for argv, version in zip(commands, ['0.8.3', '0.8.2']):
+        assert argv[argv.index('--index-url') + 1] == (index_url or 'https://pypi.org/simple')
+        assert 'autofusex==' + version in argv
+    assert store.get('client_switch')['state'] == 'requested'
+
+
 def test_staging_failure_preserves_pointer_and_running_tasks(tmp_path, monkeypatch):
     s = Store(tmp_path)
     s.put('supervisor_protocol', 3)

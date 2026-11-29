@@ -177,7 +177,9 @@ class TaskLedger:
                                  "WHERE id=? AND claim=? AND state IN ('running','stop_requested')",
                                  (state, reason, identity, claim)).rowcount
             if count != 1:
-                raise ValueError('stale claim or invalid task transition')
+                current = conn.execute('SELECT state,revision FROM tasks WHERE id=?', (identity,)).fetchone()
+                detail = f"state={current['state']} revision={current['revision']}" if current else 'missing task'
+                raise ValueError(f'stale claim or invalid task transition: task={identity} target={state} {detail}')
 
     def complete(self, identity, claim):
         """Caller must durably save the claim's attempt result first.
