@@ -10,8 +10,9 @@ export function baizeImportPanel(onImported = () => {}) {
     if (busy) return;
     busy = true; files.disabled = drop.disabled = true;
     let count = 0, extracted = 0, skipped = 0, unsupported = 0, failed = 0;
+    const failures = [];
     output.replaceChildren();
-    const skippedFiles = el('details', {}, el('summary', {}, '已跳过的 TensorFlow 用例'));
+    status.textContent = '正在导入…';
     try {
       for (const {file, path} of entries) {
         if (!path.endsWith('.py')) continue;
@@ -24,13 +25,21 @@ export function baizeImportPanel(onImported = () => {}) {
           if (result.state === 'extracted') extracted++;
           else if (result.state === 'skipped') {
             skipped++;
-            if (!skippedFiles.parentNode) output.append(skippedFiles);
-            skippedFiles.append(el('p', {}, path + '：' + result.reason));
-          } else {unsupported++; output.append(el('p', {}, path + '：' + result.reason));}
-        } catch (error) { failed++; output.append(el('p', {}, path + '：' + error.message)); }
+          } else {unsupported++; failures.push({path, reason:result.reason || '无法提取 Torch 用例'});}
+        } catch (error) { failed++; failures.push({path, reason:error.message || '上传失败'}); }
         count++; status.textContent = `已处理 ${count} 个文件：提取 ${extracted}，跳过 ${skipped}，不支持 ${unsupported}，上传失败 ${failed}`;
       }
-    } finally { busy = false; files.disabled = drop.disabled = false; await onImported(); }
+    } finally {
+      status.textContent = `导入完成：已处理 ${count} 个文件，提取 ${extracted}，跳过 ${skipped}，失败 ${unsupported + failed}`;
+      if (failures.length) {
+        const body = el('tbody');
+        for (const {path, reason} of failures) body.append(el('tr', {}, el('td', {}, path), el('td', {}, reason)));
+        output.append(el('h3', {}, `导入失败的用例（${failures.length}）`),
+          el('table', {class:'grid'}, el('thead', {}, el('tr', {},
+            el('th', {}, '文件路径'), el('th', {}, '失败原因'))), body));
+      }
+      busy = false; files.disabled = drop.disabled = false; await onImported();
+    }
   }
   files.onchange = async () => {
     await upload([...files.files].map(file => ({file, path:file.name})));

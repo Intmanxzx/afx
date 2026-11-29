@@ -2,6 +2,12 @@
 // Small shared chart/table widgets used by several pages.
 import { el, fmt, pct, STAGE_LABEL } from "./core.js";
 
+export function operatorSummary(display, raw) {
+  const names = Array.isArray(display) ? display : (display || raw || '').split(',');
+  const original = Array.isArray(raw) ? raw.join(',') : (raw || '');
+  return el('div', {class:'muted small', 'data-tooltip':names.join(',') + '\n' + original}, names.slice(0,6).join(' · '));
+}
+
 export function stackBar(parts, total) {
   const track = el("div", { class: "track" });
   for (const [cls, n, title] of parts) if (n > 0) track.append(el("i", { class: cls, title: `${title} ${fmt(n)} (${pct(n, total)})`, style: { width: (100 * n / total) + "%" } }));

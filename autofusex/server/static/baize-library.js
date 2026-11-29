@@ -1,45 +1,57 @@
 "use strict";
-import { el, api } from './core.js';
-
-export function baizeLibrary() {
-  const labels = {extracted:'已提取', skipped:'已跳过', unsupported:'暂不支持'};
-  const search = el('input', {type:'search', placeholder:'搜索文件名或目录', 'aria-label':'搜索导入用例'});
-  const state = el('select', {'aria-label':'提取状态'}, el('option', {value:''}, '全部状态'),
-    ...Object.entries(labels).map(([value,text]) => el('option', {value}, text)));
-  const summary = el('p', {role:'status'}), rows = el('tbody');
+import { el, api, time } from './core.js';
+import { go } from './router.js';
+import { operatorSummary, pagination as pageNavigation } from './widgets.js';
+import { ISSUE_CATEGORIES, filterPanel, filterActions } from './result-filter.js';
+const categoryLabels = Object.fromEntries(ISSUE_CATEGORIES.map(v=>[v.toLowerCase(),v]));
+export function baizeLibrary(params) {
+  const summary = el('p', {role:'status'}), rows = el('tbody'), pagination = el('div', {class:'toolbar'});
+  const change = patch => go('models', {...Object.fromEntries(params), page:null, ...patch});
   const table = el('table', {class:'grid'}, el('thead', {}, el('tr', {},
-    ...['文件 / 目录','来源','状态','版本与详情'].map(t => el('th', {}, t)))), rows);
-  let cursor = '', ticket = 0;
-  const more = el('button', {onclick:() => load(false)}, '加载更多');
-  async function load(reset = true) {
-    const current = ++ticket;
-    if (reset) { cursor = ''; rows.replaceChildren(); }
-    more.disabled = true;
-    summary.textContent = '正在加载用例…';
-    try {
-      const query = new URLSearchParams({q:search.value.trim(), state:state.value, after:cursor, limit:'50'});
-      const result = await api('/api/baize/imports?' + query);
-      if (current !== ticket) return;
-      for (const item of result.items) {
-        const details = el('details', {}, el('summary', {}, item.source_sha256.slice(0,12)),
-          el('p', {}, '原始文件 SHA-256：' + item.source_sha256));
-        if (item.reason) details.append(el('p', {}, item.reason));
-        if (item.contributors?.length) details.append(el('p', {}, '贡献者：' + item.contributors.join('、')));
-        if (item.environment && Object.keys(item.environment).length) details.append(
-          el('h4', {}, '用例环境变量'), el('pre', {class:'log'}, JSON.stringify(item.environment,null,2)));
-        if (item.specification_sha256) details.append(el('p', {}, '提取规格：' + item.specification_sha256));
-        rows.append(el('tr', {}, el('td', {class:'mono'}, item.path), el('td', {}, 'baize'),
-          el('td', {}, labels[item.state] || item.state), el('td', {}, details)));
-      }
-      summary.textContent = `匹配 ${result.total} 条 · 已提取 ${result.counts.extracted || 0} · 已跳过 ${result.counts.skipped || 0} · 暂不支持 ${result.counts.unsupported || 0}`;
-      if (!result.total) rows.append(el('tr', {}, el('td', {colSpan:4, class:'empty'}, '暂无匹配的导入用例')));
-      cursor = result.next_cursor || ''; more.hidden = !cursor;
-    } catch (error) { if (current === ticket) summary.textContent = error.message; }
-    finally { if (current === ticket) more.disabled = false; }
+    ...['用例名称','用例特征','上传者','上传时间','详情'].map(t => el('th', {}, t)))), rows);
+  const { aside: filters, body } = filterPanel();
+  function field(title,key,entries) {
+    const selected = new Set((params.get(key)||'').split(',').filter(Boolean));
+    const choose = values => change({[key]:values.join(',')||'none'});
+    return el('section', {class:'visual-filter-field'},
+      el('div', {class:'filter-field-heading'}, el('h3', {}, title),
+        filterActions(title, () => choose(entries.map(([value])=>value)),
+          () => choose([]), () => change({[key]:null}))),
+      el('div', {class:'legend-group-items'}, ...entries.map(([value,label]) => el('button', {
+        class:'legend-toggle', 'aria-pressed':String(!selected.size || selected.has(value)),
+        onclick:()=>{ const next=new Set(selected.size ? selected : entries.map(([v])=>v)); next.delete('none'); next.has(value)?next.delete(value):next.add(value);choose([...next]); }
+      }, label))));
   }
-  search.onkeydown = event => {if (event.key === 'Enter') load();};
-  state.onchange = () => load();
-  const panel = el('section', {class:'panel'}, el('h2', {}, '全局用例库'),
-    el('div', {class:'toolbar'}, search, state, el('button', {onclick:() => load()}, '搜索')), summary, table, more);
-  return {panel, refresh:() => load()};
+  async function load() {
+    summary.textContent='正在加载…';
+    try {
+      const query=new URLSearchParams({limit:'50'});
+      for(const key of ['q','user','op','category','dtype','page']) if(params.has(key))query.set(key,params.get(key));
+      const result=await api('/api/baize/imports?'+query);
+      const reset = () => change({state:null,user:null,op:null,category:null,dtype:null});
+      const selectAll = () => change(Object.fromEntries(['user','category','dtype'].map(key=>[key,result.facets[key].join(',')||'none'])));
+      rows.replaceChildren();body.replaceChildren(filterActions('全部', selectAll,
+        () => change({user:'none',category:'none',dtype:'none'}), reset, true),
+        ...[['user','上传者'],['category','算子类型'],['dtype','数据类型']].map(([key,title])=>field(title,key,result.facets[key].map(v=>[v,key==='category'?(categoryLabels[v]||v):v]))));
+      for(const item of result.items) {
+        const features=item.features||{};
+        const detail=el('details',{},el('summary',{},'查看详情'),el('p',{},item.path),
+          el('p',{},'SHA-256：'+item.source_sha256));
+        if(item.reason)detail.append(el('p',{},item.reason));
+        if(item.environment)detail.append(el('pre',{class:'log'},JSON.stringify(item.environment,null,2)));
+        rows.append(el('tr',{},el('td',{},el('strong',{},item.name),el('div',{class:'muted small'},item.path)),
+          el('td',{},operatorSummary(features.op_display, features.ops),
+            el('div',{class:'muted small'},(features.dtypes||[]).join(' · ')),
+            el('div',{class:'mono small'},(features.shapes||[]).join(' / '))),
+          el('td',{},(item.contributors||[]).join('、')||'未知'),
+          el('td',{},time(item.uploaded_at)),el('td',{},detail)));
+      }
+      summary.textContent='共 '+result.total+' 个用例';
+      if(!result.total)rows.append(el('tr',{},el('td',{colSpan:5,class:'empty'},'暂无匹配用例')));
+      const page=result.page, pages=Math.max(1,result.total_pages);
+      pagination.replaceChildren(pageNavigation(page,pages,result.total,n=>change({page:n}),'用例'));
+    } catch(error) {summary.textContent=error.message;}
+  }
+  const panel=el('section',{class:'panel'},el('h2',{},'Baize 用例库'),filters,summary,table,pagination);
+  return {panel,refresh:load};
 }

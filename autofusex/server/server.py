@@ -484,9 +484,9 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
 
     @route('/api/baize/imports')
     def baize_list(after: str = '', limit: int = Query(default=100, ge=1, le=200),
-                   q: str = Query(default='', max_length=256), state: str = '', principal=Depends(identity)):
+                   q: str = Query(default='', max_length=256), state: str = '', page: int = Query(default=1, ge=1), sort: str = 'desc', user: str = '', op: str = '', dtype: str = '', category: str = '', principal=Depends(identity)):
         from autofusex.server import baize_imports
-        return _success(baize_imports.listing(store, principal, after=after, limit=limit, q=q, state=state))
+        return _success(baize_imports.listing(store, principal, after=after, limit=limit, q=q, state=state, page=page, sort=sort, user=user, op=op, dtype=dtype, category=category))
 
     @route('/api/source-cases', 'POST')
     def source_case(body: m.SourceBundle, principal=Depends(writer)):

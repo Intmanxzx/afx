@@ -4,6 +4,8 @@ import hashlib
 import json
 import re
 import sqlite3
+import time
+from pathlib import PurePosixPath
 
 from autofusex.client.artifacts import atomic
 from autofusex.workloads.baize.assets import register, put_bytes
@@ -24,6 +26,9 @@ def upload(store, principal, body):
     key = hashlib.sha256((record['path'] + ':' + record['source_sha256']).encode()).hexdigest()
     record['import_key'] = key
     record['contributors'] = [principal.user_id]
+    record['uploaded_at'] = time.time_ns() // 1000000
+    record['uploaded_by'] = principal.user_id
+    enrich(root, record)
     db = index(root)
     try:
         with db:
@@ -39,10 +44,24 @@ def save_record(db, record):
     previous = db.execute('SELECT record FROM imports WHERE key=?', (record['import_key'],)).fetchone()
     contributors = set(record.get('contributors', []))
     if previous:
-        contributors.update(json.loads(previous[0]).get('contributors', []))
+        old = json.loads(previous[0])
+        contributors.update(old.get('contributors', []))
+        for field in ('uploaded_at', 'uploaded_by'):
+            if field in old:
+                record[field] = old[field]
     record['contributors'] = sorted(contributors)
     db.execute('INSERT OR REPLACE INTO imports VALUES (?,?,?,?)',
                (record['import_key'], record['path'], record['state'], json.dumps(record)))
+
+
+def enrich(root, record):
+    record['name'] = PurePosixPath(record['path']).stem
+    if record.get('extraction_sha256'):
+        from autofusex.workloads.baize.features import source_features
+        path = root / 'extracted' / record['extraction_sha256'] / 'factory.py'
+        record['features'] = source_features(path.read_text())
+    else:
+        record['features'] = dict(basis='source', ops=[], dtypes=[], shapes=[])
 
 
 def index(root):
@@ -87,6 +106,13 @@ def index(root):
                     save_record(db, record)
                     atomic(root / 'records' / (record['import_key'] + '.json'), record)
             db.execute("INSERT INTO metadata VALUES ('shared-v1')")
+        if not db.execute("SELECT 1 FROM metadata WHERE key='library-v4'").fetchone():
+            for (raw,) in db.execute('SELECT record FROM imports').fetchall():
+                record = json.loads(raw)
+                enrich(root, record)
+                save_record(db, record)
+                atomic(root / 'records' / (record['import_key'] + '.json'), record)
+            db.execute("INSERT INTO metadata VALUES ('library-v4')")
         db.commit()
         return db
     except Exception:
@@ -94,26 +120,49 @@ def index(root):
         raise
 
 
-def listing(store, principal, *, after='', limit=100, q='', state=''):
-    if after and not re.fullmatch('[0-9a-f]{64}', after):
-        raise ValueError('invalid import cursor')
-    if state not in {'', 'extracted', 'skipped', 'unsupported'} or not 1 <= limit <= 200 or len(q) > 256:
+def listing(store, principal, *, after='', limit=100, q='', state='', page=1, sort='desc', user='', op='', dtype='', category=''):
+    import shlex
+    if not 1 <= limit <= 200 or len(q) > 256 or page < 1 or sort not in {'asc', 'desc'}:
         raise ValueError('invalid import filters')
-    root = directory(store, principal)
-    db = index(root)
+    db = index(directory(store, principal))
     try:
-        clauses, args = [], []
-        if state:
-            clauses.append('state=?'); args.append(state)
-        if q:
-            clauses.append('instr(lower(path),lower(?))>0'); args.append(q)
-        where = ' AND '.join(clauses) or '1'
-        total = db.execute('SELECT count(*) FROM imports WHERE ' + where, args).fetchone()[0]
-        counts = dict(db.execute('SELECT state,count(*) FROM imports GROUP BY state'))
-        rows = db.execute('SELECT record FROM imports WHERE ' + where + ' AND key>? ORDER BY key LIMIT ?',
-                          [*args, after, limit + 1]).fetchall()
-        items = [json.loads(row[0]) for row in rows[:limit]]
-        return dict(items=items, total=total, counts=counts,
-                    next_cursor=items[-1]['import_key'] if len(rows) > limit else None)
+        clauses, args = ["state='extracted'"], []
+        fields = {'name': "json_extract(record,'$.name')", 'path':'path',
+                  'user':"json_extract(record,'$.contributors')", 'op':"json_extract(record,'$.features.ops')",
+                  'dtype':"json_extract(record,'$.features.dtypes')", 'shape':"json_extract(record,'$.features.shapes')",
+                  'category':"json_extract(record,'$.features.categories')", 'status':'state', 'source':"'baize'"}
+        def term(field, value, negative=False):
+            if field not in fields:
+                raise ValueError('unsupported Baize search field: ' + field)
+            values = value.split(',')
+            if field in {'user','op','dtype','category'}:
+                condition = 'EXISTS (SELECT 1 FROM json_each(' + fields[field] + ') WHERE value IN (' + ','.join('?' for _ in values) + '))'
+            elif field in {'status','source'}:
+                condition = fields[field] + ' IN (' + ','.join('?' for _ in values) + ')'
+            else:
+                condition = '(' + ' OR '.join('instr(lower(' + fields[field] + '),lower(?))>0' for _ in values) + ')'
+            clauses.append(('NOT ' if negative else '') + '(' + condition + ')')
+            args.extend(values)
+        for field,value in (('status',state),('user',user),('op',op),('dtype',dtype),('category',category)):
+            if value: term(field,value)
+        for token in shlex.split(q):
+            negative=token.startswith('-');token=token[1:] if negative else token
+            field,sep,value=token.partition(':')
+            term(field if sep else 'path',value if sep else token,negative)
+        where=' AND '.join(clauses)
+        total=db.execute('SELECT count(*) FROM imports WHERE '+where,args).fetchone()[0]
+        counts=dict(db.execute("SELECT state,count(*) FROM imports WHERE state='extracted' GROUP BY state"))
+        facets={field:[r[0] for r in db.execute('SELECT DISTINCT value FROM imports,json_each('+fields[field]+") WHERE state='extracted' ORDER BY value")] for field in ('user','op','dtype','category')}
+        direction='DESC' if sort=='desc' else 'ASC'
+        ordered=" ORDER BY CAST(json_extract(record,'$.uploaded_at') AS INTEGER) "+direction+',key '+direction
+        offset=(page-1)*limit
+        if after:
+            keys=[r[0] for r in db.execute('SELECT key FROM imports WHERE '+where+ordered,args)]
+            if after not in keys: raise ValueError('invalid import cursor')
+            offset=keys.index(after)+1
+        rows=db.execute('SELECT record FROM imports WHERE '+where+ordered+' LIMIT ? OFFSET ?', [*args,limit,offset]).fetchall()
+        items=[json.loads(row[0]) for row in rows]
+        return dict(items=items,total=total,counts=counts,facets=facets,page=page,page_size=limit,total_pages=(total+limit-1)//limit,
+                    next_cursor=items[-1]['import_key'] if items and offset+limit<total else None)
     finally:
         db.close()

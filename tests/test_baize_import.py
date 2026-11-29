@@ -197,3 +197,28 @@ def test_private_assets_migrate_to_shared_library(tmp_path):
     shared = directory(store, bob)
     assert (shared / 'sources' / record['source_sha256'] / 'original.py').read_bytes() == SOURCE.encode()
     assert (old / 'sources' / record['source_sha256'] / 'original.py').exists()
+
+
+def test_library_time_features_search_and_skip(tmp_path, monkeypatch):
+    import base64
+    from types import SimpleNamespace
+    from autofusex.server.auth import Principal
+    from autofusex.server import baize_imports as library
+    store = SimpleNamespace(dir=tmp_path)
+    user = Principal('alice', 'developer', 1)
+    def upload(name, source, timestamp):
+        monkeypatch.setattr(library.time, 'time_ns', lambda: timestamp * 1000000)
+        return library.upload(store, user, dict(path=name, data=base64.b64encode(source.encode()).decode()))
+    upload('old.py', SOURCE, 1000)
+    upload('new.py', SOURCE.replace('return x + 1','return torch.abs(x)'), 2000)
+    upload('tf.py', 'import tensorflow as tf', 3000)
+    upload('broken.py', 'def broken(', 3500)
+    result = library.listing(store,user,limit=1)
+    assert result['total'] == 2 and result['total_pages'] == 2
+    assert result['items'][0]['name'] == 'new'
+    assert library.listing(store,user,limit=1,page=2)['items'][0]['name'] == 'old'
+    assert library.listing(store,user,sort='asc')['items'][0]['name'] == 'old'
+    assert library.listing(store,user,q='op:torch.abs dtype:float32 user:alice')['total'] == 1
+    assert library.listing(store,user,q='-op:torch.abs')['total'] == 1
+    assert result['counts'] == {'extracted': 2}
+    assert upload('old.py',SOURCE,4000)['uploaded_at'] == 1000

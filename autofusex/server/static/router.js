@@ -38,12 +38,13 @@ export async function render() {
   const ticket = ++renderToken;
   for (const a of document.querySelectorAll("#nav a")) a.classList.toggle("active", a.dataset.page === page);
   $("#search").value = params.get("q") || "";
+  $("#search").placeholder = page === "models" ? "搜索用例名称，或 category:concat dtype:float32 user:alice" : "搜索，如 backend:af-mlir status:fail category:reduce error:tiling";
   closeDrawer();
   hideActionBar();
   overviewRedraw = null;
   const currentFilter = document.querySelector(".result-filter");
   const filterable = ["overview", "discovery", "repair"].includes(page) && params.get("sub") !== "retests";
-  document.body.classList.toggle("has-result-filter", filterable);
+  document.body.classList.toggle("has-result-filter", filterable || page === "models");
   if (!filterable || currentFilter?.filterPage !== page || !currentFilter?.matchesFilter(params, page === "repair")) {
     currentFilter?.remove();
     if (filterable) {
