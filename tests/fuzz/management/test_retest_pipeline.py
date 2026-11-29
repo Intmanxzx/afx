@@ -131,3 +131,51 @@ def test_refill_preserves_existing_tasks(tmp_path):
     journal.claim_more(dict(request_key='one'))
     journal.claim_more(dict(request_key='two'))
     assert journal.pending()==[dict(task_id=1),dict(task_id=2)]
+
+
+def test_executor_passes_client_home_to_nested_queue(tmp_path, monkeypatch):
+    from autofusex.workloads.fuzz.scheduling import staged
+    ledger = TaskLedger(tmp_path/'retest'/'shared-group-test'/'tasks.sqlite')
+    identity = ledger.enqueue('F0SQR0WLFHGE5JG59LC7NA60RQ1', ExecutionConfig('cpu','cpu'), EvaluationConfig())
+    seen = threading.Event()
+    def drain(queue, database, **kwargs):
+        assert kwargs['home'] == tmp_path
+        task=queue.claim(identity);queue.complete(identity,task['claim']);seen.set()
+    monkeypatch.setattr(staged, 'drain', drain)
+    executor=Executor(home=tmp_path)
+    try:
+        executor.submit_all([dict(standalone=True,queue=str(ledger.path),database=str(tmp_path/'results.sqlite'))])
+        assert seen.wait(5)
+    finally:
+        executor.close()
+
+
+def test_stale_claim_diagnostic_preserves_new_attempt(tmp_path):
+    ledger=TaskLedger(tmp_path/'tasks.sqlite')
+    identity=ledger.enqueue('F0SQR0WLFHGE5JG59LC7NA60RQ1',ExecutionConfig('cpu','cpu'),EvaluationConfig())
+    old=ledger.claim(identity)
+    ledger.interrupt(identity,old['claim'])
+    ledger.resume(identity)
+    current=ledger.claim(identity)
+    with pytest.raises(ValueError,match='target=completed state=running revision='):
+        ledger.complete(identity,old['claim'])
+    assert ledger.get(identity)['claim'] == current['claim']
+    assert ledger.get(identity)['state'] == 'running'
+
+
+def test_pipeline_releases_retention_lock_between_ticks(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from autofusex.client import retest_pipeline as pipeline, retest_queue
+    from autofusex.client.cleanup import access
+    client=SimpleNamespace(api=SimpleNamespace(pending=lambda:[dict(task_id=1,case_source='nnsmith')]))
+    monkeypatch.setattr(pipeline,'Executor',Mock)
+    monkeypatch.setattr(pipeline,'enabled',lambda home:True)
+    monkeypatch.setattr(pipeline,'MAX_OUTSTANDING',20)
+    monkeypatch.setattr(retest_queue,'synchronize',lambda *a,**kw:0)
+    def sleep(_):
+        with access(tmp_path,exclusive=True):
+            pass
+        raise RuntimeError('finished probe')
+    monkeypatch.setattr(pipeline.time,'sleep',sleep)
+    with pytest.raises(RuntimeError,match='finished probe'):
+        pipeline.run(client,tmp_path)

@@ -186,3 +186,58 @@ def test_cleaned_results_report_retention_status(tmp_path):
     result=read(tmp_path,row)
     assert not result['available'] and result['cleanup']['state']=='cleaned'
     assert result['items']==[]
+
+
+def test_legacy_debug_is_reclaimed_under_existing_policy(tmp_path):
+    store = Store(tmp_path)
+    legacy = tmp_path/'autofuse_compile_debug'/'old'
+    legacy.mkdir(parents=True)
+    (legacy/'dump').write_text('old')
+    age(legacy.parent)
+    report = sweep(store, NOW)
+    assert report['debug_files_removed'] == 1
+    assert not (tmp_path/'autofuse_compile_debug').exists()
+
+
+def test_upgrade_retention_protects_current_rollback_and_active_stage(tmp_path):
+    store = Store(tmp_path)
+    root = tmp_path/'update-artifacts'
+    for name in ['obsolete', 'current', 'recent']:
+        d = root/name/'previous';d.mkdir(parents=True);(d/'package.whl').write_text('wheel')
+    age(root/'obsolete');age(root/'current')
+    store.put('client_switch', dict(state='staging'))
+    sweep(store, NOW)
+    assert (root/'obsolete').exists()
+    store.put('client_switch', dict(state='succeeded', previous=dict(wheels=str(root/'current'/'previous'))))
+    report = sweep(store, NOW)
+    assert report['update_artifacts_removed'] == 1
+    assert (root/'current').exists() and (root/'recent').exists()
+
+
+def test_retest_retention_requires_all_receipts_and_idle_queue(tmp_path):
+    from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
+    from autofusex.contracts.execution import ExecutionConfig, EvaluationConfig
+    store = Store(tmp_path)
+    root = tmp_path/'retest';root.mkdir()
+    directory = root/'shared-group-test'
+    ledger = TaskLedger(directory/'tasks.sqlite')
+    identity = ledger.enqueue('F0SQR0WLFHGE5JG59LC7NA60RQ1', ExecutionConfig('cpu','cpu'), EvaluationConfig())
+    task = ledger.claim(identity);ledger.complete(identity, task['claim'])
+    for i, delivered in [(1, True), (2, False)]:
+        (root/f'task-{i}.json').write_text(json.dumps(dict(delivered=delivered, queue=str(ledger.path), database=str(directory/'results.sqlite'))))
+    age(root)
+    sweep(store, NOW)
+    assert directory.exists() and (root/'task-1.json').exists()
+    p = root/'task-2.json';v=json.loads(p.read_text());v['delivered']=True;p.write_text(json.dumps(v));age(root)
+    (root/'claims.json').write_text(json.dumps(dict(tasks=[dict(task_id=2)])))
+    sweep(store, NOW);assert directory.exists()
+    (root/'claims.json').write_text(json.dumps(dict(tasks=[])))
+    age(directory)
+    from autofusex.execution.scheduling.ownership import own_queue
+    with own_queue(ledger):
+        sweep(store, NOW)
+        assert directory.exists() and (root/'task-1.json').exists()
+    age(directory)
+    report = sweep(store, NOW)
+    assert report['retest_queues_removed'] == 1 and report['retest_receipts_removed'] == 2
+    assert not directory.exists()

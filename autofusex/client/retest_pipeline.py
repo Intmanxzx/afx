@@ -21,8 +21,9 @@ TERMINAL = {'completed', 'cancelled', 'interrupted'}
 
 
 class Executor:
-    def __init__(self, runtime=None):
+    def __init__(self, runtime=None, home=None):
         self.runtime = runtime
+        self.home = home
         self.condition = threading.Condition()
         self.queues = {}
         self.stopping = False
@@ -63,7 +64,7 @@ class Executor:
                 if pending:
                     drain(ledger, saved['database'], timeout=quantity(saved.get('timeout', '120s')),
                           keep_alive=lambda: self._keep_alive(queue), admission_lock=self.condition,
-                          runtime=self.runtime)
+                          runtime=self.runtime, home=self.home)
                 with self.condition:
                     # Admission can race the empty-queue exit. Recheck under the
                     # same mutex as submit_all before discarding this queue.
@@ -121,25 +122,26 @@ def run(client, home):
     from autofusex.client.platform_transport import fresh_installed
     from autofusex.client.retest_queue import synchronize
     home = Path(home)
-    # Retention must not remove receipts/databases while the execution thread
-    # is using them between network synchronization calls.
-    with access(home):
-        runtime = None
-        if getattr(client, 'startup_spec', None) is not None:
-            import copy
-            from autofusex.execution.task_policy import resolve_resources, budget_for
-            spec = copy.deepcopy(client.startup_spec)
-            spec['execution']['devices'] = list(client.devices)
-            resolve_resources(home, spec)
-            runtime = dict(budget=budget_for(spec), devices=list(client.devices), timeout=spec['execution']['timeout'])
-        executor = Executor(runtime)
-        next_claim = 0.0
-        previous = signal.getsignal(signal.SIGTERM)
-        def terminate(signum, frame):
-            raise KeyboardInterrupt
-        signal.signal(signal.SIGTERM, terminate)
-        try:
-            while True:
+    # Admission/upload holds the retention reader lock in synchronize().
+    # The executor owns its queue inode; retaining a global reader for this
+    # whole loop would prevent any cleanup during continuous retesting.
+    runtime = None
+    if getattr(client, 'startup_spec', None) is not None:
+        import copy
+        from autofusex.execution.task_policy import resolve_resources, budget_for
+        spec = copy.deepcopy(client.startup_spec)
+        spec['execution']['devices'] = list(client.devices)
+        resolve_resources(home, spec)
+        runtime = dict(budget=budget_for(spec), devices=list(client.devices), timeout=spec['execution']['timeout'])
+    executor = Executor(runtime, home=home)
+    next_claim = 0.0
+    previous = signal.getsignal(signal.SIGTERM)
+    def terminate(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, terminate)
+    try:
+        while True:
+            with access(home):
                 executor.check()
                 tasks = client.api.pending()
                 accepting = enabled(home)
@@ -164,11 +166,11 @@ def run(client, home):
                     logging.info('retest receipts completed: %s; outstanding: %s', finished, len(client.api.pending()))
                 if not accepting:
                     return
-                # Short wake-up while execution proceeds; no per-batch restart.
-                time.sleep(.2)
-        except (KeyboardInterrupt, SystemExit):
-            executor.cancel()
-            raise
-        finally:
-            executor.close()
-            signal.signal(signal.SIGTERM, previous)
+            # Short wake-up while execution proceeds; no per-batch restart.
+            time.sleep(.2)
+    except (KeyboardInterrupt, SystemExit):
+        executor.cancel()
+        raise
+    finally:
+        executor.close()
+        signal.signal(signal.SIGTERM, previous)

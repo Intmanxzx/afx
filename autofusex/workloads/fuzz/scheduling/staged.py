@@ -22,13 +22,14 @@ from autofusex.contracts.serialization import fingerprint
 from autofusex.execution.storage.lifecycle import stamp
 
 
-def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_alive=None, admission_lock=None, runtime=None):
+def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_alive=None, admission_lock=None, runtime=None, home=None):
     from autofusex.workloads.fuzz.scheduling.supervisor import _bind_results, _reconcile, _tasks, _validate_task
     from autofusex.execution.scheduling.ownership import own_queue
     from autofusex.execution.scheduling.budgets import read_policy, Budget, group_rss, scratch_size
     from autofusex.execution.scheduling.placement import candidates
     from autofusex.workloads.fuzz.scheduling.campaign import refill
     database = Path(database).resolve()
+    home = Path(home) if home is not None else ledger.path.parent.parent
     budget = read_policy(ledger) or Budget()
     ownership = own_queue(ledger) if _owned_fd is None else nullcontext(_owned_fd)
     with ownership as fd, tempfile.TemporaryDirectory(prefix='.stage-window-',dir=ledger.path.parent) as scratch:
@@ -56,7 +57,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                     exclude_ops=[] if policy.get('ops') else policy.get('exclude_ops',[])
                     ops=policy.get('ops',[])
         pool = Pool(budget,scratch,fd,discover(sorted(names)),max_tasks=budget.worker_max_tasks,
-                    debug_home=os.environ.get('AFX_TASK_HOME', ledger.path.parent.parent))
+                    debug_home=os.environ.get('AFX_TASK_HOME', home))
         if budget.device_budget_bytes:
             for device in pool.devices: device.capacity=min(device.capacity,budget.device_budget_bytes)
         cases, sessions, stages = {}, {}, {}
@@ -65,7 +66,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
         completed_attempts = []
         window_summary = dict(summary)
         from autofusex.execution.runtime import Reporter
-        reporter=Reporter(ledger.path.parent.parent,pool.devices)
+        reporter=Reporter(home,pool.devices)
         finalizer = ThreadPoolExecutor(max_workers=1,thread_name_prefix="stage-facts")
         finalized = {}
         if _ready: _ready()
@@ -266,7 +267,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                         events[name] = dict(case.admitted, monotonic_ns=mono, wall_time=wall.isoformat())
                 job['provenance']={'device_uuid':session.uuid,'device_model':next((d.model for d in pool.devices if d.uuid==session.uuid),None)}
                 job.update(result=s.output['result'],save=json.loads(session.task['execution'])['save_results'],
-                           database=str(database),attempt_id=session.task['attempt_id'],task=session.task,events=events,home=str(ledger.path.parent.parent))
+                           database=str(database),attempt_id=session.task['attempt_id'],task=session.task,events=events,home=str(home))
             return job
 
         def finish(s,response):

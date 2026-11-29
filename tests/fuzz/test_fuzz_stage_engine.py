@@ -403,3 +403,21 @@ def test_worker_key_includes_compile_threads(tmp_path, monkeypatch):
     finally:
         pool.leases.clear()
         pool.close()
+
+
+@pytest.mark.skipif(sys.platform!='linux', reason='Linux managed runtime')
+def test_nested_retest_queue_reports_to_client_home(tmp_path, monkeypatch):
+    from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
+    from autofusex.workloads.fuzz.scheduling.staged import drain
+    from autofusex.execution.scheduling.budgets import write_policy
+    from autofusex.client.platform_sync import runtime_snapshots
+    home=tmp_path/'client';home.mkdir()
+    (home/'platform-client.json').write_text('{}')
+    ledger=TaskLedger(home/'retest'/'shared-group-test'/'tasks.sqlite')
+    identity=ledger.enqueue(CURRENT_SEED,ExecutionConfig('cpu','cpu',1,scheduling='staged'),EvaluationConfig())
+    write_policy(ledger,Budget(cpu_workers=1))
+    drain(ledger,ledger.path.parent/'results.sqlite',home=home)
+    assert ledger.get(identity)['state']=='completed'
+    snapshots=runtime_snapshots(home)
+    assert len(snapshots)==1 and snapshots[0]['state']=='idle'
+    assert not (home/'retest'/'runtime').exists()
