@@ -2,9 +2,12 @@
 import { el, api, rkey, time } from "./core.js";
 import { PAGES, render } from "./router.js";
 import { baizeImportPanel } from './baize-import.js';
+import { baizeLibrary } from './baize-library.js';
 
 PAGES.models = async root => {
-  root.append(baizeImportPanel());
+  const library = baizeLibrary();
+  root.append(baizeImportPanel(library.refresh), library.panel);
+  await library.refresh();
   const data = await api('/api/source-jobs');
   root.append(el('section', {class:'panel'}, el('h2', {}, '导入用例与整网任务'),
     el('p', {}, '通过 afx case import 登记用例，使用 afx case run --submit 提交。结果按用例版本记录，独立于小图统计。')));

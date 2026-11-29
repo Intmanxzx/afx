@@ -1,19 +1,20 @@
-"""Owner-scoped static import assets. Uploaded Python is never executed here."""
+"""Shared import assets with contributor provenance. Never executes Python."""
 import base64
 import hashlib
 import json
+import re
+import sqlite3
 
 from autofusex.client.artifacts import atomic
-from autofusex.workloads.baize.assets import register
+from autofusex.workloads.baize.assets import register, put_bytes
 
 
 def directory(store, principal):
-    principal.require_write()
-    owner = hashlib.sha256(principal.user_id.encode()).hexdigest()
-    return store.dir / 'baize' / owner
+    return store.dir / 'baize' / 'shared'
 
 
 def upload(store, principal, body):
+    principal.require_write()
     root = directory(store, principal)
     try:
         raw = base64.b64decode(body['data'], validate=True)
@@ -22,13 +23,97 @@ def upload(store, principal, body):
     record = register(root, body['path'], raw)
     key = hashlib.sha256((record['path'] + ':' + record['source_sha256']).encode()).hexdigest()
     record['import_key'] = key
-    atomic(root / 'records' / (key + '.json'), record)
+    record['contributors'] = [principal.user_id]
+    db = index(root)
+    try:
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            save_record(db, record)
+            atomic(root / 'records' / (key + '.json'), record)
+    finally:
+        db.close()
     return record
 
 
-def listing(store, principal, *, after='', limit=100):
-    root = directory(store, principal) / 'records'
-    paths = sorted(p for p in root.glob('*.json') if p.stem > after)
-    selected = paths[:limit]
-    return dict(items=[json.loads(p.read_text()) for p in selected],
-                next_cursor=selected[-1].stem if len(paths) > limit else None)
+def save_record(db, record):
+    previous = db.execute('SELECT record FROM imports WHERE key=?', (record['import_key'],)).fetchone()
+    contributors = set(record.get('contributors', []))
+    if previous:
+        contributors.update(json.loads(previous[0]).get('contributors', []))
+    record['contributors'] = sorted(contributors)
+    db.execute('INSERT OR REPLACE INTO imports VALUES (?,?,?,?)',
+               (record['import_key'], record['path'], record['state'], json.dumps(record)))
+
+
+def index(root):
+    root.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(root / 'index.sqlite', timeout=30)
+    try:
+        db.execute('BEGIN IMMEDIATE')
+        db.execute('CREATE TABLE IF NOT EXISTS imports (key TEXT PRIMARY KEY, path TEXT NOT NULL, state TEXT NOT NULL, record TEXT NOT NULL)')
+        db.execute('CREATE INDEX IF NOT EXISTS imports_state ON imports(state,key)')
+        db.execute('CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY)')
+        if not db.execute("SELECT 1 FROM metadata WHERE key='migrated'").fetchone():
+            for path in sorted((root / 'records').glob('*.json')):
+                save_record(db, json.loads(path.read_text()))
+            db.execute("INSERT INTO metadata VALUES ('migrated')")
+        if not db.execute("SELECT 1 FROM metadata WHERE key='shared-v1'").fetchone():
+            owners = {}
+            core = root.parent.parent / 'core.db'
+            if core.exists():
+                with sqlite3.connect(core) as users:
+                    owners = {hashlib.sha256(row[0].encode()).hexdigest(): row[0]
+                              for row in users.execute('SELECT user_id FROM users')}
+            for legacy in sorted(root.parent.iterdir()):
+                if not re.fullmatch('[0-9a-f]{64}', legacy.name) or not legacy.is_dir():
+                    continue
+                for path in sorted((legacy / 'records').glob('*.json')):
+                    record = json.loads(path.read_text())
+                    for section, field, filename in (('sources', 'source_sha256', 'original.py'),
+                                                      ('extracted', 'extraction_sha256', 'factory.py')):
+                        digest = record.get(field)
+                        if digest is None:
+                            continue
+                        if not re.fullmatch('[0-9a-f]{64}', digest):
+                            raise ValueError('invalid legacy asset digest')
+                        raw = (legacy / section / digest / filename).read_bytes()
+                        if hashlib.sha256(raw).hexdigest() != digest:
+                            raise ValueError('legacy asset checksum mismatch')
+                        destination = root / section / digest / filename
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        put_bytes(destination, raw)
+                    if legacy.name in owners:
+                        record['contributors'] = [owners[legacy.name]]
+                    save_record(db, record)
+                    atomic(root / 'records' / (record['import_key'] + '.json'), record)
+            db.execute("INSERT INTO metadata VALUES ('shared-v1')")
+        db.commit()
+        return db
+    except Exception:
+        db.close()
+        raise
+
+
+def listing(store, principal, *, after='', limit=100, q='', state=''):
+    if after and not re.fullmatch('[0-9a-f]{64}', after):
+        raise ValueError('invalid import cursor')
+    if state not in {'', 'extracted', 'skipped', 'unsupported'} or not 1 <= limit <= 200 or len(q) > 256:
+        raise ValueError('invalid import filters')
+    root = directory(store, principal)
+    db = index(root)
+    try:
+        clauses, args = [], []
+        if state:
+            clauses.append('state=?'); args.append(state)
+        if q:
+            clauses.append('instr(lower(path),lower(?))>0'); args.append(q)
+        where = ' AND '.join(clauses) or '1'
+        total = db.execute('SELECT count(*) FROM imports WHERE ' + where, args).fetchone()[0]
+        counts = dict(db.execute('SELECT state,count(*) FROM imports GROUP BY state'))
+        rows = db.execute('SELECT record FROM imports WHERE ' + where + ' AND key>? ORDER BY key LIMIT ?',
+                          [*args, after, limit + 1]).fetchall()
+        items = [json.loads(row[0]) for row in rows[:limit]]
+        return dict(items=items, total=total, counts=counts,
+                    next_cursor=items[-1]['import_key'] if len(rows) > limit else None)
+    finally:
+        db.close()

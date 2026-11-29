@@ -117,7 +117,7 @@ def test_materialized_graph_roundtrip(tmp_path):
     assert torch.equal(graph.module()(*inputs, **kwargs), torch.ones(4))
 
 
-def test_web_import_is_idempotent_and_owner_scoped(tmp_path):
+def test_web_import_is_shared_and_contributors_are_preserved(tmp_path):
     import base64
     from types import SimpleNamespace
     from autofusex.server.auth import Principal, ANONYMOUS, AuthError
@@ -127,7 +127,10 @@ def test_web_import_is_idempotent_and_owner_scoped(tmp_path):
     body = dict(path='folder/test.py', data=base64.b64encode(SOURCE.encode()).decode())
     assert upload(store, alice, body) == upload(store, alice, body)
     assert len(listing(store, alice)['items']) == 1
-    assert listing(store, bob)['items'] == []
+    assert len(listing(store, bob)['items']) == 1
+    shared = upload(store, bob, body)
+    assert shared['contributors'] == ['alice', 'bob']
+    assert len(listing(store, ANONYMOUS)['items']) == 1
     with pytest.raises(AuthError):
         upload(store, ANONYMOUS, body)
 
@@ -148,3 +151,49 @@ def test_upload_http_and_large_source(tmp_path):
         assert response.status_code == 200, response.text
         assert response.json()['data']['state'] == 'extracted'
         assert len(client.get('/api/baize/imports', headers=headers).json()['data']['items']) == 1
+
+
+def test_library_migration_filters_and_pagination(tmp_path):
+    import base64
+    import json
+    from types import SimpleNamespace
+    from autofusex.server.auth import Principal
+    from autofusex.server.baize_imports import upload, listing, directory
+    store = SimpleNamespace(dir=tmp_path)
+    user = Principal('alice', 'developer', 1)
+    records = []
+    for name in ('a.py', 'b.py', 'nested/c.py'):
+        records.append(upload(store, user, dict(path=name, data=base64.b64encode(SOURCE.encode()).decode())))
+    root = directory(store, user)
+    (root / 'index.sqlite').unlink()
+    first = listing(store, user, limit=2)
+    assert first['total'] == 3 and first['counts'] == {'extracted': 3}
+    second = listing(store, user, limit=2, after=first['next_cursor'])
+    assert len(second['items']) == 1 and second['next_cursor'] is None
+    assert len({i['import_key'] for i in first['items'] + second['items']}) == 3
+    assert listing(store, user, q='NESTED')['items'][0]['path'] == 'nested/c.py'
+    assert listing(store, user, state='skipped')['total'] == 0
+    assert listing(store, user, q='%')['total'] == 0
+    with pytest.raises(ValueError):
+        listing(store, user, after='../bad')
+
+
+def test_private_assets_migrate_to_shared_library(tmp_path):
+    import hashlib
+    import json
+    from types import SimpleNamespace
+    from autofusex.server.auth import Principal
+    from autofusex.server.baize_imports import listing, directory
+    store = SimpleNamespace(dir=tmp_path)
+    alice = Principal('alice', 'developer', 1)
+    bob = Principal('bob', 'developer', 2)
+    old = tmp_path / 'baize' / hashlib.sha256(b'alice').hexdigest()
+    record = register(old, 'legacy.py', SOURCE.encode())
+    record['import_key'] = hashlib.sha256(('legacy.py:' + record['source_sha256']).encode()).hexdigest()
+    (old / 'records').mkdir()
+    (old / 'records' / (record['import_key'] + '.json')).write_text(json.dumps(record))
+    assert listing(store, bob)['total'] == 1
+    assert listing(store, alice)['total'] == 1
+    shared = directory(store, bob)
+    assert (shared / 'sources' / record['source_sha256'] / 'original.py').read_bytes() == SOURCE.encode()
+    assert (old / 'sources' / record['source_sha256'] / 'original.py').exists()

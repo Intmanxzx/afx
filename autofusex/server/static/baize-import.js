@@ -1,7 +1,7 @@
 "use strict";
 import { el, api } from './core.js';
 
-export function baizeImportPanel() {
+export function baizeImportPanel(onImported = () => {}) {
   const status = el('p', {role:'status'}, '支持多个 Python 文件或目录。来源：baize；仅提取 Torch 用例。');
   const output = el('div');
   const files = el('input', {type:'file', accept:'.py', multiple:true, hidden:true, tabIndex:-1});
@@ -30,7 +30,7 @@ export function baizeImportPanel() {
         } catch (error) { failed++; output.append(el('p', {}, path + '：' + error.message)); }
         count++; status.textContent = `已处理 ${count} 个文件：提取 ${extracted}，跳过 ${skipped}，不支持 ${unsupported}，上传失败 ${failed}`;
       }
-    } finally { busy = false; files.disabled = drop.disabled = false; }
+    } finally { busy = false; files.disabled = drop.disabled = false; await onImported(); }
   }
   files.onchange = async () => {
     await upload([...files.files].map(file => ({file, path:file.name})));
