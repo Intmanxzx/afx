@@ -421,3 +421,32 @@ def test_nested_retest_queue_reports_to_client_home(tmp_path, monkeypatch):
     snapshots=runtime_snapshots(home)
     assert len(snapshots)==1 and snapshots[0]['state']=='idle'
     assert not (home/'retest'/'runtime').exists()
+
+
+def test_record_to_torch_initialization_has_fixed_separate_rss_baseline(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from autofusex.workloads.fuzz.scheduling import pool as module
+    from autofusex.execution.scheduling import budgets
+    pool=Pool(Budget(cpu_workers=1),tmp_path,0,[],max_tasks=100)
+    worker=dict(socket=SimpleNamespace(settimeout=lambda _:None),identity='worker',
+                child=SimpleNamespace(pid=123),count=0,rss_floor=None,
+                scratch=SimpleNamespace(name=str(tmp_path)),busy=False)
+    pool.workers.append(worker)
+    monkeypatch.setattr(pool,'_worker',lambda key:worker)
+    retired=[]
+    monkeypatch.setattr(pool,'_retire',lambda w:retired.append(w))
+    monkeypatch.setattr(module,'send',lambda *a:None)
+    monkeypatch.setattr(module,'receive',lambda *a:dict(ok=True,value={}))
+    samples=iter([200,1100,1200,1200,1400])
+    monkeypatch.setattr(budgets,'group_rss',lambda pid:next(samples)*1024**2)
+    monkeypatch.setattr(budgets,'scratch_size',lambda _:0)
+    try:
+        for kind in ['record','compare','record','generate']:
+            response=pool._run('stage',('cpu','cpu',1),{'kind':kind},30)
+            assert not retired
+        assert response['rss_baseline_bytes']==1100*1024**2
+        pool._run('stage',('cpu','cpu',1),{'kind':'reference'},30)
+        assert retired==[worker]
+        assert pool.stats['recycled']=={'rss_growth':1}
+    finally:
+        pool.close()
