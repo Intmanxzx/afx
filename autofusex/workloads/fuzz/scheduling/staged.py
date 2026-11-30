@@ -353,7 +353,21 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
             elif s.kind==Kind.RECORD:
                 if response['ok']:
                     if not session.task.get('_auxiliary'):
-                        ledger.complete(session.task['id'],session.task['claim']);summary['completed']+=1
+                        # A stop/recovery watcher can interrupt the claim after
+                        # the record worker has persisted its result but before
+                        # this acknowledgement.  Treat that race as an already
+                        # terminal claim; crashing the drain here used to leave
+                        # the retest runner stuck and repeatedly re-submit
+                        # stale work.
+                        try:
+                            ledger.complete(session.task['id'],session.task['claim'])
+                            summary['completed']+=1
+                        except ValueError as exc:
+                            current = ledger.get(session.task['id'])
+                            if current['state'] in {'interrupted','cancelled','completed'}:
+                                summary['interrupted'] += current['state'] != 'completed'
+                            else:
+                                raise
                     completed_attempts.append(session.task['attempt_id'])
                     reporter.record(s.output['result'],json.loads(session.task['execution'])['backend'])
                     if response['value'].get('status')!='ok':summary['failed']+=1
