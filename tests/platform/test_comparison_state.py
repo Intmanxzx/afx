@@ -90,3 +90,23 @@ def test_tag_search_uses_same_chip_and_exposes_evidence(env):
     assert queries.backend_stats(store, 'af-mlir', q='tag:ALegacyPassMlirFail')['groups'][0]['total'] == 1
     with pytest.raises(search.SearchError):
         search.parse('tag:unrecognised')
+
+
+def test_comparison_page_clamps_and_empty_total(env):
+    from autofusex.server import queries
+    store, ingestor, principal = env
+    upload(ingestor, principal, body([
+        item('page-legacy-001', backend='af-legacy'),
+        item('page-mlir-001', status='timeout'),
+    ]))
+    page = queries.case_page(store, q='tag:ALegacyPassMlirFail', results='timeout', page=99, limit=1)
+    assert (page['total'], page['page'], len(page['groups'])) == (1, 1, 1)
+    empty = queries.case_page(store, q='tag:ABothPass', results='pass', page=99)
+    assert (empty['total'], empty['page'], empty['groups']) == (0, 1, [])
+
+
+def test_result_filter_uses_covering_index():
+    from autofusex.server import search
+    predicate, _ = search.visual_query(results='pass,environment').head_sql()
+    assert search.execution_source(predicate) == 'executions e INDEXED BY executions_filter'
+    assert search.execution_source("e.log_summary LIKE 'error%'") == 'executions e'

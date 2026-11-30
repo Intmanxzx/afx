@@ -113,7 +113,7 @@ def _join(parts):
 
 def execution_source(predicate):
     """Use the narrow covering index only when it contains every predicate field."""
-    columns = set(re.findall(r'\be.([a-z_]+)', predicate))
+    columns = set(re.findall(r'\be\.([a-z_]+)', predicate))
     covered = {'exec_id', 'backend', 'npu_arch', 'function_status', 'fail_stage', 'accuracy_status', 'user_id'}
     if 'case_comparisons' in predicate and columns <= covered | {'case_id', 'case_revision'}:
         return 'executions e INDEXED BY executions_comparison_filter'

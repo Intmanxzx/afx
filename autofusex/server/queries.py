@@ -249,17 +249,32 @@ def case_page(store: Store, *, after: int | None = None, limit: int = 50, backen
                 f"SELECT case_id FROM ({selector}) WHERE case_id<? ORDER BY case_id DESC LIMIT ?",
                 [*args, cursor, limit])]
     else:
-        # One WAL snapshot for exact filtered count and page IDs. Only this page's
-        # cases/executions are hydrated below; no preceding pages cross into Python.
-        with snapshot(conn):
+        # Materialize matching IDs once: counting and paging a selective tag
+        # cohort otherwise repeats all head lookups and deduplication. Keep
+        # broad case-ordered selectors streaming for their cheap page lookup.
+        if query is not None and search.comparison_join(query):
             with search.time_limit(conn):
-                total = conn.execute(f"SELECT COUNT(*) FROM ({selector})", args).fetchone()[0]
-                total_pages = (total + limit - 1) // limit
-                page = min(page, max(1, total_pages))
-            with search.time_limit(conn):
-                ids = [r[0] for r in conn.execute(
-                    f"{selector} ORDER BY 1 DESC LIMIT ? OFFSET ?",
-                    [*args, limit, (page - 1) * limit])]
+                rows = conn.execute(
+                    f"WITH matched AS MATERIALIZED ({selector}), "
+                    "totals AS (SELECT COUNT(*) AS total FROM matched), "
+                    "selected AS (SELECT case_id FROM matched ORDER BY case_id DESC LIMIT ? "
+                    "OFFSET (SELECT (MIN(?, MAX(1, (total+?-1)/?))-1)*? FROM totals)) "
+                    "SELECT total, case_id FROM totals LEFT JOIN selected ON 1 ORDER BY case_id DESC",
+                    [*args, limit, page, limit, limit, limit]).fetchall()
+            total = rows[0][0]
+            total_pages = (total + limit - 1) // limit
+            page = min(page, max(1, total_pages))
+            ids = [row[1] for row in rows if row[1] is not None]
+        else:
+            with snapshot(conn):
+                with search.time_limit(conn):
+                    total = conn.execute(f"SELECT COUNT(*) FROM ({selector})", args).fetchone()[0]
+                    total_pages = (total + limit - 1) // limit
+                    page = min(page, max(1, total_pages))
+                with search.time_limit(conn):
+                    ids = [r[0] for r in conn.execute(
+                        f"{selector} ORDER BY 1 DESC LIMIT ? OFFSET ?",
+                        [*args, limit, (page - 1) * limit])]
     groups = []
     for cid in ids:
         case = dict(conn.execute(f"SELECT {_CASE_COLUMNS} FROM cases WHERE case_id=?", (cid,)).fetchone())
