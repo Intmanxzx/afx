@@ -40,9 +40,15 @@ export const COMPARISON_GROUPS = ['F', 'A', 'P'].map((prefix, i) => [
     [prefix + suffix, ['L通过/M不过', 'L不过/M通过', '双方未通过', '双方通过'][j]])
 ]);
 export const COMPARISON_TAGS = [...COMPARISON_GROUPS.flatMap(([, entries]) => entries.map(([tag]) => tag)), 'Unknown'];
+function selectedComparisonTags(params) {
+  return new Set(params.has('comparison_tags')
+    ? params.get('comparison_tags').split(',').filter(tag => COMPARISON_TAGS.includes(tag))
+    : COMPARISON_TAGS);
+}
 export function comparisonQuery(params) {
-  const tags = params.get('comparison_tags');
-  const term = tags === 'none' ? 'tag:Unknown -tag:Unknown' : tags ? 'tag:' + tags : '';
+  const tags = selectedComparisonTags(params);
+  const term = !params.has('comparison_tags') || tags.size === COMPARISON_TAGS.length ? ''
+    : tags.size ? 'tag:' + [...tags].join(',') : 'tag:Unknown -tag:Unknown';
   return [params.get('q'), term].filter(Boolean).join(' ') || null;
 }
 export const DEFAULT_BACKENDS = ["af-legacy", "af-mlir", "triton-npu"];
@@ -172,7 +178,7 @@ export function resultFilter(params, notify, arches = [], options = {}) {
   if (repair) body.append(field("算子类别", "categories", ISSUE_CATEGORIES.map(v => [v, v]), ISSUE_CATEGORIES),
     field("处理标签", "treatment", TREATMENTS, ["low", "normal", "high"]),
     field("修复状态", "status", Object.entries(STATUS_LABEL).filter(([key]) => key !== "resolved").map(([key, text]) => [key === "closed" ? "resolved,closed" : key, text]), REPAIR_DEFAULT_STATUSES));
-  const selectedTags = () => new Set(params.has('comparison_tags') ? params.get('comparison_tags').split(',') : COMPARISON_TAGS);
+  const selectedTags = () => selectedComparisonTags(params);
   const setTags = tags => { tags.add('Unknown'); change({comparison_tags: tags.size === COMPARISON_TAGS.length ? null : [...tags].join(',')}); };
   const comparisonPanel = el('section', {class:'visual-filter-comparison', 'aria-label':'后端对比'},
     el('div', {class:'filter-field-heading'}, el('h3', {}, '后端对比'),
