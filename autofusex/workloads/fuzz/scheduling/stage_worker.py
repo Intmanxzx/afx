@@ -43,6 +43,38 @@ def perform(job, device_transition=None):
     from autofusex.execution.backends import create_backend
     from autofusex.workloads.fuzz.execution import execute
     kind = job['kind']
+    if kind in {'compile', 'npu_execute'}:
+        # Explicit split-stage protocol. Backends own serialization; the
+        # worker never pickles a live callable or silently falls back.
+        from autofusex.contracts.execution import ExecutionConfig, EvaluationConfig
+        from autofusex.execution.backends import create_backend
+        config = ExecutionConfig(**job['config'])
+        import torch
+        torch.set_num_threads(config.compile_threads)
+        evaluation = EvaluationConfig(**job['evaluation'])
+        adapter = create_backend(config)
+        adapter.device_lease_wait = job.get('device_lease_wait', 0)
+        adapter.validated_shared_case = True
+        bundle = bundle_from(job['bundle'], job['directory'])
+        if not getattr(adapter.capabilities, 'transferable_compilation', False):
+            raise ValueError('backend does not support transferable compilation')
+        if kind == 'compile':
+            adapter.check(bundle, evaluation)
+            prepared = adapter.prepare(bundle)
+            artifact = adapter.export_compiled(prepared, job['artifact_directory'])
+            return {'artifact': artifact, 'directory': job['artifact_directory'],
+                    'backend': adapter.name, 'transferable': True}
+        artifact = job['artifact']
+        prepared = adapter.load_compiled(artifact, job['artifact_directory'])
+        outputs, starts = [], {}
+        from autofusex.execution.core_logs import capture_tail
+        from autofusex.workloads.fuzz.execution import execute
+        with capture_tail(forward=True):
+            result = execute(bundle, adapter, evaluation, deferred=True,
+                             outputs=outputs, shape_starts=starts, prepared=prepared)
+        output = write_arrays(Path(job['directory']) / job['output_file'], outputs)
+        return {'result': result, 'outputs': output, 'shape_starts': starts,
+                'device_memory_bytes': None, 'persistent_runtime': False}
     if kind == 'generate':
         from autofusex.workloads.fuzz.generation import materialize, workload_id
         from autofusex.workloads.fuzz.generation.runtime import source_evidence
