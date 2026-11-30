@@ -560,10 +560,22 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def failed_retest_selection():
         return _success(retests.failed_selection(store))
 
+    @route('/api/retests/batch/{batch:path}/configuration')
+    def retest_configuration(batch: str, principal=Depends(writer)):
+        return _success(retests.manual_configuration(store, principal, batch))
+
+    @route('/api/retests/batch/{batch:path}/cancel', 'POST')
+    def cancel_retest_batch(batch: str, body: m.RequestKey, principal=Depends(writer)):
+        return _success(retests.cancel_manual(store, principal, batch, data(body)))
+
+    @route('/api/retests/batch/{batch:path}/participants', 'POST')
+    def add_retest_participants(batch: str, body: m.RetestParticipants, principal=Depends(administrator)):
+        return _success(retests.add_manual_participants(store, principal, batch, data(body)))
+
     @route('/api/retests/batch/{batch:path}')
-    def retest_batch(batch: str, page: int = Query(ge=1), limit: int = Query(100, ge=1, le=200),
+    def retest_batch(batch: str, page: int = Query(1, ge=1), limit: int = Query(100, ge=1, le=200), requested_by: str | None = None,
                      principal=Depends(identity)):
-        return _success(retests.list_manual_batch(store, principal, batch, page, limit))
+        return _success(retests.list_manual_batch(store, principal, batch, page, limit, requested_by))
 
     @route('/api/retests')
     def retest_list(principal=Depends(identity)):
