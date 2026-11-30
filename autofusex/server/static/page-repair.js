@@ -142,6 +142,16 @@ function roundTaskDetail(task) {
 }
 function roundPanel(issueId, round) {
   const tasks = el("div", {class:"round-tasks", hidden:true});
+  const selected = new Set();
+  const retry = el("button", {hidden:!isAdmin(), onclick:async () => {
+    if (!selected.size) { alert("请选择需要补跑的异常任务"); return; }
+    retry.disabled = true;
+    try {
+      await api('/api/issues/' + issueId + '/verify', {method:'POST', body:{request_key:rkey(), round_no:round.round_no, task_ids:[...selected]}});
+      issueDrawer(issueId);
+    } catch (err) { alert(err.message); }
+    finally { retry.disabled = false; }
+  }}, "补跑选中异常（原环境）");
   let loaded = false;
   const toggle = el("button", {class:"round-toggle", "aria-expanded":"false", onclick:async () => {
     if (loaded && !tasks.hidden) {
@@ -152,8 +162,10 @@ function roundPanel(issueId, round) {
       const list = await api("/api/issues/" + issueId + "/rounds/" + round.round_no + "/tasks");
       tasks.replaceChildren(list.length ? el("div", {class:"table-wrap"},
         el("table", {class:"grid round-task-table"},
-          el("thead", {}, el("tr", {}, ["用例", "芯片", "状态", "结果说明"].map(text => el("th", {scope:"col"}, text)))),
+          el("thead", {}, el("tr", {}, ["补跑", "用例", "芯片", "状态", "结果说明"].map(text => el("th", {scope:"col"}, text)))),
           el("tbody", {}, list.map(task => el("tr", {},
+            el("td", {}, isAdmin() && ['done','invalid','cancelled'].includes(task.status) && !['pass','skip'].includes(task.result)
+              ? el("input", {type:"checkbox", "aria-label":"补跑 " + task.case_key, onchange:e => {if(e.target.checked) selected.add(task.task_id); else selected.delete(task.task_id);}}) : "—"),
             el("td", {}, el("a", {href:"#", class:"mono small", onclick:e => {e.preventDefault(); openCase(task.case_key);}}, task.case_key)),
             el("td", {class:"small"}, archLabel(task.npu_arch)),
             el("td", {}, roundTaskStatus(task)), el("td", {class:"small round-task-detail"}, roundTaskDetail(task)))))))
@@ -170,7 +182,7 @@ function roundPanel(issueId, round) {
       el("div", {class:"round-heading"}, el("strong", {}, "第 " + round.round_no + " 轮"),
         el("span", {class:"muted small"}, round.kind === "verify" ? "验证" : "回归"),
         el("span", {class:"chip " + ({passed:"ok", failed:"bad", invalid:"warn"}[round.outcome] || "info")},
-          {passed:"通过", failed:"失败", invalid:"无效"}[round.outcome] || "进行中")), toggle),
+          {passed:"通过", failed:"失败", invalid:"无效"}[round.outcome] || "进行中")), toggle, retry),
     el("div", {class:"round-meta small muted"}, el("span", {}, "版本 " + (round.fix_version || "—")),
       el("span", {}, "通过 " + fmt(round.pass_count) + " · 失败 " + fmt(round.fail_count) + " · 无效 " + fmt(round.invalid_count))), tasks);
 }

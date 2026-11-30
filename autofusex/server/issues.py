@@ -497,6 +497,9 @@ _SHA = re.compile(r"^[0-9a-f]{64}$")
 def verify(store: Store, principal: Principal, issue_id: str, body: dict):
     """Freeze the affected cases and queue a verification round on their own arch (design 2)."""
     principal.require_write()
+    if body.get("task_ids") is not None or body.get("round_no") is not None:
+        from autofusex.server.issue_retry import retry
+        return retry(store, principal, issue_id, body)
     version, sha = body.get("fix_version"), body.get("fix_sha256")
     if not isinstance(version, str) or not _VERSION.match(version):
         raise IssueError("invalid", "fix_version must be an exact package version")

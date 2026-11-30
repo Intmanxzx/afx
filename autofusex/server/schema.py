@@ -784,6 +784,11 @@ INSERT OR IGNORE INTO issue_round_users
  WHERE i.owner_user IS NOT NULL;
 """))
 
+CORE.append((38, """
+ALTER TABLE retest_tasks ADD COLUMN execution_environment_key TEXT;
+ALTER TABLE retest_tasks ADD COLUMN retry_environment_key TEXT;
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

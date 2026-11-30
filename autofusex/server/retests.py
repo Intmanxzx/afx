@@ -118,6 +118,8 @@ def claim(store: Store, principal: Principal, body: dict):
     installed = _installed(body)
     environment, _ = coverage_context(body)
     key = environment_key(environment)
+    from autofusex.server.issue_retry import execution_key
+    execution_key_value = execution_key(environment)
     limit = body.get("limit", 5)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_CLAIM:
         raise IssueError("invalid", f"limit must be 1..{MAX_CLAIM}")
@@ -144,11 +146,11 @@ def claim(store: Store, principal: Principal, body: dict):
             rows = conn.execute(
                 "SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t LEFT JOIN issue_rounds r "
                 "ON r.issue_id=t.issue_id AND r.round_no=t.round_no WHERE t.status='pending' AND t.npu_arch=? "
-                "AND (t.lease_expires_at IS NULL OR t.lease_expires_at<=?) AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
+                "AND (t.lease_expires_at IS NULL OR t.lease_expires_at<=?) AND (t.retry_environment_key IS NULL OR t.retry_environment_key=?) AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
                 "OR t.required_version='*') AND ((t.issue_id<>'' AND EXISTS (SELECT 1 FROM issue_round_users ru WHERE ru.issue_id=t.issue_id AND ru.round_no=t.round_no AND ru.user_id=?)) OR (t.issue_id='' AND EXISTS (SELECT 1 FROM retest_batch_users u "
                 "WHERE u.requested_by=t.requested_by AND u.batch=t.batch AND u.user_id=?))) "
                 "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id LIMIT ?",
-                (arch, now_ms(), backend, version, sha, principal.user_id, principal.user_id, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
+                (arch, now_ms(), execution_key_value, backend, version, sha, principal.user_id, principal.user_id, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
             candidates.extend(rows)
         for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
             if len(tasks) >= limit:
@@ -169,8 +171,8 @@ def claim(store: Store, principal: Principal, body: dict):
                              (now_ms(), principal.user_id, 'retest.reassign', json.dumps(dict(task_id=row['task_id'], previous_user=row['assigned_user'], user_id=principal.user_id))))
             lease_id = secrets.token_hex(16)
             conn.execute("UPDATE retest_tasks SET status='leased', client_id=?, lease_id=?, lease_expires_at=?, "
-                         "attempts=attempts+1 WHERE task_id=?",
-                         (client_id, lease_id, now_ms() + lease_ms, row["task_id"]))
+                         "attempts=attempts+1,execution_environment_key=? WHERE task_id=?",
+                         (client_id, lease_id, now_ms() + lease_ms, execution_key_value, row["task_id"]))
             payload = _task_payload(conn, row, lease_id)
             if execution_group is not None:
                 payload['execution_group'] = execution_group
@@ -209,6 +211,8 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
     installed = {} if terminal_reason == 'backend_unavailable' and body.get('installed') == {} else _installed(body)
     environment, evidence = coverage_context(body)
     key = environment_key(environment)
+    from autofusex.server.issue_retry import execution_key
+    execution_key_value = execution_key(environment)
 
     def action(conn):
         task = conn.execute("SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t "
@@ -220,7 +224,9 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
         if task["status"] != "leased" or task["lease_id"] != body.get("lease_id") or client is None \
                 or client["user_id"] != principal.user_id:
             raise IssueError("lease_lost", "task lease is not held by this caller", 409)
-        conn.execute("UPDATE retest_tasks SET coverage_environment_key=? WHERE task_id=?", (key, task_id))
+        if task['retry_environment_key'] and task['retry_environment_key'] != execution_key_value:
+            raise IssueError('environment_changed', 'retry requires the original execution environment', 409)
+        conn.execute("UPDATE retest_tasks SET coverage_environment_key=?,execution_environment_key=? WHERE task_id=?", (key, execution_key_value, task_id))
         if terminal_reason:
             if exec_uuids:
                 raise IssueError("invalid", "terminal_reason cannot accompany executions")
