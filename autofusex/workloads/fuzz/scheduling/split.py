@@ -8,6 +8,7 @@ import uuid
 
 from .compiled_queue import CompiledArtifactQueue, QueueFull
 from .stages import can_split_backend
+from .cache_manifest import validate as validate_manifest
 
 
 class SplitCoordinator:
@@ -40,6 +41,9 @@ class SplitCoordinator:
             return None
         metadata = item['metadata']
         try:
+            manifest = metadata.get('manifest')
+            if manifest is not None and not validate_manifest(manifest, metadata['directory']):
+                raise ValueError('compiled artifact manifest validation failed')
             prepared = adapter.load_compiled(metadata['artifact'], metadata['directory'])
             return item['id'], metadata, prepared
         except Exception:
