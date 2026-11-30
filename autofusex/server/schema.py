@@ -774,6 +774,16 @@ INSERT OR IGNORE INTO retest_batch_users
  AND NOT EXISTS(SELECT 1 FROM retest_batch_users u WHERE u.requested_by=t.requested_by AND u.batch=t.batch);
 """))
 
+CORE.append((37, """
+CREATE TABLE issue_round_users(
+ issue_id TEXT NOT NULL, round_no INTEGER NOT NULL, user_id TEXT NOT NULL,
+ PRIMARY KEY(issue_id,round_no,user_id)
+);
+INSERT OR IGNORE INTO issue_round_users
+ SELECT r.issue_id,r.round_no,i.owner_user FROM issue_rounds r JOIN issues i USING(issue_id)
+ WHERE i.owner_user IS NOT NULL;
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

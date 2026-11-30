@@ -1151,3 +1151,20 @@ def test_accuracy_signature_migration_preview_and_merge(world):
     assert not migrate(world.store, apply=True)['merged']
     remaining = issues.list_issues(world.store, dimension='accuracy', status='open')['issues']
     assert len(remaining) == 1 and remaining[0]['case_count'] == 2
+
+
+def test_verify_and_automatic_regression_share_selected_users(world):
+    issue_id = seed_failures(world)['schedule']['issue_id']
+    issues.claim(world.store, world.agent, dict(request_key=world.key(), issue_id=issue_id, agent_id='scope'))
+    issues.verify(world.store, world.admin, issue_id, dict(FIX, request_key=world.key(), user_ids=['dev']))
+    def outside():
+        return retests.claim(world.store, world.admin, dict(request_key=world.key(), machine_id='outside', npu_arch='910b', installed=INSTALLED))['tasks']
+    assert outside() == []
+    tasks = world.claim_tasks()
+    assert tasks
+    world.run_tasks(tasks, lambda _: 'pass')
+    assert world.issue(issue_id)['status'] == 'regressing'
+    assert outside() == []
+    assert world.claim_tasks()
+    rows = world.store.reader().execute('SELECT round_no,user_id FROM issue_round_users WHERE issue_id=? ORDER BY round_no', (issue_id,)).fetchall()
+    assert [tuple(r) for r in rows] == [(1, 'dev'), (2, 'dev')]

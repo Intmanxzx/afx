@@ -224,13 +224,23 @@ function adminStatusEditor(issue) {
   const picker = select(Object.entries(STATUS_LABEL).filter(([key]) => key !== 'resolved'), target, value => {
     target = value; hint.textContent = hints[value];
   }, {'aria-label':'问题状态'});
+  const userInputs = [];
+  const userPanel = el('div', {class:'toolbar'}, '正在加载复跑用户…');
+  api('/api/admin/users').then(data => {
+    userPanel.replaceChildren('复跑用户（验证及回归）', ...data.users.filter(u => u.status === 'active' && ['admin','developer'].includes(u.role)).map(u => {
+      const input = el('input', {type:'checkbox', value:u.user_id, checked:u.user_id === (issue.owner_user || me?.user_id)});
+      userInputs.push(input); return el('label', {}, input, ' ' + u.user_id);
+    }));
+  }).catch(err => userPanel.replaceChildren(errorBox(err)));
   const save = el('button', {onclick: async () => {
     if (!reason.value.trim()) { alert('请填写状态修改原因'); return; }
+    const userIds = userInputs.filter(i => i.checked).map(i => i.value);
+    if (['verifying','regressing'].includes(target) && !userIds.length) { alert('至少选择一个复跑用户'); return; }
     save.disabled = true;
     try {
-      await api('/api/admin/issues/' + issue.issue_id + '/status', {method:'POST', body:{request_key:rkey(), status:target, expected_status:issue.status, reason:reason.value.trim()}});
+      await api('/api/admin/issues/' + issue.issue_id + '/status', {method:'POST', body:{request_key:rkey(), status:target, expected_status:issue.status, reason:reason.value.trim(), ...(['verifying','regressing'].includes(target) ? {user_ids:userIds} : {})}});
       await issueDrawer(issue.issue_id);
     } catch (err) { alert(err.message); save.disabled = false; }
   }}, '修改状态');
-  return el('div', {class:'panel'}, el('div', {class:'toolbar'}, '问题状态', picker, reason, save), hint);
+  return el('div', {class:'panel'}, el('div', {class:'toolbar'}, '问题状态', picker, reason, save), hint, userPanel);
 }

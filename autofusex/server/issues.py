@@ -511,6 +511,23 @@ def verify(store: Store, principal: Principal, issue_id: str, body: dict):
     return idempotent(store, principal, f"verify:{issue_id}", body.pop("request_key", None), body, action)
 
 
+def _round_users(conn, principal, issue_id, round_no, users=None, inherit=None):
+    if users is not None:
+        principal.require_admin()
+        if not isinstance(users, list) or not users or any(not isinstance(u, str) for u in users):
+            raise IssueError('invalid', 'user_ids must be a nonempty user list')
+    elif inherit is not None:
+        users = [r[0] for r in conn.execute('SELECT user_id FROM issue_round_users WHERE issue_id=? AND round_no=?', (issue_id, inherit))]
+    if not users:
+        owner = conn.execute('SELECT owner_user FROM issues WHERE issue_id=?', (issue_id,)).fetchone()
+        users = [owner[0] if owner and owner[0] else principal.user_id]
+    users = list(dict.fromkeys(users))
+    for user in users:
+        if not conn.execute("SELECT 1 FROM users WHERE user_id=? AND status='active' AND role IN ('admin','developer')", (user,)).fetchone():
+            raise IssueError('invalid', 'inactive or unknown user: ' + user)
+    conn.executemany('INSERT INTO issue_round_users VALUES(?,?,?)', [(issue_id, round_no, user) for user in users])
+
+
 def _verify_action(conn, principal, issue_id, body, version, sha, fix_ref):
     from autofusex.server import retests
     if principal.role == 'admin':
@@ -540,6 +557,7 @@ def _verify_action(conn, principal, issue_id, body, version, sha, fix_ref):
     round_no = issue["round_no"] + 1
     conn.execute("INSERT INTO issue_rounds(issue_id, round_no, kind, fix_version, fix_sha256, started_at) "
                  "VALUES(?,?, 'verify', ?,?,?)", (issue_id, round_no, candidate_version, candidate_sha, now_ms()))
+    _round_users(conn, principal, issue_id, round_no, body.get('user_ids'))
     previous = conn.execute(
         "SELECT outcome,fix_version,fix_sha256 FROM issue_rounds WHERE issue_id=? AND kind='regress' "
         "ORDER BY round_no DESC LIMIT 1", (issue_id,)).fetchone()
@@ -916,7 +934,7 @@ def set_status(store, principal, issue_id, body):
         if target == 'verifying':
             if issue['status'] != 'claimed' and issue['frozen_at'] is None:
                 raise IssueError('wrong_state', 'claim the issue before verification', 409)
-            result = _verify_action(conn, principal, issue_id, {}, None, None, None)
+            result = _verify_action(conn, principal, issue_id, body, None, None, None)
             event(conn, issue_id, principal.user_id, 'admin_status_changed', issue['status'], target, reason)
             return result
         fields = {}
@@ -940,6 +958,7 @@ def set_status(store, principal, issue_id, body):
             if not targets:
                 raise IssueError('no_cases', 'no regression cases available', 409)
             conn.execute("INSERT INTO issue_rounds(issue_id,round_no,kind,fix_version,fix_sha256,started_at) VALUES(?,?,'regress',?,?,?)", (issue_id, number, issue['fix_version'], issue['fix_sha256'], now_ms()))
+            _round_users(conn, principal, issue_id, number, body.get('user_ids'), inherit=latest['round_no'])
             retests.create_tasks(conn, issue, number, targets, issue['fix_version'], issue['fix_sha256'], role='regression')
             fields['round_no'] = number
         fields.update(close_reason=reason if target == 'closed' else None, resolved_at=None)

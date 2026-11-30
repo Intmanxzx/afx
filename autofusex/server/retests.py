@@ -145,10 +145,10 @@ def claim(store: Store, principal: Principal, body: dict):
                 "SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t LEFT JOIN issue_rounds r "
                 "ON r.issue_id=t.issue_id AND r.round_no=t.round_no WHERE t.status='pending' AND t.npu_arch=? "
                 "AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
-                "OR t.required_version='*') AND (t.issue_id<>'' OR EXISTS (SELECT 1 FROM retest_batch_users u "
-                "WHERE u.requested_by=t.requested_by AND u.batch=t.batch AND u.user_id=?)) "
+                "OR t.required_version='*') AND ((t.issue_id<>'' AND EXISTS (SELECT 1 FROM issue_round_users ru WHERE ru.issue_id=t.issue_id AND ru.round_no=t.round_no AND ru.user_id=?)) OR (t.issue_id='' AND EXISTS (SELECT 1 FROM retest_batch_users u "
+                "WHERE u.requested_by=t.requested_by AND u.batch=t.batch AND u.user_id=?))) "
                 "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id LIMIT ?",
-                (arch, backend, version, sha, principal.user_id, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
+                (arch, backend, version, sha, principal.user_id, principal.user_id, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
             candidates.extend(rows)
         for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
             if len(tasks) >= limit:
@@ -372,6 +372,8 @@ def _maybe_finish(conn, issue_id, round_no) -> None:
                  "started_at) VALUES(?,?, 'regress', ?,?,?,?)",
                  (issue_id, round_no + 1, rnd["fix_version"], rnd["fix_sha256"],
                   regression.selection_seed(issue_id, round_no + 1), now_ms()))
+    conn.execute('INSERT INTO issue_round_users SELECT issue_id,?,user_id FROM issue_round_users WHERE issue_id=? AND round_no=?',
+                 (round_no + 1, issue_id, round_no))
     create_tasks(conn, issue, round_no + 1, [(c, a) for c, a, _ in picks], rnd["fix_version"], rnd["fix_sha256"],
                  role="regression")
     for case_id, arch, reason in picks:
