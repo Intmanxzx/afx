@@ -319,16 +319,66 @@ def _debug(store, days, now, report):
                 report['debug_skipped'] += 1
 
 
+@contextmanager
+def case_log_lease(directory):
+    """Fence log creation and keep active case files out of retention."""
+    directory = Path(directory)
+    home = directory.parents[2]
+    home.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        with access(home):
+            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            lease = stack.enter_context((directory / '.active.lock').open('a'))
+            fcntl.flock(lease, fcntl.LOCK_SH)
+        yield
+
+
+def _case_logs(store, days, now, report):
+    root = store.home / 'cases'
+    if not days or not root.exists():
+        return
+    if root.is_symlink():
+        raise ValueError('symlink case log root')
+    for seed in root.iterdir():
+        if seed.is_symlink() or not seed.is_dir():
+            continue
+        for directory in seed.iterdir():
+            if directory.is_symlink() or not directory.is_dir():
+                continue
+            try:
+                with access(store.home, exclusive=True), ExitStack() as stack:
+                    if (directory / '.active.lock').is_symlink():
+                        raise ValueError('symlink case lease')
+                    lease = stack.enter_context((directory / '.active.lock').open('a'))
+                    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    newest, size = _measure(directory)
+                    if newest >= now - days * 86400:
+                        continue
+                    shutil.rmtree(directory)
+                    report['case_logs_removed'] += 1
+                    report['bytes_removed'] += size
+            except BlockingIOError:
+                report['case_logs_active'] += 1
+            except (OSError, ValueError):
+                report['case_logs_skipped'] += 1
+        try:
+            seed.rmdir()
+        except OSError:
+            pass
+
+
 def sweep(store, now=None):
     now = time.time() if now is None else now
     report = dict(at=now, state='ok', runs_removed=0, runs_skipped=0,
                   debug_files_removed=0, debug_active=0, debug_skipped=0, bytes_removed=0,
                   retest_queues_removed=0, retest_receipts_removed=0,
-                  update_artifacts_removed=0, artifacts_skipped=0, lock_busy=0)
+                  update_artifacts_removed=0, artifacts_skipped=0, lock_busy=0,
+                  case_logs_removed=0, case_logs_active=0, case_logs_skipped=0)
     try:
         configured = settings(store)
         report['policy'] = configured
         _debug(store, configured['debug_days'], now, report)
+        _case_logs(store, configured['debug_days'], now, report)
         _runs(store, configured['runs_days'], now, report)
         from autofusex.client.retention_artifacts import sweep_artifacts
         sweep_artifacts(store, configured['runs_days'], now, report)

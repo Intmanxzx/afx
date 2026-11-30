@@ -155,6 +155,7 @@ class Pool:
         dump = bool(len(key)>3 and key[3])
         debug_dir, debug_lease = debug_worker(self.debug_home) if dump else (None,None)
         env = dict(os.environ, OMP_NUM_THREADS='1', MKL_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1',
+                   PYTHONFAULTHANDLER='1',
                    TORCHINDUCTOR_COMPILE_THREADS=str(self.budget.compile_threads),
                    TMPDIR=scratch.name, TRITON_CACHE_DIR=scratch.name+'/triton')
         from autofusex.workloads.fuzz.scheduling.supervisor import _debug_env
@@ -249,19 +250,53 @@ class Pool:
             return response
         except BaseException as exc:
             log = ''
+            process_status = ''
             if worker is not None:
                 with self.lock:
                     if worker in self.workers:
                         self._count_recycle('crashed')
+                        child = worker['child']
+                        # EOF may arrive just before waitpid observes process exit.
+                        # Give it a bounded grace period before cleanup sends signals.
+                        before = child.poll()
+                        if before is None and isinstance(exc, (EOFError, ConnectionError)):
+                            try:
+                                before = child.wait(timeout=.2)
+                            except subprocess.TimeoutExpired:
+                                pass
                         log = self._retire(worker); self.workers.remove(worker)
+                        def status(code):
+                            if code is None:
+                                return 'running'
+                            if code < 0:
+                                import signal
+                                try:
+                                    name = signal.Signals(-code).name
+                                except ValueError:
+                                    name = 'unknown'
+                                return f'{code} ({name})'
+                            return str(code)
+                        process_status = (f'Worker process: pid={child.pid}, stage={job["kind"]}, '
+                            f'pre_cleanup={status(before)}, post_cleanup={status(child.returncode)}, '
+                            f'cleanup_requested={before is None}, '
+                            f'cancel_requested={identity in self.cancelled}, pool_closing={self.closing}')
+                        if job.get('log_path'):
+                            from autofusex.client.cleanup import case_log_lease
+                            path = Path(job['log_path'])
+                            with case_log_lease(path.parent):
+                                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+                                with os.fdopen(fd, 'a') as output:
+                                    output.write('\n' + process_status + '\n')
             if job['kind']=='record' and job.get('save'):
                 from autofusex.workloads.fuzz.scheduling.supervisor import _has_result
                 if _has_result(Path(job['database']),job['task']):
                     return {'ok':True,'value':{'saved':True,'status':job['result']['status']},'finished':time.monotonic_ns()}
-            if log and isinstance(exc, Exception):
+            if (log or process_status) and isinstance(exc, Exception):
                 from autofusex.execution.failure_details import redact
                 message = redact(f'{type(exc).__name__}: {exc}')[:300]
-                raise RuntimeError(message + '\nWorker log:\n' + log[:1200]) from None
+                detail = message + ('\nWorker log:\n' + log if log else '')
+                # Keep process evidence even after downstream 1600-char excerpts.
+                raise RuntimeError(detail + '\n' + process_status) from None
             raise
 
     def _device_transition(self, identity, event, deadline):

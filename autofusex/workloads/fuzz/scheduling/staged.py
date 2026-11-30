@@ -237,6 +237,9 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
             config['compile_threads'] = budget.compile_threads
             ev=json.loads(session.task['evaluation']) if session else json.loads(case.tasks[0]['evaluation'])
             job={'kind':s.kind.value,'directory':case.directory,'bundle':case.bundle,'config':config,'evaluation':ev}
+            from autofusex.workloads.fuzz.contracts import Seed
+            job['log_path'] = str(home / 'cases' / Seed.parse(case.seed).short / case.identity /
+                                  (s.kind.value + '-' + config['backend'] + '-' + s.identity + '.log'))
             if s.kind==Kind.GENERATE:
                 is_replay = any(ledger.classes().get(t['id'], 'retest' if ledger.priorities().get(t['id'], 0) else 'fuzz') != 'fuzz' for t in case.tasks)
                 job.update(seed=case.seed,exclude_ops=[] if is_replay else exclude_ops,ops=[] if is_replay else ops)
