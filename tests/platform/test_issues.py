@@ -99,6 +99,64 @@ def world(tmp_path):
     return World(tmp_path)
 
 
+def test_verify_covers_all_members_before_regression(world):
+    world.upload([item(f'full-{n:04d}', n, status='compile_fail', fail_stage='schedule',
+                       summary='Schedule failed at 0x1f tile 32') for n in range(1, 107)])
+    issue_id = issues.list_issues(world.store)['issues'][0]['issue_id']
+    with world.store.write() as conn:
+        conn.execute("UPDATE platform_settings SET value='100' WHERE key='verify.max_cases'")
+        # Historical members must not be queued.
+        conn.execute('DELETE FROM issue_current WHERE issue_id=? AND case_id=(SELECT MAX(case_id) FROM cases)', (issue_id,))
+    lease = issues.claim(world.store, world.agent, dict(request_key=world.key(), issue_id=issue_id, agent_id='full'))
+    result = issues.verify(world.store, world.agent, issue_id, dict(FIX, request_key=world.key(), lease_id=lease['lease_id']))
+    assert result['tasks'] == 105
+    assert not world.store.reader().execute('SELECT 1 FROM retest_tasks WHERE case_id=(SELECT MAX(case_id) FROM cases)').fetchone()
+    for _ in range(5):
+        world.run_tasks(world.claim_tasks(), lambda key: 'pass')
+    assert world.issue(issue_id)['status'] == 'verifying'
+    assert world.issue(issue_id)['rounds'][0]['finished_at'] is None
+    remaining = world.claim_tasks()
+    assert len(remaining) == 5
+    # A failure outside the former 100-case limit must fail verification.
+    world.run_tasks(remaining, lambda key: 'compile_fail')
+    assert world.issue(issue_id)['status'] == 'claimed'
+    assert world.issue(issue_id)['rounds'][0]['outcome'] == 'failed'
+    assert len(world.issue(issue_id)['rounds']) == 1
+
+
+@pytest.mark.parametrize('change', ['same', 'sha', 'revision', 'environment', 'skip', 'fail', 'invalid'])
+def test_issue_pass_reuse_is_per_target(world, change):
+    issue_id = seed_failures(world)['schedule']['issue_id']
+    lease = issues.claim(world.store, world.agent, dict(request_key=world.key(), issue_id=issue_id, agent_id='reuse'))
+    issues.verify(world.store, world.agent, issue_id, dict(FIX, request_key=world.key(), lease_id=lease['lease_id']))
+    task = world.claim_tasks()[0]
+    world.run_tasks([task], lambda key: 'pass')
+    from autofusex.server.issue_retry import execution_key
+    environment = dict(torch='2.9', torch_npu='2.9', cann='9.2', autofuse_binary='a'*64)
+    with world.store.write() as conn:
+        conn.execute('UPDATE retest_tasks SET execution_environment_key=? WHERE task_id=?', (execution_key(environment), task['task_id']))
+        if change in ('skip', 'fail', 'invalid'):
+            conn.execute('UPDATE retest_tasks SET result=? WHERE task_id=?', (change, task['task_id']))
+        if change == 'revision':
+            conn.execute('UPDATE cases SET case_revision=case_revision+1 WHERE case_key=?', (task['case_key'],))
+        old = conn.execute('SELECT * FROM retest_tasks WHERE task_id=?', (task['task_id'],)).fetchone()
+        issue = conn.execute('SELECT * FROM issues WHERE issue_id=?', (issue_id,)).fetchone()
+        retests.create_tasks(conn, issue, 1, [(old['case_id'],old['npu_arch'],old['required_backend'])],
+                             FIX['fix_version'], 'b'*64 if change == 'sha' else FIX['fix_sha256'])
+        duplicate = conn.execute('SELECT MAX(task_id) FROM retest_tasks').fetchone()[0]
+    if change == 'environment':
+        environment['torch'] = 'different'
+    installed = {'af-mlir': dict(version=FIX['fix_version'], sha256='b'*64 if change == 'sha' else FIX['fix_sha256'])}
+    claimed = retests.claim(world.store, world.client, dict(request_key=world.key(), machine_id='m1', npu_arch='910b',
+                           installed=installed, limit=20, coverage_environment=environment))['tasks']
+    saved = world.store.reader().execute('SELECT status,result,detail FROM retest_tasks WHERE task_id=?', (duplicate,)).fetchone()
+    if change == 'same':
+        assert saved['result'] == 'pass' and 'reused pass' in saved['detail']
+        assert duplicate not in {t['task_id'] for t in claimed}
+    else:
+        assert saved['status'] == 'leased' and duplicate in {t['task_id'] for t in claimed}
+
+
 def seed_failures(world):
     """Two cases share one schedule bug, one case has another bug, eight cases pass."""
     world.upload([
@@ -965,7 +1023,7 @@ def test_sealed_issue_routes_new_failures_to_high_priority_successor(world, stat
 
 @pytest.mark.parametrize('caller', ['admin', 'holder'])
 @pytest.mark.parametrize('changed', [False, True])
-def test_http_reverify_sealed_candidate_and_regression_reuse(world, changed, caller):
+def test_http_reverify_current_cases_and_full_regression(world, changed, caller):
     from fastapi.testclient import TestClient
     from autofusex.server.server import create_app
     issue_id = seed_failures(world)['schedule']['issue_id']
@@ -977,6 +1035,8 @@ def test_http_reverify_sealed_candidate_and_regression_reuse(world, changed, cal
     before_round = world.issue(issue_id)['round_no']
     conn = world.store.reader()
     membership = [tuple(r) for r in conn.execute('SELECT case_id,role,npu_arch,backend FROM issue_cases WHERE issue_id=?', (issue_id,))]
+    with world.store.write() as writer:
+        writer.execute("UPDATE platform_settings SET value='1' WHERE key IN ('regression.budget','regression.max_budget')")
     headers = {'Authorization': 'Bearer ' + auth.issue_token(world.store, 'root')}
     dev = {'Authorization': 'Bearer ' + auth.issue_token(world.store, 'dev')}
     candidate = dict(FIX, fix_sha256='b'*64) if changed else FIX
@@ -991,7 +1051,7 @@ def test_http_reverify_sealed_candidate_and_regression_reuse(world, changed, cal
         response = client.post(path, headers=headers, json=body)
         assert response.status_code == 200, response.text
         data = response.json()['data']
-        assert data['tasks'] == 2 and data['reuse_regression'] is not changed
+        assert data['tasks'] == 2 and data['reuse_regression'] is False
         assert data['round_no'] == before_round + 1
         assert client.post(path, headers=headers, json=body).json() == response.json()
         assert client.post(path, headers=headers, json=dict(body, request_key=world.key())).status_code == 409
@@ -999,8 +1059,14 @@ def test_http_reverify_sealed_candidate_and_regression_reuse(world, changed, cal
     world.client = world.agent = world._principal('dev')
     installed = {'af-mlir': {'version': candidate['fix_version'], 'sha256': candidate['fix_sha256']}}
     world.run_tasks(world.claim_tasks(installed=installed), lambda key: 'pass', installed=installed)
-    assert world.issue(issue_id)['status'] == ('regressing' if changed else 'summarizing')
-    assert world.issue(issue_id)['round_no'] == before_round + (2 if changed else 1)
+    assert world.issue(issue_id)['status'] == 'regressing'
+    assert world.issue(issue_id)['round_no'] == before_round + 2
+    expected = {tuple(r) for r in conn.execute(
+        "SELECT case_id,npu_arch,backend FROM issue_cases WHERE issue_id=? AND role='regression'", (issue_id,))}
+    actual = {tuple(r) for r in conn.execute(
+        'SELECT case_id,npu_arch,required_backend FROM retest_tasks WHERE issue_id=? AND round_no=?',
+        (issue_id, before_round + 2))}
+    assert actual == expected
     assert [tuple(r) for r in conn.execute('SELECT case_id,role,npu_arch,backend FROM issue_cases WHERE issue_id=?', (issue_id,))] == membership
 
 

@@ -550,24 +550,18 @@ def _verify_action(conn, principal, issue_id, body, version, sha, fix_ref):
     candidate_sha = sha if sha is not None else issue['fix_sha256']
     if not candidate_version or not candidate_sha:
         raise IssueError('invalid', 'an exact candidate version and SHA are required')
-    membership = ("issue_cases WHERE role='affected' AND" if issue['frozen_at'] is not None
-                  else "issue_current WHERE")
+    # Verify every current member. Historical members that moved to another
+    # issue are evidence, not targets for this issue's candidate.
     cases = conn.execute(
-        f"SELECT case_id,npu_arch,backend FROM {membership} issue_id=? "
-        "ORDER BY case_id LIMIT ?", (issue_id, -1 if supplemental else _setting(conn, "verify.max_cases"))).fetchall()
+        "SELECT case_id,npu_arch,backend FROM issue_current WHERE issue_id=? "
+        "ORDER BY case_id,npu_arch,backend", (issue_id,)).fetchall()
     if not cases:
-        raise IssueError("no_cases", "issue has no current affected cases to verify", 409)
+        raise IssueError("no_cases", "issue has no affected cases to verify", 409)
     round_no = issue["round_no"] + 1
     conn.execute("INSERT INTO issue_rounds(issue_id, round_no, kind, fix_version, fix_sha256, started_at) "
                  "VALUES(?,?, 'verify', ?,?,?)", (issue_id, round_no, candidate_version, candidate_sha, now_ms()))
     _round_users(conn, principal, issue_id, round_no, body.get('user_ids'))
-    previous = conn.execute(
-        "SELECT outcome,fix_version,fix_sha256 FROM issue_rounds WHERE issue_id=? AND kind='regress' "
-        "ORDER BY round_no DESC LIMIT 1", (issue_id,)).fetchone()
-    reuse = bool(supplemental and previous and previous['outcome'] == 'passed'
-                 and previous['fix_version'] == candidate_version and previous['fix_sha256'] == candidate_sha)
-    if reuse:
-        conn.execute("UPDATE issue_rounds SET reuse_regression=1 WHERE issue_id=? AND round_no=?", (issue_id, round_no))
+    reuse = False
     tasks = retests.create_tasks(conn, issue, round_no, [(c["case_id"], c["npu_arch"], c["backend"]) for c in cases],
                                  candidate_version, candidate_sha)
     _set_status(conn, issue, "verifying", principal.user_id, "verify_submitted",
@@ -954,9 +948,8 @@ def set_status(store, principal, issue_id, body):
             if latest['kind'] != 'verify':
                 raise IssueError('wrong_state', 'submit verification before starting another regression', 409)
             number = issue['round_no'] + 1
-            if issue['frozen_at'] is not None:
-                targets = [tuple(r) for r in conn.execute("SELECT case_id,npu_arch,backend FROM issue_cases WHERE issue_id=? AND role='regression'", (issue_id,))]
-            else:
+            targets = [tuple(r) for r in conn.execute("SELECT case_id,npu_arch,backend FROM issue_cases WHERE issue_id=? AND role='regression'", (issue_id,))]
+            if not targets and issue['frozen_at'] is None:
                 targets = [(c, a) for c, a, _ in regression.select(conn, issue, number)]
             if not targets:
                 raise IssueError('no_cases', 'no regression cases available', 409)
