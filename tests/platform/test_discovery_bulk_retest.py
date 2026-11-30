@@ -345,3 +345,35 @@ def test_claim_priorities_apply_across_backends_and_admin_updates(tmp_path):
     result = retests.claim(w.store, w.client, dict(request_key='priority-updated',
         machine_id='priority-client', npu_arch='910b', installed=INSTALLED, limit=20))
     assert [t['run_kind'] for t in result['tasks']] == ['retest', 'verify', 'regress']
+
+
+def test_unavailable_backend_requeues_and_another_user_can_claim(tmp_path):
+    w = World(tmp_path)
+    w.upload([item('unavailable', 1)])
+    retests.create_manual(w.store, w.client, dict(request_key='unavailable', case_keys=[seed(1)], backends=['af-mlir']))
+    task = w.claim_tasks()[0]
+    body = dict(request_key='release-unavailable', lease_id=task['lease_id'], installed=INSTALLED,
+                exec_uuids=[], terminal_reason='backend_unavailable')
+    assert retests.complete(w.store, w.client, task['task_id'], dict(body))['result'] == 'requeued'
+    assert w.claim_tasks() == []
+    row = w.store.reader().execute('SELECT status,attempts,assigned_user FROM retest_tasks').fetchone()
+    assert tuple(row) == ('pending', 0, None)
+    tasks = retests.claim(w.store, w.admin, dict(request_key='takeover', machine_id='other',
+        npu_arch='910b', installed=INSTALLED))['tasks']
+    assert [t['task_id'] for t in tasks] == [task['task_id']]
+    with pytest.raises(IssueError, match='lease'):
+        retests.complete(w.store, w.client, task['task_id'], dict(body, request_key='stale-release'))
+
+
+def test_old_assignment_can_be_taken_over_but_fresh_assignment_cannot(tmp_path):
+    w = World(tmp_path)
+    w.upload([item('old-assignment', 1)])
+    retests.create_manual(w.store, w.client, dict(request_key='old-assignment', case_keys=[seed(1)], backends=['af-mlir']))
+    def claim(key):
+        return retests.claim(w.store, w.admin, dict(request_key=key, machine_id='capable',
+            npu_arch='910b', installed=INSTALLED))['tasks']
+    assert claim('fresh-assignment') == []
+    with w.store.write() as db:
+        db.execute('UPDATE retest_tasks SET created_at=0')
+    assert len(claim('old-assignment')) == 1
+    assert w.store.reader().execute("SELECT COUNT(*) FROM audit_log WHERE action='retest.reassign'").fetchone()[0] == 1

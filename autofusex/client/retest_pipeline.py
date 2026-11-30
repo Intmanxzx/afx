@@ -153,6 +153,9 @@ def run(client, home):
                         supported=list(installed),
                         unavailable=[b for b in ('eager-npu', 'triton-npu', 'af-mlir', 'af-legacy') if b not in installed]))
                     if not installed:
+                        from autofusex.client.retest_queue import reject_changed_task
+                        for task in tasks:
+                            reject_changed_task(client, task, installed)
                         return
                     result = client.api.claim_more(dict(request_key='claim-' + str(uuid.uuid4()),
                         machine_id=env.get('installation_id') or __import__('socket').gethostname(),

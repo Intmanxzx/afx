@@ -747,6 +747,17 @@ ALTER TABLE clients ADD COLUMN workload_controls TEXT;
 ALTER TABLE clients ADD COLUMN workload_states TEXT;
 """))
 
+CORE.append((35, """
+CREATE TABLE retest_backend_rejections(
+ client_id INTEGER NOT NULL,
+ backend TEXT NOT NULL,
+ version TEXT NOT NULL,
+ sha256 TEXT NOT NULL,
+ rejected_at INTEGER NOT NULL,
+ PRIMARY KEY(client_id, backend)
+);
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

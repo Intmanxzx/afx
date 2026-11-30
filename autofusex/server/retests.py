@@ -132,15 +132,22 @@ def claim(store: Store, principal: Principal, body: dict):
         tasks = []
         candidates = []
         for backend, (version, sha) in installed.items():
+            rejected = conn.execute('SELECT version,sha256,rejected_at FROM retest_backend_rejections WHERE client_id=? AND backend=?',
+                                    (client_id, backend)).fetchone()
+            if rejected and (tuple(rejected)[:2] == (version, sha) or
+                             (not rejected['version'] and now_ms() - rejected['rejected_at'] < 10 * 60_000)):
+                continue
+            if rejected:
+                conn.execute('DELETE FROM retest_backend_rejections WHERE client_id=? AND backend=?', (client_id, backend))
             # Manual retests belong to a user, independently of client identity.
             # Issue rounds retain their exact candidate-package matching.
             rows = conn.execute(
                 "SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t LEFT JOIN issue_rounds r "
                 "ON r.issue_id=t.issue_id AND r.round_no=t.round_no WHERE t.status='pending' AND t.npu_arch=? "
                 "AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
-                "OR t.required_version='*') AND (t.issue_id<>'' OR t.assigned_user=?) "
+                "OR t.required_version='*') AND (t.issue_id<>'' OR t.assigned_user=? OR t.assigned_user IS NULL OR t.created_at<=?) "
                 "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id LIMIT ?",
-                (arch, backend, version, sha, principal.user_id, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
+                (arch, backend, version, sha, principal.user_id, now_ms() - 10 * 60_000, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
             candidates.extend(rows)
         for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
             if len(tasks) >= limit:
@@ -155,6 +162,10 @@ def claim(store: Store, principal: Principal, body: dict):
                 conn.execute("UPDATE retest_tasks SET status='invalid',result='invalid',detail=?,finished_at=?,coverage_environment_key=? WHERE task_id=?",
                              (f"no_autofuse_coverage: same environment, observation task {cached[0]}", now_ms(), key, row['task_id']))
                 continue
+            if not row['issue_id'] and row['assigned_user'] != principal.user_id:
+                conn.execute('UPDATE retest_tasks SET assigned_user=? WHERE task_id=?', (principal.user_id, row['task_id']))
+                conn.execute('INSERT INTO audit_log(at,actor,action,detail) VALUES(?,?,?,?)',
+                             (now_ms(), principal.user_id, 'retest.reassign', json.dumps(dict(task_id=row['task_id'], previous_user=row['assigned_user'], user_id=principal.user_id))))
             lease_id = secrets.token_hex(16)
             conn.execute("UPDATE retest_tasks SET status='leased', client_id=?, lease_id=?, lease_expires_at=?, "
                          "attempts=attempts+1 WHERE task_id=?",
@@ -194,7 +205,7 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
     if not isinstance(exec_uuids, list) or not (0 if terminal_reason else 1) <= len(exec_uuids) <= 8 \
             or not all(isinstance(u, str) and len(u) <= 64 for u in exec_uuids):
         raise IssueError("invalid", "exec_uuids must list 1..8 uploaded execution ids")
-    installed = _installed(body)
+    installed = {} if terminal_reason == 'backend_unavailable' and body.get('installed') == {} else _installed(body)
     environment, evidence = coverage_context(body)
     key = environment_key(environment)
 
@@ -212,6 +223,15 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
         if terminal_reason:
             if exec_uuids:
                 raise IssueError("invalid", "terminal_reason cannot accompany executions")
+            if terminal_reason == 'backend_unavailable':
+                backend = task['required_backend']
+                version, sha = installed.get(backend, ('', ''))
+                conn.execute('INSERT OR REPLACE INTO retest_backend_rejections VALUES(?,?,?,?,?)',
+                             (task['client_id'], backend, version, sha, now_ms()))
+                conn.execute("UPDATE retest_tasks SET status='pending',result=NULL,detail='backend_unavailable: awaiting reassignment',"
+                             "client_id=NULL,lease_id=NULL,lease_expires_at=NULL,finished_at=NULL,"
+                             "assigned_user=CASE WHEN issue_id='' THEN NULL ELSE assigned_user END,attempts=MAX(0,attempts-1) WHERE task_id=?", (task_id,))
+                return dict(task_id=task_id, result='requeued', detail=terminal_reason)
             result = 'unknown' if terminal_reason == 'reference_worker_failed' else 'invalid'
             conn.execute("UPDATE retest_tasks SET status=?,result=?,detail=?,finished_at=?, "
                          "lease_id=NULL,lease_expires_at=NULL WHERE task_id=?",

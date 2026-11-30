@@ -836,12 +836,14 @@ class Client:
 
     def _reject_changed_task(self, task, claimed):
         current = fresh_installed()
-        if current == claimed and not task_package_changed(task, current):
+        backend = task.get('required', {}).get('backend')
+        unavailable = bool(backend) and backend not in current
+        if not unavailable and current == claimed and not task_package_changed(task, current):
             return False
         self.api.call('POST', f"/api/client/retests/{task['task_id']}/complete", {
             'request_key': f"environment-{task['task_id']}-{task['lease_id']}",
             'lease_id': task['lease_id'], 'exec_uuids': [],
-            'installed': current or claimed, 'terminal_reason': 'environment_changed'})
+            'installed': current if unavailable else current or claimed, 'terminal_reason': 'backend_unavailable' if unavailable else 'environment_changed'})
         return True
 
     def _run_task(self, task: dict, device: str, installed: dict) -> None:

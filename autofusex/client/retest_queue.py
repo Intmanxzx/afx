@@ -163,7 +163,11 @@ def _synchronize(client, home, *, executor=None, tasks=None):
     with Store(home).connect() as db:
         if db.execute("SELECT 1 FROM runs WHERE state IN ('preparing','draining','cancelling','needs_attention') LIMIT 1").fetchone():
             return 0
-    if not installed or not client.devices:
+    if not installed:
+        for task in tasks or []:
+            reject_changed_task(client, task, installed)
+        return 0
+    if not client.devices:
         return 0
     env = client.identity()
     if tasks is None:
