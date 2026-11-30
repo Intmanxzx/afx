@@ -393,3 +393,17 @@ def test_user_scope_survives_unavailable_receipt_and_expiry(tmp_path):
     retests.complete(w.store, w.client, task['task_id'], dict(request_key='scope-return', lease_id=task['lease_id'], installed=INSTALLED, exec_uuids=[], terminal_reason='backend_unavailable'))
     assert outside('returned') == []
     assert w.store.reader().execute('SELECT user_id FROM retest_batch_users').fetchone()[0] == 'dev'
+
+@pytest.mark.parametrize('reason', ['device_busy: device busy', 'upload_failed: environment: device busy: another managed test owns this physical NPU'])
+def test_device_busy_requeues_without_consuming_attempt(tmp_path, monkeypatch, reason):
+    w = World(tmp_path)
+    w.upload([item('busy-case', 1)])
+    retests.create_manual(w.store, w.admin, dict(request_key='busy', case_keys=[seed(1)], backends=['af-mlir'], user_ids=['dev']))
+    task = w.claim_tasks()[0]
+    result = retests.complete(w.store, w.client, task['task_id'], dict(request_key='busy-return', lease_id=task['lease_id'], installed=INSTALLED, exec_uuids=[], terminal_reason=reason))
+    assert result['result'] == 'requeued'
+    row = w.store.reader().execute('SELECT status,attempts,lease_expires_at FROM retest_tasks').fetchone()
+    assert tuple(row)[:2] == ('pending', 0)
+    assert w.claim_tasks() == []
+    monkeypatch.setattr(retests, 'now_ms', lambda: row[2] + 1)
+    assert w.claim_tasks()[0]['task_id'] == task['task_id']

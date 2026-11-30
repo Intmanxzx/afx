@@ -144,11 +144,11 @@ def claim(store: Store, principal: Principal, body: dict):
             rows = conn.execute(
                 "SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t LEFT JOIN issue_rounds r "
                 "ON r.issue_id=t.issue_id AND r.round_no=t.round_no WHERE t.status='pending' AND t.npu_arch=? "
-                "AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
+                "AND (t.lease_expires_at IS NULL OR t.lease_expires_at<=?) AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
                 "OR t.required_version='*') AND ((t.issue_id<>'' AND EXISTS (SELECT 1 FROM issue_round_users ru WHERE ru.issue_id=t.issue_id AND ru.round_no=t.round_no AND ru.user_id=?)) OR (t.issue_id='' AND EXISTS (SELECT 1 FROM retest_batch_users u "
                 "WHERE u.requested_by=t.requested_by AND u.batch=t.batch AND u.user_id=?))) "
                 "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id LIMIT ?",
-                (arch, backend, version, sha, principal.user_id, principal.user_id, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
+                (arch, now_ms(), backend, version, sha, principal.user_id, principal.user_id, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
             candidates.extend(rows)
         for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
             if len(tasks) >= limit:
@@ -224,6 +224,11 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
         if terminal_reason:
             if exec_uuids:
                 raise IssueError("invalid", "terminal_reason cannot accompany executions")
+            if re.search(r'device busy|owns this physical NPU', terminal_reason, re.I):
+                conn.execute("UPDATE retest_tasks SET status='pending',result=NULL,detail='device busy: retry pending',"
+                             "client_id=NULL,lease_id=NULL,lease_expires_at=?,finished_at=NULL,"
+                             "attempts=MAX(0,attempts-1) WHERE task_id=?", (now_ms() + 30_000, task_id))
+                return dict(task_id=task_id, result='requeued', detail='device_busy')
             if terminal_reason == 'backend_unavailable':
                 backend = task['required_backend']
                 version, sha = installed.get(backend, ('', ''))

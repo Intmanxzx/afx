@@ -53,7 +53,7 @@ def perform(job, device_transition=None):
         torch.set_num_threads(config.compile_threads)
         evaluation = EvaluationConfig(**job['evaluation'])
         adapter = create_backend(config)
-        adapter.device_lease_wait = job.get('device_lease_wait', 0)
+        adapter.device_lease_wait = job.get('device_lease_wait', 30)
         adapter.validated_shared_case = True
         bundle = bundle_from(job['bundle'], job['directory'])
         if not getattr(adapter.capabilities, 'transferable_compilation', False):
@@ -120,7 +120,7 @@ def perform(job, device_transition=None):
     torch.set_num_threads(config.compile_threads)
     evaluation = EvaluationConfig(**job['evaluation'])
     adapter = create_backend(config)
-    adapter.device_lease_wait=job.get('device_lease_wait',0)
+    adapter.device_lease_wait=job.get('device_lease_wait',30)
     adapter.validated_shared_case = True
     if job.get('compile_overlap'):
         adapter.device_transition = device_transition
