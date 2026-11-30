@@ -21,6 +21,11 @@ class Backend(Protocol):
     def export_compiled(self, prepared, directory): ...
     def load_compiled(self, artifact, directory): ...
 
+    # ``artifact`` is backend-owned metadata.  The scheduler must treat it as
+    # opaque: AscendC, Triton and TorchAir do not share a file format or a
+    # callable loader.
+    def compiled_artifact_kind(self) -> str: ...
+
 # Optional, capability-proven hooks (absence means unknown, never zero):
 # compile_duration_ns() -> int | None: isolated completed compile work only.
 # measure_kernel(prepared, inputs, evaluation) -> int: device profiler mean ns;

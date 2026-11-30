@@ -65,6 +65,9 @@ def perform(job, device_transition=None):
             return {'artifact': artifact, 'directory': job['artifact_directory'],
                     'backend': adapter.name, 'transferable': True}
         artifact = job['artifact']
+        expected_kind = getattr(adapter, 'compiled_artifact_kind', lambda: None)()
+        if expected_kind is None or artifact.get('kind') != expected_kind:
+            raise ValueError('compiled artifact kind is incompatible with backend loader')
         adapter._split_bundle = bundle
         prepared = adapter.load_compiled(artifact, job['artifact_directory'], bundle=bundle)
         outputs, starts = [], {}

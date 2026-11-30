@@ -152,9 +152,17 @@ class TorchAdapter:
         if not cache or not Path(cache).exists():
             raise UnsupportedBackend('AscendC cache directory unavailable')
         manifest = shared_cache(cache, backend=self.name, device=self.config.device, fingerprint=Path(cache).name)
+        # This is a cache bundle, not a generic callable artifact.  The
+        # consumer must select the matching backend loader and may not assume
+        # that another backend's .so/cache layout is compatible.
+        manifest['artifact_kind'] = 'ascendc-inductor-cache'
         manifest['root'] = str(Path(cache).resolve())
         dump(manifest, Path(directory) / 'manifest.json')
-        return {'manifest': 'manifest.json', 'shared': True}
+        return {'manifest': 'manifest.json', 'shared': True,
+                'kind': 'ascendc-inductor-cache', 'backend': self.name}
+
+    def compiled_artifact_kind(self):
+        return 'ascendc-inductor-cache' if self.name in {'af-mlir', 'af-legacy'} else None
 
     def load_compiled(self, artifact, directory, *, bundle=None):
         import json

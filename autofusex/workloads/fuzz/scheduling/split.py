@@ -28,7 +28,10 @@ class SplitCoordinator:
         target.mkdir(mode=0o700)
         try:
             artifact = adapter.export_compiled(prepared, target)
-            payload = dict(metadata, artifact=artifact, directory=str(target), token=token)
+            if not isinstance(artifact, dict) or not artifact.get('kind'):
+                raise ValueError('compiled artifact must declare a backend-owned kind')
+            payload = dict(metadata, artifact=artifact, artifact_kind=artifact['kind'],
+                           backend=getattr(adapter, 'name', None), directory=str(target), token=token)
             self.queue.put(payload)
             return payload
         except Exception:
@@ -41,6 +44,13 @@ class SplitCoordinator:
             return None
         metadata = item['metadata']
         try:
+            kind = metadata.get('artifact_kind')
+            artifact = metadata.get('artifact') or {}
+            if not kind or artifact.get('kind') != kind:
+                raise ValueError('compiled artifact kind mismatch')
+            loader_kind = getattr(adapter, 'compiled_artifact_kind', lambda: None)()
+            if loader_kind != kind:
+                raise ValueError(f'compiled artifact loader mismatch: {kind}')
             manifest = metadata.get('manifest')
             if manifest is not None and not validate_manifest(manifest, metadata['directory']):
                 raise ValueError('compiled artifact manifest validation failed')
@@ -48,7 +58,8 @@ class SplitCoordinator:
             return item['id'], metadata, prepared
         except Exception:
             self.queue.requeue(item['id'], owner)
-            self._remove(Path(metadata['directory']))
+            # Keep the bundle for lease retry/recovery.  Deleting it here
+            # made a transient loader failure permanently unrecoverable.
             raise
 
     def complete(self, identity, owner, metadata):
