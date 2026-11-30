@@ -142,10 +142,6 @@ def run(home):
         devices = task.get('execution', {}).get('devices') or available.get('devices') or []
         if 'all' in devices or not devices:
             devices = available.get('devices') or []
-            # The probe can fail transiently while CANN is initializing; the
-            # runner must still resolve the requested all-device selection.
-            import torch
-            devices = ['npu:' + str(i) for i in range(torch.npu.device_count())]
         if not devices:
             # Preserve the known two-card layout while the probe environment
             # is recovering; the daemon heartbeat already reported these cards.
