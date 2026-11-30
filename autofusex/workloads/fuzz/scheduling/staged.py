@@ -397,7 +397,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
         try:
             while True:
                 if getattr(pool, 'shared', False):
-                    pool.poll()
+                    pool.poll([s.identity for s in stages.values() if s.state == 'ready'])
                 control_path = ledger.path.parent / 'control.json'
                 control = json.loads(control_path.read_text()).get('action', 'run') if control_path.exists() else 'run'
                 # Upgrade drains all backends of admitted Cases but preserves

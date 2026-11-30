@@ -37,6 +37,13 @@ def test_two_queues_share_budget_and_priority_and_close_independently():
                 second.close();second = None
                 assert first.reserve(stage('low', 0))
                 first.release('low')
+                assert first.reserve(stage('held'))
+                assert second is None
+                assert first.reserve(stage('abandoned')) is None
+                first.release('held')
+                first.poll(waiting=[])
+                assert first.reserve(stage('replacement'))
+                first.release('replacement')
         finally:
             if first: first.close()
             if second: second.close()

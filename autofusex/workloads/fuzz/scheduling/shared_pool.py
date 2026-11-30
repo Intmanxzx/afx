@@ -84,8 +84,8 @@ class Proxy:
         self.stats = result.get('stats', self.stats)
         return result
 
-    def poll(self):
-        result = self.call('poll')
+    def poll(self, waiting=None):
+        result = self.call('poll', waiting=waiting)
         for identity, response in result.get('completed', {}).items():
             future = self.futures.get(identity)
             if future is not None and not future.done():
@@ -202,6 +202,14 @@ def serve(root):
                         request['job']['queue_fd'] = fd
                         futures[identity] = pool.submit(stage, request['job'], request['timeout'])
                     elif action == 'poll':
+                        if request.get('waiting') is not None:
+                            waiting = set(request['waiting'])
+                            for stale in list(owned):
+                                if stale not in futures and stale not in waiting:
+                                    pending.pop(stale, None)
+                                    if stale in pool.leases:
+                                        pool.release(stale)
+                                    owned.discard(stale)
                         result['completed'] = {}
                         for identity, future in futures.items():
                             if future.done():
@@ -227,10 +235,12 @@ def serve(root):
                     else:
                         raise ValueError('unknown shared scheduler operation')
                     from autofusex.execution.scheduling.budgets import group_rss, scratch_size
-                    rss = sum(group_rss(w['child'].pid) for w in list(pool.workers)) if sys.platform == 'linux' else 0
-                    if rss > pool.memory_capacity or scratch_size(root) > pool.cache_capacity:
-                        for active in list(pool.leases):
-                            pool.cancel(active)
+                    if time.monotonic() - state.get('sampled_at', 0) >= 2:
+                        state['sampled_at'] = time.monotonic()
+                        rss = sum(group_rss(w['child'].pid) for w in list(pool.workers)) if sys.platform == 'linux' else 0
+                        if rss > pool.memory_capacity or scratch_size(root) > pool.cache_capacity:
+                            for active in list(pool.leases):
+                                pool.cancel(active)
                     result['stats'] = pool.stats
                     conn.send(result)
         except (EOFError, ConnectionError):
