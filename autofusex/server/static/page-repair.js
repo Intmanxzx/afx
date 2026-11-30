@@ -79,7 +79,7 @@ PAGES.repair = async (root, params) => {
   const more = el("div", { class: "toolbar", style: { marginTop: "10px" } });
   panel.append(pagerTop, el("div", { class: "table-wrap" }, table), more);
   const load = async () => {
-    const page = await api("/api/issues" + qs({ dimension, status, q, page: pageNumber, limit: 50, selected_backends:params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips:params.get("chips"), results:dimension === "function" ? params.get("results") || REPAIR_DEFAULT_RESULTS.join(",") : null, categories:params.get("categories"), treatment:params.get("treatment") || "low,normal,high", scope:params.get("scope") || "current" }));
+    const page = await api("/api/issues" + qs({ dimension, status, q, comparison_scope:params.get("comparison_scope"), page: pageNumber, limit: 50, selected_backends:params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips:params.get("chips"), results:dimension === "function" ? params.get("results") || REPAIR_DEFAULT_RESULTS.join(",") : null, categories:params.get("categories"), treatment:params.get("treatment") || "low,normal,high", scope:params.get("scope") || "current" }));
     for (const issue of page.issues) body.append(el("tr", {},
       issueCell(issue),
       el("td", {}, (issue.backends || [issue.backend]).map(label).join(" · ")), el("td", {}, fmt(issue.matched_case_count) + " / " + fmt(issue.case_count)), el("td", {}, subway(issue)),
@@ -106,6 +106,10 @@ export async function issueDrawer(issueId) {
       ["当前 / 累计用例", fmt(issue.current_case_count) + " / " + fmt(issue.case_count)], ["芯片", issue.arches.map(archLabel).join(", ") || "—"], ["领取", issue.owner_user ? `${issue.owner_user} / ${issue.agent_id}` : "—"],
       ["修复版本", issue.fix_version || "—"], ["代码链接", issue.fix_ref ? el("a", { href: issue.fix_ref, target: "_blank", rel: "noopener noreferrer" }, issue.fix_ref) : "—"],
       ["知识", issue.knowledge_id ? el("a", { href: "#", onclick: e => { e.preventDefault(); knowledgeDrawer(issue.knowledge_id); } }, issue.knowledge_id) : "—"],
+      ["范围", issue.comparison_scope === "mlir" ? "Legacy 精度通过的 MLIR 问题" : "其他失败"],
+      ["配对问题", issue.paired_issue_id ? el("a", { href: "#", onclick: e => {
+        e.preventDefault(); issueDrawer(issue.paired_issue_id);
+      } }, issue.paired_issue_id) : "—"],
       ["首次出现", time(issue.first_seen_at)]].flat().map(v => el("div", {}, v))),
     issue.dimension === "accuracy" ? el("p", {class:"small"}, accuracyReason(issue)) : null,
     issue.log_summary ? el("pre", { class: "log" }, issue.log_summary) : null,

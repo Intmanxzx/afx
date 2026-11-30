@@ -1,7 +1,7 @@
 "use strict";
 // 问题发现: execution records grouped by case (expanded/pivot views) + manual retests.
 import { el, store, BACKEND_LABEL, VIEW_KEY, COLS_KEY, api, qs, rkey, errorBox, label, archLabel, time, ns } from "./core.js";
-import { resultFilterParams } from "./result-filter.js";
+import { resultFilterParams, RESULT_ITEMS } from "./result-filter.js";
 import { select, stackBar, statusChip, pagination } from "./widgets.js";
 import { PAGES, go, render, caseDrawer, openCase } from "./router.js";
 import { isAdmin, me } from "./auth.js";
@@ -103,6 +103,12 @@ function caseCell(group, selected, updateBar, rowSpan) {
     el("div", {}, box, " ", el("a", { href: "#", class: "mono", title: c.case_key, onclick: e => { e.preventDefault(); caseDrawer(group); } }, c.case_key), menuBtn),
     el("div", { class: "muted small" }, `${c.case_source} · ${c.is_dynamic ? "动态" : "静态"} · ${c.node_count ?? "?"} 节点 · ${c.dtypes || ""}`),
     el("div", { class: "muted small", "data-tooltip": (c.op_display || "") + "\n" + (c.op_types || "") }, (c.op_display || c.op_types || "").split(",").slice(0, 6).join(" · ")),
+    ...(group.comparisons || []).map(comparison => el("div", { class: "muted small" },
+      archLabel(comparison.npu_arch), " · ",
+      [...new Set([comparison.function_tag, comparison.accuracy_tag, comparison.performance_tag])].map(tag =>
+        el("button", { class: "mini-btn", title: "筛选同类对比结果", onclick: () =>
+          go("discovery", { q: "tag:" + tag, chips: comparison.npu_arch,
+            results: RESULT_ITEMS.map(([key]) => key).join(",") }) }, tag)))),
     el("div", { class: "mini-actions" },
       el("button", { class: "mini-btn", onclick: () => retestDrawer([c.case_key], [group]) }, "复测"),
       copyBtn,

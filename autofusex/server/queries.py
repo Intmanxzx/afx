@@ -207,8 +207,13 @@ def case_page(store: Store, *, after: int | None = None, limit: int = 50, backen
         case_sql, case_args = query.case_sql()
         if query.needs_heads:
             head_sql, head_args = query.head_sql()
+            source = search.execution_source(head_sql)
+            head_sql = head_sql.replace('e.backend', 'h.backend').replace('e.npu_arch', 'h.npu_arch')
             case_join = "JOIN cases c ON c.case_id=h.case_id " if query.case else ""
-            selector = (f"SELECT DISTINCT h.case_id FROM execution_heads h JOIN {search.execution_source(head_sql)} ON e.exec_id=h.exec_id "
+            if query.case and all(sql.startswith('c.case_id IN (SELECT cc.case_id FROM case_comparisons cc ') for sql, _ in query.case):
+                case_sql = case_sql.replace('c.case_id IN (', 'h.case_id IN (')
+                case_join = ''
+            selector = (f"SELECT DISTINCT h.case_id FROM execution_heads h JOIN {source} ON e.exec_id=h.exec_id "
                         f"{case_join}WHERE {head_sql} AND {case_sql}")
             args = [*head_args, *case_args]
         else:
@@ -257,7 +262,10 @@ def case_page(store: Store, *, after: int | None = None, limit: int = 50, backen
             attach(conn, execution, store.summary_cache)
             execution["is_head"] = execution["exec_id"] in heads
             execution["stale_graph"] = execution["case_revision"] != case["case_revision"]
+        comparisons = [dict(row) for row in conn.execute(
+            'SELECT * FROM case_comparisons WHERE case_id=?', (cid,))]
         groups.append({"case": case, "executions": executions[:MAX_EXECUTIONS_PER_CASE],
+                       "comparisons": comparisons,
                        "more_executions": len(executions) > MAX_EXECUTIONS_PER_CASE})
     next_cursor = ids[-1] if len(ids) == limit and case_key is None and case_id is None else None
     if page is not None:

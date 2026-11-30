@@ -25,6 +25,7 @@ export const RESULT_GROUPS = [
     ["unchecked", "c-uns", "未知", "精度结果 · 未知"]
   ]],
   ["其他", [
+    ["invalid", "c-uns", "无效结果", "无效执行结果"],
     ["other", "c-uns", "不支持", "不支持"],
     ["environment", "c-env", "环境问题", "环境问题"],
     ["timeout", "c-env", "超时", "超时"],
@@ -36,7 +37,7 @@ export const RESULT_ITEMS = RESULT_GROUPS.flatMap(([, items]) => items);
 export const DEFAULT_BACKENDS = ["af-legacy", "af-mlir", "triton-npu"];
 export const DEFAULT_RESULTS = RESULT_ITEMS.map(([key]) => key).filter(key => ![
   "nnsmith", "gen_fail", "compile_unknown", "runtime_unknown", "unchecked", "aclnn", "aicpu",
-  "other", "environment", "timeout", "unknown", "unknown_retest"
+  "invalid", "other", "environment", "timeout", "unknown", "unknown_retest"
 ].includes(key));
 export const RESULT_COLORS = {"c-build":"var(--loss-build)","c-compile":"var(--loss-stage)","c-runtime":"#ef4444","c-env":"#f97316","c-acc":"var(--warn)","c-pass":"var(--ok)","c-uns":"var(--tie)"};
 
@@ -61,7 +62,7 @@ export function resultFilter(params, notify, arches = [], options = {}) {
   const groups = repair ? RESULT_GROUPS.filter(([name]) => name !== "精度结果") : RESULT_GROUPS;
   const items = groups.flatMap(([, entries]) => entries);
   const defaults = repair ? REPAIR_DEFAULT_RESULTS : DEFAULT_RESULTS;
-  const keys = ["q", "backends", "chips", "results", ...(repair ? ["categories", "treatment", "status", "scope"] : [])];
+  const keys = ["q", "backends", "chips", "results", ...(repair ? ["categories", "treatment", "status", "scope", "comparison_scope"] : [])];
   params = new URLSearchParams(params);
   const fields = [];
   const aside = el("aside", { class: "result-filter", "aria-label": "数据筛选" });
@@ -138,7 +139,7 @@ export function resultFilter(params, notify, arches = [], options = {}) {
     results: selected ? items.map(([key]) => key).join(",") : "none",
     ...(repair ? {
       ...(selected ? { scope: "all" } : {}),
-      categories: selected ? ISSUE_CATEGORIES.join(",") : "none",
+      comparison_scope: selected ? "general,mlir" : "none", categories: selected ? ISSUE_CATEGORIES.join(",") : "none",
       treatment: selected ? TREATMENTS.map(([key]) => key).join(",") : "none",
       status: selected ? Object.keys(STATUS_LABEL).join(",") : "none"
     } : {})
@@ -147,8 +148,24 @@ export function resultFilter(params, notify, arches = [], options = {}) {
     el("button", { type: "button", onclick: () => change(allFilters(true)) }, "全部选择"),
     el("button", { type: "button", onclick: () => change(allFilters(false)) }, "全部清空"),
     el("button", { type: "button", onclick: () => change({ backends: null, chips: null, results: null,
-      ...(repair ? { categories: null, treatment: null, status: null, scope: null } : {}) }) }, "恢复默认")));
+      ...(repair ? { categories: null, treatment: null, status: null, scope: null, comparison_scope: null } : {}) }) }, "恢复默认")));
   body.append(field("后端", "backends", backendOptions, DEFAULT_BACKENDS), chipSection);
+  if (!repair) {
+    const term = "tag:ALegacyPassMlirFail";
+    const active = () => (params.get("q") || "").split(/\s+/).includes(term);
+    const button = el("button", { type: "button", class: "legend-toggle",
+      title: "同一用例、构图版本和芯片：Legacy 明确精度通过，MLIR 未精度通过（包括所有失败和未知结果）",
+      onclick: () => {
+        const enabled = active();
+        const q = (params.get("q") || "").split(/\s+/).filter(v => v && v !== term).join(" ");
+        change({ q: (enabled ? q : [q, term].filter(Boolean).join(" ")) || null,
+          ...(!enabled ? { backends: "af-mlir", results: RESULT_ITEMS.map(([key]) => key).join(",") } : {}) });
+      }
+    }, "Legacy 精度通过 / MLIR 未通过");
+    fields.push({ sync() { button.setAttribute("aria-pressed", String(active())); } });
+    body.append(el("section", { class: "visual-filter-comparison", "aria-label": "后端对比" },
+      el("h3", {}, "后端对比"), button));
+  }
   if (!repair || (params.get("dimension") || "function") === "function") {
     body.append(el("div", { class: "filter-field-heading" }, el("h3", {}, "结果与阶段"),
       actions("结果与阶段", () => change({ results: items.map(([key]) => key).join(",") }),
@@ -156,7 +173,7 @@ export function resultFilter(params, notify, arches = [], options = {}) {
       el("div", { class: "legend capability-legend" }, groups.map(([name, entries]) =>
         field(name, "results", entries.map(([key, cls, text, title]) => [key, text, cls, title]), defaults, true))));
   }
-  if (repair) body.append(
+  if (repair) body.append(field("问题范围", "comparison_scope", [["mlir", "M 类：Legacy 精度通过"], ["general", "普通类：其余失败"]], ["general", "mlir"]),
     field("算子类别", "categories", ISSUE_CATEGORIES.map(v => [v, v]), ISSUE_CATEGORIES),
     field("处理标签", "treatment", TREATMENTS, ["low", "normal", "high"]),
     field("修复状态", "status", Object.entries(STATUS_LABEL).filter(([key]) => key !== "resolved").map(([key, text]) => [key === "closed" ? "resolved,closed" : key, text]), REPAIR_DEFAULT_STATUSES));

@@ -56,6 +56,8 @@ export const pct = (a, b) => b ? (100 * a / b).toFixed(1) + "%" : "—";
 export const label = b => BACKEND_LABEL[b] || b;
 export const archLabel = a => { if (!a) return a || "—"; const s = String(a).toLowerCase(); return s.includes("910") ? "A2A3" : s.includes("950") ? "A5" : a; };
 export const SEARCH_FIELDS = [
+  { name: "tag", label: "后端对比标记", example: "tag:ALegacyPassMlirFail", enum: () => ["Unknown", ...["F", "A", "P"].flatMap(p => ["LegacyPassMlirFail", "LegacyFailMlirPass", "BothFail", "BothPass"].map(s => p + s))] },
+  { name: "compare", label: "后端对比", example: "compare:legacy-pass-mlir-fail", enum: () => ["legacy-pass-mlir-fail"], text: () => "同芯片 Legacy 精度通过、MLIR 失败" },
   { name: "user", label: "用户", example: "user:alice", enum: () => (searchFieldValues.user || []).map(v => v.id), text: v => ((searchFieldValues.user || []).find(u => u.id === v) || {}).name || v },
   { name: "op", label: "算子", example: "op:aten.add.Tensor", enum: () => searchFieldValues.op || [] },
   { name: "dtype", label: "数据类型", example: "dtype:bfloat16", enum: () => searchFieldValues.dtype || [] },

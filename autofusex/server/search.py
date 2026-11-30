@@ -32,6 +32,15 @@ STATUS = {
     "unsupported": "e.function_status='unsupported'",
 }
 _VALUE = re.compile(r"^[A-Za-z0-9_.:/+<>=*-]{1,64}$")
+COMPARISONS = {
+    # Anchor to MLIR so chip/result filters apply to the failing execution.
+    'legacy-pass-mlir-fail': (
+        "(e.backend='af-mlir' AND " + STATUS['fail'] +
+        " AND EXISTS (SELECT 1 FROM execution_heads lh JOIN executions le ON le.exec_id=lh.exec_id "
+        "WHERE lh.case_id=e.case_id AND lh.npu_arch=e.npu_arch AND lh.backend='af-legacy' "
+        "AND le.case_revision=e.case_revision AND le.function_status='pass' AND le.accuracy_status='pass'))"
+    ),
+}
 _TERM = re.compile(r"^(-?)([a-z]+):(.+)$")
 
 
@@ -82,6 +91,11 @@ class Query:
 
     @property
     def needs_heads(self) -> bool:
+        # A single positive tag is already materialized per current graph/chip.
+        # With additional head filters we must retain the correlated predicate
+        # so tags and backend/chip/result conditions match the same execution.
+        if len(self.head) == 1 and self.head[0][0].startswith('EXISTS (SELECT 1 FROM case_comparisons cc '):
+            return False
         return bool(self.head)
 
     def head_sql(self):
@@ -101,6 +115,8 @@ def execution_source(predicate):
     """Use the narrow covering index only when it contains every predicate field."""
     columns = set(re.findall(r'\be.([a-z_]+)', predicate))
     covered = {'exec_id', 'backend', 'npu_arch', 'function_status', 'fail_stage', 'accuracy_status', 'user_id'}
+    if 'case_comparisons' in predicate and columns <= covered | {'case_id', 'case_revision'}:
+        return 'executions e INDEXED BY executions_comparison_filter'
     return 'executions e INDEXED BY executions_filter' if columns <= covered else 'executions e'
 
 
@@ -133,7 +149,34 @@ def parse(text: str | None) -> Query | None:
         if len(values) > MAX_VALUES or not all(_VALUE.match(v) for v in values):
             raise SearchError(f"invalid value in term {position + 1}")
         marks = ",".join("?" * len(values))
-        if name == "status":
+        if name == "tag":
+            from autofusex.server.comparisons import TAGS
+            if not set(values) <= TAGS:
+                raise SearchError('unknown comparison tag')
+            tag_parts, tag_args = [], []
+            for prefix, column in [('F', 'function_tag'), ('A', 'accuracy_tag'), ('P', 'performance_tag')]:
+                selected = [v for v in values if v.startswith(prefix) or v == 'Unknown' and prefix == 'F']
+                if selected:
+                    tag_parts.append(f"cc.{column} IN ({','.join('?' * len(selected))})")
+                    tag_args.extend(selected)
+            tag_sql = ' OR '.join(tag_parts)
+            sql = ('EXISTS (SELECT 1 FROM case_comparisons cc WHERE cc.case_id=e.case_id '
+                   'AND cc.case_revision=e.case_revision AND cc.npu_arch=e.npu_arch '
+                   f'AND ({tag_sql}))')
+            query.head.append(((f'NOT {sql}' if negate else sql), tag_args))
+            if not negate:
+                # Seed case selection from the tag indexes before hydrating
+                # wide execution rows. The head predicate still enforces chip
+                # and graph identity, including combinations of multiple tags.
+                query.case.append((
+                    'c.case_id IN (SELECT cc.case_id FROM case_comparisons cc WHERE '
+                    f'{tag_sql})', tag_args))
+        elif name == "compare":
+            if not all(v in COMPARISONS for v in values):
+                raise SearchError(f"compare must be one of {', '.join(COMPARISONS)}")
+            sql = "(" + " OR ".join(COMPARISONS[v] for v in values) + ")"
+            query.head.append(((f"NOT {sql}" if negate else sql), []))
+        elif name == "status":
             if not all(v in STATUS for v in values):
                 raise SearchError(f"status must be one of {', '.join(STATUS)}")
             sql = "(" + " OR ".join(STATUS[v] for v in values) + ")"
@@ -152,7 +195,7 @@ def parse(text: str | None) -> Query | None:
             query.case.append(("c.case_key " + ("<>" if negate else "=") + " ?", [values[0]]))
         else:
             raise SearchError(f"unknown field {name}; use one of "
-                              f"{', '.join(sorted({*HEAD_FIELDS, *FEATURE_FIELDS, 'status', 'error', 'case'}))}")
+                              f"{', '.join(sorted({*HEAD_FIELDS, *FEATURE_FIELDS, 'status', 'error', 'case', 'compare', 'tag'}))}")
     return query
 
 
@@ -347,4 +390,4 @@ def filtered_perf(conn, query, bx, by, dim, arch, tie):
 def aggregate_compatible(query):
     if query.case:
         return False
-    return not any("e.user_id" in sql or "e.log_summary" in sql for sql, _ in query.head)
+    return not any("e.user_id" in sql or "e.log_summary" in sql or "SELECT" in sql for sql, _ in query.head)

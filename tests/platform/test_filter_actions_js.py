@@ -85,12 +85,13 @@ const api = async path => { requested = new URL(path, 'http://localhost').search
     assert.equal(route.results.split(',').length, repair ? RESULT_ITEMS.length - 3 : RESULT_ITEMS.length);
     if (repair) {
       assert.equal(route.scope, 'all');
+      assert.equal(route.comparison_scope, 'general,mlir');
       assert.equal(route.categories.split(',').length, ISSUE_CATEGORIES.length);
       assert.equal(route.treatment, 'ignore,low,normal,high');
       assert.equal(route.status.split(',').length, Object.keys(STATUS_LABEL).length);
     }
     click('全部清空'); flush();
-    for (const key of ['backends','chips','results', ...(repair ? ['categories','treatment','status'] : [])]) {
+    for (const key of ['backends','chips','results', ...(repair ? ['categories','treatment','status','comparison_scope'] : [])]) {
       assert.equal(route[key], 'none', key);
     }
     click('恢复默认'); flush();
@@ -102,6 +103,20 @@ const api = async path => { requested = new URL(path, 'http://localhost').search
     assert.equal(resultFilterParams(new URLSearchParams({backends:'eager-npu'})).selected_backends, 'eager-npu');
     assert.equal(fields[1].children[1].children[0].attrs['aria-pressed'], 'true');
     assert.equal(fields[1].children[1].children[1].attrs['aria-pressed'], repair ? 'true' : 'false');
+    if (!repair) {
+      const compare = nodes(panel(), n => n.tag === 'button' && text(n) === 'Legacy 精度通过 / MLIR 未通过')[0];
+      compare.attrs.onclick(); flush();
+      assert.equal(route.q, 'op:add tag:ALegacyPassMlirFail');
+      assert.equal(route.backends, 'af-mlir');
+      assert.equal(route.results.split(',').length, RESULT_ITEMS.length);
+      assert.ok(route.results.split(',').includes('invalid'));
+      assert.equal(route.chips, undefined);
+      assert.equal(compare.attrs['aria-pressed'], 'true');
+      compare.attrs.onclick(); flush();
+      assert.equal(route.q, 'op:add');
+      assert.equal(compare.attrs['aria-pressed'], 'false');
+      click('恢复默认'); flush();
+    }
     if (repair) {
       const categories = fields.find(n => n.attrs['aria-label'] === '算子类别');
       assert(categories.children[1].children.every(n => n.attrs['aria-pressed'] === 'true'));

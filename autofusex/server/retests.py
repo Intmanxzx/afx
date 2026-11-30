@@ -353,13 +353,14 @@ def _judge(conn, task, rows, installed):
         return "invalid", f"no {task['required_backend']} result"
     if target["function_status"] != "pass" and _INFRA.search(target["log_summary"] or ""):
         return "invalid", f"environment problem, not the fix: {(target['log_summary'] or '')[:160]}"
-    ok = target["function_status"] == "pass" and target["accuracy_status"] != "fail"
+    from autofusex.server.comparisons import accuracy_pass
+    ok = accuracy_pass(target)
     issue = conn.execute("SELECT dimension FROM issues WHERE issue_id=?", (task["issue_id"],)).fetchone()
     if not ok:
         return "fail", f"{target['function_status']}/{target['accuracy_status']}"
     if issue is not None and issue["dimension"] == "performance" and task["kind"] == "verify":
         anchor = by_backend.get(_setting(conn, "issue.perf_anchor"))
-        if anchor is None or not anchor["kernel_ns"] or not target["kernel_ns"]:
+        if not accuracy_pass(anchor) or not anchor["kernel_ns"] or not target["kernel_ns"]:
             return "invalid", "performance verification needs kernel time of both backends"
         ratio = target["kernel_ns"] / anchor["kernel_ns"]
         if ratio >= _setting(conn, "issue.perf_slowdown"):
