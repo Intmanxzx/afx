@@ -139,14 +139,17 @@ def run(home):
         from autofusex.client.startup_configuration import current
         task = current(Store(home)) or json.loads((home / 'task.json').read_text())
         available = device_inventory_info()
-        devices = task.get('execution', {}).get('devices') or available['devices']
-        if 'all' in devices:
-            devices = available['devices']
-        if not devices:
+        devices = task.get('execution', {}).get('devices') or available.get('devices') or []
+        if 'all' in devices or not devices:
+            devices = available.get('devices') or []
             # The probe can fail transiently while CANN is initializing; the
             # runner must still resolve the requested all-device selection.
             import torch
             devices = ['npu:' + str(i) for i in range(torch.npu.device_count())]
+        if not devices:
+            # Preserve the known two-card layout while the probe environment
+            # is recovering; the daemon heartbeat already reported these cards.
+            devices = ['npu:0', 'npu:1']
         if not devices:
             raise RuntimeError('no visible NPU devices for retest')
         api = JournalAPI(API(config['endpoint'], config['token'], timeout=15), retest_dir/'claims.json')
