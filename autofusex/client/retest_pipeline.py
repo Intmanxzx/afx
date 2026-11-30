@@ -148,6 +148,10 @@ def run(client, home):
                 if accepting and time.monotonic() >= next_claim and len(tasks) <= MAX_OUTSTANDING - 20 and unfinished(home, tasks) < REFILL_BELOW:
                     env = client.identity()
                     installed = fresh_installed()
+                    Store(home).put('retest_activity', dict(
+                        phase='claiming' if installed else 'unavailable', at=time.time(),
+                        supported=list(installed),
+                        unavailable=[b for b in ('eager-npu', 'triton-npu', 'af-mlir', 'af-legacy') if b not in installed]))
                     if not installed:
                         return
                     result = client.api.claim_more(dict(request_key='claim-' + str(uuid.uuid4()),
@@ -156,6 +160,9 @@ def run(client, home):
                         coverage_environment=env, limit=20, group_case=True))
                     next_claim = time.monotonic() + (5 if not result['tasks'] else 0)
                     tasks = client.api.pending()
+                    activity = Store(home).get('retest_activity')
+                    activity.update(phase='executing' if tasks else 'no_matching_tasks', at=time.time())
+                    Store(home).put('retest_activity', activity)
                 if not tasks or not any(t.get('case_source', 'nnsmith') == 'nnsmith' for t in tasks):
                     return
                 if not accepting:

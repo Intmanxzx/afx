@@ -47,6 +47,11 @@ def states(store):
     if fuzz.get('state') in {'stopping', 'error'}:
         state = fuzz['state']
     retest = store.get('retest_control', {})
-    return dict(fuzz=dict(state=state, request_id=fuzz.get('request_id')),
+    result = dict(fuzz=dict(state=state, request_id=fuzz.get('request_id')),
                 retest=dict(state='stopping' if store.get('retest_stopping', False) else 'running' if retest_enabled(store) else 'stopped',
                             request_id=retest.get('request_id')))
+
+    activity = store.get('retest_activity')
+    if activity and retest_enabled(store):
+        result['retest']['activity'] = activity
+    return result

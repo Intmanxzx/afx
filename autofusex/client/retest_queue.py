@@ -186,6 +186,10 @@ def _synchronize(client, home, *, executor=None, tasks=None):
                 saved = json.loads(record.read_text()) if record.exists() else {}
                 if executor is not None and saved.get('lease_id') == task['lease_id']:
                     prepared[task['task_id']] = saved
+                elif executor is not None:
+                    # Admission runs in the registered execution environment,
+                    # where symbolic device selections can be resolved.
+                    prepared[task['task_id']] = submit(home, task, independent=True)
                 else:
                     prepared[task['task_id']] = request(home, {'action': 'platform_retest', 'task': task})
         if executor is not None:

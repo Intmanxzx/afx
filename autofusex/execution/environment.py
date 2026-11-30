@@ -96,6 +96,20 @@ def collect(home=None):
             result['torch_npu_build'] = digest.hexdigest()
     except (ImportError, ValueError, OSError):
         pass
+    try:
+        distribution = importlib.metadata.distribution('triton-ascend')
+        digest = hashlib.sha256()
+        files = sorted(str(p) for p in distribution.files or []
+                       if str(p).startswith('triton/') and str(p).endswith(('.py', '.so')))
+        for name in files:
+            path = distribution.locate_file(name)
+            stat = path.stat()
+            digest.update(name.encode())
+            digest.update(_file_digest(str(path), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+        if files:
+            result['triton_build'] = digest.hexdigest()
+    except (importlib.metadata.PackageNotFoundError, OSError):
+        pass
     result['compiler_flags'] = {k: os.environ.get(k, '') for k in
         ('AUTOFUSE_FLAGS', 'AUTOFUSE_DFX_FLAGS', 'TORCHINDUCTOR_ASCENDC_DEBUG', 'TORCHINDUCTOR_NPU_BACKEND')}
     return result

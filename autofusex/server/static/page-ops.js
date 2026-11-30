@@ -112,6 +112,14 @@ function clientControls(client, latestVersion, part = null) {
     status = el("span", {style: {display: "inline-flex", flexDirection: "column", alignItems: "flex-start", gap: "4px"}},
       ...[["fuzz", "Fuzz"], ["retest", "复测"]].map(([name, label]) => {
         const value = client.workload_states[name].state;
+        const activity = client.workload_states[name].activity;
+        const recent = activity && Date.now() / 1000 - activity.at < 120;
+        if (name === 'retest' && fresh && value === 'running' && recent &&
+            ['no_matching_tasks', 'unavailable'].includes(activity.phase)) {
+          const unavailable = activity.unavailable?.length ? '；不可用：' + activity.unavailable.join(', ') : '';
+          return el('span', {class: 'chip gray'}, '复测：' +
+            (activity.phase === 'unavailable' ? '无可用后端' : '无匹配任务') + unavailable);
+        }
         return el("span", {class: "chip " + (fresh && value === "running" ? "ok" : "gray")},
           `${fresh ? "" : "上次状态："}${label}：${name === "retest" && fresh ? ({running: "执行中", waiting_receipt: "等待回执", idle: "已开启，空闲", unknown: "待确认"}[client.retest_activity] || labels[value] || "未知") : labels[value] || "未知"}`);
       }));
