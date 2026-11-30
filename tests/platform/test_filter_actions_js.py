@@ -103,20 +103,15 @@ const api = async path => { requested = new URL(path, 'http://localhost').search
     assert.equal(resultFilterParams(new URLSearchParams({backends:'eager-npu'})).selected_backends, 'eager-npu');
     assert.equal(fields[1].children[1].children[0].attrs['aria-pressed'], 'true');
     assert.equal(fields[1].children[1].children[1].attrs['aria-pressed'], repair ? 'true' : 'false');
-    if (!repair) {
-      const compare = nodes(panel(), n => n.tag === 'button' && text(n) === 'Legacy 精度通过 / MLIR 未通过')[0];
-      compare.attrs.onclick(); flush();
-      assert.equal(route.q, 'op:add tag:ALegacyPassMlirFail');
-      assert.equal(route.backends, 'af-mlir');
-      assert.equal(route.results.split(',').length, RESULT_ITEMS.length);
-      assert.ok(route.results.split(',').includes('invalid'));
-      assert.equal(route.chips, undefined);
-      assert.equal(compare.attrs['aria-pressed'], 'true');
-      compare.attrs.onclick(); flush();
-      assert.equal(route.q, 'op:add');
-      assert.equal(compare.attrs['aria-pressed'], 'false');
-      click('恢复默认'); flush();
-    }
+    const comparisons = nodes(panel(), n => n.tag === 'button' && n.attrs['data-comparison-tag']);
+    assert.equal(comparisons.length, 13);
+    assert(comparisons.every(n => n.attrs['aria-pressed'] === 'true'));
+    const beforeFilters = {...route};
+    comparisons[0].attrs.onclick(); flush();
+    assert.equal(route.comparison_tags.split(',').length, 12);
+    for (const key of ['q','backends','chips','results']) assert.equal(route[key], beforeFilters[key]);
+    comparisons[0].attrs.onclick(); flush();
+    assert.equal(route.comparison_tags, undefined);
     if (repair) {
       const categories = fields.find(n => n.attrs['aria-label'] === '算子类别');
       assert(categories.children[1].children.every(n => n.attrs['aria-pressed'] === 'true'));

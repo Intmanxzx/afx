@@ -106,9 +106,7 @@ function caseCell(group, selected, updateBar, rowSpan) {
     ...(group.comparisons || []).map(comparison => el("div", { class: "muted small" },
       archLabel(comparison.npu_arch), " · ",
       [...new Set([comparison.function_tag, comparison.accuracy_tag, comparison.performance_tag])].map(tag =>
-        el("button", { class: "mini-btn", title: "筛选同类对比结果", onclick: () =>
-          go("discovery", { q: "tag:" + tag, chips: comparison.npu_arch,
-            results: RESULT_ITEMS.map(([key]) => key).join(",") }) }, tag)))),
+        el("span", { class: "comparison-status" }, tag)))),
     el("div", { class: "mini-actions" },
       el("button", { class: "mini-btn", onclick: () => retestDrawer([c.case_key], [group]) }, "复测"),
       copyBtn,

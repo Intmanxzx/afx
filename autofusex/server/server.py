@@ -41,7 +41,7 @@ MAX_CONCURRENT = 16
 MAX_AGGREGATE_CONCURRENT = 4
 
 QueryValue = Annotated[Optional[str], Query(pattern=r"^[A-Za-z0-9_.:/+<>=-]{1,256}$")]
-QueryText = Annotated[Optional[str], Query(min_length=1, max_length=128, pattern=r"^[^\x00-\x1f\x7f]+$")]
+QueryText = Annotated[Optional[str], Query(min_length=1, max_length=256, pattern=r"^[^\x00-\x1f\x7f]+$")]
 # Comma-separated visual selections can exceed the search text limit.
 QuerySelection = Annotated[Optional[str], Query(min_length=1, max_length=4096, pattern=r"^[^\x00-\x1f\x7f]+$")]
 RequiredValue = Annotated[str, Query(pattern=r"^[A-Za-z0-9_.:/+<>=-]{1,256}$")]

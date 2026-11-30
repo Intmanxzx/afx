@@ -213,9 +213,18 @@ def case_page(store: Store, *, after: int | None = None, limit: int = 50, backen
             if query.case and all(sql.startswith('c.case_id IN (SELECT cc.case_id FROM case_comparisons cc ') for sql, _ in query.case):
                 case_sql = case_sql.replace('c.case_id IN (', 'h.case_id IN (')
                 case_join = ''
-            selector = (f"SELECT DISTINCT h.case_id FROM execution_heads h JOIN {source} ON e.exec_id=h.exec_id "
+            # Broad visual filters need case-ordered heads: the backend index
+            # requires sorting/deduplicating the entire cohort even for page 1.
+            # Keep selective case/tag queries on the planner's indexed path.
+            heads = ('execution_heads h INDEXED BY sqlite_autoindex_execution_heads_1 CROSS JOIN '
+                     if not query.case else 'execution_heads h JOIN ')
+            selector = (f"SELECT DISTINCT h.case_id FROM {heads}{source} ON e.exec_id=h.exec_id "
                         f"{case_join}WHERE {head_sql} AND {case_sql}")
             args = [*head_args, *case_args]
+            comparison = search.comparison_join(query)
+            if comparison:
+                source, predicate, args = comparison
+                selector = f'SELECT DISTINCT h.case_id FROM {source} WHERE {predicate}'
         else:
             selector, args = f"SELECT c.case_id FROM cases c WHERE {case_sql}", case_args
     elif backend is None:
@@ -247,6 +256,7 @@ def case_page(store: Store, *, after: int | None = None, limit: int = 50, backen
                 total = conn.execute(f"SELECT COUNT(*) FROM ({selector})", args).fetchone()[0]
                 total_pages = (total + limit - 1) // limit
                 page = min(page, max(1, total_pages))
+            with search.time_limit(conn):
                 ids = [r[0] for r in conn.execute(
                     f"{selector} ORDER BY 1 DESC LIMIT ? OFFSET ?",
                     [*args, limit, (page - 1) * limit])]

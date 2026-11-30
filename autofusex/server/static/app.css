@@ -532,3 +532,5 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .issue-case-meta { margin-top: 5px; }
 .issue-cases summary { cursor: pointer; color: var(--muted); white-space: nowrap; }
 .issue-cases details[open] { min-width: 180px; }
+
+.comparison-status { display:inline-block; margin-right:8px; font-size:11px; color:var(--muted); }
