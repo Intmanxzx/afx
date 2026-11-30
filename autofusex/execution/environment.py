@@ -38,6 +38,7 @@ def collect(home=None):
     # actually imported autofuse package. Fall back to the selected toolkit
     # version only when the run-package manifest is unavailable.
     result['cann'] = None
+    result['graph_autofusion'] = None
     version_files = []
     try:
         spec = importlib.util.find_spec('autofuse')
@@ -59,6 +60,8 @@ def collect(home=None):
                 key, separator, value = line.partition('=')
                 if separator and key.strip() == 'Version' and value.strip():
                     result['cann'] = value.strip()
+                    if version_file.parent.name == 'graph_autofusion':
+                        result['graph_autofusion'] = value.strip()
                     break
             if result['cann']:
                 break
@@ -113,3 +116,14 @@ def collect(home=None):
     result['compiler_flags'] = {k: os.environ.get(k, '') for k in
         ('AUTOFUSE_FLAGS', 'AUTOFUSE_DFX_FLAGS', 'TORCHINDUCTOR_ASCENDC_DEBUG', 'TORCHINDUCTOR_NPU_BACKEND')}
     return result
+
+
+def backend_versions(environment):
+    """Package versions displayed by the fleet, distinct from backend names."""
+    version = environment.get('graph_autofusion') or environment.get('cann')
+    binary = environment.get('autofuse_binary')
+    if version and binary:
+        version += '+' + binary[:12]
+    return {'autofuse': version,
+            'torch-npu': environment.get('torch_npu'),
+            'triton-ascend': environment.get('triton')}

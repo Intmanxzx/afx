@@ -51,3 +51,19 @@ def test_graph_autofusion_run_version_has_precedence(tmp_path, monkeypatch):
     monkeypatch.setattr('autofusex.execution.environment.importlib.util.find_spec',
                         lambda name: type('Spec', (), {'origin': str(package/'__init__.py')})())
     assert collect(tmp_path/'home')['cann'] == '9.2.0'
+
+
+def test_fleet_versions_do_not_substitute_toolkit_or_torch():
+    from autofusex.execution.environment import backend_versions
+    assert backend_versions({'cann':'9.3', 'torch':'2.10'}) == {
+        'autofuse':'9.3', 'torch-npu':None, 'triton-ascend':None}
+    assert backend_versions({'graph_autofusion':'9.2', 'torch_npu':'2.10.0.post8.dev20261130',
+                             'triton':'3.6.0.post2'}) == {
+        'autofuse':'9.2', 'torch-npu':'2.10.0.post8.dev20261130', 'triton-ascend':'3.6.0.post2'}
+
+def test_fleet_autofuse_version_prefers_manifest_and_adds_binary():
+    from autofusex.execution.environment import backend_versions
+    env = {'cann':'9.3', 'graph_autofusion':'9.2.0', 'autofuse_binary':'44aadc1fa519' + '0'*52}
+    assert backend_versions(env)['autofuse'] == '9.2.0+44aadc1fa519'
+    del env['graph_autofusion']
+    assert backend_versions(env)['autofuse'] == '9.3+44aadc1fa519'
