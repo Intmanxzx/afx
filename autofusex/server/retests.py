@@ -165,6 +165,29 @@ def claim(store: Store, principal: Principal, body: dict):
                 conn.execute("UPDATE retest_tasks SET status='invalid',result='invalid',detail=?,finished_at=?,coverage_environment_key=? WHERE task_id=?",
                              (f"no_autofuse_coverage: same environment, observation task {cached[0]}", now_ms(), key, row['task_id']))
                 continue
+            # Reuse per-case evidence only after matching the requesting runtime.
+            # A passed sample or round is never evidence for an untested target.
+            previous = None
+            if row['issue_id'] and execution_key_value:
+                previous = conn.execute(
+                    "SELECT task_id,result,status FROM retest_tasks WHERE issue_id=? AND task_id<? "
+                    "AND case_id=? AND case_revision=? AND npu_arch=? AND required_backend=? "
+                    "AND required_sha256=? AND execution_environment_key=? "
+                    "AND status IN ('done','invalid') ORDER BY task_id DESC LIMIT 1",
+                    (row['issue_id'], row['task_id'], row['case_id'], row['case_revision'],
+                     row['npu_arch'], row['required_backend'], row['required_sha256'], execution_key_value)).fetchone()
+            if previous and previous['status'] == 'done' and previous['result'] == 'pass':
+                conn.execute(
+                    "UPDATE retest_tasks SET status='done',result='pass',finished_at=?,detail=?,"
+                    "execution_environment_key=? WHERE task_id=?",
+                    (now_ms(), f"reused pass from task {previous['task_id']}", execution_key_value, row['task_id']))
+                conn.execute('INSERT INTO retest_task_execs SELECT ?,exec_id FROM retest_task_execs WHERE task_id=?',
+                             (row['task_id'], previous['task_id']))
+                role = 'affected' if row['kind'] == 'verify' else 'regression'
+                conn.execute("UPDATE issue_cases SET result='pass' WHERE issue_id=? AND role=? AND case_id=? AND npu_arch=? AND backend=?",
+                             (row['issue_id'], role, row['case_id'], row['npu_arch'], row['required_backend']))
+                _maybe_finish(conn, row['issue_id'], row['round_no'])
+                continue
             if not row['issue_id'] and row['assigned_user'] != principal.user_id:
                 conn.execute('UPDATE retest_tasks SET assigned_user=? WHERE task_id=?', (principal.user_id, row['task_id']))
                 conn.execute('INSERT INTO audit_log(at,actor,action,detail) VALUES(?,?,?,?)',
@@ -366,16 +389,17 @@ def _maybe_finish(conn, issue_id, round_no) -> None:
         to_status = "claimed" if issue["lease_id"] else "open"
         _move(conn, issue, to_status, f"{rnd['kind']}_{outcome}", detail)
         return
-    if rnd['kind'] == 'verify' and rnd['reuse_regression']:
-        _move(conn, issue, "summarizing", "verify_passed", detail + "; reused passed regression for identical candidate")
-        return
     if rnd["kind"] == "regress":
         _move(conn, issue, "summarizing", "regress_passed", detail)
         return
     from autofusex.server import regression
-    picks = ([(r['case_id'], r['npu_arch'], r['pick_reason']) for r in conn.execute(
-        "SELECT DISTINCT case_id,npu_arch,pick_reason FROM issue_cases WHERE issue_id=? AND role='regression'",
-        (issue_id,))] if issue['frozen_at'] is not None else regression.select(conn, issue, round_no + 1))
+    evidence = conn.execute(
+        "SELECT case_id,npu_arch,backend,pick_reason FROM issue_cases WHERE issue_id=? AND role='regression'",
+        (issue_id,)).fetchall()
+    # Existing evidence is the full regression scope. Preserve its exact backend
+    # instead of expanding it to all backends seen on affected cases.
+    picks = ([(r['case_id'], r['npu_arch'], r['pick_reason']) for r in evidence]
+             if evidence or issue['frozen_at'] is not None else regression.select(conn, issue, round_no + 1))
     if not picks:
         _move(conn, issue, "summarizing", "verify_passed", detail + "; no regression candidates")
         return
@@ -385,7 +409,9 @@ def _maybe_finish(conn, issue_id, round_no) -> None:
                   regression.selection_seed(issue_id, round_no + 1), now_ms()))
     conn.execute('INSERT INTO issue_round_users SELECT issue_id,?,user_id FROM issue_round_users WHERE issue_id=? AND round_no=?',
                  (round_no + 1, issue_id, round_no))
-    create_tasks(conn, issue, round_no + 1, [(c, a) for c, a, _ in picks], rnd["fix_version"], rnd["fix_sha256"],
+    targets = ([(r['case_id'], r['npu_arch'], r['backend']) for r in evidence]
+               if evidence else [(c, a) for c, a, _ in picks])
+    create_tasks(conn, issue, round_no + 1, targets, rnd["fix_version"], rnd["fix_sha256"],
                  role="regression")
     for case_id, arch, reason in picks:
         conn.execute("UPDATE issue_cases SET pick_reason=? WHERE issue_id=? AND role='regression' AND case_id=? AND npu_arch=?",
