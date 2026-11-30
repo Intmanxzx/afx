@@ -49,6 +49,12 @@ def test_local_manifest_preserves_registered_interpreter(monkeypatch):
     assert manifest['python'] == '/execution/bin/python'
 
 
+def test_local_manifest_keeps_registered_compiler_path(monkeypatch):
+    monkeypatch.setenv('PATH', '/usr/bin:/bin')
+    manifest = local_session._local_manifest({'env': {'PATH': '/opt/cann/bin:/usr/bin'}})
+    assert manifest['env']['PATH'] == '/opt/cann/bin:/usr/bin'
+
+
 def test_session_switches_devices_without_creating_trust(tmp_path, monkeypatch):
     from autofusex.client import execution_runtime
     manager=SimpleNamespace(store=Store(tmp_path), processes={})
