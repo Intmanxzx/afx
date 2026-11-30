@@ -84,6 +84,7 @@ class Pool:
         self.lock = threading.Lock()
         self.resources = threading.Condition(threading.RLock())
         self.device_waiters = []
+        self.pending_stages = {}
         self.cancelled = set()
         self.closing = False
 
@@ -111,7 +112,8 @@ class Pool:
         busy = {x['device_uuid'] for x in self.leases.values() if x.get('device_held', True)}
         # Ready-to-execute sessions take priority over new compilation. Suspended
         # sessions keep their tensors, so their device memory stays reserved.
-        waiting = {self.leases[i]['device_uuid'] for i in self.device_waiters if i in self.leases}
+        waiting = {self.leases[i]['device_uuid'] for i in self.device_waiters if i in self.leases
+                   and self.leases[i].get('priority', 0) >= getattr(stage, 'priority', 0)}
         device = next((d for d in self.devices if d.logical in r.devices and d.uuid not in busy | waiting
                        and d.capacity >= r.device_bytes + sum(x['device_bytes'] for x in self.leases.values() if x['device_uuid'] == d.uuid)), None)
         if r.devices and device is None:
@@ -159,7 +161,7 @@ class Pool:
         env = _debug_env(env, scratch.name, debug_dir, key[0] if isinstance(key, tuple) else None, dump)
         try:
             child = subprocess.Popen([sys.executable,'-m','autofusex.workloads.fuzz.scheduling.stage_worker',str(b.fileno())],
-                pass_fds=(self.fd,b.fileno())+((debug_lease.fileno(),) if debug_lease else ()),start_new_session=True,stdin=subprocess.DEVNULL,
+                pass_fds=tuple(dict.fromkeys((self.fd,b.fileno()) + ((key[4],) if len(key)>4 else ())))+((debug_lease.fileno(),) if debug_lease else ()),start_new_session=True,stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=env)
         except BaseException:
             a.close(); b.close(); scratch.cleanup()
@@ -185,6 +187,8 @@ class Pool:
         key = (job.get('config',{}).get('backend','cpu') if job['kind']=='first_call_combined' else 'cpu',
                lease['device'], job.get('config',{}).get('compile_threads', self.budget.compile_threads),
                bool(job.get('config',{}).get('dump',False)) if job['kind']=='first_call_combined' else False)
+        if job.get('queue_fd') is not None:
+            key += (job['queue_fd'],)
         return self.executor.submit(self._run, stage.identity, key, job, timeout)
 
     def _run(self, identity, key, job, timeout):
@@ -288,8 +292,14 @@ class Pool:
                         raise TimeoutError('device resume deadline exceeded')
                     occupied = any(x.get('device_held', True) and x['device_uuid']==lease['device_uuid']
                                    for i,x in self.leases.items() if i!=identity)
-                    first = next(i for i in self.device_waiters if self.leases[i]['device_uuid']==lease['device_uuid'])
-                    if not occupied and first == identity:
+                    first = min((i for i in self.device_waiters if self.leases[i]['device_uuid']==lease['device_uuid']),
+                                key=lambda i: -self.leases[i].get('priority', 0))
+                    higher = any(s.priority > lease.get('priority', 0)
+                                 and lease['device'] in s.requirements.devices
+                                 and s.identity not in self.leases for s in list(self.pending_stages.values()))
+                    cpu_available = (sum(x['cpu_tokens'] for x in self.leases.values() if not x.get('cpu_released', False))
+                                     + lease['cpu_tokens'] <= self.cpu_capacity)
+                    if not occupied and first == identity and not higher and cpu_available:
                         lease['device_held'] = True
                         lease['cpu_released'] = False
                         lease['device_since'] = time.monotonic_ns()

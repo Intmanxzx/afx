@@ -57,7 +57,7 @@ def _submit(home, task, *, independent=False):
         tasks.append((seed, execution, evaluation, identity))
     if not tasks:
         raise ValueError('retest has no executable backend')
-    saved = dict(lease_id=task['lease_id'], queue=str(ledger.path), database=binding['database'], evidence_version=1,
+    saved = dict(task_class=task.get('run_kind') or 'retest', priority=task.get('priority', {'verify':100,'regress':80}.get(task.get('run_kind'),50)), lease_id=task['lease_id'], queue=str(ledger.path), database=binding['database'], evidence_version=1,
                  task_ids=[t[3] for t in tasks], devices=ex['devices'],
                  specifications=[(str(t[0]), asdict(t[1]), asdict(t[2]), t[3]) for t in tasks])
     atomic(record, saved)
@@ -71,14 +71,9 @@ def standalone(store, task, record):
     ex = spec['execution']; perf = spec['evaluation']['performance']
     devices = execution_devices(ex['devices'])
     group = task.get('execution_group')
-    if group:
-        import hashlib
-        group_key = hashlib.sha256(json.dumps(group[0], sort_keys=True).encode()).hexdigest()[:24]
-        # New admissions use the shared policy; old receipts keep their exact
-        # queue paths so in-flight work is never rewritten during an upgrade.
-        directory = record.parent / ('shared-group-' + group_key)
-    else:
-        directory = record.parent / ('queue-' + str(task['task_id']) + '-' + task['lease_id'])
+    # Verification, regression and manual replay share one durable admission
+    # queue. Batch/issue/round remain in task context and completion receipts.
+    directory = record.parent / 'shared'
     directory.mkdir(exist_ok=True)
     ledger = TaskLedger(directory / 'tasks.sqlite')
     from autofusex.execution.task_policy import resolve_resources, budget_for, evaluation_for, execution_for
@@ -100,7 +95,7 @@ def standalone(store, task, record):
         tasks.append((seed, execution, evaluation, identity))
     if not tasks:
         raise ValueError('retest has no executable backend')
-    saved = dict(lease_id=task['lease_id'], queue=str(ledger.path), database=str(directory/'results.sqlite'),
+    saved = dict(task_class=task.get('run_kind') or 'retest', priority=task.get('priority', {'verify':100,'regress':80}.get(task.get('run_kind'),50)), lease_id=task['lease_id'], queue=str(ledger.path), database=str(directory/'results.sqlite'),
                  evidence_version=1, standalone=True, task_ids=[t[3] for t in tasks], devices=devices, timeout=ex.get('timeout', '120s'),
                  specifications=[(str(t[0]), asdict(t[1]), asdict(t[2]), t[3]) for t in tasks])
     atomic(record, saved)
@@ -137,7 +132,9 @@ def admit(record, saved):
     tasks = [(seed, ExecutionConfig(**ex), EvaluationConfig(**ev), identity)
              for seed, ex, ev, identity in saved['specifications'] if identity not in existing]
     if tasks:
-        ledger.enqueue_many(tasks, priority=100, devices=saved['devices'])
+        ledger.enqueue_many(tasks, priority=saved.get('priority', 50), devices=saved['devices'])
+    from autofusex.contracts.priorities import task_class
+    ledger.set_class(saved['task_ids'], task_class(saved.get('task_class', 'retest')))
     return saved
 
 

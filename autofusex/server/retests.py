@@ -127,7 +127,10 @@ def claim(store: Store, principal: Principal, body: dict):
         _expire(conn)
         client_id = upsert_client(conn, principal.user_id, {"machine_id": machine_id, "npu_arch": arch})
         lease_ms = _setting(conn, "retest.lease_minutes") * 60_000
+        from autofusex.contracts.priorities import DEFAULT_PRIORITIES, task_class
+        priorities = {kind: _setting(conn, 'scheduling.priority.' + kind) for kind in DEFAULT_PRIORITIES}
         tasks = []
+        candidates = []
         for backend, (version, sha) in installed.items():
             # Manual retests belong to a user, independently of client identity.
             # Issue rounds retain their exact candidate-package matching.
@@ -136,33 +139,32 @@ def claim(store: Store, principal: Principal, body: dict):
                 "ON r.issue_id=t.issue_id AND r.round_no=t.round_no WHERE t.status='pending' AND t.npu_arch=? "
                 "AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
                 "OR t.required_version='*') AND (t.issue_id<>'' OR t.assigned_user=?) "
-                "ORDER BY t.task_id LIMIT ?",
-                (arch, backend, version, sha, principal.user_id,
-                 max(1, limit // len(installed)) if body.get('group_case') else limit - len(tasks))).fetchall()
-            for row in rows:
-                if len(tasks) >= limit:
-                    break
-                execution_group = None
-                if body.get('group_case') and row['batch'] and not row['issue_id']:
-                    repetition = conn.execute("SELECT COUNT(*) FROM retest_tasks WHERE requested_by=? AND batch=? AND case_id=? AND npu_arch=? AND required_backend=? AND task_id<=?",
-                        (row['requested_by'], row['batch'], row['case_id'], row['npu_arch'], row['required_backend'], row['task_id'])).fetchone()[0]
-                    execution_group = [row['batch'], row['case_id'], row['case_revision'], row['npu_arch'], repetition]
-                cached = reusable_coverage(conn, row, key)
-                if cached:
-                    conn.execute("UPDATE retest_tasks SET status='invalid',result='invalid',detail=?,finished_at=?,coverage_environment_key=? WHERE task_id=?",
-                                 (f"no_autofuse_coverage: same environment, observation task {cached[0]}", now_ms(), key, row['task_id']))
-                    continue
-                lease_id = secrets.token_hex(16)
-                conn.execute("UPDATE retest_tasks SET status='leased', client_id=?, lease_id=?, lease_expires_at=?, "
-                             "attempts=attempts+1 WHERE task_id=?",
-                             (client_id, lease_id, now_ms() + lease_ms, row["task_id"]))
-                payload = _task_payload(conn, row, lease_id)
-                if execution_group is not None:
-                    payload['execution_group'] = execution_group
-                tasks.append(payload)
+                "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id LIMIT ?",
+                (arch, backend, version, sha, principal.user_id, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
+            candidates.extend(rows)
+        for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
             if len(tasks) >= limit:
                 break
-        return {"tasks": tasks}
+            execution_group = None
+            if body.get('group_case') and row['batch'] and not row['issue_id']:
+                repetition = conn.execute("SELECT COUNT(*) FROM retest_tasks WHERE requested_by=? AND batch=? AND case_id=? AND npu_arch=? AND required_backend=? AND task_id<=?",
+                    (row['requested_by'], row['batch'], row['case_id'], row['npu_arch'], row['required_backend'], row['task_id'])).fetchone()[0]
+                execution_group = [row['batch'], row['case_id'], row['case_revision'], row['npu_arch'], repetition]
+            cached = reusable_coverage(conn, row, key)
+            if cached:
+                conn.execute("UPDATE retest_tasks SET status='invalid',result='invalid',detail=?,finished_at=?,coverage_environment_key=? WHERE task_id=?",
+                             (f"no_autofuse_coverage: same environment, observation task {cached[0]}", now_ms(), key, row['task_id']))
+                continue
+            lease_id = secrets.token_hex(16)
+            conn.execute("UPDATE retest_tasks SET status='leased', client_id=?, lease_id=?, lease_expires_at=?, "
+                         "attempts=attempts+1 WHERE task_id=?",
+                         (client_id, lease_id, now_ms() + lease_ms, row["task_id"]))
+            payload = _task_payload(conn, row, lease_id)
+            if execution_group is not None:
+                payload['execution_group'] = execution_group
+            payload['priority'] = priorities[task_class(row['kind'])]
+            tasks.append(payload)
+        return {"tasks": tasks, "priorities": priorities}
     return idempotent(store, principal, "retest-claim", body.pop("request_key", None), body, action)
 
 

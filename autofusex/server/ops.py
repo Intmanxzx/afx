@@ -223,11 +223,15 @@ def heartbeat(store: Store, principal: Principal, body: dict) -> dict:
                          (json.dumps({'state': 'running', 'version': target, 'phase': 'upgrading', 'started_at': now}), client_id))
             progress = {'state': 'running', 'version': target, 'phase': 'upgrading', 'started_at': now}
         update_ready = target is not None and progress.get('phase') == 'upgrading'
+    with store.connect(readonly=True) as settings_conn:
+        scheduling_priorities = {kind: store.settings(settings_conn)['scheduling.priority.' + kind]['value']
+                                 for kind in ('verify', 'regress', 'retest', 'fuzz')}
     return {"client_id": client_id, "update_to": target if update_ready else None,
             "update_request_id": row["update_request_id"] if target else None,
             "daemon_state": daemon_target,
             "daemon_request_id": daemon_request if daemon_target else None,
             "workload_controls": workload_controls,
+            "scheduling_priorities": scheduling_priorities,
             "server_time": now, "windows_accepted": accepted}
 
 

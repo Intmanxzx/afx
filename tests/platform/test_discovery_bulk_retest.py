@@ -323,3 +323,25 @@ def test_reference_worker_failure_is_unknown_terminal_result(tmp_path):
     assert tuple(row) == ('done', 'unknown', 'reference_worker_failed', None)
     batch = retests.list_manual(w.store, w.client)[0]
     assert batch['unknown'] == 1 and batch['running'] == 0 and batch['failed'] == 0
+
+
+def test_claim_priorities_apply_across_backends_and_admin_updates(tmp_path):
+    from autofusex.server.ingest import update_settings
+    w = World(tmp_path)
+    w.upload([item('priority-case', 1)])
+    for i, kind in enumerate(['retest', 'regress', 'verify']):
+        retests.create_manual(w.store, w.client, dict(request_key='priority-'+kind,
+            case_keys=[seed(1)], backends=['af-mlir']))
+        with w.store.write() as db:
+            db.execute('UPDATE retest_tasks SET task_kind=? WHERE batch=?', (kind, 'priority-'+kind))
+    tasks = w.claim_tasks()
+    assert [t['run_kind'] for t in tasks] == ['verify', 'regress', 'retest']
+    assert [t['priority'] for t in tasks] == [100, 80, 50]
+    with w.store.write() as db:
+        db.execute("UPDATE retest_tasks SET lease_expires_at=0 WHERE status='leased'")
+    settings = w.store.settings()
+    update_settings(w.store, 'root', {'scheduling.priority.retest': 200},
+                    {'scheduling.priority.retest': settings['scheduling.priority.retest']['revision']})
+    result = retests.claim(w.store, w.client, dict(request_key='priority-updated',
+        machine_id='priority-client', npu_arch='910b', installed=INSTALLED, limit=20))
+    assert [t['run_kind'] for t in result['tasks']] == ['retest', 'verify', 'regress']

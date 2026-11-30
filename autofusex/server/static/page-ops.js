@@ -192,6 +192,9 @@ async function settingsPanel(mode = "platform", selectTab = (tab,job) => go("ops
   const [settings, pins, ruleData] = await Promise.all([api("/api/settings"), api("/api/regression/pins"), api("/api/admin/classification/rules")]);
   const fields = [["perf.tie_threshold", "Kernel 持平阈值", "number", "0.01", "判定性能差异接近持平的比例阈值。"], ["regression.budget", "回归默认预算", "number", "1", "每个问题默认抽取的回归用例总数。"], ["regression.max_budget", "单问题回归上限", "number", "1", "单个问题允许的最大回归用例数。"],
     ["issue.perf_anchor", "性能对比基准后端", "select", null, "自定义性能对比的基准后端，不是测试任务的执行后端。", ["cpu", "af-legacy", "af-mlir", "triton-npu", "eager-npu"]], ["issue.perf_slowdown", "性能问题阈值（倍）", "number", "0.1", "被测后端慢于基准达到该倍数时生成性能问题。"], ["issue.lease_days", "问题租约（天）", "number", "1", "Agent 领取问题后的最长占用时间。"], ["verify.max_cases", "单轮验证用例上限", "number", "1", "一次验证最多执行多少个用例。"]];
+  for (const [kind, label] of [['verify', '验证'], ['regress', '回归'], ['retest', '复测'], ['fuzz', '普通 Fuzz']]) {
+    fields.push(['scheduling.priority.' + kind, label + '优先级', 'number', '1', '0–1000，数值越大越优先；不强行抢占正在执行的阶段。']);
+  }
   const inputs = {};
   const grid = el("div", { class: "config-grid" });
   for (const [key, text, type, step, desc, options] of fields) {

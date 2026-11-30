@@ -176,6 +176,10 @@ def synchronize(manager, client):
             workload_control.receive(store, dict(retest=dict(state='stopped', request_id=beat.get('daemon_request_id'))))
     else:
         workload_control.receive(store, beat.get('workload_controls', {}))
+    if 'scheduling_priorities' in beat:
+        from autofusex.contracts.priorities import DEFAULT_PRIORITIES, validate_priority
+        values = beat['scheduling_priorities']
+        store.put('scheduling_priorities', {kind: validate_priority(values[kind]) for kind in DEFAULT_PRIORITIES})
     from autofusex.client.source_jobs import synchronize as source_jobs
     source_jobs(manager, api, identity[:128])
     with store.connect() as db:

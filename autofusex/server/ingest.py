@@ -593,7 +593,9 @@ def update_settings(store: Store, actor: str, changes: dict, base_revisions: dic
 
 
 def _check_setting(key, value):
-    if key == "classification.rules":
+    if key.startswith("scheduling.priority."):
+        ok = type(value) is int and 0 <= value <= 1000
+    elif key == "classification.rules":
         from autofusex.server.classification_rules import validate
         try: validate(value); ok = True
         except ValueError: ok = False
