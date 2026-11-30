@@ -664,12 +664,20 @@ def environment_error(mapper, attempt) -> str | None:
 
 
 def installed_packages(env: dict | None = None) -> dict:
-    """What this client can verify: graph-autofusion version.info Version + pyautofuse.so sha256."""
+    """Return backend fingerprints that the platform can compare.
+
+    MLIR clients do not always ship a standalone pyautofuse.so; the active
+    compiler can be provided by TorchNPU/CANN. Refusing to advertise that
+    environment produced an empty installed map and prevented claims.
+    """
     from autofusex.execution.environment import collect
     env = env or collect()
-    if not env.get("cann") or not env.get("autofuse_binary"):
+    if not env.get("cann"):
         return {}
-    package = {"version": re.sub(r"[^A-Za-z0-9_.+-]", "_", env["cann"])[:64], "sha256": env["autofuse_binary"]}
+    fingerprint = env.get("autofuse_binary") or env.get("torch_npu_build")
+    if not fingerprint:
+        return {}
+    package = {"version": re.sub(r"[^A-Za-z0-9_.+-]", "_", env["cann"])[:64], "sha256": fingerprint}
     return {"af-mlir": package, "af-legacy": package}
 
 
