@@ -37,7 +37,7 @@ export const RESULT_ITEMS = RESULT_GROUPS.flatMap(([, items]) => items);
 export const COMPARISON_GROUPS = ['F', 'A', 'P'].map((prefix, i) => [
   ['功能', '精度', '性能'][i],
   ['LegacyPassMlirFail', 'LegacyFailMlirPass', 'BothFail', 'BothPass'].map((suffix, j) =>
-    [prefix + suffix, ['Legacy 通过 / MLIR 未通过', 'Legacy 未通过 / MLIR 通过', '双方未通过', '双方通过'][j]])
+    [prefix + suffix, ['L通过/M不过', 'L不过/M通过', '双方未通过', '双方通过'][j]])
 ]);
 export const COMPARISON_TAGS = [...COMPARISON_GROUPS.flatMap(([, entries]) => entries.map(([tag]) => tag)), 'Unknown'];
 export function comparisonQuery(params) {
@@ -169,21 +169,21 @@ export function resultFilter(params, notify, arches = [], options = {}) {
       el("div", { class: "legend capability-legend" }, groups.map(([name, entries]) =>
         field(name, "results", entries.map(([key, cls, text, title]) => [key, text, cls, title]), defaults, true))));
   }
-  if (repair) body.append(field("问题范围", "comparison_scope", [["mlir", "M 类：Legacy 精度通过"], ["general", "普通类：其余失败"]], ["general", "mlir"]),
-    field("算子类别", "categories", ISSUE_CATEGORIES.map(v => [v, v]), ISSUE_CATEGORIES),
+  if (repair) body.append(field("算子类别", "categories", ISSUE_CATEGORIES.map(v => [v, v]), ISSUE_CATEGORIES),
     field("处理标签", "treatment", TREATMENTS, ["low", "normal", "high"]),
     field("修复状态", "status", Object.entries(STATUS_LABEL).filter(([key]) => key !== "resolved").map(([key, text]) => [key === "closed" ? "resolved,closed" : key, text]), REPAIR_DEFAULT_STATUSES));
   const selectedTags = () => new Set(params.has('comparison_tags') ? params.get('comparison_tags').split(',') : COMPARISON_TAGS);
-  const setTags = tags => change({comparison_tags: tags.size === COMPARISON_TAGS.length ? null : [...tags].join(',') || 'none'});
+  const setTags = tags => { tags.add('Unknown'); change({comparison_tags: tags.size === COMPARISON_TAGS.length ? null : [...tags].join(',')}); };
   const comparisonPanel = el('section', {class:'visual-filter-comparison', 'aria-label':'后端对比'},
-    el('h3', {}, '后端对比'),
-    actions('后端对比', () => setTags(new Set(COMPARISON_TAGS)), () => setTags(new Set()), () => setTags(new Set(COMPARISON_TAGS))),
-    el('div', {class:'muted small'}, '所选分类满足任意一项；不改变其他筛选条件。'));
-  for (const [name, entries] of [...COMPARISON_GROUPS, ['缺少对照', [['Unknown', 'Unknown · 缺少后端记录']]]]) {
+    el('div', {class:'filter-field-heading'}, el('h3', {}, '后端对比'),
+    actions('后端对比', () => setTags(new Set(COMPARISON_TAGS)), () => setTags(new Set()), () => setTags(new Set(COMPARISON_TAGS)))));
+  const comparisonGroups = el('div', {class:'legend capability-legend'});
+  comparisonPanel.append(comparisonGroups);
+  for (const [name, entries] of COMPARISON_GROUPS) {
     const buttons = entries.map(([tag, label]) => el('button', {type:'button', class:'legend-toggle', title:tag, 'data-comparison-tag':tag,
       onclick: () => {const next=selectedTags(); next.has(tag) ? next.delete(tag) : next.add(tag); setTags(next);}}, label));
     fields.push({sync() {const selected=selectedTags(); buttons.forEach((button,i) => button.setAttribute('aria-pressed', String(selected.has(entries[i][0]))));}});
-    comparisonPanel.append(el('div', {class:'legend-group'}, el('h4', {}, name), el('div', {class:'legend-group-items'}, buttons)));
+    comparisonGroups.append(el('div', {class:'legend-group'}, el('span', {class:'legend-group-toggle'}, name), el('div', {class:'legend-group-items'}, buttons)));
   }
   body.append(comparisonPanel);
   aside.append(toggle, body);

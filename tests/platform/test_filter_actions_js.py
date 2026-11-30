@@ -104,7 +104,7 @@ const api = async path => { requested = new URL(path, 'http://localhost').search
     assert.equal(fields[1].children[1].children[0].attrs['aria-pressed'], 'true');
     assert.equal(fields[1].children[1].children[1].attrs['aria-pressed'], repair ? 'true' : 'false');
     const comparisons = nodes(panel(), n => n.tag === 'button' && n.attrs['data-comparison-tag']);
-    assert.equal(comparisons.length, 13);
+    assert.equal(comparisons.length, 12);
     assert(comparisons.every(n => n.attrs['aria-pressed'] === 'true'));
     const beforeFilters = {...route};
     comparisons[0].attrs.onclick(); flush();

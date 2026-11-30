@@ -835,6 +835,7 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
         rows = conn.execute(f"SELECT {_ISSUE_COLUMNS}, "
             f"(SELECT COUNT(DISTINCT ic.case_id) {membership} WHERE {match}) AS matched_case_count "
             f"FROM issues {clause} ORDER BY "
+            "CASE WHEN owner_user IS NOT NULL AND lease_id IS NOT NULL THEN 0 ELSE 1 END, "
             "CASE treatment WHEN 'high' THEN 0 WHEN 'normal' THEN 1 WHEN 'low' THEN 2 ELSE 3 END, "
             f"{_ISSUE_RANK}, case_count DESC, issue_no DESC LIMIT ? OFFSET ?", [*match_args, *args, limit, offset]).fetchall()
         items = [_display_issue(row) for row in rows]

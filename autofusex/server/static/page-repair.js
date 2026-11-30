@@ -79,7 +79,7 @@ PAGES.repair = async (root, params) => {
   const more = el("div", { class: "toolbar", style: { marginTop: "10px" } });
   panel.append(pagerTop, el("div", { class: "table-wrap" }, table), more);
   const load = async () => {
-    const page = await api("/api/issues" + qs({ dimension, status, q, case_q:comparisonQuery(new URLSearchParams({...(params.has("comparison_tags") ? {comparison_tags:params.get("comparison_tags")} : {})})), comparison_scope:params.get("comparison_scope"), page: pageNumber, limit: 50, selected_backends:params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips:params.get("chips"), results:dimension === "function" ? params.get("results") || REPAIR_DEFAULT_RESULTS.join(",") : null, categories:params.get("categories"), treatment:params.get("treatment") || "low,normal,high", scope:params.get("scope") || "current" }));
+    const page = await api("/api/issues" + qs({ dimension, status, q, case_q:comparisonQuery(new URLSearchParams({...(params.has("comparison_tags") ? {comparison_tags:params.get("comparison_tags")} : {})})), page: pageNumber, limit: 50, selected_backends:params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips:params.get("chips"), results:dimension === "function" ? params.get("results") || REPAIR_DEFAULT_RESULTS.join(",") : null, categories:params.get("categories"), treatment:params.get("treatment") || "low,normal,high", scope:params.get("scope") || "current" }));
     for (const issue of page.issues) body.append(el("tr", {},
       issueCell(issue),
       el("td", {}, (issue.backends || [issue.backend]).map(label).join(" · ")), el("td", {}, fmt(issue.matched_case_count) + " / " + fmt(issue.case_count)), el("td", {}, subway(issue)),

@@ -103,10 +103,6 @@ function caseCell(group, selected, updateBar, rowSpan) {
     el("div", {}, box, " ", el("a", { href: "#", class: "mono", title: c.case_key, onclick: e => { e.preventDefault(); caseDrawer(group); } }, c.case_key), menuBtn),
     el("div", { class: "muted small" }, `${c.case_source} · ${c.is_dynamic ? "动态" : "静态"} · ${c.node_count ?? "?"} 节点 · ${c.dtypes || ""}`),
     el("div", { class: "muted small", "data-tooltip": (c.op_display || "") + "\n" + (c.op_types || "") }, (c.op_display || c.op_types || "").split(",").slice(0, 6).join(" · ")),
-    ...(group.comparisons || []).map(comparison => el("div", { class: "muted small" },
-      archLabel(comparison.npu_arch), " · ",
-      [...new Set([comparison.function_tag, comparison.accuracy_tag, comparison.performance_tag])].map(tag =>
-        el("span", { class: "comparison-status" }, tag)))),
     el("div", { class: "mini-actions" },
       el("button", { class: "mini-btn", onclick: () => retestDrawer([c.case_key], [group]) }, "复测"),
       copyBtn,
