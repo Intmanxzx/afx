@@ -61,8 +61,8 @@ export const RESULT_COLORS = {"c-build":"var(--loss-build)","c-compile":"var(--l
 export function selectedResults(params) {
   return new Set(params.has("results") ? params.get("results").split(",").filter(k => RESULT_ITEMS.some(([v]) => k === v)) : DEFAULT_RESULTS);
 }
-export function resultFilterParams(params) {
-  return { q: comparisonQuery(params), results: params.get("results") || DEFAULT_RESULTS.join(","), selected_backends: params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips: params.get("chips") || "a2a3" };
+export function resultFilterParams(params, options = {}) {
+  return { q: options.comparison === false ? params.get("q") : comparisonQuery(params), results: params.get("results") || DEFAULT_RESULTS.join(","), selected_backends: params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips: params.get("chips") || "a2a3" };
 }
 let filterTimer = null;
 export function cancelFilterChange() { clearTimeout(filterTimer); filterTimer = null; }
@@ -153,7 +153,7 @@ export function resultFilter(params, notify, arches = [], options = {}) {
   const allFilters = selected => ({
     backends: selected ? backendOptions.map(([key]) => key).join(",") : "none",
     chips: selected ? chipOptions.map(([key]) => key).join(",") : "none",
-    comparison_tags: selected ? null : "none",
+    comparison_tags: options.comparison !== false && !selected ? "none" : null,
     results: selected ? items.map(([key]) => key).join(",") : "none",
     ...(repair ? {
       ...(selected ? { scope: "all" } : {}),
@@ -178,6 +178,7 @@ export function resultFilter(params, notify, arches = [], options = {}) {
   if (repair) body.append(field("算子类别", "categories", ISSUE_CATEGORIES.map(v => [v, v]), ISSUE_CATEGORIES),
     field("处理标签", "treatment", TREATMENTS, ["low", "normal", "high"]),
     field("修复状态", "status", Object.entries(STATUS_LABEL).filter(([key]) => key !== "resolved").map(([key, text]) => [key === "closed" ? "resolved,closed" : key, text]), REPAIR_DEFAULT_STATUSES));
+  if (options.comparison !== false) {
   const selectedTags = () => selectedComparisonTags(params);
   const setTags = tags => { tags.add('Unknown'); change({comparison_tags: tags.size === COMPARISON_TAGS.length ? null : [...tags].join(',')}); };
   const comparisonPanel = el('section', {class:'visual-filter-comparison', 'aria-label':'后端对比'},
@@ -192,6 +193,7 @@ export function resultFilter(params, notify, arches = [], options = {}) {
     comparisonGroups.append(el('div', {class:'legend-group'}, el('span', {class:'legend-group-toggle'}, name), el('div', {class:'legend-group-items'}, buttons)));
   }
   body.append(comparisonPanel);
+  }
   aside.append(toggle, body);
   aside.addEventListener("keydown", e => { if (e.key === "Escape") { collapsed = true; update(); toggle.focus(); } });
   archOptions().then(values => {

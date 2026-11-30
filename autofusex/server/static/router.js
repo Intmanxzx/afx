@@ -47,7 +47,7 @@ export async function render() {
   if (!filterable || currentFilter?.filterPage !== page || !currentFilter?.matchesFilter(params, page === "repair")) {
     currentFilter?.remove();
     if (filterable) {
-      const panel = resultFilter(params, changes => go(page, { ...Object.fromEntries(params), ...changes, page: null }), [], { repair: page === "repair" });
+      const panel = resultFilter(params, changes => go(page, { ...Object.fromEntries(params), ...changes, page: null }), [], { repair: page === "repair", comparison: page !== "overview" });
       panel.filterPage = page;
       document.body.append(panel);
     }
