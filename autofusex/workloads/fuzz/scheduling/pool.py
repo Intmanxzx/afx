@@ -57,6 +57,12 @@ class Pool:
         inventory = resource_inventory(directory)
         self.budget = budget
         self.directory = Path(directory)
+        from autofusex.workloads.fuzz.scheduling.compiled_queue import CompiledArtifactQueue
+        # The queue is created per drain window. It is intentionally local to
+        # the client and stores metadata only; future compile/execute stages can
+        # use it without changing the platform protocol.
+        self.compiled_queue = CompiledArtifactQueue(self.directory / 'compiled-artifacts.sqlite',
+                                                    max_items=max(4, budget.cpu_workers * 4))
         self.debug_home = Path(debug_home or os.environ.get('AFX_TASK_HOME', self.directory))
         self.fd = inherited_fd
         self.devices = devices
