@@ -758,6 +758,22 @@ CREATE TABLE retest_backend_rejections(
 );
 """))
 
+CORE.append((36, """
+CREATE TABLE retest_batch_users(
+ requested_by TEXT NOT NULL,
+ batch TEXT NOT NULL,
+ user_id TEXT NOT NULL,
+ PRIMARY KEY(requested_by,batch,user_id)
+);
+INSERT OR IGNORE INTO retest_batch_users
+ SELECT DISTINCT requested_by,batch,assigned_user FROM retest_tasks
+ WHERE issue_id='' AND batch IS NOT NULL AND requested_by IS NOT NULL AND assigned_user IS NOT NULL;
+INSERT OR IGNORE INTO retest_batch_users
+ SELECT DISTINCT requested_by,batch,requested_by FROM retest_tasks t
+ WHERE issue_id='' AND batch IS NOT NULL AND requested_by IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM retest_batch_users u WHERE u.requested_by=t.requested_by AND u.batch=t.batch);
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

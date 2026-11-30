@@ -145,9 +145,10 @@ def claim(store: Store, principal: Principal, body: dict):
                 "SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t LEFT JOIN issue_rounds r "
                 "ON r.issue_id=t.issue_id AND r.round_no=t.round_no WHERE t.status='pending' AND t.npu_arch=? "
                 "AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
-                "OR t.required_version='*') "
+                "OR t.required_version='*') AND (t.issue_id<>'' OR EXISTS (SELECT 1 FROM retest_batch_users u "
+                "WHERE u.requested_by=t.requested_by AND u.batch=t.batch AND u.user_id=?)) "
                 "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id LIMIT ?",
-                (arch, backend, version, sha, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
+                (arch, backend, version, sha, principal.user_id, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
             candidates.extend(rows)
         for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
             if len(tasks) >= limit:
@@ -420,7 +421,7 @@ def failed_selection(store: Store) -> dict:
 
 
 def create_manual(store: Store, principal: Principal, body: dict):
-    """Queue cases for any capable client; preserve the requester as owner."""
+    """Queue cases for capable clients within the selected user scope."""
     principal.require_write()
     keys, backends = body.get("case_keys"), body.get("backends")
     if not isinstance(keys, list) or not 1 <= len(keys) <= 200000 or not all(isinstance(k, str) for k in keys):
@@ -451,6 +452,8 @@ def create_manual(store: Store, principal: Principal, body: dict):
         for user in users:
             if not conn.execute("SELECT 1 FROM users WHERE user_id=? AND status='active' AND role IN ('admin','developer')", (user,)).fetchone():
                 raise IssueError("invalid", f"inactive or unknown user: {user}")
+        conn.executemany('INSERT OR IGNORE INTO retest_batch_users VALUES(?,?,?)',
+                         [(principal.user_id, request_key, user) for user in users])
         now, created, skipped, excluded = now_ms(), 0, [], 0
         for case_id in _case_ids(conn, keys):
             assigned_user = None
