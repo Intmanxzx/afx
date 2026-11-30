@@ -65,7 +65,8 @@ def perform(job, device_transition=None):
             return {'artifact': artifact, 'directory': job['artifact_directory'],
                     'backend': adapter.name, 'transferable': True}
         artifact = job['artifact']
-        prepared = adapter.load_compiled(artifact, job['artifact_directory'])
+        adapter._split_bundle = bundle
+        prepared = adapter.load_compiled(artifact, job['artifact_directory'], bundle=bundle)
         outputs, starts = [], {}
         from autofusex.execution.core_logs import capture_tail
         from autofusex.workloads.fuzz.execution import execute

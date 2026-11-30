@@ -1,5 +1,6 @@
 """Torch execution adapter; heavy imports occur only after capability checks."""
 from autofusex.execution.backends.base import UnsupportedBackend
+from pathlib import Path
 
 
 def _ensure_backend_dfx_flag(flags: str, mode: str) -> str:
@@ -23,8 +24,15 @@ class TorchAdapter:
         # TorchInductor's callable contains process-local compiler/runtime
         # state; until a backend-specific export/load implementation exists it
         # must not cross the producer/consumer boundary.
+        # The generated callable is process-local, but AscendC's compiled
+        # shared objects live in a host-shared TorchInductor cache. The split
+        # path may transfer that cache manifest and rebuild the callable.
+        # Cache manifests are experimental until the backend can load a
+        # compiled callable without invoking prepare/compile again.
+        transferable = False
         self.capabilities = self.Capabilities(persistent_runtime=True,
-                                              transferable_compilation=False)
+                                              independent_compile=transferable,
+                                              transferable_compilation=transferable)
 
     def check(self, bundle, evaluation):
         from autofusex.workloads.fuzz.generation import plan
@@ -118,6 +126,31 @@ class TorchAdapter:
         return self._compile(execute_graph(torch, graph,
             {t.name: self._tensor(bundle, t) for t in bundle.spec.weights},
             [t.name for t in bundle.spec.inputs], self.device), bundle)
+
+    def export_compiled(self, prepared, directory):
+        if self.name not in {'af-mlir', 'af-legacy'}:
+            raise UnsupportedBackend('backend has no transferable cache')
+        import os, json
+        from autofusex.workloads.fuzz.scheduling.cache_manifest import shared_cache, dump
+        cache = os.environ.get('TORCHINDUCTOR_CACHE_DIR')
+        if not cache or not Path(cache).exists():
+            raise UnsupportedBackend('AscendC cache directory unavailable')
+        manifest = shared_cache(cache, backend=self.name, device=self.config.device, fingerprint=Path(cache).name)
+        manifest['root'] = str(Path(cache).resolve())
+        dump(manifest, Path(directory) / 'manifest.json')
+        return {'manifest': 'manifest.json', 'shared': True}
+
+    def load_compiled(self, artifact, directory, *, bundle=None):
+        import json
+        from autofusex.workloads.fuzz.scheduling.cache_manifest import validate
+        manifest = json.loads((Path(directory) / artifact['manifest']).read_text())
+        root = Path(manifest['root'])
+        if not validate(manifest, root):
+            raise ValueError('shared compiled cache manifest mismatch')
+        bundle = bundle or getattr(self, '_split_bundle', None)
+        if bundle is None:
+            raise ValueError('bundle required to rebuild compiled callable')
+        return self.prepare(bundle)
 
     def _compile(self, forward, bundle):
         torch = self.torch

@@ -36,3 +36,16 @@ def dump(manifest, path):
     path.write_text(json.dumps(manifest, sort_keys=True, separators=(',', ':')))
     return path
 
+
+def shared_cache(root, *, backend, device, fingerprint):
+    """Describe a shared compiler cache without copying its payload.
+
+    The producer and consumer run on the same host and use the same cache
+    root. The queue carries this manifest and the consumer verifies that the
+    compiled shared objects still exist before rebuilding its lightweight
+    callable.
+    """
+    manifest = build(root, backend=backend, device=device, fingerprint=fingerprint)
+    manifest['shared'] = True
+    return manifest
+
