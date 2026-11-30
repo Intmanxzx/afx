@@ -27,9 +27,9 @@ def test_even_assignment_survives_client_replacement_and_failure(tmp_path):
     assert retests.create_manual(w.store, w.admin, dict(body))['tasks'] == 5
     conn = w.store.reader()
     counts = dict(conn.execute('SELECT assigned_user,COUNT(*) FROM retest_tasks GROUP BY assigned_user'))
-    assert counts == {'dev': 3, 'root': 2}
+    assert counts == {None: 5}
     tasks = w.claim_tasks()
-    assert len(tasks) == 3
+    assert len(tasks) == 5
     w.run_tasks(tasks[:1], lambda _: 'compile_fail')
     with w.store.write() as db:
         db.execute("UPDATE retest_tasks SET lease_expires_at=0 WHERE status='leased'")
@@ -38,10 +38,10 @@ def test_even_assignment_survives_client_replacement_and_failure(tmp_path):
     assert {t['task_id'] for t in replacement} == {t['task_id'] for t in tasks[1:]}
     assert conn.execute('SELECT status,result FROM retest_tasks WHERE task_id=?',
                         (tasks[0]['task_id'],)).fetchone()[:] == ('done', 'fail')
-    assert dict(conn.execute('SELECT assigned_user,COUNT(*) FROM retest_tasks GROUP BY assigned_user')) == counts
+    assert dict(conn.execute('SELECT assigned_user,COUNT(*) FROM retest_tasks GROUP BY assigned_user')) == {'dev': 5}
     batches = retests.list_manual(w.store, w.admin)
     assert batches[0]['tasks'] == 5
-    assert {a['user_id']: a['tasks'] for a in batches[0]['assignments']} == counts
+    assert {a['user_id']: a['tasks'] for a in batches[0]['assignments']} == {'dev': 5}
     assert not retests.list_manual(w.store, w.client)
 
 
@@ -286,9 +286,9 @@ def test_case_backends_stay_with_one_user(tmp_path, repetitions):
     conn = w.store.reader()
     rows = conn.execute('SELECT case_id,COUNT(DISTINCT assigned_user),COUNT(*) FROM retest_tasks GROUP BY case_id').fetchall()
     assert len(rows) == 5
-    assert all(r[1:] == (1, 2 * repetitions) for r in rows)
+    assert all(r[1:] == (0, 2 * repetitions) for r in rows)
     assert dict(conn.execute('SELECT assigned_user,COUNT(*) FROM retest_tasks GROUP BY assigned_user')) == {
-        'dev': 6 * repetitions, 'root': 4 * repetitions}
+        None: 10 * repetitions}
 
 
 def test_case_assignment_balances_tasks_and_ignores_skipped_cases(tmp_path):
@@ -305,7 +305,7 @@ def test_case_assignment_balances_tasks_and_ignores_skipped_cases(tmp_path):
         user_ids=['dev', 'root']))
     conn = w.store.reader()
     owners = {r[0]: r[1] for r in conn.execute('SELECT c.case_key,t.assigned_user FROM retest_tasks t JOIN cases c USING(case_id)')}
-    assert owners == {seed(2): 'dev', seed(3): 'root', seed(4): 'root'}
+    assert owners == {seed(2): None, seed(3): None, seed(4): None}
 
 
 def test_reference_worker_failure_is_unknown_terminal_result(tmp_path):
@@ -365,15 +365,14 @@ def test_unavailable_backend_requeues_and_another_user_can_claim(tmp_path):
         retests.complete(w.store, w.client, task['task_id'], dict(body, request_key='stale-release'))
 
 
-def test_old_assignment_can_be_taken_over_but_fresh_assignment_cannot(tmp_path):
+def test_legacy_assignment_does_not_block_capable_client(tmp_path):
     w = World(tmp_path)
     w.upload([item('old-assignment', 1)])
     retests.create_manual(w.store, w.client, dict(request_key='old-assignment', case_keys=[seed(1)], backends=['af-mlir']))
     def claim(key):
         return retests.claim(w.store, w.admin, dict(request_key=key, machine_id='capable',
             npu_arch='910b', installed=INSTALLED))['tasks']
-    assert claim('fresh-assignment') == []
     with w.store.write() as db:
-        db.execute('UPDATE retest_tasks SET created_at=0')
+        db.execute("UPDATE retest_tasks SET assigned_user='dev'")
     assert len(claim('old-assignment')) == 1
     assert w.store.reader().execute("SELECT COUNT(*) FROM audit_log WHERE action='retest.reassign'").fetchone()[0] == 1

@@ -187,49 +187,26 @@ export async function retestDrawer(keys, groups, options = {}) {
   const force = el("input", { type: "checkbox" });
   const reps = el("input", { type: "number", min: 1, max: 5, value: 1, style: { width: "80px" } });
   const out = el("div");
-  const userPanel = el("div");
-  const userChecks = [];
-  const admin = isAdmin();
-  let usersReady = !admin;
   let submitted = false;
   const requestKey = rkey();
   const submit = async () => {
-    if (submitted || !usersReady) return;
+    if (submitted) return;
     const chosen = checks.map(c => c.querySelector("input")).filter(i => i.checked).map(i => i.value);
     if (!chosen.length) { out.replaceChildren(errorBox("至少选择一个后端")); return; }
-    const users = userChecks.filter(i => i.checked).map(i => i.value);
-    if (admin && !users.length) { out.replaceChildren(errorBox("至少选择一个复跑用户")); return; }
     submitted = true; submitButton.disabled = true;
     try {
-      const res = await api("/api/retests", { method: "POST", body: { request_key: requestKey, case_keys: keys, ...(admin ? { user_ids: users } : {}), backends: chosen, force: force.checked, repetitions: Number(reps.value) || 1 } });
+      const res = await api("/api/retests", { method: "POST", body: { request_key: requestKey, case_keys: keys, backends: chosen, force: force.checked, repetitions: Number(reps.value) || 1 } });
       out.replaceChildren(...[el("div", { class: "chip ok" }, `已创建 ${res.tasks} 个复测任务`), res.skipped_no_coverage ? el("div", { class: "muted small" }, "已跳过 " + res.skipped_no_coverage + " 个无 Autofuse 覆盖的目标") : null, res.skipped_without_arch ? el("div", { class: "muted small" }, `${res.skipped_without_arch} 项任务没有可用的 NPU 执行记录，无法确定芯片`) : null,
         el("div", { class: "toolbar" }, el("button", { onclick: () => go("discovery", { sub: "retests" }) }, "查看复测记录"))].filter(Boolean));
     } catch (err) { submitted = false; submitButton.disabled = false; out.replaceChildren(errorBox(err)); }
   };
-  const submitButton = el("button", { class: "primary", onclick: submit, disabled: !usersReady }, "提交复测");
+  const submitButton = el("button", { class: "primary", onclick: submit, disabled: false }, "提交复测");
   openDrawer(el("h2", {}, `复测 ${keys.length} 个用例`),
-    el("div", { class: "muted small" }, "任务派发给对应芯片上在线的客户端，复测结果会作为新批次出现在原用例下，并更新当前结果。"),
+    el("div", { class: "muted small" }, "任务进入公共队列，客户端领取时按后端能力、芯片和优先级分配；不可用或租约失效的任务会回收。复测结果更新原用例。"),
     el("div", { class: "form-grid", style: { marginTop: "12px" } }, el("div", {}, "后端"), el("div", { class: "toolbar" }, checks), el("div", {}, "重复次数"), reps),
     el("label", {}, force, " 强制复测已标记无 Autofuse 覆盖的目标"),
-    userPanel, el("div", { class: "toolbar", style: { marginTop: "12px" } }, submitButton), out);
-  if (admin) {
-    userPanel.textContent = "正在加载复跑用户…";
-    try {
-      const data = await api("/api/admin/users");
-      const users = data.users.filter(u => u.status === "active" && ["admin", "developer"].includes(u.role));
-      const labels = users.map(u => {
-        const input = el("input", { type: "checkbox", value: u.user_id, checked: u.user_id === me?.user_id });
-        userChecks.push(input); return el("label", {}, input, " ", u.user_id);
-      });
-      userPanel.replaceChildren(el("h3", {}, "复跑用户"),
-        el("div", { class: "muted small" }, "按 case 分配到所选用户，同一 case 的所有后端和重复执行归属同一用户，按任务量均衡；更换客户端后仍可领取。用户需要有匹配后端和芯片的客户端。"),
-        el("div", { class: "toolbar" },
-          el("button", { onclick: () => userChecks.forEach(i => { i.checked = true; }) }, "全选"),
-          el("button", { onclick: () => userChecks.forEach(i => { i.checked = false; }) }, "清空选择")),
-        el("div", { class: "toolbar" }, labels));
-      usersReady = true; submitButton.disabled = false;
-    } catch (err) { userPanel.replaceChildren(errorBox(err)); }
-  }
+    el("div", { class: "toolbar", style: { marginTop: "12px" } }, submitButton), out);
+
 }
 export async function pinGlobal(keys) {
   const reason = prompt(`把 ${keys.length} 个用例加入全局必选回归集，原因：`);
@@ -242,7 +219,7 @@ const RETEST_PAGE_SIZE = 20;
 
 function retestTaskTable(items) {
   return el("table", { class: "grid" },
-    el("thead", {}, el("tr", {}, ["Seed", "平台", "芯片", "分配用户", "状态", "结果详情"].map(t => el("th", {}, t)))),
+    el("thead", {}, el("tr", {}, ["Seed", "平台", "芯片", "执行用户", "状态", "结果详情"].map(t => el("th", {}, t)))),
     el("tbody", {}, (items || []).map(t => el("tr", {},
       el("td", {}, el("a", { class: "mono small", href: "#case?key=" + encodeURIComponent(t.case_key), onclick: e => { e.preventDefault(); openCase(t.case_key); } }, t.case_key)),
       el("td", {}, t.backends.split(",").map(label).join(" / ")),

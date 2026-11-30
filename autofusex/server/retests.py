@@ -139,15 +139,15 @@ def claim(store: Store, principal: Principal, body: dict):
                 continue
             if rejected:
                 conn.execute('DELETE FROM retest_backend_rejections WHERE client_id=? AND backend=?', (client_id, backend))
-            # Manual retests belong to a user, independently of client identity.
-            # Issue rounds retain their exact candidate-package matching.
+            # Assignment is made only after capability matching. The requester
+            # remains the batch owner; issue rounds retain exact package matching.
             rows = conn.execute(
                 "SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t LEFT JOIN issue_rounds r "
                 "ON r.issue_id=t.issue_id AND r.round_no=t.round_no WHERE t.status='pending' AND t.npu_arch=? "
                 "AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
-                "OR t.required_version='*') AND (t.issue_id<>'' OR t.assigned_user=? OR t.assigned_user IS NULL OR t.created_at<=?) "
+                "OR t.required_version='*') "
                 "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id LIMIT ?",
-                (arch, backend, version, sha, principal.user_id, now_ms() - 10 * 60_000, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
+                (arch, backend, version, sha, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
             candidates.extend(rows)
         for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
             if len(tasks) >= limit:
@@ -420,7 +420,7 @@ def failed_selection(store: Store) -> dict:
 
 
 def create_manual(store: Store, principal: Principal, body: dict):
-    """Re-run cases on assigned users' matching clients; results become current heads."""
+    """Queue cases for any capable client; preserve the requester as owner."""
     principal.require_write()
     keys, backends = body.get("case_keys"), body.get("backends")
     if not isinstance(keys, list) or not 1 <= len(keys) <= 200000 or not all(isinstance(k, str) for k in keys):
@@ -452,11 +452,8 @@ def create_manual(store: Store, principal: Principal, body: dict):
             if not conn.execute("SELECT 1 FROM users WHERE user_id=? AND status='active' AND role IN ('admin','developer')", (user,)).fetchone():
                 raise IssueError("invalid", f"inactive or unknown user: {user}")
         now, created, skipped, excluded = now_ms(), 0, [], 0
-        assigned_counts = dict.fromkeys(users, 0)
         for case_id in _case_ids(conn, keys):
-            # Keep every backend/repetition of a case on one user, then balance
-            # the next case against the number of tasks assigned in this batch.
-            assigned_user = min(users, key=assigned_counts.__getitem__)
+            assigned_user = None
             for backend in dict.fromkeys(backends):
                 arches = [arch] if arch else [r[0] for r in conn.execute(
                     "SELECT DISTINCT npu_arch FROM execution_heads WHERE case_id=? AND backend=?", (case_id, backend))]
@@ -478,7 +475,6 @@ def create_manual(store: Store, principal: Principal, body: dict):
                             (case_id, target_arch, f"cpu,{backend}", backend, now, principal.user_id, request_key, assigned_user))
                         conn.execute("UPDATE retest_tasks SET case_revision=?,force_coverage=? WHERE task_id=last_insert_rowid()", (revision, int(body.get('force', False))))
                         created += 1
-                        assigned_counts[assigned_user] += 1
         return {"batch": request_key, "tasks": created, "skipped_without_arch": len(skipped), "skipped_no_coverage": excluded}
     return idempotent(store, principal, "retest-manual", body.pop("request_key", None), body, action)
 
