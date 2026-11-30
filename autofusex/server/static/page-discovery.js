@@ -183,8 +183,8 @@ function pivotTable(groups, selected, updateBar) {
 export async function retestDrawer(keys, groups, options = {}) {
   const known = new Set(groups.flatMap(g => g.executions.map(e => e.backend)).filter(b => b !== "cpu"));
   const backends = options.backends || Object.keys(BACKEND_LABEL).filter(b => b !== "cpu");
-  const checks = backends.map(b => el("label", {}, el("input", { type: "checkbox", value: b, checked: options.backends ? true : known.size ? known.has(b) : b === "af-mlir" }), " ", label(b)));
-  const force = el("input", { type: "checkbox" });
+  const checks = backends.map(b => el("label", {}, el("input", { type: "checkbox", value: b, checked: options.selectedBackends ? options.selectedBackends.includes(b) : options.backends ? true : known.size ? known.has(b) : b === "af-mlir" }), " ", label(b)));
+  const force = el("input", { type: "checkbox", checked: !!options.force });
   const reps = el("input", { type: "number", min: 1, max: 5, value: 1, style: { width: "80px" } });
   const out = el("div");
   const userPanel = el("div");
@@ -218,7 +218,7 @@ export async function retestDrawer(keys, groups, options = {}) {
       const data = await api("/api/admin/users");
       const users = data.users.filter(u => u.status === "active" && ["admin", "developer"].includes(u.role));
       const labels = users.map(u => {
-        const input = el("input", { type: "checkbox", value: u.user_id, checked: u.user_id === me?.user_id });
+        const input = el("input", { type: "checkbox", value: u.user_id, checked: options.userIds ? options.userIds.includes(u.user_id) : u.user_id === me?.user_id });
         userChecks.push(input); return el("label", {}, input, " ", u.user_id);
       });
       userPanel.replaceChildren(el("h3", {}, "复跑用户"),
@@ -248,19 +248,19 @@ function retestTaskTable(items) {
       el("td", {}, t.backends.split(",").map(label).join(" / ")),
       el("td", {}, archLabel(t.npu_arch)),
       el("td", {}, t.assigned_user || "—"),
-      el("td", {}, ({ pass: "通过", fail: "失败", unknown: "未知", invalid: "无效", skip: "跳过" }[t.result] || { pending: "待执行", leased: "执行中", done: "已完成", invalid: "无效" }[t.status] || t.status),
+      el("td", {}, ({ pass: "通过", fail: "失败", unknown: "未知", invalid: "无效", skip: "跳过" }[t.result] || { pending: "待执行", leased: "执行中", done: "已完成", invalid: "无效", cancelled: "已取消" }[t.status] || t.status),
         t.detail ? el("div", { class: "muted small" }, t.detail === "reference_worker_failed" ? "CPU参考异常" : t.detail) : null),
       el("td", {}, t.executions.length ? t.executions.map(x => el("a", { href: "#case?key=" + encodeURIComponent(t.case_key) + "&exec=" + encodeURIComponent(x.exec_uuid), style: { marginRight: "10px" } }, label(x.backend) + " 详情")) : "暂无执行结果")
     ))));
 }
 
-function loadRetestBatch(container, batch) {
+function loadRetestBatch(container, batch, requestedBy) {
   let requestNo = 0;
   const load = async page => {
     const request = ++requestNo;
     container.replaceChildren(el("div", { class: "muted small" }, "正在加载任务列表…"));
     try {
-      const detail = await api("/api/retests/batch/" + encodeURIComponent(batch) + qs({ page, limit: RETEST_PAGE_SIZE }));
+      const detail = await api("/api/retests/batch/" + encodeURIComponent(batch) + qs({ page, limit: RETEST_PAGE_SIZE, requested_by: requestedBy }));
       if (!container.isConnected || request !== requestNo) return;
       container.replaceChildren(
         el("div", { class: "muted small" }, (detail.assignments || []).map(a => a.user_id + ": " + a.tasks + " 个任务").join(" · ")),
@@ -274,33 +274,83 @@ function loadRetestBatch(container, batch) {
   return load;
 }
 
+async function addRetestParticipants(batch, participants, updated) {
+  const content = el('div', {}, '正在加载用户…');
+  openDrawer(el('h2', {}, '添加参与用户'),
+    el('p', { class: 'muted small' }, '新增用户的客户端可领取此批次待执行的任务。正在执行的任务和已有结果会保留。'), content);
+  try {
+    const data = await api('/api/admin/users');
+    const existing = new Set(participants || []);
+    const users = data.users.filter(u => u.status === 'active' && ['admin', 'developer'].includes(u.role));
+    const checks = users.filter(u => !existing.has(u.user_id)).map(u =>
+      el('input', { type: 'checkbox', value: u.user_id }));
+    const out = el('div', { role: 'status' });
+    const requestKey = rkey();
+    const submit = el('button', { class: 'primary', disabled: !checks.length, onclick: async () => {
+      const userIds = checks.filter(i => i.checked).map(i => i.value);
+      if (!userIds.length) { out.replaceChildren(errorBox('至少选择一个参与用户')); return; }
+      submit.disabled = true;
+      try {
+        const result = await api('/api/retests/batch/' + encodeURIComponent(batch) + '/participants',
+          { method: 'POST', body: { request_key: requestKey, user_ids: userIds } });
+        content.replaceChildren(el('div', { class: 'chip ok' }, `已添加 ${result.added} 个参与用户`));
+        updated(result.participants);
+      } catch (err) { submit.disabled = false; out.replaceChildren(errorBox(err)); }
+    } }, '添加参与用户');
+    content.replaceChildren(
+      el('p', {}, '当前参与用户：' + ([...existing].join('、') || '无')),
+      el('div', { class: 'toolbar' }, checks.map(input => el('label', {}, input, ' ', input.value))),
+      checks.length ? submit : el('p', { class: 'muted small' }, '所有可用用户均已参与此批次。'), out);
+  } catch (err) { content.replaceChildren(errorBox(err)); }
+}
+
 async function renderRetests(root) {
   const rows = await api("/api/retests");
   const body = el("tbody");
   for (const r of rows) {
-    const detailId = "retest-details-" + encodeURIComponent(r.batch);
+    const detailId = "retest-details-" + encodeURIComponent(JSON.stringify([r.requested_by, r.batch]));
     const batchDetails = el("div", { class: "retest-details-inner" });
     const detail = el("tr", { class: "retest-details", id: detailId }, el("td", { colspan: 9 }, batchDetails));
-    detail.hidden = !expandedRetestBatches.has(r.batch);
-    const loadBatch = loadRetestBatch(batchDetails, r.batch);
+    detail.hidden = !expandedRetestBatches.has(detailId);
+    const loadBatch = loadRetestBatch(batchDetails, r.batch, r.requested_by);
+    const participantLabel = el('div', { class: 'muted small' }, '参与用户：' + (r.participants || []).join('、'));
+    const cancel = el('button', { class: 'mini-btn', disabled: !r.running, onclick: async () => {
+      if (!confirm('取消此批次所有待执行和执行中的任务？已完成结果会保留。客户端已开始的计算可能仍会运行至结束。')) return;
+      cancel.disabled = true;
+      try {
+        await api('/api/retests/batch/' + encodeURIComponent(r.batch) + '/cancel',
+          { method: 'POST', body: { request_key: rkey() } });
+        render();
+      } catch (err) { cancel.disabled = false; alert(err.message); }
+    } }, '取消复测');
+    const reset = el('button', { class: 'mini-btn', disabled: !!r.running, onclick: async () => {
+      try {
+        const config = await api('/api/retests/batch/' + encodeURIComponent(r.batch) + '/configuration');
+        retestDrawer(config.case_keys, [], { selectedBackends: config.backends, userIds: config.user_ids, force: config.force });
+      } catch (err) { alert(err.message); }
+    } }, '重新设置');
+    const participants = el('div', {}, participantLabel, r.requested_by === me?.user_id ? cancel : null, r.requested_by === me?.user_id ? reset : null, r.requested_by === me?.user_id && isAdmin() ? el('button', { class: 'mini-btn',
+      onclick: () => addRetestParticipants(r.batch, r.participants, users => {
+        r.participants = users; participantLabel.textContent = '参与用户：' + users.join('、');
+      }) }, '添加参与用户') : null);
     let loaded = false;
     if (!detail.hidden) { loaded = true; loadBatch(1); }
     const toggle = el("button", { class: "retest-batch-toggle mono small", "aria-controls": detailId,
       "aria-expanded": String(!detail.hidden), title: r.batch, onclick: () => {
         detail.hidden = !detail.hidden;
-        if (detail.hidden) expandedRetestBatches.delete(r.batch);
+        if (detail.hidden) expandedRetestBatches.delete(detailId);
         else {
-          expandedRetestBatches.add(r.batch);
+          expandedRetestBatches.add(detailId);
           if (!loaded) { loaded = true; loadBatch(1); }
         }
         toggle.setAttribute("aria-expanded", String(!detail.hidden));
       } }, el("span", { class: "retest-chevron", "aria-hidden": "true" }, "▶"), (r.batch || "").slice(0, 12));
-    body.append(el("tr", {}, el("td", {}, toggle), el("td", {}, time(r.created_at)),
-      el("td", {}, r.tasks), el("td", {}, r.running), el("td", {}, r.passed), el("td", {}, r.failed), el("td", {}, r.unknown || 0), el("td", {}, r.invalid),
+    body.append(el("tr", {}, el("td", {}, toggle, el("div", { class: "muted small" }, "提交人：" + r.requested_by), participants), el("td", {}, time(r.created_at)),
+      el("td", {}, r.tasks), el("td", {}, r.running, r.cancelled ? el('div', { class: 'muted small' }, `已取消 ${r.cancelled}`) : null), el("td", {}, r.passed), el("td", {}, r.failed), el("td", {}, r.unknown || 0), el("td", {}, r.invalid),
       el("td", { style: { minWidth: "160px" } }, el("div", { class: "hbar", style: { gridTemplateColumns: "1fr" } },
-        stackBar([["c-uns", r.unknown || 0, "未知"], ["c-pass", r.passed, "通过"], ["c-func", r.failed, "失败"], ["c-uns", r.invalid, "无效"], ["c-acc", r.running, "进行中"]], r.tasks)))), detail);
+        stackBar([["c-uns", r.cancelled || 0, "已取消"], ["c-uns", r.unknown || 0, "未知"], ["c-pass", r.passed, "通过"], ["c-func", r.failed, "失败"], ["c-uns", r.invalid, "无效"], ["c-acc", r.running, "进行中"]], r.tasks)))), detail);
   }
-  root.append(el("section", { class: "panel" }, el("h2", {}, "我提交的复测"),
+  root.append(el("section", { class: "panel" }, el("h2", {}, "全部复测"),
     rows.length ? el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["批次", "提交时间", "任务", "进行中", "通过", "失败", "未知", "无效", "进度"].map(t => el("th", {}, t)))), body)
       : el("div", { class: "empty" }, "还没有复测记录。在执行记录中选中用例后点击“复测”。")));
 }

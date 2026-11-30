@@ -114,6 +114,10 @@ class ManualRetest(RequestKey):
     repetitions: int = Field(default=1, ge=1, le=5)
 
 
+class RetestParticipants(RequestKey):
+    user_ids: list[str] = Field(min_length=1)
+
+
 class Pins(RequestKey):
     scope: Literal['global', 'feature']
     scope_value: str = ''
