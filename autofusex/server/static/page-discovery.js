@@ -27,7 +27,7 @@ PAGES.discovery = async (root, params) => {
     el("button", { class: params.get("sub") === "retests" ? "active" : "", onclick: () => go("discovery", { sub: "retests" }) }, "复测记录"));
   root.append(tabs);
   if (params.get("sub") === "retests") return renderRetests(root);
-  const filters = resultFilterParams(params);
+  const filters = resultFilterParams(params, { comparison: false });
   const view = store.get(VIEW_KEY, "expanded");
   const visible = new Set(store.get(COLS_KEY, COLUMNS.map(c => c[0]).filter(k => k !== "client" && k !== "run")));
   const panel = el("section", { class: "panel" });

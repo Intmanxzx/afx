@@ -110,3 +110,15 @@ def test_result_filter_uses_covering_index():
     predicate, _ = search.visual_query(results='pass,environment').head_sql()
     assert search.execution_source(predicate) == 'executions e INDEXED BY executions_filter'
     assert search.execution_source("e.log_summary LIKE 'error%'") == 'executions e'
+
+
+@pytest.mark.parametrize('tag', [
+    'Unknown', *[p+s for p in 'FAP' for s in
+    ['LegacyPassMlirFail', 'LegacyFailMlirPass', 'BothFail', 'BothPass']]])
+def test_compare_search_matches_tag_search(tag):
+    from autofusex.server import search
+    for prefix in ['', '-']:
+        compare = search.parse(prefix + 'compare:' + tag)
+        tagged = search.parse(prefix + 'tag:' + tag)
+        assert compare.head == tagged.head
+        assert compare.case == tagged.case
