@@ -31,3 +31,10 @@ def test_expired_claim_is_recovered(tmp_path):
 def test_split_requires_transferable_compilation():
     assert not can_split_backend(type('C', (), {'independent_compile': True, 'transferable_compilation': False})())
     assert can_split_backend(type('C', (), {'independent_compile': True, 'transferable_compilation': True})())
+
+
+def test_torch_adapter_does_not_claim_npu_standalone_support(monkeypatch):
+    from autofusex.contracts.execution import ExecutionConfig
+    from autofusex.workloads.fuzz.torch_backend import TorchAdapter
+    adapter = TorchAdapter(ExecutionConfig('af-mlir', 'npu:0', 1))
+    assert not adapter.capabilities.transferable_compilation

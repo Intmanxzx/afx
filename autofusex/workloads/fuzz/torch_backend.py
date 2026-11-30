@@ -29,10 +29,26 @@ class TorchAdapter:
         # path may transfer that cache manifest and rebuild the callable.
         # Cache manifests are experimental until the backend can load a
         # compiled callable without invoking prepare/compile again.
-        transferable = False
+        transferable = self._standalone_npu_supported()
         self.capabilities = self.Capabilities(persistent_runtime=True,
                                               independent_compile=transferable,
                                               transferable_compilation=transferable)
+
+    def _standalone_npu_supported(self):
+        """Probe whether this Torch build can load a compiled NPU artifact.
+
+        Torch 2.10's generic standalone_compile path has no ``npu`` device
+        entry and must not be advertised as a transferable backend.
+        """
+        if self.name not in {'af-mlir', 'af-legacy'}:
+            return False
+        try:
+            import inspect
+            import torch._inductor
+            return hasattr(torch._inductor, 'standalone_compile') and bool(
+                getattr(torch._inductor, 'NPU_STANDALONE_COMPILE', False))
+        except (ImportError, AttributeError, RuntimeError):
+            return False
 
     def check(self, bundle, evaluation):
         from autofusex.workloads.fuzz.generation import plan
