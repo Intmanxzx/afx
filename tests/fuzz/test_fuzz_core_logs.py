@@ -75,3 +75,65 @@ def test_pool_timeout_keeps_native_log(tmp_path, monkeypatch):
     finally:
         right.close()
         pool.close()
+
+
+@pytest.mark.parametrize('action,expected', [
+    ('os._exit(7)', 'pre_cleanup=7'),
+    ('os.kill(os.getpid(), signal.SIGKILL)', 'pre_cleanup=-9 (SIGKILL)'),
+    ('sock.close(); time.sleep(30)', 'pre_cleanup=running'),
+])
+def test_disconnect_preserves_exit_before_cleanup(tmp_path, monkeypatch, action, expected):
+    import socket
+    from autofusex.workloads.fuzz.scheduling.pool import Pool
+    from autofusex.execution.scheduling.budgets import Budget
+    from autofusex.execution.failure_details import excerpt
+    pool = Pool(Budget(cpu_workers=1), tmp_path, 0, [])
+    left, right = socket.socketpair()
+    child = subprocess.Popen([sys.executable, '-c',
+        'import os,signal,socket,sys,time; '
+        'from autofusex.workloads.fuzz.scheduling.stage_worker import receive; '
+        'sock=socket.socket(fileno=int(sys.argv[1])); receive(sock); ' + action,
+        str(right.fileno())], pass_fds=(right.fileno(),),
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    right.close()
+    class Scratch:
+        def cleanup(self): pass
+    worker = dict(child=child, socket=left, tail=ProcessTail(child.stdout), scratch=Scratch())
+    pool.workers.append(worker)
+    monkeypatch.setattr(pool, '_worker', lambda _: worker)
+    try:
+        with pytest.raises(RuntimeError) as error:
+            pool._run('stage', ('af-legacy', 'npu:0'), {'kind': 'first_call_combined'}, 5)
+        diagnostic = excerpt(error.value)
+        assert expected in diagnostic
+        assert 'stage=first_call_combined' in diagnostic
+        assert 'cancel_requested=False' in diagnostic
+        assert ('cleanup_requested=True' in diagnostic) == ('running' in expected)
+        assert child.poll() is not None and not pool.workers
+    finally:
+        pool.close()
+
+
+@pytest.mark.parametrize('crash', [False, True])
+def test_case_file_keeps_full_output_and_fatal_stack(tmp_path, crash):
+    path = tmp_path / 'cases' / 'seed' / 'round' / 'first_call.log'
+    code = r"""
+import os,sys
+from autofusex.workloads.fuzz.scheduling.stage_worker import job_log
+from autofusex.execution.core_logs import capture_tail
+with job_log(sys.argv[1], sys.stderr):
+    with capture_tail(forward=True):
+        os.write(2, b'begin-case-log\n' + b'context\n'*3000 + b'end-case-log\n')
+    if sys.argv[2] == 'True':
+        os.abort()
+"""
+    child = subprocess.run([sys.executable, '-c', code, str(path), str(crash)],
+                           capture_output=True, timeout=15)
+    assert (child.returncode != 0) == crash
+    text = path.read_text()
+    assert 'begin-case-log' in text and 'end-case-log' in text
+    assert len(text) > 1600
+    if crash:
+        assert 'Fatal Python error: Aborted' in text
+        assert 'most recent call first' in text
+    assert not path.stat().st_mode & 0o077
