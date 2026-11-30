@@ -10,6 +10,8 @@ class Kind(str, Enum):
     COMBINED = 'first_call_combined'
     COMPARE = 'compare'
     RECORD = 'record'
+    COMPILE = 'compile'
+    NPU_EXECUTE = 'npu_execute'
 
 
 @dataclass(frozen=True)
@@ -63,3 +65,9 @@ class StageTask:
             self.state = 'ready'
             self.ready_ns = now
         return self.state == 'ready'
+
+
+def can_split_backend(capabilities):
+    """Whether a backend can safely cross the compile/execute boundary."""
+    return bool(getattr(capabilities, 'independent_compile', False) and
+                getattr(capabilities, 'transferable_compilation', False))

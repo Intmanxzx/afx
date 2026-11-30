@@ -20,7 +20,11 @@ class TorchAdapter:
         self.name = config.backend
         # Workers are keyed by backend and device, so one backend's compiler state never reaches another;
         # the stage worker resets dynamo/device caches after every session before offering reuse.
-        self.capabilities = self.Capabilities(persistent_runtime=True)
+        # TorchInductor's callable contains process-local compiler/runtime
+        # state; until a backend-specific export/load implementation exists it
+        # must not cross the producer/consumer boundary.
+        self.capabilities = self.Capabilities(persistent_runtime=True,
+                                              transferable_compilation=False)
 
     def check(self, bundle, evaluation):
         from autofusex.workloads.fuzz.generation import plan

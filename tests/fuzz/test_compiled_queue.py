@@ -3,6 +3,7 @@ import time
 import pytest
 
 from autofusex.workloads.fuzz.scheduling.compiled_queue import CompiledArtifactQueue, QueueFull
+from autofusex.workloads.fuzz.scheduling.stages import can_split_backend
 
 
 def test_compiled_queue_is_bounded_and_fifo(tmp_path):
@@ -25,3 +26,8 @@ def test_expired_claim_is_recovered(tmp_path):
     item = q.claim('live-consumer')
     assert item['id'] == identity
     assert q.requeue(identity, 'live-consumer')
+
+
+def test_split_requires_transferable_compilation():
+    assert not can_split_backend(type('C', (), {'independent_compile': True, 'transferable_compilation': False})())
+    assert can_split_backend(type('C', (), {'independent_compile': True, 'transferable_compilation': True})())
