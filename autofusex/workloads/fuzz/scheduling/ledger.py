@@ -84,6 +84,7 @@ class TaskLedger:
             with conn:
                 conn.execute('BEGIN IMMEDIATE')
                 conn.execute("CREATE TABLE IF NOT EXISTS task_priority(task_id TEXT PRIMARY KEY, priority INTEGER NOT NULL)")
+                conn.execute("CREATE TABLE IF NOT EXISTS task_class(task_id TEXT PRIMARY KEY, kind TEXT NOT NULL)")
                 yield conn
         finally:
             conn.close()
@@ -93,8 +94,8 @@ class TaskLedger:
 
     def enqueue_many(self, specifications, *, priority=0, devices=None):
         """All-or-nothing bounded batch; canonicalize every spec before SQL writes."""
-        if type(priority) is not int or priority not in (0, 100):
-            raise ValueError("priority must be normal (0) or replay (100)")
+        from autofusex.contracts.priorities import validate_priority
+        validate_priority(priority)
         prepared = {}
         identities = []
         for seed, execution, evaluation, task_id in specifications:
@@ -131,6 +132,17 @@ class TaskLedger:
             from autofusex.execution.scheduling.placement import admit
             admit(conn, [row[0] for row in additions])
         return identities
+
+    def set_class(self, identities, kind):
+        from autofusex.contracts.priorities import DEFAULT_PRIORITIES
+        if kind not in DEFAULT_PRIORITIES:
+            raise ValueError('unknown scheduling task class')
+        with self._connection() as conn:
+            conn.executemany('INSERT OR REPLACE INTO task_class VALUES (?,?)', [(i, kind) for i in identities])
+
+    def classes(self):
+        with self._connection() as conn:
+            return dict(conn.execute('SELECT task_id,kind FROM task_class'))
 
     def priorities(self):
         with self._connection() as conn:

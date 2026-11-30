@@ -222,7 +222,7 @@ export async function retestDrawer(keys, groups, options = {}) {
         userChecks.push(input); return el("label", {}, input, " ", u.user_id);
       });
       userPanel.replaceChildren(el("h3", {}, "复跑用户"),
-        el("div", { class: "muted small" }, "按 case 分配到所选用户，同一 case 的所有后端和重复执行归属同一用户，按任务量均衡；更换客户端后仍可领取。用户需要有匹配后端和芯片的客户端。"),
+        el("div", { class: "muted small" }, "所选用户是允许领取的范围，不提前均分任务。范围内客户端按后端能力、芯片和优先级领取；回收任务仍只在该范围内重新分配。"),
         el("div", { class: "toolbar" },
           el("button", { onclick: () => userChecks.forEach(i => { i.checked = true; }) }, "全选"),
           el("button", { onclick: () => userChecks.forEach(i => { i.checked = false; }) }, "清空选择")),
@@ -242,7 +242,7 @@ const RETEST_PAGE_SIZE = 20;
 
 function retestTaskTable(items) {
   return el("table", { class: "grid" },
-    el("thead", {}, el("tr", {}, ["Seed", "平台", "芯片", "分配用户", "状态", "结果详情"].map(t => el("th", {}, t)))),
+    el("thead", {}, el("tr", {}, ["Seed", "平台", "芯片", "执行用户", "状态", "结果详情"].map(t => el("th", {}, t)))),
     el("tbody", {}, (items || []).map(t => el("tr", {},
       el("td", {}, el("a", { class: "mono small", href: "#case?key=" + encodeURIComponent(t.case_key), onclick: e => { e.preventDefault(); openCase(t.case_key); } }, t.case_key)),
       el("td", {}, t.backends.split(",").map(label).join(" / ")),

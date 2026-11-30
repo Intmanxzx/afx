@@ -666,11 +666,13 @@ def environment_error(mapper, attempt) -> str | None:
 def installed_packages(env: dict | None = None) -> dict:
     """What this client can verify: graph-autofusion version.info Version + pyautofuse.so sha256."""
     from autofusex.execution.environment import collect
-    env = env or collect()
-    if not env.get("cann") or not env.get("autofuse_binary"):
-        return {}
-    package = {"version": re.sub(r"[^A-Za-z0-9_.+-]", "_", env["cann"])[:64], "sha256": env["autofuse_binary"]}
-    return {"af-mlir": package, "af-legacy": package}
+    env = collect() if env is None else env
+    from autofusex.client.backend_capabilities import optional_packages
+    packages = optional_packages(env)
+    if env.get("cann") and env.get("autofuse_binary"):
+        package = {"version": re.sub(r"[^A-Za-z0-9_.+-]", "_", env["cann"])[:64], "sha256": env["autofuse_binary"]}
+        packages.update({"af-mlir": package, "af-legacy": package})
+    return packages
 
 
 def task_package_changed(task, installed):
@@ -834,12 +836,14 @@ class Client:
 
     def _reject_changed_task(self, task, claimed):
         current = fresh_installed()
-        if current == claimed and not task_package_changed(task, current):
+        backend = task.get('required', {}).get('backend')
+        unavailable = bool(backend) and backend not in current
+        if not unavailable and current == claimed and not task_package_changed(task, current):
             return False
         self.api.call('POST', f"/api/client/retests/{task['task_id']}/complete", {
             'request_key': f"environment-{task['task_id']}-{task['lease_id']}",
             'lease_id': task['lease_id'], 'exec_uuids': [],
-            'installed': current or claimed, 'terminal_reason': 'environment_changed'})
+            'installed': current if unavailable else current or claimed, 'terminal_reason': 'backend_unavailable' if unavailable else 'environment_changed'})
         return True
 
     def _run_task(self, task: dict, device: str, installed: dict) -> None:

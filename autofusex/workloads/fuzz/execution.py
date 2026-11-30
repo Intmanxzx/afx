@@ -10,10 +10,10 @@ from autofusex.workloads.fuzz.generation import reference, workload_id, oracle_i
 from autofusex.execution.backends.base import UnsupportedBackend
 
 
-def execute(bundle, adapter, evaluation, *, deferred=False, outputs=None, shape_starts=None):
+def execute(bundle, adapter, evaluation, *, deferred=False, outputs=None, shape_starts=None, prepared=None):
     started=time.perf_counter_ns()
     try:
-        result = _execute(bundle, adapter, evaluation, deferred=deferred, outputs=outputs, shape_starts=shape_starts)
+        result = _execute(bundle, adapter, evaluation, deferred=deferred, outputs=outputs, shape_starts=shape_starts, prepared=prepared)
         import json
         stages = result.pop('_timings', {})
         stages['execution_total'] = time.perf_counter_ns()-started
@@ -29,7 +29,7 @@ def execute(bundle, adapter, evaluation, *, deferred=False, outputs=None, shape_
             adapter.close()
 
 
-def _execute(bundle, adapter, evaluation, *, deferred=False, outputs=None, shape_starts=None):
+def _execute(bundle, adapter, evaluation, *, deferred=False, outputs=None, shape_starts=None, prepared=None):
     result = {"seed": str(bundle.spec.seed), "workload_id": workload_id(bundle),
               "oracle_id": oracle_id(bundle), "backend": adapter.name, "shape_results": [],
               "_timings": {}, "_diagnostics": {"version":1,"shapes":{}}, "compile_mode": "combined", "preview": True, "evaluation": asdict(evaluation)}
@@ -46,7 +46,7 @@ def _execute(bundle, adapter, evaluation, *, deferred=False, outputs=None, shape
         result['_timings']['capability'] = time.perf_counter_ns()-started
         started = time.perf_counter_ns()
         stage = "prepare"
-        prepared = adapter.prepare(bundle)
+        prepared = adapter.prepare(bundle) if prepared is None else prepared
         result["prepare_ns"] = time.perf_counter_ns() - started
         result['_timings']['prepare'] = result['prepare_ns']
         result["prepare_is_compile_complete"] = False

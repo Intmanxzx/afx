@@ -14,6 +14,15 @@ def current(store):
     effective = API(client['endpoint'], client['token'], timeout=15).call(
         'GET', '/api/config/me', attempts=1)
     spec = validate(effective['config'])
+    # Older platform configurations may omit devices (or return null). Keep
+    # the installation's last known device selection in that case so managed
+    # retest startup cannot crash before claiming work.
+    selected = spec.get('execution', {}).get('devices')
+    if selected is None or selected == ['all']:
+        previous = json.loads((store.home / 'task.json').read_text()) if (store.home / 'task.json').exists() else {}
+        devices = previous.get('execution', {}).get('devices')
+        if devices and devices != ['all']:
+            spec.setdefault('execution', {})['devices'] = devices
     atomic(store.home / 'task.json', spec)
     store.put('config_state', dict(revision=effective['revision'], source=effective['source']))
     return spec

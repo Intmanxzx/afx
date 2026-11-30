@@ -57,6 +57,12 @@ class Pool:
         inventory = resource_inventory(directory)
         self.budget = budget
         self.directory = Path(directory)
+        from autofusex.workloads.fuzz.scheduling.compiled_queue import CompiledArtifactQueue
+        # The queue is created per drain window. It is intentionally local to
+        # the client and stores metadata only; future compile/execute stages can
+        # use it without changing the platform protocol.
+        self.compiled_queue = CompiledArtifactQueue(self.directory / 'compiled-artifacts.sqlite',
+                                                    max_items=max(4, budget.cpu_workers * 4))
         self.debug_home = Path(debug_home or os.environ.get('AFX_TASK_HOME', self.directory))
         self.fd = inherited_fd
         self.devices = devices
@@ -67,11 +73,18 @@ class Pool:
         self.stats = {'spawned': 0, 'reused': 0, 'recycled': {}}
         self.workers = []
         self.leases = {}
-        self.executor = ThreadPoolExecutor(max_workers=budget.cpu_workers, thread_name_prefix='stage-io')
+        # A backend stage can spend a long interval compiling on the host after
+        # it has yielded its NPU lease.  Keep a second set of I/O slots so a
+        # suspended producer does not prevent another compiled case from being
+        # dispatched to an NPU consumer.  Admission still limits active CPU
+        # tokens, so this does not increase the configured compile parallelism.
+        self.worker_capacity = max(1, budget.cpu_workers * 2)
+        self.executor = ThreadPoolExecutor(max_workers=self.worker_capacity, thread_name_prefix='stage-io')
         import threading
         self.lock = threading.Lock()
         self.resources = threading.Condition(threading.RLock())
         self.device_waiters = []
+        self.pending_stages = {}
         self.cancelled = set()
         self.closing = False
 
@@ -85,10 +98,13 @@ class Pool:
             raise ValueError('stage resource request exceeds total capacity')
         if r.devices and not any(d.logical in r.devices and d.capacity>=r.device_bytes for d in self.devices):
             raise ValueError('no compatible NPU has required memory capacity')
-        if len(self.leases) >= self.budget.cpu_workers:
+        active_leases = [x for x in self.leases.values() if not x.get('cpu_released', False)]
+        if len(active_leases) >= self.budget.cpu_workers:
             return None
-        if sum(x['cpu_tokens'] for x in self.leases.values())+r.cpu_tokens > self.cpu_capacity:
+        if sum(x['cpu_tokens'] for x in active_leases)+r.cpu_tokens > self.cpu_capacity:
             return None
+        # Suspended producers still retain tensors and scratch allocations;
+        # only their CPU admission token is released.
         if sum(x['memory_bytes'] for x in self.leases.values())+r.memory_bytes > self.memory_capacity:
             return None
         if sum(x['cache_bytes'] for x in self.leases.values())+r.cache_bytes > self.cache_capacity:
@@ -96,7 +112,8 @@ class Pool:
         busy = {x['device_uuid'] for x in self.leases.values() if x.get('device_held', True)}
         # Ready-to-execute sessions take priority over new compilation. Suspended
         # sessions keep their tensors, so their device memory stays reserved.
-        waiting = {self.leases[i]['device_uuid'] for i in self.device_waiters if i in self.leases}
+        waiting = {self.leases[i]['device_uuid'] for i in self.device_waiters if i in self.leases
+                   and self.leases[i].get('priority', 0) >= getattr(stage, 'priority', 0)}
         device = next((d for d in self.devices if d.logical in r.devices and d.uuid not in busy | waiting
                        and d.capacity >= r.device_bytes + sum(x['device_bytes'] for x in self.leases.values() if x['device_uuid'] == d.uuid)), None)
         if r.devices and device is None:
@@ -126,7 +143,7 @@ class Pool:
                 self.stats['reused'] += 1
                 return worker
         # Evict idle incompatible workers rather than growing a pool per backend.
-        for worker in list(self.workers) if len(self.workers)>=self.budget.cpu_workers else []:
+        for worker in list(self.workers) if len(self.workers)>=self.worker_capacity else []:
             if not worker['busy']:
                 self._count_recycle('evicted')
                 self._retire(worker)
@@ -144,7 +161,7 @@ class Pool:
         env = _debug_env(env, scratch.name, debug_dir, key[0] if isinstance(key, tuple) else None, dump)
         try:
             child = subprocess.Popen([sys.executable,'-m','autofusex.workloads.fuzz.scheduling.stage_worker',str(b.fileno())],
-                pass_fds=(self.fd,b.fileno())+((debug_lease.fileno(),) if debug_lease else ()),start_new_session=True,stdin=subprocess.DEVNULL,
+                pass_fds=tuple(dict.fromkeys((self.fd,b.fileno()) + ((key[4],) if len(key)>4 else ())))+((debug_lease.fileno(),) if debug_lease else ()),start_new_session=True,stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=env)
         except BaseException:
             a.close(); b.close(); scratch.cleanup()
@@ -170,6 +187,8 @@ class Pool:
         key = (job.get('config',{}).get('backend','cpu') if job['kind']=='first_call_combined' else 'cpu',
                lease['device'], job.get('config',{}).get('compile_threads', self.budget.compile_threads),
                bool(job.get('config',{}).get('dump',False)) if job['kind']=='first_call_combined' else False)
+        if job.get('queue_fd') is not None:
+            key += (job['queue_fd'],)
         return self.executor.submit(self._run, stage.identity, key, job, timeout)
 
     def _run(self, identity, key, job, timeout):
@@ -255,6 +274,10 @@ class Pool:
                     raise RuntimeError('device already suspended')
                 lease['device_intervals'].append([lease.pop('device_since'), time.monotonic_ns()])
                 lease['device_held'] = False
+                # The worker is now a producer waiting on host compilation.
+                # Return its CPU admission token while retaining the lease and
+                # device memory reservation until the compiled kernel resumes.
+                lease['cpu_released'] = True
                 self.resources.notify_all()
                 return
             if event != 'device_resume' or lease['device_held']:
@@ -269,9 +292,16 @@ class Pool:
                         raise TimeoutError('device resume deadline exceeded')
                     occupied = any(x.get('device_held', True) and x['device_uuid']==lease['device_uuid']
                                    for i,x in self.leases.items() if i!=identity)
-                    first = next(i for i in self.device_waiters if self.leases[i]['device_uuid']==lease['device_uuid'])
-                    if not occupied and first == identity:
+                    first = min((i for i in self.device_waiters if self.leases[i]['device_uuid']==lease['device_uuid']),
+                                key=lambda i: -self.leases[i].get('priority', 0))
+                    higher = any(s.priority > lease.get('priority', 0)
+                                 and lease['device'] in s.requirements.devices
+                                 and s.identity not in self.leases for s in list(self.pending_stages.values()))
+                    cpu_available = (sum(x['cpu_tokens'] for x in self.leases.values() if not x.get('cpu_released', False))
+                                     + lease['cpu_tokens'] <= self.cpu_capacity)
+                    if not occupied and first == identity and not higher and cpu_available:
                         lease['device_held'] = True
+                        lease['cpu_released'] = False
                         lease['device_since'] = time.monotonic_ns()
                         return
                     self.resources.wait(min(.1, remaining))

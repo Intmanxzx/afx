@@ -118,6 +118,8 @@ def claim(store: Store, principal: Principal, body: dict):
     installed = _installed(body)
     environment, _ = coverage_context(body)
     key = environment_key(environment)
+    from autofusex.server.issue_retry import execution_key
+    execution_key_value = execution_key(environment)
     limit = body.get("limit", 5)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_CLAIM:
         raise IssueError("invalid", f"limit must be 1..{MAX_CLAIM}")
@@ -127,42 +129,56 @@ def claim(store: Store, principal: Principal, body: dict):
         _expire(conn)
         client_id = upsert_client(conn, principal.user_id, {"machine_id": machine_id, "npu_arch": arch})
         lease_ms = _setting(conn, "retest.lease_minutes") * 60_000
+        from autofusex.contracts.priorities import DEFAULT_PRIORITIES, task_class
+        priorities = {kind: _setting(conn, 'scheduling.priority.' + kind) for kind in DEFAULT_PRIORITIES}
         tasks = []
+        candidates = []
         for backend, (version, sha) in installed.items():
-            # Manual retests belong to a user, independently of client identity.
-            # Issue rounds retain their exact candidate-package matching.
+            rejected = conn.execute('SELECT version,sha256,rejected_at FROM retest_backend_rejections WHERE client_id=? AND backend=?',
+                                    (client_id, backend)).fetchone()
+            if rejected and (tuple(rejected)[:2] == (version, sha) or
+                             (not rejected['version'] and now_ms() - rejected['rejected_at'] < 10 * 60_000)):
+                continue
+            if rejected:
+                conn.execute('DELETE FROM retest_backend_rejections WHERE client_id=? AND backend=?', (client_id, backend))
+            # Assignment is made only after capability matching. The requester
+            # remains the batch owner; issue rounds retain exact package matching.
             rows = conn.execute(
                 "SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t LEFT JOIN issue_rounds r "
                 "ON r.issue_id=t.issue_id AND r.round_no=t.round_no WHERE t.status='pending' AND t.npu_arch=? "
-                "AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
-                "OR t.required_version='*') AND (t.issue_id<>'' OR t.assigned_user=?) "
-                "ORDER BY t.task_id LIMIT ?",
-                (arch, backend, version, sha, principal.user_id,
-                 max(1, limit // len(installed)) if body.get('group_case') else limit - len(tasks))).fetchall()
-            for row in rows:
-                if len(tasks) >= limit:
-                    break
-                execution_group = None
-                if body.get('group_case') and row['batch'] and not row['issue_id']:
-                    repetition = conn.execute("SELECT COUNT(*) FROM retest_tasks WHERE requested_by=? AND batch=? AND case_id=? AND npu_arch=? AND required_backend=? AND task_id<=?",
-                        (row['requested_by'], row['batch'], row['case_id'], row['npu_arch'], row['required_backend'], row['task_id'])).fetchone()[0]
-                    execution_group = [row['batch'], row['case_id'], row['case_revision'], row['npu_arch'], repetition]
-                cached = reusable_coverage(conn, row, key)
-                if cached:
-                    conn.execute("UPDATE retest_tasks SET status='invalid',result='invalid',detail=?,finished_at=?,coverage_environment_key=? WHERE task_id=?",
-                                 (f"no_autofuse_coverage: same environment, observation task {cached[0]}", now_ms(), key, row['task_id']))
-                    continue
-                lease_id = secrets.token_hex(16)
-                conn.execute("UPDATE retest_tasks SET status='leased', client_id=?, lease_id=?, lease_expires_at=?, "
-                             "attempts=attempts+1 WHERE task_id=?",
-                             (client_id, lease_id, now_ms() + lease_ms, row["task_id"]))
-                payload = _task_payload(conn, row, lease_id)
-                if execution_group is not None:
-                    payload['execution_group'] = execution_group
-                tasks.append(payload)
+                "AND (t.lease_expires_at IS NULL OR t.lease_expires_at<=?) AND (t.retry_environment_key IS NULL OR t.retry_environment_key=?) AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
+                "OR t.required_version='*') AND ((t.issue_id<>'' AND EXISTS (SELECT 1 FROM issue_round_users ru WHERE ru.issue_id=t.issue_id AND ru.round_no=t.round_no AND ru.user_id=?)) OR (t.issue_id='' AND EXISTS (SELECT 1 FROM retest_batch_users u "
+                "WHERE u.requested_by=t.requested_by AND u.batch=t.batch AND u.user_id=?))) "
+                "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id LIMIT ?",
+                (arch, now_ms(), execution_key_value, backend, version, sha, principal.user_id, principal.user_id, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
+            candidates.extend(rows)
+        for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
             if len(tasks) >= limit:
                 break
-        return {"tasks": tasks}
+            execution_group = None
+            if body.get('group_case') and row['batch'] and not row['issue_id']:
+                repetition = conn.execute("SELECT COUNT(*) FROM retest_tasks WHERE requested_by=? AND batch=? AND case_id=? AND npu_arch=? AND required_backend=? AND task_id<=?",
+                    (row['requested_by'], row['batch'], row['case_id'], row['npu_arch'], row['required_backend'], row['task_id'])).fetchone()[0]
+                execution_group = [row['batch'], row['case_id'], row['case_revision'], row['npu_arch'], repetition]
+            cached = reusable_coverage(conn, row, key)
+            if cached:
+                conn.execute("UPDATE retest_tasks SET status='invalid',result='invalid',detail=?,finished_at=?,coverage_environment_key=? WHERE task_id=?",
+                             (f"no_autofuse_coverage: same environment, observation task {cached[0]}", now_ms(), key, row['task_id']))
+                continue
+            if not row['issue_id'] and row['assigned_user'] != principal.user_id:
+                conn.execute('UPDATE retest_tasks SET assigned_user=? WHERE task_id=?', (principal.user_id, row['task_id']))
+                conn.execute('INSERT INTO audit_log(at,actor,action,detail) VALUES(?,?,?,?)',
+                             (now_ms(), principal.user_id, 'retest.reassign', json.dumps(dict(task_id=row['task_id'], previous_user=row['assigned_user'], user_id=principal.user_id))))
+            lease_id = secrets.token_hex(16)
+            conn.execute("UPDATE retest_tasks SET status='leased', client_id=?, lease_id=?, lease_expires_at=?, "
+                         "attempts=attempts+1,execution_environment_key=? WHERE task_id=?",
+                         (client_id, lease_id, now_ms() + lease_ms, execution_key_value, row["task_id"]))
+            payload = _task_payload(conn, row, lease_id)
+            if execution_group is not None:
+                payload['execution_group'] = execution_group
+            payload['priority'] = priorities[task_class(row['kind'])]
+            tasks.append(payload)
+        return {"tasks": tasks, "priorities": priorities}
     return idempotent(store, principal, "retest-claim", body.pop("request_key", None), body, action)
 
 
@@ -192,9 +208,11 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
     if not isinstance(exec_uuids, list) or not (0 if terminal_reason else 1) <= len(exec_uuids) <= 8 \
             or not all(isinstance(u, str) and len(u) <= 64 for u in exec_uuids):
         raise IssueError("invalid", "exec_uuids must list 1..8 uploaded execution ids")
-    installed = _installed(body)
+    installed = {} if terminal_reason == 'backend_unavailable' and body.get('installed') == {} else _installed(body)
     environment, evidence = coverage_context(body)
     key = environment_key(environment)
+    from autofusex.server.issue_retry import execution_key
+    execution_key_value = execution_key(environment)
 
     def action(conn):
         task = conn.execute("SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t "
@@ -206,10 +224,26 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
         if task["status"] != "leased" or task["lease_id"] != body.get("lease_id") or client is None \
                 or client["user_id"] != principal.user_id:
             raise IssueError("lease_lost", "task lease is not held by this caller", 409)
-        conn.execute("UPDATE retest_tasks SET coverage_environment_key=? WHERE task_id=?", (key, task_id))
+        if task['retry_environment_key'] and task['retry_environment_key'] != execution_key_value:
+            raise IssueError('environment_changed', 'retry requires the original execution environment', 409)
+        conn.execute("UPDATE retest_tasks SET coverage_environment_key=?,execution_environment_key=? WHERE task_id=?", (key, execution_key_value, task_id))
         if terminal_reason:
             if exec_uuids:
                 raise IssueError("invalid", "terminal_reason cannot accompany executions")
+            if re.search(r'device busy|owns this physical NPU', terminal_reason, re.I):
+                conn.execute("UPDATE retest_tasks SET status='pending',result=NULL,detail='device busy: retry pending',"
+                             "client_id=NULL,lease_id=NULL,lease_expires_at=?,finished_at=NULL,"
+                             "attempts=MAX(0,attempts-1) WHERE task_id=?", (now_ms() + 30_000, task_id))
+                return dict(task_id=task_id, result='requeued', detail='device_busy')
+            if terminal_reason == 'backend_unavailable':
+                backend = task['required_backend']
+                version, sha = installed.get(backend, ('', ''))
+                conn.execute('INSERT OR REPLACE INTO retest_backend_rejections VALUES(?,?,?,?,?)',
+                             (task['client_id'], backend, version, sha, now_ms()))
+                conn.execute("UPDATE retest_tasks SET status='pending',result=NULL,detail='backend_unavailable: awaiting reassignment',"
+                             "client_id=NULL,lease_id=NULL,lease_expires_at=NULL,finished_at=NULL,"
+                             "assigned_user=CASE WHEN issue_id='' THEN NULL ELSE assigned_user END,attempts=MAX(0,attempts-1) WHERE task_id=?", (task_id,))
+                return dict(task_id=task_id, result='requeued', detail=terminal_reason)
             result = 'unknown' if terminal_reason == 'reference_worker_failed' else 'invalid'
             conn.execute("UPDATE retest_tasks SET status=?,result=?,detail=?,finished_at=?, "
                          "lease_id=NULL,lease_expires_at=NULL WHERE task_id=?",
@@ -349,6 +383,8 @@ def _maybe_finish(conn, issue_id, round_no) -> None:
                  "started_at) VALUES(?,?, 'regress', ?,?,?,?)",
                  (issue_id, round_no + 1, rnd["fix_version"], rnd["fix_sha256"],
                   regression.selection_seed(issue_id, round_no + 1), now_ms()))
+    conn.execute('INSERT INTO issue_round_users SELECT issue_id,?,user_id FROM issue_round_users WHERE issue_id=? AND round_no=?',
+                 (round_no + 1, issue_id, round_no))
     create_tasks(conn, issue, round_no + 1, [(c, a) for c, a, _ in picks], rnd["fix_version"], rnd["fix_sha256"],
                  role="regression")
     for case_id, arch, reason in picks:
@@ -398,7 +434,7 @@ def failed_selection(store: Store) -> dict:
 
 
 def create_manual(store: Store, principal: Principal, body: dict):
-    """Re-run cases on assigned users' matching clients; results become current heads."""
+    """Queue cases for capable clients within the selected user scope."""
     principal.require_write()
     keys, backends = body.get("case_keys"), body.get("backends")
     if not isinstance(keys, list) or not 1 <= len(keys) <= 200000 or not all(isinstance(k, str) for k in keys):
@@ -429,12 +465,11 @@ def create_manual(store: Store, principal: Principal, body: dict):
         for user in users:
             if not conn.execute("SELECT 1 FROM users WHERE user_id=? AND status='active' AND role IN ('admin','developer')", (user,)).fetchone():
                 raise IssueError("invalid", f"inactive or unknown user: {user}")
+        conn.executemany('INSERT OR IGNORE INTO retest_batch_users VALUES(?,?,?)',
+                         [(principal.user_id, request_key, user) for user in users])
         now, created, skipped, excluded = now_ms(), 0, [], 0
-        assigned_counts = dict.fromkeys(users, 0)
         for case_id in _case_ids(conn, keys):
-            # Keep every backend/repetition of a case on one user, then balance
-            # the next case against the number of tasks assigned in this batch.
-            assigned_user = min(users, key=assigned_counts.__getitem__)
+            assigned_user = None
             for backend in dict.fromkeys(backends):
                 arches = [arch] if arch else [r[0] for r in conn.execute(
                     "SELECT DISTINCT npu_arch FROM execution_heads WHERE case_id=? AND backend=?", (case_id, backend))]
@@ -456,7 +491,6 @@ def create_manual(store: Store, principal: Principal, body: dict):
                             (case_id, target_arch, f"cpu,{backend}", backend, now, principal.user_id, request_key, assigned_user))
                         conn.execute("UPDATE retest_tasks SET case_revision=?,force_coverage=? WHERE task_id=last_insert_rowid()", (revision, int(body.get('force', False))))
                         created += 1
-                        assigned_counts[assigned_user] += 1
         return {"batch": request_key, "tasks": created, "skipped_without_arch": len(skipped), "skipped_no_coverage": excluded}
     return idempotent(store, principal, "retest-manual", body.pop("request_key", None), body, action)
 

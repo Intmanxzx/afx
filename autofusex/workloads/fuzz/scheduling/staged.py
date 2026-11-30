@@ -41,7 +41,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                 refresh_queue_runtime(ledger, budget, runtime['devices'])
             timeout = quantity(runtime['timeout'])
         _bind_results(ledger,database)
-        summary = dict(_reconcile(ledger,database),completed=0,failed=0,cancelled=0,record_failed=0,skipped=0)
+        summary = dict(completed=0,failed=0,cancelled=0,record_failed=0,skipped=0)
         names = set(runtime['devices']) if runtime is not None else set()
         exclude_ops = []
         ops = []
@@ -56,8 +56,13 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                     policy=json.loads(row[0]);names.update(policy.get('devices',[]))
                     exclude_ops=[] if policy.get('ops') else policy.get('exclude_ops',[])
                     ops=policy.get('ops',[])
-        pool = Pool(budget,scratch,fd,discover(sorted(names)),
-                    debug_home=os.environ.get('AFX_TASK_HOME', home))
+        if os.environ.get('AFX_TASK_HOME'):
+            from autofusex.workloads.fuzz.scheduling.shared_pool import connect
+            pool = connect(os.environ['AFX_TASK_HOME'], budget, sorted(names), fd)
+            budget = pool.budget
+        else:
+            pool = Pool(budget,scratch,fd,discover(sorted(names)), debug_home=home)
+        summary.update(_reconcile(ledger,database))
         if budget.device_budget_bytes:
             for device in pool.devices: device.capacity=min(device.capacity,budget.device_budget_bytes)
         cases, sessions, stages = {}, {}, {}
@@ -70,6 +75,16 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
         finalizer = ThreadPoolExecutor(max_workers=1,thread_name_prefix="stage-facts")
         finalized = {}
         if _ready: _ready()
+
+        def task_priorities():
+            values = ledger.priorities()
+            if os.environ.get('AFX_TASK_HOME'):
+                from autofusex.contracts.priorities import configured
+                configured_values = configured(os.environ['AFX_TASK_HOME'])
+                classes = ledger.classes()
+                return {identity: configured_values[classes.get(identity, 'retest' if value else 'fuzz')]
+                        for identity, value in values.items()}
+            return values
 
         def stage(kind,case,dependencies=(),session=None):
             devices = tuple(candidates(ledger,session.task)) if session and kind==Kind.COMBINED and json.loads(session.task['execution'])['device']!='cpu' else ()
@@ -223,7 +238,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
             ev=json.loads(session.task['evaluation']) if session else json.loads(case.tasks[0]['evaluation'])
             job={'kind':s.kind.value,'directory':case.directory,'bundle':case.bundle,'config':config,'evaluation':ev}
             if s.kind==Kind.GENERATE:
-                is_replay = any(ledger.priorities().get(t["id"], 0) == 100 for t in case.tasks)
+                is_replay = any(ledger.classes().get(t['id'], 'retest' if ledger.priorities().get(t['id'], 0) else 'fuzz') != 'fuzz' for t in case.tasks)
                 job.update(seed=case.seed,exclude_ops=[] if is_replay else exclude_ops,ops=[] if is_replay else ops)
             elif s.kind==Kind.REFERENCE:
                 job['output_file']='reference.npz'
@@ -353,7 +368,21 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
             elif s.kind==Kind.RECORD:
                 if response['ok']:
                     if not session.task.get('_auxiliary'):
-                        ledger.complete(session.task['id'],session.task['claim']);summary['completed']+=1
+                        # A stop/recovery watcher can interrupt the claim after
+                        # the record worker has persisted its result but before
+                        # this acknowledgement.  Treat that race as an already
+                        # terminal claim; crashing the drain here used to leave
+                        # the retest runner stuck and repeatedly re-submit
+                        # stale work.
+                        try:
+                            ledger.complete(session.task['id'],session.task['claim'])
+                            summary['completed']+=1
+                        except ValueError as exc:
+                            current = ledger.get(session.task['id'])
+                            if current['state'] in {'interrupted','cancelled','completed'}:
+                                summary['interrupted'] += current['state'] != 'completed'
+                            else:
+                                raise
                     completed_attempts.append(session.task['attempt_id'])
                     reporter.record(s.output['result'],json.loads(session.task['execution'])['backend'])
                     if response['value'].get('status')!='ok':summary['failed']+=1
@@ -367,6 +396,8 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
 
         try:
             while True:
+                if getattr(pool, 'shared', False):
+                    pool.poll([s.identity for s in stages.values() if s.state == 'ready'])
                 control_path = ledger.path.parent / 'control.json'
                 control = json.loads(control_path.read_text()).get('action', 'run') if control_path.exists() else 'run'
                 # Upgrade drains all backends of admitted Cases but preserves
@@ -409,7 +440,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                                 if not task.get('done'):
                                     for device in candidates(ledger, task):
                                         pressure[device] = pressure.get(device, 0) + 1
-                        priorities = ledger.priorities()
+                        priorities = task_priorities()
                         first = min(pending, key=lambda t: (-priorities.get(t["id"], 0), min(
                             (pressure.get(d, 0) for d in candidates(ledger, t)), default=0)))
                         ex=json.loads(first['execution'])
@@ -435,7 +466,9 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                     if stopped:
                         for s in case.stages.values():
                             if s.state=='running':pool.cancel(s.identity)
-                            elif s.state in {'ready','waiting_dependencies'}:s.state='cancelled'
+                            elif s.state in {'ready','waiting_dependencies'}:
+                                if getattr(pool, 'shared', False): pool.cancel(s.identity)
+                                s.state='cancelled'
                         if not any(s.state=='running' for s in case.stages.values()):
                             for t in case.tasks:
                                 if not t.get('done'):
@@ -466,9 +499,13 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                         del cases[case.identity]
                 now=time.monotonic_ns()
                 ready=[s for s in stages.values() if s.ready(stages,now)]
-                priorities = ledger.priorities()
+                priorities = task_priorities()
                 ready.sort(key=lambda s:(-max((priorities.get(t["id"],0) for t in cases[s.case_id].tasks),default=0), 0 if s.kind==Kind.COMBINED else 1 if s.kind in {Kind.COMPARE,Kind.RECORD} else 2,s.ready_ns))
                 for s in ready:
+                    s.priority = max((priorities.get(t['id'], 0) for t in cases[s.case_id].tasks), default=0)
+                    classes = ledger.classes()
+                    first_task = max(cases[s.case_id].tasks, key=lambda t: priorities.get(t['id'], 0))
+                    s.task_class = classes.get(first_task['id'], 'retest' if ledger.priorities().get(first_task['id'], 0) else 'fuzz')
                     try:lease=pool.reserve(s)
                     except ValueError as exc:
                         finish(s,{'ok':False,'error':str(exc)})
@@ -487,7 +524,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                 # Count idle RSS too. Kill active groups on measured overflow;
                 # response failure becomes an explicit result, never a retry.
                 rss=sum(group_rss(w['child'].pid) for w in list(pool.workers))
-                if rss>pool.memory_capacity or scratch_size(scratch)>pool.cache_capacity:
+                if not getattr(pool, 'shared', False) and (rss>pool.memory_capacity or scratch_size(scratch)>pool.cache_capacity):
                     for identity in list(pool.leases):pool.cancel(identity)
                 if not cases and control == 'reconfigure':
                     if not any(t['state'] == 'pending' for t in _tasks(ledger)):

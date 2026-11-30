@@ -58,7 +58,7 @@ def test_retest_inherits_active_run_and_is_idempotent(tmp_path):
     assert json.loads(row['evaluation']) == {'correctness': True, 'performance': True, 'warmup_steps': 7, 'measured_steps': 13}
     assert json.loads(row['execution'])['compile_threads'] == 3
     assert candidates(ledger, row) == ['npu:0', 'npu:1']
-    assert ledger.priorities()[row['id']] == 100
+    assert ledger.priorities()[row['id']] == 50
     # Lost response after claim must not enqueue the same remote task again.
     ledger.claim(row['id'])
     assert submit(tmp_path, task)['task_ids'] == saved['task_ids']
