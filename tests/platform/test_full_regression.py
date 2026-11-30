@@ -21,7 +21,9 @@ def test_failed_selection_latest_heads_and_case_assignment(tmp_path):
         case_keys=selected["case_keys"], backends=["af-legacy", "af-mlir"], user_ids=["dev", "root"]))
     assert result["tasks"] == 8
     rows = w.store.reader().execute("SELECT case_id,COUNT(DISTINCT assigned_user) FROM retest_tasks GROUP BY case_id").fetchall()
-    assert len(rows) == 3 and all(row[1] == 1 for row in rows)
+    assert len(rows) == 3 and all(row[1] == 0 for row in rows)
+    # Selected users are an eligibility scope, not eager per-case assignments.
+    assert {r[0] for r in w.store.reader().execute("SELECT user_id FROM retest_batch_users WHERE batch='full'")} == {'dev', 'root'}
     assert w.claim_tasks()
 
 

@@ -145,7 +145,7 @@ assert(text(renderExecution(d,1)).includes('未保存错误日志'));
 // Issue views must retain the compact layout when accuracy tables change.
 const accuracy={...d,function_status:'pass',accuracy_status:'fail',shapes:[{shape_index:0,kernel_ns:123,e2e_ns:456}]};
 const accurate=renderExecution(accuracy,0);
-assert(text(accurate).includes('有限值误差') && text(accurate).includes('非有限值统计'));
+assert(text(accurate).includes('统计总览') && text(accurate).includes('统计细分'));
 assert(!text(accurate).includes('有限值误差与非有限值异常分开统计。'));
 assert(!text(accurate).includes('错误日志') && !text(accurate).includes('ASCIR 表达的图结构'));
 assert(!text(accurate).includes('性能耗时'));

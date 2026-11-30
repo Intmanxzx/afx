@@ -442,7 +442,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(issues.release(store, principal, issue_id, data(body)))
 
     @route('/api/issues/{issue_id}/verify', 'POST')
-    def verify(issue_id: str, body: m.Verify, principal=Depends(writer)):
+    def verify(issue_id: str, body: m.Verify | m.VerifyRetry, principal=Depends(writer)):
         """Submit verification as the lease holder or administrator.
 
         Sealed issues verify every retained affected case, including prior skips.
