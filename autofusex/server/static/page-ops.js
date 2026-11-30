@@ -20,7 +20,7 @@ PAGES.ops = async (root, params) => {
     el("td", {}, c.afx_version || "—", c.afx_version && data.latest_afx_version && c.afx_version !== data.latest_afx_version ? el("span", { class: "chip warn", style: { marginLeft: "4px" } }, "落后") : null,
       c.target_afx_version && c.update_status ? el("span", { class: "chip info" }, ({queued:"等待升级",running:"升级中",activating:"切换中"})[c.update_status.state] || "升级中") : null,
       c.target_afx_version ? el("span", { class: "chip info", style: { marginLeft: "4px" } }, "→ " + c.target_afx_version) : null),
-    el("td", { class: "small", style: { maxWidth: "180px", whiteSpace: "normal", overflowWrap: "anywhere" } }, Object.values(c.backend_versions).some(Boolean) ? Object.entries(c.backend_versions).filter(([, v]) => v).map(([k, v]) => el("div", {}, `${label(k)} ${v}`)) : "—"),
+    el("td", { class: "small", style: { maxWidth: "180px", whiteSpace: "normal", overflowWrap: "anywhere" } }, [["Autofuse", c.backend_versions?.autofuse], ["TorchNPU", c.backend_versions?.["torch-npu"]], ["TritonNPU", c.backend_versions?.["triton-ascend"] ?? c.backend_versions?.["triton-npu"]]].map(([name, version]) => el("div", {}, name + ": " + (version || "未上报")))),
     el("td", {}, clientControls(c, data.latest_afx_version, "status")),
     el("td", {}, clientControls(c, data.latest_afx_version, "actions")),
     el("td", { class: "small", "data-tooltip": "客户端主动上报的心跳时间；在线状态按此字段判断" }, c.last_heartbeat_at ? time(c.last_heartbeat_at) : "未收到心跳")

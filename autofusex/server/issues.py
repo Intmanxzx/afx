@@ -173,9 +173,9 @@ def accuracy_execution(conn, execution):
 
 def same_function_issue(conn, left, right):
     """Concurrent pre-upgrade repairs can retain IDs for the same new signature."""
-    rows = conn.execute("SELECT category,log_summary FROM issues WHERE issue_id IN (?,?) "
+    rows = conn.execute("SELECT category,log_summary,comparison_scope FROM issues WHERE issue_id IN (?,?) "
                         "AND dimension='function' AND cluster_generation=2", (left, right)).fetchall()
-    return len(rows) == 2 and rows[0]['category'] == rows[1]['category'] and (
+    return len(rows) == 2 and rows[0]['comparison_scope'] == rows[1]['comparison_scope'] and rows[0]['category'] == rows[1]['category'] and (
         normalize(rows[0]['log_summary']) == normalize(rows[1]['log_summary']))
 
 
@@ -200,19 +200,23 @@ def config(conn) -> dict:
 
 
 def on_head(conn: sqlite3.Connection, case_id: int, exec_id: int, cfg: dict | None = None) -> None:
-    """Called after an execution became the current head of (case, backend, arch)."""
+    """Single current-state transition after an execution head changes."""
     cfg = cfg or config(conn)
     execution = _execution(conn, exec_id)
+    refresh_case_state(conn, case_id, execution['npu_arch'], cfg)
+
+
+def refresh_case_state(conn, case_id, arch, cfg=None, *, preserve_evidence=False):
+    """Shared transition for uploads, classification repairs and offline refresh."""
+    from autofusex.server import comparisons
+    cfg = cfg or config(conn)
     backends, anchor = cfg["backends"], cfg["anchor"]
-    if execution["backend"] not in backends and execution["backend"] != anchor:
-        return
-    heads = {row["backend"]: row for row in conn.execute(
-        "SELECT e.* FROM execution_heads h JOIN executions e ON e.exec_id=h.exec_id "
-        "WHERE h.case_id=? AND h.npu_arch=?", (case_id, execution["npu_arch"]))}
-    for backend in (backends if execution["backend"] == anchor else [execution["backend"]]):
+    heads = comparisons.current_heads(conn, case_id, arch)
+    comparisons.refresh(conn, case_id, arch, cfg, heads=heads)
+    for backend in backends:
         target = heads.get(backend)
         if target is not None:
-            reconcile(conn, target, heads.get(anchor), cfg=cfg)
+            reconcile(conn, target, heads.get(anchor), cfg=cfg, preserve_evidence=preserve_evidence)
 
 
 def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserve_evidence=False):
@@ -243,10 +247,14 @@ def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserv
             summary = f"kernel {ratio:.2f}x slower than {cfg['anchor']}"
     target_id = None
     if signature:
+        from autofusex.server.issue_pairs import scope_for, scoped_signature
         source = conn.execute("SELECT * FROM issues WHERE issue_id=?", (source_id,)).fetchone() if source_id else None
+        # Receipt judgement retains the submitted scope even if today's Legacy
+        # evidence moved. A failed candidate must not become a successful skip.
+        scoped_sig = scoped_signature(signature[0], source['comparison_scope'] if source else scope_for(conn, execution))
         # Frozen pre-upgrade verification keeps its original ID and membership.
         if (source is not None and source['dimension'] == dimension
-                and (source['signature'] == signature[0] or source['canonical_signature'] == signature[0]
+                and (source['signature'] == scoped_sig or source['canonical_signature'] == scoped_sig
                      or dimension == 'function' and source['category'] == signature[1]
                      and normalize(source['log_summary']) == normalize(summary))):
             target_id = source_id
@@ -298,7 +306,7 @@ def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserv
 
 
 def _timed(row) -> bool:
-    return (row["function_status"] == "pass" and row["accuracy_status"] != "fail"
+    return (row["function_status"] == "pass" and row["accuracy_status"] == "pass"
             and row["kernel_ns"] is not None and row["kernel_ns"] > 0)
 
 
@@ -314,21 +322,42 @@ def signature_target(conn, dimension, sig):
 
 
 def _attach(conn, dimension, backend, sig, category, title, summary, execution, traits, *, preserve_evidence=False):
+    from autofusex.server.issue_pairs import scope_for, scoped_signature, pair_number
     now = now_ms()
+    scope = scope_for(conn, execution)
+    raw_sig = sig
+    sig = scoped_signature(sig, scope)
+    existing = conn.execute(
+        'SELECT i.* FROM issue_current ic JOIN issues i USING(issue_id) '
+        'WHERE ic.case_id=? AND ic.backend=? AND ic.npu_arch=? AND ic.exec_id=? '
+        'AND i.dimension=? AND i.comparison_scope=?',
+        (execution['case_id'], backend, execution['npu_arch'], execution['exec_id'], dimension, scope)).fetchone()
+    if existing is not None and (existing['signature'] == sig or existing['canonical_signature'] == sig):
+        return existing['issue_id']
     issue = signature_target(conn, dimension, sig)
     similar = None
-    if issue is not None and issue["frozen_at"] is not None:
+    if issue is not None and (issue["frozen_at"] is not None or issue['status'] == 'verifying'):
+        # A dependency refresh of the same head must not manufacture a successor.
+        member = conn.execute('SELECT exec_id FROM issue_current WHERE issue_id=? AND case_id=? '
+                              'AND backend=? AND npu_arch=?',
+                              (issue['issue_id'], execution['case_id'], backend, execution['npu_arch'])).fetchone()
+        if member is not None and member[0] == execution['exec_id']:
+            return issue['issue_id']
         similar = issue
         issue = conn.execute("SELECT * FROM issues WHERE dimension=? AND canonical_signature=? "
-                             "AND frozen_at IS NULL ORDER BY issue_no DESC LIMIT 1", (dimension, sig)).fetchone()
+                             "AND frozen_at IS NULL AND status<>'verifying' ORDER BY issue_no DESC LIMIT 1", (dimension, sig)).fetchone()
     if issue is None:
         stored_sig = _digest(sig.hex(), similar["issue_id"], secrets.token_hex(16)) if similar else sig
         cur = conn.execute(
             "INSERT INTO issues(issue_id, dimension, backend, signature, category, title, log_summary, status, "
             "first_seen_at, last_seen_at, updated_at) VALUES('', ?,?,?,?,?,?, 'open', ?,?,?)",
             (dimension, backend, stored_sig, category, title[:300], (summary or ""), now, now, now))
-        issue_id = f"{DIMENSION_PREFIX[dimension]}{cur.lastrowid}"  # e.g. F254: one token, easy to copy
-        conn.execute("UPDATE issues SET issue_id=?, primary_category=?, cluster_generation=2 WHERE issue_no=?", (issue_id, traits["primary"], cur.lastrowid))
+        number = cur.lastrowid if similar else pair_number(conn, dimension, raw_sig, scope, cur.lastrowid)
+        issue_id = f"{'M' if scope == 'mlir' else ''}{DIMENSION_PREFIX[dimension]}{number}"
+        conn.execute("UPDATE issues SET issue_id=?, primary_category=?, cluster_generation=2, "
+                     "comparison_scope=?,pair_no=?,treatment=? WHERE issue_no=?",
+                     (issue_id, traits['primary'], scope, number,
+                      'normal' if scope == 'mlir' else 'low', cur.lastrowid))
         if similar:
             conn.execute("UPDATE issues SET similar_to=?, canonical_signature=?, treatment='high', "
                          "fix_version=?,fix_sha256=?,fix_ref=? WHERE issue_id=?",
@@ -359,6 +388,7 @@ def _attach(conn, dimension, backend, sig, category, title, summary, execution, 
 def mark_stale(conn, case_id: int, revision: int) -> None:
     """Imported case graph replaced: its old issue memberships no longer describe the case."""
     conn.execute("DELETE FROM issue_current WHERE case_id=?", (case_id,))
+    conn.execute("DELETE FROM case_comparisons WHERE case_id=?", (case_id,))
     rows = conn.execute("SELECT DISTINCT issue_id FROM issue_cases WHERE case_id=? AND case_revision<? AND stale=0 AND issue_id IN (SELECT issue_id FROM issues WHERE frozen_at IS NULL)",
                         (case_id, revision)).fetchall()
     conn.execute("UPDATE issue_cases SET stale=1 WHERE case_id=? AND case_revision<? AND issue_id IN (SELECT issue_id FROM issues WHERE frozen_at IS NULL)", (case_id, revision))
@@ -660,6 +690,8 @@ def merge(store: Store, principal: Principal, issue_id: str, body: dict):
             raise IssueError("invalid", "source and target must be two existing issues", 400)
         if source["dimension"] != target["dimension"]:
             raise IssueError("invalid", "only issues of the same dimension can merge", 400)
+        if source['comparison_scope'] != target['comparison_scope']:
+            raise IssueError('invalid', 'general and MLIR-scoped issues cannot merge', 400)
         if source["status"] in ACTIVE or source["frozen_at"] is not None or target["frozen_at"] is not None:
             raise IssueError("wrong_state", "source must not be in progress and target must be open", 409)
         moved = conn.execute(
@@ -690,7 +722,7 @@ def _cancel_tasks(conn, issue_id):
 _ISSUE_COLUMNS = ("issue_id, dimension, backend, category, title, log_summary, status, priority, case_count, "
                   "owner_user, agent_id, lease_expires_at, fix_version, fix_sha256, fix_ref, knowledge_id, caused_by, "
                   "duplicate_of, close_reason, round_no, first_seen_at, last_seen_at, claimed_at, resolved_at, "
-                  "updated_at, treatment, primary_category, cluster_generation, similar_to, frozen_at")
+                  "updated_at, treatment, primary_category, cluster_generation, similar_to, frozen_at, comparison_scope, pair_no")
 
 
 _ISSUE_RANK = "CASE WHEN status IN ('claimed','verifying','regressing','summarizing') THEN 0 WHEN status='open' THEN 1 ELSE 2 END"
@@ -740,7 +772,7 @@ def set_treatment(store, principal, issue_id, body):
 
 def list_issues(store, *, dimension=None, backend=None, status=None, q=None, after=None,
                 limit=50, page=None, results=None, selected_backends=None, chips=None,
-                categories=None, treatment=None, scope="all", case_q=None):
+                categories=None, treatment=None, scope="all", case_q=None, comparison_scope=None):
     from autofusex.server import search
     if not 1 <= limit <= 200 or (page is not None and (isinstance(page, bool) or not isinstance(page, int) or page < 1)):
         raise IssueError("invalid", "invalid page or limit")
@@ -764,6 +796,12 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
         membership = membership.replace('JOIN cases c ON c.case_id=ic.case_id ', '')
     match_args = [*ha, *ca]
     where, args = [], []
+    if comparison_scope is not None:
+        scopes = comparison_scope.split(',')
+        if not set(scopes) <= {'general', 'mlir', 'none'}:
+            raise IssueError('invalid', 'comparison_scope must be general or mlir')
+        where.append('issues.comparison_scope IN (' + ','.join('?' for _ in scopes) + ')')
+        args.extend(scopes)
     for column, value in (("dimension", dimension), ("status", status), ("treatment", treatment),
                           ("primary_category", categories)):
         if value:
@@ -797,6 +835,7 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
         rows = conn.execute(f"SELECT {_ISSUE_COLUMNS}, "
             f"(SELECT COUNT(DISTINCT ic.case_id) {membership} WHERE {match}) AS matched_case_count "
             f"FROM issues {clause} ORDER BY "
+            "CASE WHEN owner_user IS NOT NULL AND lease_id IS NOT NULL THEN 0 ELSE 1 END, "
             "CASE treatment WHEN 'high' THEN 0 WHEN 'normal' THEN 1 WHEN 'low' THEN 2 ELSE 3 END, "
             f"{_ISSUE_RANK}, case_count DESC, issue_no DESC LIMIT ? OFFSET ?", [*match_args, *args, limit, offset]).fetchall()
         items = [_display_issue(row) for row in rows]
@@ -813,6 +852,9 @@ def detail(conn, issue_id: str, *, repro: bool = False) -> dict:
     if row is None:
         raise IssueError("not_found", "issue not found", 404)
     out = _display_issue(row)
+    pair = conn.execute('SELECT issue_id FROM issues WHERE dimension=? AND pair_no=? AND issue_id<>?',
+                        (out['dimension'], out['pair_no'], issue_id)).fetchone()
+    out['paired_issue_id'] = pair[0] if pair else None
     out["backends"] = affected_backends(conn, issue_id)
     out["classifications"] = issue_classifications(conn, issue_id)
     out['current_case_count'] = conn.execute(

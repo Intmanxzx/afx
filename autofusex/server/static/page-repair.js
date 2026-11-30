@@ -106,6 +106,10 @@ export async function issueDrawer(issueId) {
       ["当前 / 累计用例", fmt(issue.current_case_count) + " / " + fmt(issue.case_count)], ["芯片", issue.arches.map(archLabel).join(", ") || "—"], ["领取", issue.owner_user ? `${issue.owner_user} / ${issue.agent_id}` : "—"],
       ["修复版本", issue.fix_version || "—"], ["代码链接", issue.fix_ref ? el("a", { href: issue.fix_ref, target: "_blank", rel: "noopener noreferrer" }, issue.fix_ref) : "—"],
       ["知识", issue.knowledge_id ? el("a", { href: "#", onclick: e => { e.preventDefault(); knowledgeDrawer(issue.knowledge_id); } }, issue.knowledge_id) : "—"],
+      ["范围", issue.comparison_scope === "mlir" ? "Legacy 精度通过的 MLIR 问题" : "其他失败"],
+      ["配对问题", issue.paired_issue_id ? el("a", { href: "#", onclick: e => {
+        e.preventDefault(); issueDrawer(issue.paired_issue_id);
+      } }, issue.paired_issue_id) : "—"],
       ["首次出现", time(issue.first_seen_at)]].flat().map(v => el("div", {}, v))),
     issue.dimension === "accuracy" ? el("p", {class:"small"}, accuracyReason(issue)) : null,
     issue.log_summary ? el("pre", { class: "log" }, issue.log_summary) : null,

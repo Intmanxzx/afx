@@ -85,12 +85,13 @@ const api = async path => { requested = new URL(path, 'http://localhost').search
     assert.equal(route.results.split(',').length, repair ? RESULT_ITEMS.length - 3 : RESULT_ITEMS.length);
     if (repair) {
       assert.equal(route.scope, 'all');
+      assert.equal(route.comparison_scope, 'general,mlir');
       assert.equal(route.categories.split(',').length, ISSUE_CATEGORIES.length);
       assert.equal(route.treatment, 'ignore,low,normal,high');
       assert.equal(route.status.split(',').length, Object.keys(STATUS_LABEL).length);
     }
     click('全部清空'); flush();
-    for (const key of ['backends','chips','results', ...(repair ? ['categories','treatment','status'] : [])]) {
+    for (const key of ['backends','chips','results', ...(repair ? ['categories','treatment','status','comparison_scope'] : [])]) {
       assert.equal(route[key], 'none', key);
     }
     click('恢复默认'); flush();
@@ -100,8 +101,24 @@ const api = async path => { requested = new URL(path, 'http://localhost').search
       Object.keys(BACKEND_LABEL).map(key => DEFAULT_BACKENDS.includes(key) ? 'true' : 'false'));
     assert.equal(resultFilterParams(new URLSearchParams()).selected_backends, 'af-legacy,af-mlir,triton-npu');
     assert.equal(resultFilterParams(new URLSearchParams({backends:'eager-npu'})).selected_backends, 'eager-npu');
+    assert.equal(resultFilterParams(new URLSearchParams({comparison_tags:'none,FLegacyPassMlirFail'})).q, 'tag:FLegacyPassMlirFail');
     assert.equal(fields[1].children[1].children[0].attrs['aria-pressed'], 'true');
     assert.equal(fields[1].children[1].children[1].attrs['aria-pressed'], repair ? 'true' : 'false');
+    const comparisons = nodes(panel(), n => n.tag === 'button' && n.attrs['data-comparison-tag']);
+    assert.equal(comparisons.length, 12);
+    assert(comparisons.every(n => n.attrs['aria-pressed'] === 'true'));
+    const beforeFilters = {...route};
+    comparisons[0].attrs.onclick(); flush();
+    assert.equal(route.comparison_tags.split(',').length, 12);
+    for (const key of ['q','backends','chips','results']) assert.equal(route[key], beforeFilters[key]);
+    comparisons[0].attrs.onclick(); flush();
+    assert.equal(route.comparison_tags, undefined);
+    click('全部清空'); flush();
+    comparisons[0].attrs.onclick(); flush();
+    assert(!route.comparison_tags.split(',').includes('none'));
+    assert(route.comparison_tags.split(',').includes('FLegacyPassMlirFail'));
+    assert.equal(route.results, 'none');
+    click('恢复默认'); flush();
     if (repair) {
       const categories = fields.find(n => n.attrs['aria-label'] === '算子类别');
       assert(categories.children[1].children.every(n => n.attrs['aria-pressed'] === 'true'));

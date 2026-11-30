@@ -734,6 +734,7 @@ class Client:
         return dict(self.environment())
 
     def heartbeat(self) -> dict:
+        from autofusex.execution.environment import backend_versions
         env = self.identity()
         counters = self.counters.take()
         pending = 0
@@ -752,8 +753,7 @@ class Client:
         body = {"devices": inventory["devices"], "machine_id": machine_id[:128], "client_home": home[:512],
                 "hostname": socket.gethostname()[:128], "npu_arch": env.get("device_model") or inventory["model"],
                 "afx_version": env.get("package_version"),
-                "backend_versions": {"af-mlir": env.get("cann"), "triton-npu": env.get("triton"),
-                                     "cpu": env.get("torch")},
+                "backend_versions": backend_versions(env),
                 "counters": counters, "busy": self.busy, "pending_uploads": pending,
                 "runtime": self.runtime_snapshots(), "windows": windows}
         try:

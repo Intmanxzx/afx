@@ -25,6 +25,7 @@ export const RESULT_GROUPS = [
     ["unchecked", "c-uns", "未知", "精度结果 · 未知"]
   ]],
   ["其他", [
+    ["invalid", "c-uns", "无效结果", "无效执行结果"],
     ["other", "c-uns", "不支持", "不支持"],
     ["environment", "c-env", "环境问题", "环境问题"],
     ["timeout", "c-env", "超时", "超时"],
@@ -33,18 +34,35 @@ export const RESULT_GROUPS = [
   ]]
 ];
 export const RESULT_ITEMS = RESULT_GROUPS.flatMap(([, items]) => items);
+export const COMPARISON_GROUPS = ['F', 'A', 'P'].map((prefix, i) => [
+  ['功能', '精度', '性能'][i],
+  ['LegacyPassMlirFail', 'LegacyFailMlirPass', 'BothFail', 'BothPass'].map((suffix, j) =>
+    [prefix + suffix, ['L通过/M不过', 'L不过/M通过', '双方未通过', '双方通过'][j]])
+]);
+export const COMPARISON_TAGS = [...COMPARISON_GROUPS.flatMap(([, entries]) => entries.map(([tag]) => tag)), 'Unknown'];
+function selectedComparisonTags(params) {
+  return new Set(params.has('comparison_tags')
+    ? params.get('comparison_tags').split(',').filter(tag => COMPARISON_TAGS.includes(tag))
+    : COMPARISON_TAGS);
+}
+export function comparisonQuery(params) {
+  const tags = selectedComparisonTags(params);
+  const term = !params.has('comparison_tags') || tags.size === COMPARISON_TAGS.length ? ''
+    : tags.size ? 'tag:' + [...tags].join(',') : 'tag:Unknown -tag:Unknown';
+  return [params.get('q'), term].filter(Boolean).join(' ') || null;
+}
 export const DEFAULT_BACKENDS = ["af-legacy", "af-mlir", "triton-npu"];
 export const DEFAULT_RESULTS = RESULT_ITEMS.map(([key]) => key).filter(key => ![
   "nnsmith", "gen_fail", "compile_unknown", "runtime_unknown", "unchecked", "aclnn", "aicpu",
-  "other", "environment", "timeout", "unknown", "unknown_retest"
+  "invalid", "other", "environment", "timeout", "unknown", "unknown_retest"
 ].includes(key));
 export const RESULT_COLORS = {"c-build":"var(--loss-build)","c-compile":"var(--loss-stage)","c-runtime":"#ef4444","c-env":"#f97316","c-acc":"var(--warn)","c-pass":"var(--ok)","c-uns":"var(--tie)"};
 
 export function selectedResults(params) {
   return new Set(params.has("results") ? params.get("results").split(",").filter(k => RESULT_ITEMS.some(([v]) => k === v)) : DEFAULT_RESULTS);
 }
-export function resultFilterParams(params) {
-  return { q: params.get("q"), results: params.get("results") || DEFAULT_RESULTS.join(","), selected_backends: params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips: params.get("chips") || "a2a3" };
+export function resultFilterParams(params, options = {}) {
+  return { q: options.comparison === false ? params.get("q") : comparisonQuery(params), results: params.get("results") || DEFAULT_RESULTS.join(","), selected_backends: params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips: params.get("chips") || "a2a3" };
 }
 let filterTimer = null;
 export function cancelFilterChange() { clearTimeout(filterTimer); filterTimer = null; }
@@ -61,7 +79,7 @@ export function resultFilter(params, notify, arches = [], options = {}) {
   const groups = repair ? RESULT_GROUPS.filter(([name]) => name !== "精度结果") : RESULT_GROUPS;
   const items = groups.flatMap(([, entries]) => entries);
   const defaults = repair ? REPAIR_DEFAULT_RESULTS : DEFAULT_RESULTS;
-  const keys = ["q", "backends", "chips", "results", ...(repair ? ["categories", "treatment", "status", "scope"] : [])];
+  const keys = ["q", "backends", "chips", "results", "comparison_tags", ...(repair ? ["categories", "treatment", "status", "scope", "comparison_scope"] : [])];
   params = new URLSearchParams(params);
   const fields = [];
   const aside = el("aside", { class: "result-filter", "aria-label": "数据筛选" });
@@ -135,10 +153,11 @@ export function resultFilter(params, notify, arches = [], options = {}) {
   const allFilters = selected => ({
     backends: selected ? backendOptions.map(([key]) => key).join(",") : "none",
     chips: selected ? chipOptions.map(([key]) => key).join(",") : "none",
+    comparison_tags: options.comparison !== false && !selected ? "none" : null,
     results: selected ? items.map(([key]) => key).join(",") : "none",
     ...(repair ? {
       ...(selected ? { scope: "all" } : {}),
-      categories: selected ? ISSUE_CATEGORIES.join(",") : "none",
+      comparison_scope: selected ? "general,mlir" : "none", categories: selected ? ISSUE_CATEGORIES.join(",") : "none",
       treatment: selected ? TREATMENTS.map(([key]) => key).join(",") : "none",
       status: selected ? Object.keys(STATUS_LABEL).join(",") : "none"
     } : {})
@@ -146,8 +165,8 @@ export function resultFilter(params, notify, arches = [], options = {}) {
   body.append(el("div", { class: "toolbar result-filter-actions", role: "group", "aria-label": "全部筛选操作" },
     el("button", { type: "button", onclick: () => change(allFilters(true)) }, "全部选择"),
     el("button", { type: "button", onclick: () => change(allFilters(false)) }, "全部清空"),
-    el("button", { type: "button", onclick: () => change({ backends: null, chips: null, results: null,
-      ...(repair ? { categories: null, treatment: null, status: null, scope: null } : {}) }) }, "恢复默认")));
+    el("button", { type: "button", onclick: () => change({ backends: null, chips: null, results: null, comparison_tags: null,
+      ...(repair ? { categories: null, treatment: null, status: null, scope: null, comparison_scope: null } : {}) }) }, "恢复默认")));
   body.append(field("后端", "backends", backendOptions, DEFAULT_BACKENDS), chipSection);
   if (!repair || (params.get("dimension") || "function") === "function") {
     body.append(el("div", { class: "filter-field-heading" }, el("h3", {}, "结果与阶段"),
@@ -156,10 +175,25 @@ export function resultFilter(params, notify, arches = [], options = {}) {
       el("div", { class: "legend capability-legend" }, groups.map(([name, entries]) =>
         field(name, "results", entries.map(([key, cls, text, title]) => [key, text, cls, title]), defaults, true))));
   }
-  if (repair) body.append(
-    field("算子类别", "categories", ISSUE_CATEGORIES.map(v => [v, v]), ISSUE_CATEGORIES),
+  if (repair) body.append(field("算子类别", "categories", ISSUE_CATEGORIES.map(v => [v, v]), ISSUE_CATEGORIES),
     field("处理标签", "treatment", TREATMENTS, ["low", "normal", "high"]),
     field("修复状态", "status", Object.entries(STATUS_LABEL).filter(([key]) => key !== "resolved").map(([key, text]) => [key === "closed" ? "resolved,closed" : key, text]), REPAIR_DEFAULT_STATUSES));
+  if (options.comparison !== false) {
+  const selectedTags = () => selectedComparisonTags(params);
+  const setTags = tags => { tags.add('Unknown'); change({comparison_tags: tags.size === COMPARISON_TAGS.length ? null : [...tags].join(',')}); };
+  const comparisonPanel = el('section', {class:'visual-filter-comparison', 'aria-label':'后端对比'},
+    el('div', {class:'filter-field-heading'}, el('h3', {}, '后端对比'),
+    actions('后端对比', () => setTags(new Set(COMPARISON_TAGS)), () => setTags(new Set()), () => setTags(new Set(COMPARISON_TAGS)))));
+  const comparisonGroups = el('div', {class:'legend capability-legend'});
+  comparisonPanel.append(comparisonGroups);
+  for (const [name, entries] of COMPARISON_GROUPS) {
+    const buttons = entries.map(([tag, label]) => el('button', {type:'button', class:'legend-toggle', title:tag, 'data-comparison-tag':tag,
+      onclick: () => {const next=selectedTags(); next.has(tag) ? next.delete(tag) : next.add(tag); setTags(next);}}, label));
+    fields.push({sync() {const selected=selectedTags(); buttons.forEach((button,i) => button.setAttribute('aria-pressed', String(selected.has(entries[i][0]))));}});
+    comparisonGroups.append(el('div', {class:'legend-group'}, el('span', {class:'legend-group-toggle'}, name), el('div', {class:'legend-group-items'}, buttons)));
+  }
+  body.append(comparisonPanel);
+  }
   aside.append(toggle, body);
   aside.addEventListener("keydown", e => { if (e.key === "Escape") { collapsed = true; update(); toggle.focus(); } });
   archOptions().then(values => {

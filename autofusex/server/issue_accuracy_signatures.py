@@ -18,6 +18,8 @@ def migrate(store, *, apply=False):
             parts = [part.strip() for part in row['category'].split('·')]
             signature = (issues._digest('accuracy-v3', *parts[:5]) if len(parts) >= 5
                          else issues._digest('accuracy', row['primary_category']))
+            from autofusex.server.issue_pairs import scoped_signature
+            signature = scoped_signature(signature, row['comparison_scope'])
             groups[signature].append(row)
         report = dict(applied=apply, updated=0, merged=[], deferred=[])
         # Keep an existing canonical signature stable; on the first upgrade prefer

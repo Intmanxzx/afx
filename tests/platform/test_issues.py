@@ -1234,3 +1234,17 @@ def test_verify_and_automatic_regression_share_selected_users(world):
     assert world.claim_tasks()
     rows = world.store.reader().execute('SELECT round_no,user_id FROM issue_round_users WHERE issue_id=? ORDER BY round_no', (issue_id,)).fetchall()
     assert [tuple(r) for r in rows] == [(1, 'dev'), (2, 'dev')]
+
+
+def test_claimed_issues_precede_unclaimed_high_priority(world):
+    world.upload([item('sort-owned-'+str(n), 800+n, status='compile_fail', fail_stage='mlir',
+                       summary='ERROR unique-sort-'+str(n)) for n in range(3)])
+    ids = [r['issue_id'] for r in issues.list_issues(world.store)['issues']]
+    with world.store.write() as conn:
+        for issue_id, priority in zip(ids, ['low', 'normal', 'high']):
+            conn.execute('UPDATE issues SET treatment=? WHERE issue_id=?', (priority, issue_id))
+    for n, issue_id in enumerate(ids[:2]):
+        issues.claim(world.store, world.agent, dict(request_key=world.key(), issue_id=issue_id, agent_id='sort-'+str(n)))
+    rows = issues.list_issues(world.store, page=1, limit=2)['issues']
+    assert [r['issue_id'] for r in rows] == [ids[1], ids[0]]
+    assert issues.list_issues(world.store, page=2, limit=2)['issues'][0]['issue_id'] == ids[2]

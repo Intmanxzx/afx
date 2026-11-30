@@ -207,10 +207,24 @@ def case_page(store: Store, *, after: int | None = None, limit: int = 50, backen
         case_sql, case_args = query.case_sql()
         if query.needs_heads:
             head_sql, head_args = query.head_sql()
+            source = search.execution_source(head_sql)
+            head_sql = head_sql.replace('e.backend', 'h.backend').replace('e.npu_arch', 'h.npu_arch')
             case_join = "JOIN cases c ON c.case_id=h.case_id " if query.case else ""
-            selector = (f"SELECT DISTINCT h.case_id FROM execution_heads h JOIN {search.execution_source(head_sql)} ON e.exec_id=h.exec_id "
+            if query.case and all(sql.startswith('c.case_id IN (SELECT cc.case_id FROM case_comparisons cc ') for sql, _ in query.case):
+                case_sql = case_sql.replace('c.case_id IN (', 'h.case_id IN (')
+                case_join = ''
+            # Broad visual filters need case-ordered heads: the backend index
+            # requires sorting/deduplicating the entire cohort even for page 1.
+            # Keep selective case/tag queries on the planner's indexed path.
+            heads = ('execution_heads h INDEXED BY sqlite_autoindex_execution_heads_1 CROSS JOIN '
+                     if not query.case else 'execution_heads h JOIN ')
+            selector = (f"SELECT DISTINCT h.case_id FROM {heads}{source} ON e.exec_id=h.exec_id "
                         f"{case_join}WHERE {head_sql} AND {case_sql}")
             args = [*head_args, *case_args]
+            comparison = search.comparison_join(query)
+            if comparison:
+                source, predicate, args = comparison
+                selector = f'SELECT DISTINCT h.case_id FROM {source} WHERE {predicate}'
         else:
             selector, args = f"SELECT c.case_id FROM cases c WHERE {case_sql}", case_args
     elif backend is None:
@@ -235,16 +249,32 @@ def case_page(store: Store, *, after: int | None = None, limit: int = 50, backen
                 f"SELECT case_id FROM ({selector}) WHERE case_id<? ORDER BY case_id DESC LIMIT ?",
                 [*args, cursor, limit])]
     else:
-        # One WAL snapshot for exact filtered count and page IDs. Only this page's
-        # cases/executions are hydrated below; no preceding pages cross into Python.
-        with snapshot(conn):
+        # Materialize matching IDs once: counting and paging a selective tag
+        # cohort otherwise repeats all head lookups and deduplication. Keep
+        # broad case-ordered selectors streaming for their cheap page lookup.
+        if query is not None and search.comparison_join(query):
             with search.time_limit(conn):
-                total = conn.execute(f"SELECT COUNT(*) FROM ({selector})", args).fetchone()[0]
-                total_pages = (total + limit - 1) // limit
-                page = min(page, max(1, total_pages))
-                ids = [r[0] for r in conn.execute(
-                    f"{selector} ORDER BY 1 DESC LIMIT ? OFFSET ?",
-                    [*args, limit, (page - 1) * limit])]
+                rows = conn.execute(
+                    f"WITH matched AS MATERIALIZED ({selector}), "
+                    "totals AS (SELECT COUNT(*) AS total FROM matched), "
+                    "selected AS (SELECT case_id FROM matched ORDER BY case_id DESC LIMIT ? "
+                    "OFFSET (SELECT (MIN(?, MAX(1, (total+?-1)/?))-1)*? FROM totals)) "
+                    "SELECT total, case_id FROM totals LEFT JOIN selected ON 1 ORDER BY case_id DESC",
+                    [*args, limit, page, limit, limit, limit]).fetchall()
+            total = rows[0][0]
+            total_pages = (total + limit - 1) // limit
+            page = min(page, max(1, total_pages))
+            ids = [row[1] for row in rows if row[1] is not None]
+        else:
+            with snapshot(conn):
+                with search.time_limit(conn):
+                    total = conn.execute(f"SELECT COUNT(*) FROM ({selector})", args).fetchone()[0]
+                    total_pages = (total + limit - 1) // limit
+                    page = min(page, max(1, total_pages))
+                with search.time_limit(conn):
+                    ids = [r[0] for r in conn.execute(
+                        f"{selector} ORDER BY 1 DESC LIMIT ? OFFSET ?",
+                        [*args, limit, (page - 1) * limit])]
     groups = []
     for cid in ids:
         case = dict(conn.execute(f"SELECT {_CASE_COLUMNS} FROM cases WHERE case_id=?", (cid,)).fetchone())
@@ -257,7 +287,10 @@ def case_page(store: Store, *, after: int | None = None, limit: int = 50, backen
             attach(conn, execution, store.summary_cache)
             execution["is_head"] = execution["exec_id"] in heads
             execution["stale_graph"] = execution["case_revision"] != case["case_revision"]
+        comparisons = [dict(row) for row in conn.execute(
+            'SELECT * FROM case_comparisons WHERE case_id=?', (cid,))]
         groups.append({"case": case, "executions": executions[:MAX_EXECUTIONS_PER_CASE],
+                       "comparisons": comparisons,
                        "more_executions": len(executions) > MAX_EXECUTIONS_PER_CASE})
     next_cursor = ids[-1] if len(ids) == limit and case_key is None and case_id is None else None
     if page is not None:

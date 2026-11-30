@@ -41,7 +41,7 @@ MAX_CONCURRENT = 16
 MAX_AGGREGATE_CONCURRENT = 4
 
 QueryValue = Annotated[Optional[str], Query(pattern=r"^[A-Za-z0-9_.:/+<>=-]{1,256}$")]
-QueryText = Annotated[Optional[str], Query(min_length=1, max_length=128, pattern=r"^[^\x00-\x1f\x7f]+$")]
+QueryText = Annotated[Optional[str], Query(min_length=1, max_length=256, pattern=r"^[^\x00-\x1f\x7f]+$")]
 # Comma-separated visual selections can exceed the search text limit.
 QuerySelection = Annotated[Optional[str], Query(min_length=1, max_length=4096, pattern=r"^[^\x00-\x1f\x7f]+$")]
 RequiredValue = Annotated[str, Query(pattern=r"^[A-Za-z0-9_.:/+<>=-]{1,256}$")]
@@ -393,11 +393,12 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
                    q: QueryText = None, after: QueryValue = None, limit: int = 50, page: int | None = None,
                    results: QuerySelection = None, selected_backends: QuerySelection = None, chips: QuerySelection = None,
                    categories: QueryText = None, treatment: QueryText = None, scope: str = 'all',
-                   case_q: QueryText = None, principal=Depends(identity)):
+                   case_q: QueryText = None, comparison_scope: QueryValue = None, principal=Depends(identity)):
         from autofusex.server.read_queries import response
         parameters = dict(dimension=dimension, backend=backend, status=status, q=q, after=after,
                           limit=limit, page=page, results=results, selected_backends=selected_backends,
-                          chips=chips, categories=categories, treatment=treatment, scope=scope, case_q=case_q)
+                          chips=chips, categories=categories, treatment=treatment, scope=scope, case_q=case_q,
+                          comparison_scope=comparison_scope)
         return Response(response(store, 'issues', parameters, lambda: issues.list_issues(store, **parameters)),
                         media_type='application/json')
 
