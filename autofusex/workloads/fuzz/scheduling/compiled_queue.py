@@ -83,3 +83,8 @@ class CompiledArtifactQueue:
             rows = db.execute('SELECT payload FROM artifacts').fetchall()
             db.execute('DELETE FROM artifacts')
             return [json.loads(row['payload']) for row in rows]
+
+    def metadata(self):
+        with self._connect() as db:
+            self._recover(db)
+            return [json.loads(row['payload']) for row in db.execute("SELECT payload FROM artifacts")]
