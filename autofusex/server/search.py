@@ -102,6 +102,7 @@ class Query:
     head: list = field(default_factory=list)      # (sql, args) needing executions alias e
     case: list = field(default_factory=list)      # (sql, args) on cases alias c
     text: str = ""
+    visual_results: tuple | None = None
 
     @property
     def needs_heads(self) -> bool:
@@ -419,6 +420,7 @@ def visual_query(q=None, results=None, selected_backends=None, chips=None):
         # "none" is the empty UI selection, never a stored result category.
         # A constant false predicate lets SQLite skip the entire head scan.
         values = [value for value in values if value != 'none']
+        query.visual_results = tuple(values)
         if values:
             query.head.append(filter_sql(values))
         else:

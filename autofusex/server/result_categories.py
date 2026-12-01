@@ -53,3 +53,11 @@ def filter_sql(values):
     if values and all(v in direct for v in values):
         return '(' + ' OR '.join(direct[v] for v in values) + ')', []
     return f"({category_sql()}) IN ({','.join('?' for _ in values)})", values
+
+
+# Shared verbatim with the partial current-head index. SQLite cannot prove a
+# parameterized IN predicate implies a partial index's fixed predicate.
+DISCOVERY_DEFAULT_PREDICATE = """backend IN ('af-legacy','af-mlir','triton-npu')
+ AND lower(npu_arch) LIKE '%910%'
+ AND result_category IN ('ascgraph_fail','schedule','legacy_codegen','mlir',
+ 'triton_ascend','af_common','fused_kernel','pass','accuracy_fail')"""
