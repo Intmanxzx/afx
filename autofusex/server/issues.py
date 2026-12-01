@@ -861,7 +861,10 @@ def detail(conn, issue_id: str, *, repro: bool = False) -> dict:
         'SELECT COUNT(DISTINCT case_id) FROM issue_current WHERE issue_id=?', (issue_id,)).fetchone()[0]
     out["rounds"] = [dict(r) for r in conn.execute(
         "SELECT round_no, kind, fix_version, fix_sha256, started_at, finished_at, outcome, pass_count, fail_count, "
-        "invalid_count FROM issue_rounds WHERE issue_id=? ORDER BY round_no", (issue_id,))]
+        "invalid_count, (SELECT COUNT(*) FROM retest_tasks t WHERE t.issue_id=r.issue_id "
+        "AND t.round_no=r.round_no AND t.status='done' AND t.result='skip' "
+        "AND t.detail='no_autofuse_coverage') AS no_autofuse_count "
+        "FROM issue_rounds r WHERE issue_id=? ORDER BY round_no", (issue_id,))]
     out["events"] = [dict(r) for r in conn.execute(
         "SELECT at, actor, kind, from_status, to_status, detail FROM issue_events WHERE issue_id=? "
         "ORDER BY event_id DESC LIMIT 50", (issue_id,))]

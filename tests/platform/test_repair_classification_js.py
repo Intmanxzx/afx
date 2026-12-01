@@ -39,6 +39,14 @@ const subway = () => el('div', {});
     script += repair[repair.index('export async function issueDrawer'):repair.index('function evidenceVerdict')].replace('export ', '')
     script += repair[repair.index('function evidenceVerdict'):]
     script += r'''
+for (const kind of ['verify', 'regress']) {
+  const panel = roundPanel('F1', {round_no:1, kind, fix_version:'9.2.0', outcome:'passed',
+    pass_count:979, fail_count:0, invalid_count:0, no_autofuse_count:21});
+  assert(text(panel).includes('版本 9.2.0通过 979 · 失败 0 · 无效 0 · 无AF融合 21'));
+  const count = panel.children[1].children[1].children.find(node => node instanceof E);
+  assert.equal(count.attrs.class, 'round-no-autofuse');
+  assert.equal(text(count), '无AF融合 21');
+}
 const frontend = {function_status:'ascgraph_fail', fail_stage:'af_fronted'};
 const compile = {function_status:'compile_fail', fail_stage:'mlir'};
 const runtime = {function_status:'runtime_fail', fail_stage:'aclnn'};

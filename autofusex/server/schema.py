@@ -840,6 +840,27 @@ CORE.append((44, """
 CREATE INDEX IF NOT EXISTS cases_source ON cases(case_source,case_id);
 """))
 
+CORE.append((45, """
+CREATE TEMP TABLE coverage_skipped_tasks AS
+ SELECT task_id,issue_id,round_no,case_id,npu_arch,required_backend FROM retest_tasks
+ WHERE status='invalid' AND result='invalid'
+ AND (detail='no_autofuse_coverage' OR detail LIKE 'no_autofuse_coverage: same environment, observation task %');
+UPDATE retest_tasks SET status='done',result='skip',lease_id=NULL,lease_expires_at=NULL
+ WHERE task_id IN (SELECT task_id FROM coverage_skipped_tasks);
+UPDATE issue_cases SET result='skip' WHERE EXISTS(
+ SELECT 1 FROM coverage_skipped_tasks t WHERE t.issue_id=issue_cases.issue_id
+ AND t.round_no=issue_cases.round_no AND t.case_id=issue_cases.case_id
+ AND t.npu_arch=issue_cases.npu_arch AND t.required_backend=issue_cases.backend
+ AND issue_cases.role=CASE WHEN (SELECT kind FROM issue_rounds r
+ WHERE r.issue_id=t.issue_id AND r.round_no=t.round_no)='verify' THEN 'affected' ELSE 'regression' END);
+UPDATE issue_rounds SET invalid_count=(SELECT COUNT(*) FROM retest_tasks t
+ WHERE t.issue_id=issue_rounds.issue_id AND t.round_no=issue_rounds.round_no
+ AND t.status<>'cancelled' AND COALESCE(t.result,t.status) IN ('invalid','unknown'))
+ WHERE EXISTS(SELECT 1 FROM coverage_skipped_tasks t
+ WHERE t.issue_id=issue_rounds.issue_id AND t.round_no=issue_rounds.round_no);
+DROP TABLE coverage_skipped_tasks;
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(
