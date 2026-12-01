@@ -14,13 +14,34 @@ def migrate(store, *, apply=False):
     with store.write() as conn:
         conn.execute('SAVEPOINT function_signatures')
         groups = defaultdict(list)
+        mixed_source = []
+        sources_by_issue = defaultdict(set)
+        for member in conn.execute(
+                "SELECT DISTINCT ic.issue_id,c.case_source FROM issue_cases ic "
+                "JOIN cases c USING(case_id) JOIN issues i USING(issue_id) "
+                "WHERE ic.role='affected' AND i.dimension='function' AND i.cluster_generation=2"):
+            sources_by_issue[member['issue_id']].add(member['case_source'])
         for row in conn.execute("SELECT * FROM issues WHERE dimension='function' AND cluster_generation=2"):
+            sources = sources_by_issue[row['issue_id']]
+            # A legacy issue may contain both sources. It cannot be assigned a
+            # single upgraded key without moving evidence, so leave it for an
+            # explicit current-state refresh rather than collapsing partitions.
+            if len(sources) > 1:
+                mixed_source.append(row['issue_id'])
+                continue
+            if not sources:
+                mixed_source.append(row['issue_id'])
+                continue
+            source = next(iter(sources))
             from autofusex.server.issue_pairs import scoped_signature
-            signature = issues._digest('function', row['category'],
+            signature = issues._source_digest(source, 'function', row['category'],
                                        issues.normalize(row['log_summary']) or 'No diagnostic evidence')
             signature = scoped_signature(signature, row['comparison_scope'])
             groups[signature].append(row)
         report = dict(applied=apply, updated=0, merged=[], deferred=[])
+        if mixed_source:
+            report['deferred'].append(dict(issues=mixed_source,
+                                           reason='mixed or missing case sources; current-state refresh required'))
         # Keep an existing canonical signature stable; on the first upgrade prefer
         # the most advanced repair, then the oldest issue.
         ranks = {'summarizing': 0, 'regressing': 1, 'verifying': 2, 'claimed': 3,
@@ -90,8 +111,15 @@ def migrate(store, *, apply=False):
         for signature, rows in migrated:
             for row in rows:
                 if row['signature'] != signature:
-                    conn.execute('UPDATE executions SET issue_signature=? WHERE issue_signature=?',
-                                 (signature, row['signature']))
+                    # Legacy signatures did not contain source and can be
+                    # shared by Baize and NNSmith. Restrict the rewrite to
+                    # this issue's affected cases to avoid cross-partition
+                    # metadata corruption.
+                    conn.execute(
+                        'UPDATE executions SET issue_signature=? WHERE issue_signature=? '
+                        'AND case_id IN (SELECT case_id FROM issue_cases '
+                        "WHERE issue_id=? AND role='affected')",
+                        (signature, row['signature'], row['issue_id']))
         if apply:
             conn.execute('INSERT INTO audit_log(at,actor,action,detail) VALUES(?,?,?,?)',
                          (now_ms(), 'offline', 'issues.function_signatures',

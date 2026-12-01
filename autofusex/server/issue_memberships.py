@@ -22,10 +22,15 @@ def backfill(store, *, apply=False, progress=None):
         conn.execute("INSERT OR IGNORE INTO frozen_members SELECT ic.case_id,ic.backend,ic.npu_arch "
                      "FROM issue_cases ic JOIN issues i USING(issue_id) "
                      "WHERE i.status IN ('verifying','regressing','summarizing')")
-        frozen_signatures = {issues._digest('function', r['category'],
-            issues.normalize(r['log_summary']) or 'No diagnostic evidence') for r in conn.execute(
-            "SELECT category,log_summary FROM issues WHERE dimension='function' AND cluster_generation=2 "
-            "AND status IN ('verifying','regressing','summarizing')")}
+        frozen_signatures = set()
+        for frozen in conn.execute(
+                "SELECT DISTINCT i.category,i.log_summary,c.case_source FROM issues i "
+                "JOIN issue_cases ic USING(issue_id) JOIN cases c USING(case_id) "
+                "WHERE i.dimension='function' AND i.cluster_generation=2 AND ic.role='affected' "
+                "AND i.status IN ('verifying','regressing','summarizing')"):
+            frozen_signatures.add(issues._source_digest(
+                frozen['case_source'], 'function', frozen['category'],
+                issues.normalize(frozen['log_summary']) or 'No diagnostic evidence'))
         placeholders = ','.join('?' for _ in cfg['backends'])
         rows = conn.execute(
             "SELECT e.* FROM execution_heads h JOIN executions e ON e.exec_id=h.exec_id "

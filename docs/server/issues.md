@@ -1,9 +1,28 @@
 # 修复闭环：聚类、筛选与处置 API
 
-功能签名：首错误日志标准化结果 + function_status/fail_stage。主算子类别不参与功能签名；
-同一个错误不会因整张图包含 Reduce、View 或 Transpose 而拆分。
-精度与性能各自在自己的维度内仅按主算子类别聚类。后端、dtype、误差大小、
-性能倍数和分类器版本不参与签名。当前 issue.backends 配置仍决定哪些后端进入问题池。
+所有维度的聚类签名均包含用例来源（`nnsmith` / `baize_torch` 等），不同来源即使
+错误相同也分别创建 issue，Legacy/MLIR 配对和后继问题也沿用该来源分区。
+功能签名还包含首错误日志标准化结果 + function_status/fail_stage；主算子类别不参与
+功能签名，同一个来源的同一错误不会因整张图包含 Reduce、View 或 Transpose 而拆分。
+精度签名包含主算子类别及已提取的数值异常、严重程度、错误比例和分布；性能签名包含
+主算子类别。当前 issue.backends 配置仍决定哪些后端进入问题池。
+
+来源直接使用 case_traits 已读取的 case_source，普通上传不增加 SQL 查询；摘要仍为
+16 字节，继续使用现有签名索引。NNSmith 保持原来的签名字节，其他来源加入
+case-source 和具体来源名作为摘要命名空间。因此现有 NNSmith issue 无需迁移或
+重新聚类，其 ID、状态、领取、租约、用例关联、验证、回归及总结记录都保持原样。
+Baize 后续上传相同错误时创建独立 issue，不作为已有 NNSmith issue 的后继。
+旧签名专用迁移也按来源分组，遇到混合来源会报告 deferred；本次不执行存量刷新或重建。
+
+2026-12-01 来源分区验证：本地平台测试 687 项、MLIR 机器相关服务端测试 139 项通过；
+现网快照的 11,419 个 NNSmith issue 新旧签名全部一致。200 条执行一批的本地合成
+上传对照中，旧版两轮中位耗时 80.4/84.9ms，新版 79.5/80.9ms；单条重复上传
+均为 94 条 SQL、其中 31 条 SELECT。这是小规模本地对照，不代表生产吞吐上限。
+部署于 afx 的 platform-issue-source-20261201，未运行数据迁移；切换前后 issues、
+issue_cases、issue_current、issue_events、issue_rounds、retest_tasks、issue_round_users、
+users、user_tokens 的逐表哈希一致。回环和公网默认问题页、来源筛选及健康检查通过。
+备份、回退服务配置、哈希和验证记录保存在服务端私有目录
+/srv/afx-platform/private/issue-source-20261201。
 
 主类别优先级：Reduce > Transpose > Concat > Split > Gather > Scatter > View >
 Reshape > Broadcast > Elementwise。大小写兼容旧数据，缺少有效类别时为 Unknown。

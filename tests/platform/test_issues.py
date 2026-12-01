@@ -214,10 +214,38 @@ def test_function_clustering_ignores_graph_primary_category(world):
     assert rows[0]['primary_category'] == 'View'
     # Different failures and stages still have their own signatures.
     execution = dict(function_status='compile_fail', fail_stage='mlir', log_summary=summary)
-    sig = issues.function_signature(execution, {'primary': 'Reduce'})[0]
-    assert sig != issues.function_signature(dict(execution, fail_stage='schedule'), {'primary': 'Reduce'})[0]
+    sig = issues.function_signature(execution, {'primary': 'Reduce', 'case_source': 'nnsmith'})[0]
+    assert sig != issues.function_signature(dict(execution, fail_stage='schedule'), {'primary': 'Reduce', 'case_source': 'nnsmith'})[0]
     assert sig != issues.function_signature(dict(execution, log_summary=summary.replace('minimum', 'maximum')),
-                                            {'primary': 'Reduce'})[0]
+                                            {'primary': 'Reduce', 'case_source': 'nnsmith'})[0]
+
+
+@pytest.mark.parametrize('dimension', ['function', 'accuracy', 'performance'])
+def test_clustering_separates_case_sources(world, dimension):
+    summary = "error: 'afir.minimum' op has no supported Ascend implementation"
+    opts = {'function': dict(status='compile_fail', fail_stage='mlir', summary=summary),
+            'accuracy': dict(accuracy='fail'), 'performance': dict(kernel_ns=300)}[dimension]
+    sources = [case(450, category='Reduce'),
+               dict(case(451, category='Reduce'), case_key='B:451',
+                    case_source='baize_torch', graph_fingerprint='a'*64)]
+    for n, source in enumerate(sources, 450):
+        world.upload([item(f'source-target-{n}', n, c=source, **opts),
+                      item(f'source-anchor-{n}', n, c=source, backend='triton-npu', kernel_ns=100)])
+    rows = issues.list_issues(world.store, scope='current')['issues']
+    assert len(rows) == 2
+    assert {row['dimension'] for row in rows} == {dimension}
+    assert {row['case_count'] for row in rows} == {1}
+    assert not issues.same_function_issue(world.store.reader(), rows[0]['issue_id'], rows[1]['issue_id'])
+    for query in ['source:nnsmith', 'source:baize']:
+        assert len(issues.list_issues(world.store, scope='current', case_q=query)['issues']) == 1
+    # Repeated uploads and scope pairing must retain the source partition.
+    for n, source in enumerate(sources, 450):
+        world.upload([item(f'source-repeat-{n}', n, c=source, created=2000, **opts),
+                      item(f'source-legacy-{n}', n, c=source, backend='af-legacy', kernel_ns=100)])
+    current = issues.list_issues(world.store, scope='current')['issues']
+    assert len(current) == 2
+    assert {row['paired_issue_id'] for row in map(world.issue, [r['issue_id'] for r in current])} == {
+        r['issue_id'] for r in rows}
 
 
 def test_function_signature_migration_preserves_repair_and_evidence(world, monkeypatch):
@@ -1243,10 +1271,50 @@ def test_environment_change_invalidates_remaining_round_and_leases(world, limit)
 
 def test_accuracy_signature_ignores_features():
     base = dict(anomaly='finite', severity='2-10x', ratio='<=1%', pattern='contiguous')
-    left = issues.accuracy_signature({'accuracy_classification':dict(base, features=['static'])}, {'primary':'Reduce'})
-    right = issues.accuracy_signature({'accuracy_classification':dict(base, features=['dynamic','elementwise'])}, {'primary':'Reduce'})
+    left = issues.accuracy_signature({'accuracy_classification':dict(base, features=['static'])}, {'primary':'Reduce', 'case_source':'nnsmith'})
+    right = issues.accuracy_signature({'accuracy_classification':dict(base, features=['dynamic','elementwise'])}, {'primary':'Reduce', 'case_source':'nnsmith'})
     assert left == right
     assert left[1] == 'Reduce · finite · 2-10x · <=1% · contiguous'
+
+
+def test_signatures_partition_by_case_source():
+    execution = {'function_status': 'compile_fail', 'fail_stage': 'mlir',
+                 'log_summary': 'same failure'}
+    nn = {'primary': 'Reduce', 'case_source': 'nnsmith'}
+    bz = {'primary': 'Reduce', 'case_source': 'baize_torch'}
+    assert issues.function_signature(execution, nn)[0] != issues.function_signature(execution, bz)[0]
+    accuracy = {'accuracy_classification': {'anomaly': 'nan', 'severity': 'high',
+                                             'ratio': 'all', 'pattern': 'scattered'}}
+    assert issues.accuracy_signature(accuracy, nn)[0] != issues.accuracy_signature(accuracy, bz)[0]
+    assert (issues.performance_signature('af-mlir', 'af-legacy', 2.0, nn)[0] !=
+            issues.performance_signature('af-mlir', 'af-legacy', 2.0, bz)[0])
+    assert issues.function_signature(execution, nn)[0] == issues._digest(
+        'function', 'compile_fail:mlir', 'same failure')
+    assert issues.accuracy_signature(accuracy, nn)[0] == issues._digest(
+        'accuracy-v3', 'Reduce', 'nan', 'high', 'all', 'scattered')
+    assert issues.accuracy_signature({}, nn)[0] == issues._digest('accuracy', 'Reduce')
+    assert issues.performance_signature('af-mlir', 'af-legacy', 2.0, nn)[0] == issues._digest(
+        'performance', 'Reduce')
+
+
+@pytest.mark.parametrize('status', ['open', 'claimed', 'verifying', 'regressing', 'summarizing', 'resolved', 'closed'])
+def test_baize_upload_does_not_modify_existing_nnsmith_issue(world, status):
+    opts = dict(status='compile_fail', fail_stage='mlir', summary='ERROR source isolation')
+    world.upload([item('existing-nnsmith', 9800, **opts)])
+    original = issues.list_issues(world.store)['issues'][0]['issue_id']
+    with world.store.write() as conn:
+        conn.execute('UPDATE issues SET status=? WHERE issue_id=?', (status, original))
+    conn = world.store.reader()
+    tables = ['issues', 'issue_cases', 'issue_current', 'issue_events', 'issue_rounds', 'retest_tasks']
+    def snapshot():
+        return {t: list(map(tuple, conn.execute(f'SELECT * FROM {t} WHERE issue_id=?', (original,)))) for t in tables}
+    before = snapshot()
+    world.upload([item('new-baize-issue', 9801, c=dict(case(9801), case_key='B:9801',
+                       case_source='baize_torch', graph_fingerprint='c'*64), **opts)])
+    assert snapshot() == before
+    rows = issues.list_issues(world.store, case_q='source:baize')['issues']
+    assert len(rows) == 1 and rows[0]['issue_id'] != original
+    assert rows[0]['similar_to'] is None
 
 
 def test_accuracy_signature_migration_preview_and_merge(world):
