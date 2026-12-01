@@ -68,7 +68,6 @@ export function comparisonMeaning(value) {
 }
 export const SEARCH_FIELDS = [
   { name: "tag", label: "后端对比标记", example: "tag:ALegacyPassMlirFail", enum: () => ["Unknown", ...["F", "A", "P"].flatMap(p => ["LegacyPassMlirFail", "LegacyFailMlirPass", "BothFail", "BothPass"].map(s => p + s))], text: comparisonMeaning },
-  { name: "compare", label: "后端对比", example: "compare:ALegacyPassMlirFail", enum: () => ["Unknown", ...["F", "A", "P"].flatMap(p => ["LegacyPassMlirFail", "LegacyFailMlirPass", "BothFail", "BothPass"].map(s => p + s))], text: comparisonMeaning },
   { name: "user", label: "用户", example: "user:alice", enum: () => (searchFieldValues.user || []).map(v => v.id), text: v => ((searchFieldValues.user || []).find(u => u.id === v) || {}).name || v },
   { name: "op", label: "算子", example: "op:aten.add.Tensor", enum: () => searchFieldValues.op || [] },
   { name: "dtype", label: "数据类型", example: "dtype:bfloat16", enum: () => searchFieldValues.dtype || [] },
