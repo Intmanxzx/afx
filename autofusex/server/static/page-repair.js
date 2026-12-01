@@ -4,7 +4,7 @@ import { el, api, qs, rkey, time, label, fmt, archLabel, STATUS_LABEL, errorBox 
 import { select, pagination, statusChip } from "./widgets.js";
 import { PAGES, go, openCase } from "./router.js";
 import { DEFAULT_BACKENDS, TREATMENTS, REPAIR_DEFAULT_RESULTS, REPAIR_DEFAULT_STATUSES } from "./result-filter.js";
-import { isAdmin } from "./auth.js";
+import { isAdmin, me } from "./auth.js";
 import { openDrawer } from "./ui.js";
 import { knowledgeDrawer } from "./page-knowledge.js";
 
