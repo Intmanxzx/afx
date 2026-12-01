@@ -174,3 +174,36 @@ def test_manual_summary_has_covering_index(env):
         "FROM retest_tasks INDEXED BY retest_manual_summary "
         "WHERE issue_id='' AND batch IS NOT NULL GROUP BY requested_by,batch"))
     assert 'COVERING INDEX retest_manual_summary' in plan
+
+
+def test_direct_result_filters_match_category_for_all_combinations():
+    from autofusex.server.result_categories import filter_sql, category
+    import itertools
+    conn = sqlite3.connect(':memory:')
+    conn.execute('CREATE TABLE executions(function_status,fail_stage,accuracy_status)')
+    values=['pass','accuracy_fail','ascgraph_fail','schedule','legacy_codegen','mlir','triton_ascend','af_common','fused_kernel']
+    rows=list(itertools.product(['invalid','pass','unsupported','timeout','ascgraph_fail','compile_fail','runtime_fail','gen_fail'],
+        [None,'unknown_retest','environment','mlir','fused_kernel','schedule','legacy_codegen','triton_ascend','af_common'],[None,'pass','fail']))
+    conn.executemany('INSERT INTO executions VALUES(?,?,?)',rows)
+    for value in values:
+        sql,args=filter_sql([value])
+        actual=list(conn.execute('SELECT * FROM executions e WHERE '+sql,args))
+        assert actual==[r for r in rows if category(*r)==value]
+    conn.close()
+
+
+def test_count_cache_reuses_pages_and_invalidates_on_data_change(env, monkeypatch):
+    store, ingestor, principal = env
+    upload(ingestor, principal, body([item('cache-exec-a')]))
+    calls=[]
+    original=db.scalar
+    def scalar(conn,name,*args,**kwargs):
+        if name=='cases.count':calls.append(name)
+        return original(conn,name,*args,**kwargs)
+    monkeypatch.setattr(db,'scalar',scalar)
+    assert queries.case_page(store,page=1,limit=1)['total']==1
+    assert queries.case_page(store,page=2,limit=1)['total']==1
+    assert len(calls)==1
+    upload(ingestor,principal,body([item('cache-exec-b',c=case(SEED_B))], key='cache-request-2'))
+    assert queries.case_page(store,page=1,limit=1)['total']==2
+    assert len(calls)==2

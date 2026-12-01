@@ -179,3 +179,22 @@ state updates. Platform suite: 674 passed. Deployed platform-ops-cache-20261201;
 six loopback and six public rounds of the two ops APIs passed. A calculation round
 was 561/621ms and subsequent cached rounds 38–59ms. No automatic restart.
 Rollback unit: /srv/afx-platform/private/unified-db-20261201/cache.service.before.
+
+### Default discovery and repair filters
+
+Actual UI defaults reproduced additional slow reads missed by unfiltered probes:
+repair count/page repeatedly probed membership; discovery counted all matching
+heads for each page. Migration 49 indexes the shared result-category expression.
+Repair materializes matching issue counts per query. Common discovery result
+filters use equivalent direct predicates (exhaustively checked over status/stage/
+accuracy combinations); page totals are cached by exact read revision and filter,
+so navigation reuses totals and uploads invalidate them immediately.
+
+Full platform suite: 676 passed. Default repair/discovery response payloads match
+the prior version on the production snapshot. Deployed platform-default-query-20261201.
+Three rounds of two pages for each endpoint passed on loopback and public HTTPS.
+Observed first loopback pages: repair 1310ms, discovery 1502ms; second pages 592ms
+and 96ms. Warm responses: 12–25ms. Cold first loads still have measurable latency;
+these measurements do not establish browser rendering performance. No automatic
+restart. Evidence: private/unified-db-20261201/pages-production.jsonl; rollback unit
+pages.service.before in the same directory.

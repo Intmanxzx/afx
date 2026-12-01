@@ -154,7 +154,7 @@ def test_empty_results_selection_does_not_scan_heads(env):
     finally:
         conn.set_authorizer(None)
     query = search.visual_query(results='none,pass')
-    assert query.head_sql()[1] == ['pass']
+    assert query.head_sql() == search.visual_query(results='pass').head_sql()
     with pytest.raises(search.SearchError):
         search.visual_query(results='none', chips="bad'")
 

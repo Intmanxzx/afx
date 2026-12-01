@@ -38,3 +38,18 @@ def category_sql():
       WHEN e.function_status='compile_fail' THEN CASE WHEN e.fail_stage IN ('schedule','legacy_codegen','mlir','triton_ascend','af_common') THEN e.fail_stage ELSE 'compile_unknown' END
       WHEN e.function_status='runtime_fail' THEN CASE WHEN e.fail_stage IN ('aclnn','aicpu','fused_kernel') THEN e.fail_stage ELSE 'runtime_unknown' END
       ELSE 'unknown' END"""
+
+
+def filter_sql(values):
+    """Direct predicates for common UI buckets, preserving category precedence."""
+    direct = {
+        'pass': "(e.function_status='pass' AND e.accuracy_status='pass')",
+        'accuracy_fail': "(e.function_status='pass' AND e.accuracy_status='fail')",
+        'ascgraph_fail': "(e.function_status='ascgraph_fail' AND COALESCE(e.fail_stage,'')<>'unknown_retest')",
+    }
+    for stage in ('schedule', 'legacy_codegen', 'mlir', 'triton_ascend', 'af_common'):
+        direct[stage] = f"(e.function_status='compile_fail' AND e.fail_stage='{stage}')"
+    direct['fused_kernel'] = "(e.function_status='runtime_fail' AND e.fail_stage='fused_kernel')"
+    if values and all(v in direct for v in values):
+        return '(' + ' OR '.join(direct[v] for v in values) + ')', []
+    return f"({category_sql()}) IN ({','.join('?' for _ in values)})", values
