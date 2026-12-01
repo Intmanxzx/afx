@@ -1,5 +1,6 @@
 """Offline-issued users and bearer tokens (design 4.2)."""
 from __future__ import annotations
+from autofusex.server import db as read_db
 
 import base64
 import hashlib
@@ -58,7 +59,7 @@ def add_user(store: Store, user_id: str, role: str, display_name: str | None = N
     if role not in ROLES:
         raise ValueError(f"role must be one of {ROLES}")
     with store.write() as conn:
-        if conn.execute("SELECT 1 FROM users WHERE user_id=?", (user_id,)).fetchone():
+        if read_db.fetch_one(conn, 'auth.add_user.1', "SELECT 1 FROM users WHERE user_id=?", (user_id,)):
             raise ValueError(f"user {user_id} exists")
         conn.execute("INSERT INTO users(user_id, display_name, role, created_at) VALUES(?,?,?,?)",
                      (user_id, display_name, role, now_ms()))
@@ -80,7 +81,7 @@ def issue_token(store: Store, user_id: str, expires_days: int | None = None) -> 
     created = now_ms()
     expires = created + expires_days * 86_400_000 if expires_days else None
     with store.write() as conn:
-        row = conn.execute("SELECT role FROM users WHERE user_id=?", (user_id,)).fetchone()
+        row = read_db.fetch_one(conn, 'auth.issue_token.1', "SELECT role FROM users WHERE user_id=?", (user_id,))
         if row is None:
             raise ValueError(f"no user {user_id}")
         conn.execute("UPDATE user_tokens SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (created, user_id))
@@ -105,7 +106,7 @@ def list_tokens(store: Store, user_id: str | None = None):
     if user_id:
         sql += " WHERE user_id=?"
         args = (user_id,)
-    return [dict(row) for row in store.reader().execute(sql + " ORDER BY token_id", args)]
+    return [dict(row) for row in read_db.fetch_all(store.reader(), 'auth.list_tokens.1', sql + " ORDER BY token_id", args)]
 
 
 def authenticate(store: Store, header: str | None) -> Principal:
@@ -114,10 +115,8 @@ def authenticate(store: Store, header: str | None) -> Principal:
     token = header[7:].strip()
     if not token.startswith(TOKEN_PREFIX) or len(token) > 128:
         raise AuthError("invalid token")
-    row = store.reader().execute(
-        "SELECT t.token_id, t.user_id, t.expires_at, t.revoked_at, t.last_used_at, "
-        "u.role, u.status FROM user_tokens t JOIN users u USING(user_id) WHERE t.token_hash=?",
-        (_hash(store, token),)).fetchone()
+    row = read_db.fetch_one(store.reader(), 'auth.authenticate.1', "SELECT t.token_id, t.user_id, t.expires_at, t.revoked_at, t.last_used_at, "
+        "u.role, u.status FROM user_tokens t JOIN users u USING(user_id) WHERE t.token_hash=?", (_hash(store, token),))
     now = now_ms()
     if row is None or row["revoked_at"] is not None or row["status"] != "active":
         raise AuthError("invalid token")

@@ -1,4 +1,5 @@
 """Retry only abnormal tasks, retaining immutable candidate and runtime identity."""
+from autofusex.server import db as read_db
 import hashlib
 import json
 from autofusex.server.issues import IssueError, _set_status, idempotent
@@ -30,7 +31,7 @@ def retry(store, principal, issue_id, body):
         raise IssueError('invalid', 'round_no and nonempty task_ids are required')
     ids = list(dict.fromkeys(ids))
     def action(conn):
-        issue = conn.execute('SELECT * FROM issues WHERE issue_id=?', (issue_id,)).fetchone()
+        issue = read_db.fetch_one(conn, 'issue_retry.action.1', 'SELECT * FROM issues WHERE issue_id=?', (issue_id,))
         if issue is None:
             raise IssueError('not_found', 'issue not found', 404)
         users = body.get('user_ids')
@@ -42,11 +43,11 @@ def retry(store, principal, issue_id, body):
         else:
             users = [principal.user_id]
         for user in users:
-            if not conn.execute("SELECT 1 FROM users WHERE user_id=? AND status='active' AND role IN ('admin','developer')", (user,)).fetchone():
+            if not read_db.fetch_one(conn, 'issue_retry.action.5', "SELECT 1 FROM users WHERE user_id=? AND status='active' AND role IN ('admin','developer')", (user,)):
                 raise IssueError('invalid', 'inactive or unknown execution user: ' + user)
         if issue['round_no'] != round_no or issue['status'] in ('closed', 'resolved', 'summarizing'):
             raise IssueError('wrong_state', 'only the current unfinished issue round can be retried', 409)
-        rnd = conn.execute('SELECT * FROM issue_rounds WHERE issue_id=? AND round_no=?', (issue_id, round_no)).fetchone()
+        rnd = read_db.fetch_one(conn, 'issue_retry.action.2', 'SELECT * FROM issue_rounds WHERE issue_id=? AND round_no=?', (issue_id, round_no))
         if rnd is None or rnd['outcome'] == 'passed':
             raise IssueError('wrong_state', 'round cannot be retried', 409)
         for field in ('fix_version', 'fix_sha256'):
@@ -54,13 +55,13 @@ def retry(store, principal, issue_id, body):
                 raise IssueError('candidate_changed', 'a changed candidate requires a new round', 409)
         rows = []
         for identity in ids:
-            row = conn.execute('SELECT * FROM retest_tasks WHERE task_id=? AND issue_id=? AND round_no=?', (identity, issue_id, round_no)).fetchone()
+            row = read_db.fetch_one(conn, 'issue_retry.action.3', 'SELECT * FROM retest_tasks WHERE task_id=? AND issue_id=? AND round_no=?', (identity, issue_id, round_no))
             if row is None or row['status'] not in ('done', 'invalid', 'cancelled') or row['result'] not in ('fail', 'invalid', 'unknown', None):
                 raise IssueError('invalid', 'only abnormal terminal tasks from this round may be retried')
             if not row['execution_environment_key']:
                 raise IssueError('environment_unknown', 'original execution environment is missing; start a new verification round', 409)
             saved = dict(row)
-            saved['exec_ids'] = [r[0] for r in conn.execute('SELECT exec_id FROM retest_task_execs WHERE task_id=?', (identity,))]
+            saved['exec_ids'] = [r[0] for r in read_db.fetch_all(conn, 'issue_retry.action.4', 'SELECT exec_id FROM retest_task_execs WHERE task_id=?', (identity,))]
             rows.append(saved)
         for index, row in enumerate(rows):
             conn.execute("UPDATE retest_tasks SET status='pending',result=NULL,detail=NULL,client_id=NULL,lease_id=NULL,lease_expires_at=NULL,finished_at=NULL,attempts=0,retry_environment_key=execution_environment_key,assigned_user=? WHERE task_id=?", (users[index % len(users)], row['task_id']))

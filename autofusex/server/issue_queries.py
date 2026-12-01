@@ -1,0 +1,216 @@
+"""Read models for issues, using the shared DB execution policy.
+
+Lifecycle mutations remain in the business module. Public wrappers preserve
+existing callers, including reads within an active write transaction.
+"""
+from __future__ import annotations
+
+from autofusex.server import db
+from autofusex.server.store import Store
+from autofusex.server.issues import IssueError, _display_issue, REPRO_LIMIT
+
+
+_ISSUE_COLUMNS = ("issue_id, dimension, backend, category, title, log_summary, status, priority, case_count, "
+                  "owner_user, agent_id, lease_expires_at, fix_version, fix_sha256, fix_ref, knowledge_id, caused_by, "
+                  "duplicate_of, close_reason, round_no, first_seen_at, last_seen_at, claimed_at, resolved_at, "
+                  "updated_at, treatment, primary_category, cluster_generation, similar_to, frozen_at, comparison_scope, pair_no")
+
+
+_ISSUE_RANK = "CASE WHEN status IN ('claimed','verifying','regressing','summarizing') THEN 0 WHEN status='open' THEN 1 ELSE 2 END"
+
+
+_ISSUE_ORDER = f"{_ISSUE_RANK} ASC, case_count DESC, issue_no DESC"
+
+
+def affected_backends(conn, issue_id):
+    return [r[0] for r in db.fetch_all(conn, 'issues.backends',
+        "SELECT DISTINCT backend FROM issue_cases WHERE issue_id=? "
+            "AND role='affected' ORDER BY backend", (issue_id,))]
+
+
+def issue_classifications(conn, issue_id):
+    # Current membership carries the same attribution shown in discovery. Older
+    # issues may retain a stage-only category, so never parse it as an execution.
+    rows = db.fetch_all(conn, 'issues.classifications',
+        "SELECT DISTINCT e.function_status,e.fail_stage,e.accuracy_status,e.accuracy_ref,e.invalid_reason "
+        "FROM issue_current ic JOIN executions e ON e.exec_id=ic.exec_id WHERE ic.issue_id=? "
+        "ORDER BY e.function_status,e.fail_stage", (issue_id,))
+    return [dict(row) for row in rows]
+
+
+def list_issues(store, *, dimension=None, backend=None, status=None, q=None, after=None,
+                limit=50, page=None, results=None, selected_backends=None, chips=None,
+                categories=None, treatment=None, scope="all", case_q=None, comparison_scope=None):
+    from autofusex.server import search
+    if not 1 <= limit <= 200 or (page is not None and (isinstance(page, bool) or not isinstance(page, int) or page < 1)):
+        raise IssueError("invalid", "invalid page or limit")
+    if page is not None and after is not None:
+        raise IssueError("invalid", "page and after cannot be combined")
+    if scope not in {"all", "current"}:
+        raise IssueError("invalid", "scope must be all or current")
+    query = search.visual_query(case_q, results, selected_backends or backend, chips)
+    hs, ha = query.head_sql() if query else ("1", [])
+    cs, ca = query.case_sql() if query else ("1", [])
+    membership = ("FROM issue_cases ic JOIN cases c ON c.case_id=ic.case_id "
+                  "JOIN executions e ON e.exec_id=ic.last_exec_id ")
+    match = "ic.issue_id=issues.issue_id AND ic.role='affected'"
+    if scope == "current":
+        membership = ("FROM issue_current ic JOIN cases c ON c.case_id=ic.case_id "
+                      "JOIN executions e ON e.exec_id=ic.exec_id ")
+        match = "ic.issue_id=issues.issue_id"
+    match += f" AND ({hs}) AND ({cs})"
+    membership = membership.replace('executions e', search.execution_source(hs))
+    if not query or not query.case:
+        membership = membership.replace('JOIN cases c ON c.case_id=ic.case_id ', '')
+    match_args = [*ha, *ca]
+    where, args = [], []
+    if comparison_scope is not None:
+        scopes = comparison_scope.split(',')
+        if not set(scopes) <= {'general', 'mlir', 'none'}:
+            raise IssueError('invalid', 'comparison_scope must be general or mlir')
+        where.append('issues.comparison_scope IN (' + ','.join('?' for _ in scopes) + ')')
+        args.extend(scopes)
+    for column, value in (("dimension", dimension), ("status", status), ("treatment", treatment),
+                          ("primary_category", categories)):
+        if value:
+            values = value.split(",")
+            if len(values) > 20:
+                raise IssueError("invalid", "too many filter values")
+            where.append(f"issues.{column} IN ({','.join('?' for _ in values)})")
+            args.extend(values)
+    if q:
+        if len(q) > 128:
+            raise IssueError("invalid", "q must be at most 128 characters")
+        where.append("(issue_id LIKE ? OR title LIKE ? OR log_summary LIKE ?)")
+        args.extend(["%" + q + "%"] * 3)
+    if query or scope == "current":
+        where.append(f"EXISTS (SELECT 1 {membership} WHERE {match})")
+        args.extend(match_args)
+    offset = 0
+    if after is not None:
+        try:
+            offset = int(after)
+            if offset < 0: raise ValueError()
+        except (ValueError, TypeError):
+            raise IssueError("invalid", "after must be a nonnegative offset")
+    clause = "WHERE " + " AND ".join(where) if where else ""
+    conn = store.reader()
+    with db.snapshot(conn):
+        total = db.fetch_one(conn, 'issues.count', f"SELECT COUNT(*) FROM issues {clause}", args)[0]
+        pages = (total + limit - 1) // limit
+        if page is not None:
+            page = min(page, max(1, pages)); offset = (page - 1) * limit
+        # Limit the issue cohort before counting its members. Otherwise SQLite
+        # evaluates the correlated count for every issue before the sort/limit.
+        rows = db.fetch_all(conn, 'issues.page', f"SELECT {_ISSUE_COLUMNS}, "
+            f"(SELECT COUNT(DISTINCT ic.case_id) {membership} WHERE {match}) AS matched_case_count "
+            f"FROM (SELECT * FROM issues {clause} ORDER BY "
+            "CASE WHEN owner_user IS NOT NULL AND lease_id IS NOT NULL THEN 0 ELSE 1 END, "
+            "CASE treatment WHEN 'high' THEN 0 WHEN 'normal' THEN 1 WHEN 'low' THEN 2 ELSE 3 END, "
+            f"{_ISSUE_RANK}, case_count DESC, issue_no DESC LIMIT ? OFFSET ?) AS issues "
+            "ORDER BY CASE WHEN owner_user IS NOT NULL AND lease_id IS NOT NULL THEN 0 ELSE 1 END, "
+            "CASE treatment WHEN 'high' THEN 0 WHEN 'normal' THEN 1 WHEN 'low' THEN 2 ELSE 3 END, "
+            f"{_ISSUE_RANK}, case_count DESC, issue_no DESC",
+            [*match_args, *args, limit, offset])
+        items = [_display_issue(row) for row in rows]
+        for item in items:
+            item["backends"] = affected_backends(conn, item["issue_id"])
+            item["classifications"] = issue_classifications(conn, item["issue_id"])
+            item["current_case_count"] = db.fetch_one(conn, 'issues.current_count',
+                "SELECT COUNT(DISTINCT case_id) FROM issue_current WHERE issue_id=?", (item["issue_id"],))[0]
+    return dict(issues=items, page=page or offset // limit + 1, page_size=limit,
+                total=total, total_pages=pages, next_cursor=str(offset + limit) if offset + limit < total else None)
+
+
+def detail(conn, issue_id: str, *, repro: bool = False) -> dict:
+    with db.snapshot(conn):
+        row = db.fetch_one(conn, 'issues.detail', f"SELECT {_ISSUE_COLUMNS} FROM issues WHERE issue_id=?", (issue_id,))
+        if row is None:
+            raise IssueError("not_found", "issue not found", 404)
+        out = _display_issue(row)
+        pair = db.fetch_one(conn, 'issues.pair',
+            'SELECT issue_id FROM issues WHERE dimension=? AND pair_no=? AND issue_id<>?', (out['dimension'], out['pair_no'], issue_id))
+        out['paired_issue_id'] = pair[0] if pair else None
+        out["backends"] = affected_backends(conn, issue_id)
+        out["classifications"] = issue_classifications(conn, issue_id)
+        out['current_case_count'] = db.fetch_one(conn, 'issues.current_count',
+            'SELECT COUNT(DISTINCT case_id) FROM issue_current WHERE issue_id=?', (issue_id,))[0]
+        out["rounds"] = [dict(r) for r in db.fetch_all(conn, 'issues.rounds',
+            "SELECT round_no, kind, fix_version, fix_sha256, started_at, finished_at, outcome, pass_count, fail_count, "
+            "invalid_count, (SELECT COUNT(*) FROM retest_tasks t WHERE t.issue_id=r.issue_id "
+            "AND t.round_no=r.round_no AND t.status='done' AND t.result='skip' "
+            "AND t.detail='no_autofuse_coverage') AS no_autofuse_count "
+            "FROM issue_rounds r WHERE issue_id=? ORDER BY round_no", (issue_id,))]
+        out["events"] = [dict(r) for r in db.fetch_all(conn, 'issues.events',
+            "SELECT at, actor, kind, from_status, to_status, detail FROM issue_events WHERE issue_id=? "
+            "ORDER BY event_id DESC LIMIT 50", (issue_id,))]
+        out["arches"] = [r[0] for r in db.fetch_all(conn, 'issues.arches',
+            "SELECT DISTINCT npu_arch FROM issue_cases WHERE issue_id=? AND role='affected' AND stale=0", (issue_id,))]
+        if repro:
+            out["repro"] = _repro(conn, issue_id, out["backend"])
+            from autofusex.server import knowledge
+            out["related_knowledge"] = knowledge.related(conn, out)
+        return out
+
+
+def _repro(conn, issue_id, backend):
+    rows = db.fetch_all(conn, 'issues.repro',
+        "SELECT c.case_key, c.case_source, ic.npu_arch, ic.backend, e.exec_uuid FROM issue_current ic "
+        "JOIN cases c ON c.case_id=ic.case_id JOIN executions e ON e.exec_id=ic.exec_id "
+        "WHERE ic.issue_id=? ORDER BY ic.exec_id DESC LIMIT ?", (issue_id, REPRO_LIMIT))
+    cases = []
+    for row in rows:
+        command = (f"afx fuzz replay {row['case_key']} --backend {row['backend']}" if row["case_source"] == "nnsmith"
+                   else None)
+        cases.append({"case_key": row["case_key"], "case_source": row["case_source"], "npu_arch": row["npu_arch"],
+                      "backend": row["backend"], "exec_uuid": row["exec_uuid"], "command": command})
+    return {"cases": cases, "truncated": len(rows) == REPRO_LIMIT}
+
+
+def issue_detail(store: Store, issue_id: str) -> dict:
+    return detail(store.reader(), issue_id)
+
+
+def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='all'):
+    if role not in {"affected", "regression"}:
+        raise IssueError("invalid", "invalid role")
+    if scope not in {'all', 'current', 'history'} or (role != 'affected' and scope != 'all'):
+        raise IssueError('invalid', 'invalid case scope')
+    offset = int(after or 0)
+    if not 0 <= offset or not 1 <= limit <= 200:
+        raise IssueError('invalid', 'invalid pagination')
+    if scope == 'current':
+        rows = db.fetch_all(store.reader(), 'issues.current_cases',
+            "SELECT ic.case_id,c.case_key,ic.npu_arch,ic.backend,e.exec_uuid,e.run_kind, "
+            "e.function_status,e.fail_stage,e.accuracy_status,e.accuracy_ref,e.invalid_reason, "
+            "ic.issue_id AS current_issue_id,1 AS is_current,NULL AS result, "
+            "he.function_status AS head_function_status,he.fail_stage AS head_fail_stage, "
+            "he.accuracy_status AS head_accuracy_status,he.accuracy_ref AS head_accuracy_ref, "
+            "he.invalid_reason AS head_invalid_reason,he.exec_uuid AS head_exec_uuid,he.run_kind AS head_run_kind "
+            "FROM issue_current ic JOIN cases c USING(case_id) JOIN executions e ON e.exec_id=ic.exec_id "
+            "LEFT JOIN executions he ON he.exec_id=(SELECT latest.exec_id FROM executions latest "
+            "WHERE latest.case_id=c.case_id AND latest.case_revision=c.case_revision "
+            "AND latest.backend=ic.backend AND latest.npu_arch=ic.npu_arch "
+            "ORDER BY latest.created_at DESC,latest.exec_id DESC LIMIT 1) "
+            "WHERE ic.issue_id=? ORDER BY ic.case_id,ic.npu_arch,ic.backend LIMIT ? OFFSET ?",
+            (issue_id, limit, offset))
+        return dict(cases=[dict(r) for r in rows], next_cursor=offset+limit if len(rows)==limit else None)
+    history = " AND (cur.issue_id IS NULL OR cur.issue_id<>ic.issue_id)" if scope == 'history' else ''
+    rows = db.fetch_all(store.reader(), 'issues.history_cases',
+        "SELECT ic.case_id,c.case_key,ic.npu_arch,ic.backend,ic.pick_reason,ic.stale,ic.round_no,ic.result,ic.added_at, "
+        "e.function_status,e.fail_stage,e.accuracy_status,e.accuracy_ref,e.invalid_reason,e.exec_uuid,e.run_kind, "
+        "cur.issue_id AS current_issue_id,COALESCE(cur.issue_id=ic.issue_id,0) AS is_current, "
+        "he.function_status AS head_function_status,he.fail_stage AS head_fail_stage, "
+        "he.accuracy_status AS head_accuracy_status,he.accuracy_ref AS head_accuracy_ref,he.invalid_reason AS head_invalid_reason, "
+        "he.exec_uuid AS head_exec_uuid,he.run_kind AS head_run_kind "
+        "FROM issue_cases ic JOIN cases c USING(case_id) LEFT JOIN executions e ON e.exec_id=ic.last_exec_id "
+        "LEFT JOIN issue_current cur ON cur.case_id=ic.case_id AND cur.backend=ic.backend AND cur.npu_arch=ic.npu_arch "
+        "LEFT JOIN executions he ON he.exec_id=(SELECT latest.exec_id FROM executions latest "
+        "WHERE latest.case_id=c.case_id AND latest.case_revision=c.case_revision "
+        "AND latest.backend=ic.backend AND latest.npu_arch=ic.npu_arch "
+        "ORDER BY latest.created_at DESC,latest.exec_id DESC LIMIT 1) "
+        "WHERE ic.issue_id=? AND ic.role=? " + history +
+        "ORDER BY ic.case_id,ic.npu_arch,ic.backend LIMIT ? OFFSET ?", (issue_id, role, limit, offset))
+    return dict(cases=[dict(r) for r in rows], next_cursor=offset+limit if len(rows)==limit else None)
+
+

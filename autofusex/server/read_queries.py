@@ -1,18 +1,7 @@
 """Snapshot-safe public list responses using the shared bounded cache."""
+from autofusex.server import db as read_db
 import json
-from contextlib import contextmanager
-
-
-@contextmanager
-def snapshot(conn):
-    owner = not conn.in_transaction
-    if owner:
-        conn.execute('BEGIN')
-    try:
-        yield conn
-    finally:
-        if owner:
-            conn.execute('ROLLBACK')
+from autofusex.server.db import snapshot
 
 
 def response(store, kind, parameters, compute):
@@ -20,9 +9,9 @@ def response(store, kind, parameters, compute):
     # and admission still run before this function; never use it for user data.
     conn = store.reader()
     with snapshot(conn):
-        revision = conn.execute('SELECT revision FROM read_revision WHERE id=1').fetchone()[0]
+        revision = read_db.fetch_one(conn, 'read_queries.response.1', 'SELECT revision FROM read_revision WHERE id=1')[0]
         # Restoring previously missing logs must invalidate discovery responses.
-        content_version = conn.execute('SELECT revision FROM content.read_revision WHERE id=1').fetchone()[0]
+        content_version = read_db.fetch_one(conn, 'read_queries.response.2', 'SELECT revision FROM content.read_revision WHERE id=1')[0]
         key = (kind, revision, content_version, tuple(sorted(parameters.items())))
         return store.response_cache.get(key, lambda: json.dumps(
             {'schema_version': 1, 'ok': True, 'data': compute()}, ensure_ascii=False,

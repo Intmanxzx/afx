@@ -1,4 +1,5 @@
 """High-confidence, administrator-configured log classification rules."""
+from autofusex.server import db as read_db
 import json
 import re
 from .store import get_content
@@ -47,7 +48,7 @@ def validate(rules):
     return out
 
 def load(store):
-    row = store.reader().execute('SELECT value FROM platform_settings WHERE key=?', (KEY,)).fetchone()
+    row = read_db.fetch_one(store.reader(), 'classification_rules.load', 'SELECT value FROM platform_settings WHERE key=?', (KEY,))
     if not row: return merge_builtins([])
     return merge_builtins(json.loads(row['value']))
 
@@ -58,13 +59,11 @@ def merge_builtins(rules):
     return validate(custom + [r for r in BUILTIN_RULES if r['id'] not in ids])
 
 def history(store):
-    rows = store.reader().execute(
-        "SELECT rowid AS id,at,actor,detail FROM audit_log WHERE action=? ORDER BY rowid DESC LIMIT 50",
-        ('classification.rules.backup',)).fetchall()
+    rows = read_db.fetch_all(store.reader(), 'classification_rules.history.1', "SELECT rowid AS id,at,actor,detail FROM audit_log WHERE action=? ORDER BY rowid DESC LIMIT 50", ('classification.rules.backup',))
     return [dict(id=r['id'], at=r['at'], actor=r['actor'], **json.loads(r['detail'])) for r in rows]
 
 def load_or_builtin(store):
-    row = store.reader().execute('SELECT value FROM platform_settings WHERE key=?', (KEY,)).fetchone()
+    row = read_db.fetch_one(store.reader(), 'classification_rules.load', 'SELECT value FROM platform_settings WHERE key=?', (KEY,))
     if not row: return merge_builtins([])
     return load(store)
 
@@ -87,24 +86,25 @@ def plan(store, rules, *, summary_only=True, progress=None):
         # Rules are corrective evidence and must be able to repair records
         # already stamped with the current classifier version.  Restricting
         # this scan to old versions would preserve earlier misclassifications.
-        for scanned, row in enumerate(conn.execute("SELECT e.*,c.case_key,s.exec_id AS summary_id,s.summary AS persisted_summary FROM executions e JOIN cases c ON c.case_id=e.case_id LEFT JOIN execution_error_summaries s ON s.exec_id=e.exec_id AND s.detail_content_id IS e.detail_content_id AND s.log_content_id IS e.log_content_id AND s.fallback IS e.log_summary AND s.extractor_version=1 WHERE function_status IN ('gen_fail','ascgraph_fail','compile_fail','runtime_fail','build_fail','timeout')"), 1):
-            if progress and scanned % 1000 == 0: progress(scanned, len(changes))
-            # The public detail/list APIs derive the displayed summary from
-            # saved Shape evidence; the originally reported summary may only
-            # contain an outer SubprocException/InductorError wrapper.
-            from .plog_summary import attach
-            displayed = dict(row)
-            if row['summary_id'] is not None:
-                displayed['log_summary'] = row['persisted_summary']
-            else:
-                attach(conn, displayed, store.classification_summary_cache, evidence=(
-                    row['detail_content_id'], row['log_content_id'], row['log_summary']))
-            text = str(displayed['log_summary'] or '')
-            if not summary_only:
-                text += '\n' + '\n'.join(str(x) for x in (get_content(conn, row['log_content_id']) if row['log_content_id'] else None, get_content(conn, row['detail_content_id']) if row['detail_content_id'] else None) if x)
-            result = match(rules, row['backend'], text, current=(row['function_status'], row['fail_stage']))
-            if not result: continue
-            after = list(result[:4]); before = [row[k] for k in FIELDS]
-            if before != after: changes.append({'exec_id': row['exec_id'], 'exec_uuid': row['exec_uuid'], 'case_key': row['case_key'], 'backend': row['backend'], 'log_summary': text, 'before': before, 'after': after, 'rule_id': result[4]})
+        with read_db.scan(conn, 'classification_rules.scan_89', "SELECT e.*,c.case_key,s.exec_id AS summary_id,s.summary AS persisted_summary FROM executions e JOIN cases c ON c.case_id=e.case_id LEFT JOIN execution_error_summaries s ON s.exec_id=e.exec_id AND s.detail_content_id IS e.detail_content_id AND s.log_content_id IS e.log_content_id AND s.fallback IS e.log_summary AND s.extractor_version=1 WHERE function_status IN ('gen_fail','ascgraph_fail','compile_fail','runtime_fail','build_fail','timeout')") as scan_rows:
+            for scanned, row in enumerate(scan_rows, 1):
+                if progress and scanned % 1000 == 0: progress(scanned, len(changes))
+                # The public detail/list APIs derive the displayed summary from
+                # saved Shape evidence; the originally reported summary may only
+                # contain an outer SubprocException/InductorError wrapper.
+                from .plog_summary import attach
+                displayed = dict(row)
+                if row['summary_id'] is not None:
+                    displayed['log_summary'] = row['persisted_summary']
+                else:
+                    attach(conn, displayed, store.classification_summary_cache, evidence=(
+                        row['detail_content_id'], row['log_content_id'], row['log_summary']))
+                text = str(displayed['log_summary'] or '')
+                if not summary_only:
+                    text += '\n' + '\n'.join(str(x) for x in (get_content(conn, row['log_content_id']) if row['log_content_id'] else None, get_content(conn, row['detail_content_id']) if row['detail_content_id'] else None) if x)
+                result = match(rules, row['backend'], text, current=(row['function_status'], row['fail_stage']))
+                if not result: continue
+                after = list(result[:4]); before = [row[k] for k in FIELDS]
+                if before != after: changes.append({'exec_id': row['exec_id'], 'exec_uuid': row['exec_uuid'], 'case_key': row['case_key'], 'backend': row['backend'], 'log_summary': text, 'before': before, 'after': after, 'rule_id': result[4]})
         if progress: progress(locals().get('scanned', 0), len(changes))
     return changes

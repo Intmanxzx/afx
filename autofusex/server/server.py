@@ -1,5 +1,6 @@
 """FastAPI HTTP transport for the AutofuseX platform."""
 from __future__ import annotations
+from autofusex.server import db as read_db
 
 import re
 import json
@@ -261,7 +262,8 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
 
     async def business_error(request, exc):
         return JSONResponse(_error(exc.code, str(exc)), exc.status)
-    for error_type in (UploadError, issues.IssueError, search.SearchError):
+    from autofusex.server.db import QueryTimeout
+    for error_type in (UploadError, issues.IssueError, search.SearchError, QueryTimeout):
         app.add_exception_handler(error_type, business_error)
 
     @app.exception_handler(ValueError)
@@ -323,8 +325,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def overview(key):
         from autofusex.server import overview as reads
         conn = store.reader()
-        conn.execute('BEGIN')
-        try:
+        with read_db.snapshot(conn):
             current = reads.version(conn)
             def load():
                 if read_pool is not None:
@@ -335,8 +336,6 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
                 # execution. Compute against this request's original snapshot.
                 return reads.encode(store, key)
             content = overview_cache.get((current, key), load)
-        finally:
-            conn.execute('ROLLBACK')
         return Response(content, media_type='application/json')
 
     @route('/api/me')
@@ -757,9 +756,8 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
 
     @route('/api/overview/totals')
     def totals(principal=Depends(identity)):
-        row = store.reader().execute(
-            'SELECT case_count, shape_count, record_count, execution_count '
-            'FROM overview_totals WHERE id=1').fetchone()
+        row = read_db.fetch_one(store.reader(), 'server.totals.1', 'SELECT case_count, shape_count, record_count, execution_count '
+            'FROM overview_totals WHERE id=1')
         return _success(dict(row))
 
     @route('/api/overview/pipeline', dependencies=[Depends(aggregate)])

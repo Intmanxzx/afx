@@ -1,4 +1,5 @@
 """Reuse completed issue targets after the claiming client proves its runtime."""
+from autofusex.server import db as read_db
 import re
 
 from autofusex.server.store import now_ms
@@ -9,8 +10,7 @@ def reuse_pending(conn, issue_id, round_no, backend, arch, version, sha, environ
         return 0
     # Match the latest terminal evidence for each exact target. Do not search
     # past a newer failure to find an older pass. Explicit retries must execute.
-    rows = conn.execute(
-        "SELECT t.*, r.kind, p.task_id AS previous_id, p.result AS previous_result, "
+    rows = read_db.fetch_all(conn, 'issue_result_reuse.reuse_pending.1', "SELECT t.*, r.kind, p.task_id AS previous_id, p.result AS previous_result, "
         "p.status AS previous_status, p.detail AS previous_detail, "
         "p.coverage_environment_key AS previous_coverage_key "
         "FROM retest_tasks t JOIN issue_rounds r USING(issue_id,round_no) "
@@ -23,8 +23,7 @@ def reuse_pending(conn, issue_id, round_no, backend, arch, version, sha, environ
         "AND old.execution_environment_key IN (?,?) AND old.status IN ('done','invalid')) "
         "WHERE t.issue_id=? AND t.round_no=? AND t.required_backend=? AND t.npu_arch=? "
         "AND t.required_version=? AND t.required_sha256=? AND t.status='pending' "
-        "AND t.retry_environment_key IS NULL",
-        (environment_key, legacy_key, issue_id, round_no, backend, arch, version, sha)).fetchall()
+        "AND t.retry_environment_key IS NULL", (environment_key, legacy_key, issue_id, round_no, backend, arch, version, sha))
     reused = 0
     for row in rows:
         result, detail = row['previous_result'], row['previous_detail']

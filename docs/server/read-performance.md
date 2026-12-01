@@ -60,3 +60,92 @@
 按仓库约定在 npussh mlir 加载环境和项目运行时完成相关测试，检查两张 NPU 占用并保留已有任务；仅服务端改动不启动 NPU 工作负载。部署前确认当前实际主机，遵循安装与备份流程，保留回退版本与数据身份。发布后复查回环 HTTP、公开 HTTP、实际页面和写入功能。
 
 每次优化提交说明瓶颈、查询及公共机制变更、结果一致性证据、性能前后对比、缓存失效依据和剩余限制。
+
+## 统一查询入口与用例集合
+
+服务端读取逐步迁移到 db.fetch_one / fetch_all / scalar。调用方传入 Store 提供的连接、稳定的业务查询名称、SQL 模板与绑定参数；入口覆盖 execute 和完整 fetch，关闭游标，记录耗时、返回行数与结果状态。超过 250ms 或失败的查询记录 WARNING，其余记录 DEBUG；日志保留 SQL 模板，不记录绑定参数。新 SQL 必须继续使用参数绑定，名称不能来自用户输入。
+
+默认每条查询预算为 2 秒，超时沿用 HTTP 408 / query_timeout。预算通过 SQLite progress handler 执行，嵌套读取继承更早的截止时间，退出后恢复外层期限。它限制 SQLite 执行，不是 HTTP 请求的总期限，也不能中断阻塞的 Python 自定义函数或代替锁等待预算。连接上的 progress handler 由 db 管理。
+
+db.snapshot 复用已有事务，否则建立并在退出时释放读取快照；读取入口不提交业务写事务。Store 仍负责连接、只读约束、写锁和写事务。公共响应缓存继续由 read_queries / ReadCache 管理，不因这次抽取改变失效规则或权限范围。
+
+当前已接入 queries.py 与 search.py 的显式 SQL 读取，包括用例列表、详情、历史、总览聚合、搜索选项。问题列表、详情、关联用例与复现数据已集中到 issue_queries.py；复测轮次任务、失败全选、批次摘要、批次任务页和复用配置已集中到 retest_queries.py，两者均通过 db 读取。原业务模块保留调用入口与生命周期写操作。日志内容读取、配置读取、知识库等仍有原有 SQL；本次尚未迁移全库查询。
+
+问题详情和复测的多条查询复用同一快照；详情在领取等写事务内调用时，继续使用调用方事务，不自行提交或回滚。复测配置继续检查写权限和发起人，公开批次继续按发起人加批次标识区分。新层不增加缓存，避免缓存过期的租约或任务状态。
+
+case_queries.selection 将搜索条件编译为一个 CaseSelection，供总数、游标分页、页码分页和全选复用。来源走 cases_source 索引与 EXISTS；标签保留比较索引与一次物化的分页策略；仅后端/芯片条件直接读取 execution_heads。分页总数与页 ID 使用同一快照。总览的执行数量继续查询统计聚合表，其用例总数复用 CaseSelection，不能把执行条数当作用例数。
+
+2026-12-01 本地合成数据对照：基于 master 641692a，50,001 个用例、150,001 条执行头，15 个完整分页响应、5 个全选响应、5 个总数全部一致。交替执行 5 次，第一页中位耗时如下（毫秒）：
+
+| 场景 | master | 本分支 |
+|---|---:|---:|
+| NNSmith + 芯片/后端/结果 | 23.66 | 23.93 |
+| Baize + 芯片 | 3.92 | 4.07 |
+| 芯片 + 后端 | 16.91 | 9.50 |
+| 两种来源 + 芯片 | 26.45 | 26.13 |
+| 空结果 | 1.26 | 1.27 |
+
+这是本地合成数据的预热单请求对照，不代表现网耗时、冷缓存或并发容量。来源筛选的差异在本次小样本波动范围内；仅后端/芯片条件减少了执行表访问。
+
+问题/复测迁移对照覆盖当前和历史关联、分页边界、详情及复现、同名不同发起人批次、复用配置和失败全选，共 23 个完整响应与迁移前一致。80 个用例、160 个复测任务的本地预热测试中，整组请求中位耗时由 2.34ms 变为 2.45ms（5 次交替执行）；此数据仅用于检查本次抽取的开销，不代表大规模生产性能。另有测试在批次摘要查询后并发更新任务，验证本次任务页仍使用原快照，下次请求能读取新状态。
+
+
+### Remaining API reads
+
+Profile, regression selection, knowledge, fleet/efficiency, source jobs, Baize imports,
+classification status/rules, account/authentication, task configuration, settings and
+content reads now use the named db fetch functions. Reads inside mutations retain
+the caller's connection and transaction. Profile computations, regression previews,
+knowledge details and overview cache checks use shared snapshots. Knowledge export
+reads 200 records at a time in one snapshot; the HTTP response still buffers JSONL.
+
+This does not apply the interactive two-second policy to schema migrations,
+background classification scans, ingestion/statistics rebuilds, or lifecycle writes.
+Those operations retain their existing job and transaction ownership. SQL remains
+in domain modules; db owns execution policy rather than all business SQL.
+
+Master PR 192 is included: issue case reads preserve latest results for the current
+case revision, and historical no-coverage round corrections remain in lifecycle code.
+
+
+### Read boundary enforcement
+
+All business SELECTs (including ingest, issue transitions and retest lease checks)
+use db on the caller's connection. db.scan provides context-managed fetchmany
+batches (500 rows by default), a 30-second DB-work budget per fetch and optional
+cancellation between batches. Application processing is outside each fetch budget;
+an outer time_limit can enforce an overall deadline. Early exit closes the cursor.
+Offline schema/data migrations, backup consistency and aggregate rebuild functions
+are the explicit exceptions in test_query_boundary.py. New direct or dynamic SQL
+outside those functions fails the boundary test. Writes and transaction controls
+remain with their existing owners.
+
+### 2026-12-01 production validation
+
+Completed business read migration and boundary checks; platform suite 671 passed,
+then the final query/index checks and issue tests 128 passed. Production snapshot
+comparison preserved seven full response payloads. The source+chip overview timed
+out on the old code; removing its unnecessary executions join made it succeed.
+
+The first production trial exposed issue-page and retest-summary timeouts under
+live uploads, so the service was rolled back immediately. The final revision limits
+issues before calculating member counts and adds migration 47's covering partial
+retest_manual_summary index. Existing ordering and response values are preserved.
+
+Final deployment: afx, platform-unified-db-20261201, with the existing three read
+processes and dependencies pinned to the prior deployment. 40 staging requests,
+64 production loopback requests and 24 public HTTPS requests passed. The production
+observation covered eight rounds spaced ten seconds apart under continuing uploads;
+no query timeouts, database-lock errors or automatic restarts were observed. This
+is a short smoke/soak check, not a long-term capacity guarantee.
+
+Loopback median/max milliseconds: source case list 29.98/119.48, source+chip
+pipeline 38.35/581.00, issue list 34.30/1211.45, retest list 564.46/1121.14.
+51 installed server Python files matched the deployment wheel; wheel SHA-256:
+061d7a39391573ad003a48fb3ab2cb0642101092cffd8fdc8900375ceeac1772.
+
+Evidence and pre-change service unit are stored at
+/srv/afx-platform/private/unified-db-20261201. The prior deployment remains
+platform-issue-round-latest-20261201. Rollback restores afx-platform.service.before,
+runs systemctl daemon-reload and restarts afx-platform; migration 47 only adds an
+index and is compatible with the prior application.

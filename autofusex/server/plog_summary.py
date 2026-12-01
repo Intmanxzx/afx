@@ -1,4 +1,5 @@
 """Compatibility entry point for the public error summary."""
+from autofusex.server import db as read_db
 import json
 import re
 
@@ -23,13 +24,10 @@ def extract(detail=None, log=None):
 
 def attach(conn, row, cache=None, *, evidence=None):
     from autofusex.server.store import get_content
-    ids = evidence if evidence is not None else conn.execute(
-        'SELECT detail_content_id,log_content_id,log_summary FROM executions WHERE exec_id=?',
-        (row['exec_id'],)).fetchone()
-    saved = conn.execute(
-        'SELECT summary FROM execution_error_summaries WHERE exec_id=? '
+    ids = evidence if evidence is not None else read_db.fetch_one(conn, 'plog_summary.attach.2', 'SELECT detail_content_id,log_content_id,log_summary FROM executions WHERE exec_id=?', (row['exec_id'],))
+    saved = read_db.fetch_one(conn, 'plog_summary.attach.1', 'SELECT summary FROM execution_error_summaries WHERE exec_id=? '
         'AND detail_content_id IS ? AND log_content_id IS ? AND fallback IS ? '
-        'AND extractor_version=?', (row['exec_id'], *ids, EXTRACTOR_VERSION)).fetchone()
+        'AND extractor_version=?', (row['exec_id'], *ids, EXTRACTOR_VERSION))
     if saved is not None:
         row['log_summary'] = saved[0]
         return

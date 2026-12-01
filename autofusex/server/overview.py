@@ -1,4 +1,5 @@
 """Overview computations shared by the API and dedicated read-only processes."""
+from autofusex.server import db as read_db
 import json
 
 from autofusex.server import queries
@@ -6,10 +7,9 @@ from autofusex.server.store import Store
 
 
 def version(conn):
-    return tuple(conn.execute(
-        "SELECT (SELECT value FROM meta WHERE key='ingest_seq'), "
+    return tuple(read_db.fetch_one(conn, 'overview.version.1', "SELECT (SELECT value FROM meta WHERE key='ingest_seq'), "
         "(SELECT value FROM stats.stats_meta WHERE key='applied_seq'), "
-        "(SELECT revision FROM platform_settings WHERE key='perf.tie_threshold')").fetchone())
+        "(SELECT revision FROM platform_settings WHERE key='perf.tie_threshold')"))
 
 
 def compute(store, key):
@@ -48,13 +48,10 @@ def initialize_worker(data_dir):
 def read_overview(key, expected_version):
     """Never put a response from a different snapshot under a cached version."""
     conn = _worker_store.reader()
-    conn.execute('BEGIN')
-    try:
+    with read_db.snapshot(conn):
         if version(conn) != expected_version:
             return None
         return encode(_worker_store, key)
-    finally:
-        conn.execute('ROLLBACK')
 
 
 def worker_ready():

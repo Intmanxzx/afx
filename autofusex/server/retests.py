@@ -7,6 +7,7 @@ and bound to the task on completion. When every task of a round is terminal
 the round is evaluated and the issue moves on.
 """
 from __future__ import annotations
+from autofusex.server import db as read_db
 
 import json
 import re
@@ -28,9 +29,7 @@ def create_tasks(conn, issue, round_no: int, targets, version: str, sha: str, ro
     now, count = now_ms(), 0
     for target in targets:
         case_id, arch = target[:2]
-        candidates = [target[2]] if len(target) > 2 else [r[0] for r in conn.execute(
-            "SELECT DISTINCT backend FROM issue_cases WHERE issue_id=? AND role='affected' AND npu_arch=?",
-            (issue["issue_id"], arch))]
+        candidates = [target[2]] if len(target) > 2 else [r[0] for r in read_db.fetch_all(conn, 'retests.create_tasks.1', "SELECT DISTINCT backend FROM issue_cases WHERE issue_id=? AND role='affected' AND npu_arch=?", (issue["issue_id"], arch))]
         for backend in candidates:
             backends = list(dict.fromkeys(["cpu", backend] + (
                 [_setting(conn, "issue.perf_anchor")] if issue["dimension"] == "performance" else [])))
@@ -59,9 +58,9 @@ def _expire(conn) -> None:
                  "client_id=NULL, lease_id=NULL, lease_expires_at=NULL "
                  "WHERE status='leased' AND lease_expires_at<=?", (MAX_ATTEMPTS,) * 3 + (now,))
     # Rounds whose last task just became invalid need evaluating too.
-    for row in conn.execute("SELECT DISTINCT t.issue_id, t.round_no FROM retest_tasks t JOIN issue_rounds r "
+    for row in read_db.fetch_all(conn, 'retests._expire.1', "SELECT DISTINCT t.issue_id, t.round_no FROM retest_tasks t JOIN issue_rounds r "
                             "ON r.issue_id=t.issue_id AND r.round_no=t.round_no WHERE r.finished_at IS NULL "
-                            "AND t.status='invalid'").fetchall():
+                            "AND t.status='invalid'"):
         _maybe_finish(conn, row["issue_id"], row["round_no"])
 
 
@@ -99,13 +98,11 @@ def coverage_context(body):
 def reusable_coverage(conn, task, key):
     if key is None or task['force_coverage'] or task['issue_id']:
         return None
-    return conn.execute(
-        "SELECT o.task_id FROM coverage_observations o WHERE o.case_id=? AND o.case_revision=? "
+    return read_db.fetch_one(conn, 'retests.reusable_coverage.1', "SELECT o.task_id FROM coverage_observations o WHERE o.case_id=? AND o.case_revision=? "
         "AND o.backend=? AND o.npu_arch=? AND o.environment_key=? AND NOT EXISTS ("
         "SELECT 1 FROM retest_tasks t WHERE t.case_id=o.case_id AND t.case_revision=o.case_revision "
         "AND t.required_backend=o.backend AND t.npu_arch=o.npu_arch AND t.coverage_environment_key=o.environment_key "
-        "AND t.result IN ('pass','fail') AND t.finished_at>o.observed_at) ORDER BY o.observed_at DESC LIMIT 1",
-        (task['case_id'], task['case_revision'], task['required_backend'], task['npu_arch'], key)).fetchone()
+        "AND t.result IN ('pass','fail') AND t.finished_at>o.observed_at) ORDER BY o.observed_at DESC LIMIT 1", (task['case_id'], task['case_revision'], task['required_backend'], task['npu_arch'], key))
 
 
 def claim(store: Store, principal: Principal, body: dict):
@@ -138,8 +135,7 @@ def claim(store: Store, principal: Principal, body: dict):
         tasks = []
         candidates = []
         for backend, (version, sha) in installed.items():
-            rejected = conn.execute('SELECT version,sha256,rejected_at FROM retest_backend_rejections WHERE client_id=? AND backend=?',
-                                    (client_id, backend)).fetchone()
+            rejected = read_db.fetch_one(conn, 'retests.action.4', 'SELECT version,sha256,rejected_at FROM retest_backend_rejections WHERE client_id=? AND backend=?', (client_id, backend))
             if rejected and (tuple(rejected)[:2] == (version, sha) or
                              (not rejected['version'] and now_ms() - rejected['rejected_at'] < 10 * 60_000)):
                 continue
@@ -149,35 +145,30 @@ def claim(store: Store, principal: Principal, body: dict):
             # Cached passes must not hide abnormal cases behind empty client polls.
             if execution_key_value:
                 from autofusex.server.issue_result_reuse import reuse_pending
-                rounds = conn.execute(
-                    "SELECT DISTINCT t.issue_id,t.round_no FROM retest_tasks t "
+                rounds = read_db.fetch_all(conn, 'retests.action.10', "SELECT DISTINCT t.issue_id,t.round_no FROM retest_tasks t "
                     "JOIN issue_round_users u USING(issue_id,round_no) "
                     "WHERE t.issue_id<>'' AND t.status='pending' AND u.user_id=? "
                     "AND t.npu_arch=? AND t.required_backend=? "
-                    "AND t.required_version=? AND t.required_sha256=?",
-                    (principal.user_id, arch, backend, version, sha)).fetchall()
+                    "AND t.required_version=? AND t.required_sha256=?", (principal.user_id, arch, backend, version, sha))
                 for rnd in rounds:
                     reuse_pending(conn, rnd['issue_id'], rnd['round_no'], backend, arch,
                                   version, sha, execution_key_value, legacy_key_value)
             # Assignment is made only after capability matching. The requester
             # remains the batch owner; issue rounds retain exact package matching.
-            rows = conn.execute(
-                "SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t LEFT JOIN issue_rounds r "
+            rows = read_db.fetch_all(conn, 'retests.action.5', "SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t LEFT JOIN issue_rounds r "
                 "ON r.issue_id=t.issue_id AND r.round_no=t.round_no WHERE t.status='pending' AND t.npu_arch=? "
                 "AND (t.lease_expires_at IS NULL OR t.lease_expires_at<=?) AND (t.retry_environment_key IS NULL OR t.retry_environment_key IN (?,?)) AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
                 "OR t.required_version='*') AND ((t.issue_id<>'' AND (t.assigned_user=? OR (t.assigned_user IS NULL AND EXISTS (SELECT 1 FROM issue_round_users ru WHERE ru.issue_id=t.issue_id AND ru.round_no=t.round_no AND ru.user_id=?)))) OR (t.issue_id='' AND EXISTS (SELECT 1 FROM retest_batch_users u "
                 "WHERE u.requested_by=t.requested_by AND u.batch=t.batch AND u.user_id=?))) "
                 "AND t.case_id IN (SELECT case_id FROM cases WHERE case_source IN (" + ','.join('?' for _ in sources) + ")) "
-                "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id LIMIT ?",
-                (arch, now_ms(), execution_key_value, legacy_key_value, backend, version, sha, principal.user_id, principal.user_id, principal.user_id, *sources, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
+                "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id LIMIT ?", (arch, now_ms(), execution_key_value, legacy_key_value, backend, version, sha, principal.user_id, principal.user_id, principal.user_id, *sources, priorities['verify'], priorities['regress'], priorities['retest'], limit))
             candidates.extend(rows)
         for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
             if len(tasks) >= limit:
                 break
             execution_group = None
             if body.get('group_case') and row['batch'] and not row['issue_id']:
-                repetition = conn.execute("SELECT COUNT(*) FROM retest_tasks WHERE requested_by=? AND batch=? AND case_id=? AND npu_arch=? AND required_backend=? AND task_id<=?",
-                    (row['requested_by'], row['batch'], row['case_id'], row['npu_arch'], row['required_backend'], row['task_id'])).fetchone()[0]
+                repetition = read_db.fetch_one(conn, 'retests.action.14', "SELECT COUNT(*) FROM retest_tasks WHERE requested_by=? AND batch=? AND case_id=? AND npu_arch=? AND required_backend=? AND task_id<=?", (row['requested_by'], row['batch'], row['case_id'], row['npu_arch'], row['required_backend'], row['task_id']))[0]
                 execution_group = [row['batch'], row['case_id'], row['case_revision'], row['npu_arch'], repetition]
             cached = reusable_coverage(conn, row, key)
             if cached:
@@ -203,8 +194,7 @@ def claim(store: Store, principal: Principal, body: dict):
 
 
 def _task_payload(conn, row, lease_id):
-    case = conn.execute("SELECT case_key, case_source, case_revision, spec_content_id FROM cases WHERE case_id=?",
-                        (row["case_id"],)).fetchone()
+    case = read_db.fetch_one(conn, 'retests._task_payload.1', "SELECT case_key, case_source, case_revision, spec_content_id FROM cases WHERE case_id=?", (row["case_id"],))
     spec = None
     if case["case_source"] != "nnsmith" and case["spec_content_id"] is not None:
         data = get_content(conn, case["spec_content_id"])
@@ -236,12 +226,12 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
     legacy_key_value = legacy_execution_key(environment)
 
     def action(conn):
-        task = conn.execute("SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t "
+        task = read_db.fetch_one(conn, 'retests.action.1', "SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t "
                             "LEFT JOIN issue_rounds r ON r.issue_id=t.issue_id AND r.round_no=t.round_no "
-                            "WHERE t.task_id=?", (task_id,)).fetchone()
+                            "WHERE t.task_id=?", (task_id,))
         if task is None:
             raise IssueError("not_found", "task not found", 404)
-        client = conn.execute("SELECT user_id FROM clients WHERE client_id=?", (task["client_id"],)).fetchone()
+        client = read_db.fetch_one(conn, 'retests.action.2', "SELECT user_id FROM clients WHERE client_id=?", (task["client_id"],))
         if task["status"] != "leased" or task["lease_id"] != body.get("lease_id") or client is None \
                 or client["user_id"] != principal.user_id:
             raise IssueError("lease_lost", "task lease is not held by this caller", 409)
@@ -300,7 +290,7 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
             return {"task_id": task_id, "result": result, "detail": terminal_reason}
         rows = []
         for exec_uuid in dict.fromkeys(exec_uuids):
-            row = conn.execute("SELECT * FROM executions WHERE exec_uuid=?", (exec_uuid,)).fetchone()
+            row = read_db.fetch_one(conn, 'retests.action.6', "SELECT * FROM executions WHERE exec_uuid=?", (exec_uuid,))
             if row is None or row["user_id"] != principal.user_id:
                 raise IssueError("not_found", f"execution {exec_uuid[:64]} not uploaded by this user", 404)
             if (row["case_id"], row["run_kind"]) != (task["case_id"], task["kind"]) or \
@@ -309,11 +299,11 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                 raise IssueError("mismatch", f"execution {exec_uuid[:64]} does not belong to this task", 409)
             expected_run = (f"{task['issue_id']}-r{task['round_no']}-t{task_id}" if task["issue_id"]
                             else f"retest-t{task_id}")
-            run = conn.execute("SELECT run_uuid FROM runs WHERE run_id=?", (row["run_id"],)).fetchone()[0]
+            run = read_db.fetch_one(conn, 'retests.action.11', "SELECT run_uuid FROM runs WHERE run_id=?", (row["run_id"],))[0]
             if run != expected_run:
                 raise IssueError("mismatch", "execution belongs to another retest run", 409)
             rows.append(row)
-        current_revision = conn.execute("SELECT case_revision FROM cases WHERE case_id=?", (task["case_id"],)).fetchone()[0]
+        current_revision = read_db.fetch_one(conn, 'retests.action.7', "SELECT case_revision FROM cases WHERE case_id=?", (task["case_id"],))[0]
         if any(r["case_revision"] != current_revision for r in rows):
             raise IssueError("mismatch", "execution uses an obsolete case revision", 409)
         result, detail = _judge(conn, task, rows, installed)
@@ -367,7 +357,7 @@ def _judge(conn, task, rows, installed):
         return "invalid", f"environment problem, not the fix: {(target['log_summary'] or '')[:160]}"
     from autofusex.server.comparisons import accuracy_pass
     ok = accuracy_pass(target)
-    issue = conn.execute("SELECT dimension FROM issues WHERE issue_id=?", (task["issue_id"],)).fetchone()
+    issue = read_db.fetch_one(conn, 'retests._judge.1', "SELECT dimension FROM issues WHERE issue_id=?", (task["issue_id"],))
     if not ok:
         return "fail", f"{target['function_status']}/{target['accuracy_status']}"
     if issue is not None and issue["dimension"] == "performance" and task["kind"] == "verify":
@@ -382,23 +372,21 @@ def _judge(conn, task, rows, installed):
 
 
 def _maybe_finish(conn, issue_id, round_no) -> None:
-    counts = {row[0]: row[1] for row in conn.execute(
-        "SELECT COALESCE(result, status), COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=? "
+    counts = {row[0]: row[1] for row in read_db.fetch_all(conn, 'retests._maybe_finish.1', "SELECT COALESCE(result, status), COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=? "
         "AND status<>'cancelled' GROUP BY 1", (issue_id, round_no))}
     if counts.get("pending") or counts.get("leased"):
         return
-    rnd = conn.execute("SELECT * FROM issue_rounds WHERE issue_id=? AND round_no=?", (issue_id, round_no)).fetchone()
+    rnd = read_db.fetch_one(conn, 'retests._maybe_finish.2', "SELECT * FROM issue_rounds WHERE issue_id=? AND round_no=?", (issue_id, round_no))
     if rnd is None or rnd["finished_at"] is not None:
         return
     passed, failed, invalid = counts.get("pass", 0), counts.get("fail", 0), counts.get("invalid", 0) + counts.get("unknown", 0)
     skipped = counts.get("skip", 0)
-    no_af = conn.execute("SELECT COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=? "
-                         "AND status='done' AND result='skip' AND detail='no_autofuse_coverage'",
-                         (issue_id, round_no)).fetchone()[0]
+    no_af = read_db.fetch_one(conn, 'retests._maybe_finish.4', "SELECT COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=? "
+                         "AND status='done' AND result='skip' AND detail='no_autofuse_coverage'", (issue_id, round_no))[0]
     outcome = "failed" if failed else ("invalid" if invalid else "passed")
     conn.execute("UPDATE issue_rounds SET finished_at=?, outcome=?, pass_count=?, fail_count=?, invalid_count=? "
                  "WHERE issue_id=? AND round_no=?", (now_ms(), outcome, passed, failed, invalid, issue_id, round_no))
-    issue = conn.execute("SELECT * FROM issues WHERE issue_id=?", (issue_id,)).fetchone()
+    issue = read_db.fetch_one(conn, 'retests._maybe_finish.3', "SELECT * FROM issues WHERE issue_id=?", (issue_id,))
     detail = f"round {round_no} {rnd['kind']}: {passed} pass, {failed} fail, {invalid} invalid, {skipped} skip, {no_af} 无AF融合"
     if outcome != "passed":
         # Back to the developer; without a live lease the issue returns to the pool.
@@ -410,20 +398,15 @@ def _maybe_finish(conn, issue_id, round_no) -> None:
 
 def repair_coverage_rounds(conn):
     """Rejudge finished coverage-skip rounds; resume only their unchanged workflow."""
-    rounds = conn.execute(
-        "SELECT r.* FROM issue_rounds r WHERE r.finished_at IS NOT NULL AND r.outcome='invalid' "
+    rounds = read_db.fetch_all(conn, 'retests.repair_coverage_rounds.1', "SELECT r.* FROM issue_rounds r WHERE r.finished_at IS NOT NULL AND r.outcome='invalid' "
         "AND EXISTS(SELECT 1 FROM retest_tasks t WHERE t.issue_id=r.issue_id AND t.round_no=r.round_no "
         "AND t.status='done' AND t.result='skip' AND t.detail='no_autofuse_coverage') "
-        "ORDER BY r.issue_id,r.round_no").fetchall()
+        "ORDER BY r.issue_id,r.round_no")
     for rnd in rounds:
         issue_id, number = rnd['issue_id'], rnd['round_no']
-        counts = {r[0]: r[1] for r in conn.execute(
-            "SELECT COALESCE(result,status),COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=? GROUP BY 1",
-            (issue_id, number))}
+        counts = {r[0]: r[1] for r in read_db.fetch_all(conn, 'retests.repair_coverage_rounds.2', "SELECT COALESCE(result,status),COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=? GROUP BY 1", (issue_id, number))}
         # An interrupted or manually cancelled round is not a completed validation.
-        if (set(counts) - {'pass', 'fail', 'invalid', 'unknown', 'skip'} or conn.execute(
-                "SELECT 1 FROM retest_tasks WHERE issue_id=? AND round_no=? AND status NOT IN ('done','invalid')",
-                (issue_id, number)).fetchone()):
+        if (set(counts) - {'pass', 'fail', 'invalid', 'unknown', 'skip'} or read_db.fetch_one(conn, 'retests.repair_coverage_rounds.5', "SELECT 1 FROM retest_tasks WHERE issue_id=? AND round_no=? AND status NOT IN ('done','invalid')", (issue_id, number))):
             continue
         passed, failed = counts.get('pass', 0), counts.get('fail', 0)
         invalid = counts.get('invalid', 0) + counts.get('unknown', 0)
@@ -434,10 +417,10 @@ def repair_coverage_rounds(conn):
             continue
         detail = (f"round {number} {rnd['kind']}: {passed} pass, {failed} fail, {invalid} invalid, "
                   f"{counts.get('skip', 0)} skip; no_autofuse_coverage corrected from invalid to skip")
-        issue = conn.execute("SELECT * FROM issues WHERE issue_id=?", (issue_id,)).fetchone()
-        last = conn.execute("SELECT * FROM issue_events WHERE issue_id=? AND to_status IS NOT NULL "
-                            "ORDER BY event_id DESC LIMIT 1", (issue_id,)).fetchone()
-        latest = conn.execute("SELECT MAX(round_no) FROM issue_rounds WHERE issue_id=?", (issue_id,)).fetchone()[0]
+        issue = read_db.fetch_one(conn, 'retests.repair_coverage_rounds.3', "SELECT * FROM issues WHERE issue_id=?", (issue_id,))
+        last = read_db.fetch_one(conn, 'retests.repair_coverage_rounds.4', "SELECT * FROM issue_events WHERE issue_id=? AND to_status IS NOT NULL "
+                            "ORDER BY event_id DESC LIMIT 1", (issue_id,))
+        latest = read_db.fetch_one(conn, 'retests.repair_coverage_rounds.6', "SELECT MAX(round_no) FROM issue_rounds WHERE issue_id=?", (issue_id,))[0]
         resume = (outcome == 'passed' and issue['status'] in {'open', 'claimed'}
                   and issue['round_no'] == number == latest and not issue['duplicate_of']
                   and issue['treatment'] != 'ignore'
@@ -445,8 +428,7 @@ def repair_coverage_rounds(conn):
                   and last is not None and last['kind'] == f"{rnd['kind']}_invalid"
                   and last['to_status'] == issue['status']
                   and (last['detail'] or '').startswith(f"round {number} {rnd['kind']}:")
-                  and not conn.execute("SELECT 1 FROM retest_tasks WHERE issue_id=? AND status IN ('pending','leased')",
-                                       (issue_id,)).fetchone())
+                  and not read_db.fetch_one(conn, 'retests.repair_coverage_rounds.7', "SELECT 1 FROM retest_tasks WHERE issue_id=? AND status IN ('pending','leased')", (issue_id,)))
         event(conn, issue_id, 'system', 'coverage_round_recalculated', None, None, detail)
         if resume:
             _finish_passed(conn, issue, rnd, detail)
@@ -459,9 +441,7 @@ def _finish_passed(conn, issue, rnd, detail):
         _move(conn, issue, "summarizing", "regress_passed", detail)
         return
     from autofusex.server import regression
-    evidence = conn.execute(
-        "SELECT case_id,npu_arch,backend,pick_reason FROM issue_cases WHERE issue_id=? AND role='regression'",
-        (issue_id,)).fetchall()
+    evidence = read_db.fetch_all(conn, 'retests._finish_passed.1', "SELECT case_id,npu_arch,backend,pick_reason FROM issue_cases WHERE issue_id=? AND role='regression'", (issue_id,))
     # Existing evidence is the full regression scope. Preserve its exact backend
     # instead of expanding it to all backends seen on affected cases.
     picks = ([(r['case_id'], r['npu_arch'], r['pick_reason']) for r in evidence]
@@ -493,36 +473,14 @@ def _move(conn, issue, to_status, kind, detail):
 
 
 def round_tasks(store: Store, issue_id: str, round_no: int) -> list:
-    return [dict(row) for row in store.reader().execute(
-        "SELECT t.task_id, c.case_key, t.npu_arch, t.required_backend AS backend, t.status, t.result, t.detail, t.attempts, t.finished_at, "
-        "e.function_status, e.fail_stage, e.accuracy_status, e.accuracy_ref, e.invalid_reason "
-        "FROM retest_tasks t JOIN cases c ON c.case_id=t.case_id "
-        "LEFT JOIN executions e ON e.exec_id=(SELECT x.exec_id FROM retest_task_execs x "
-        "JOIN executions result ON result.exec_id=x.exec_id "
-        "WHERE x.task_id=t.task_id AND result.backend=t.required_backend ORDER BY x.exec_id DESC LIMIT 1) "
-        "WHERE t.issue_id=? AND t.round_no=? "
-        "ORDER BY t.task_id", (issue_id, round_no))]
+    from autofusex.server import retest_queries
+    return retest_queries.round_tasks(store, issue_id, round_no)
 
 
 # -- manual retests from the discovery page (design 6.3) -------------------------
 def failed_selection(store: Store) -> dict:
-    """Select unique cases with a currently failing AF head on any chip."""
-    rows = store.reader().execute(
-        "SELECT c.case_key, e.backend, e.function_status, e.accuracy_status "
-        "FROM execution_heads h JOIN executions e ON e.exec_id=h.exec_id "
-        "JOIN cases c ON c.case_id=h.case_id "
-        "WHERE h.backend IN ('af-legacy','af-mlir') AND "
-        "(e.function_status IN ('build_fail','gen_fail','ascgraph_fail','compile_fail','runtime_fail','timeout') "
-        "OR e.accuracy_status='fail') ORDER BY c.case_id, e.backend, h.npu_arch")
-    keys = {}
-    counts = {b: {"function": 0, "accuracy": 0} for b in ('af-legacy', 'af-mlir')}
-    for row in rows:
-        keys[row['case_key']] = None
-        if row['function_status'] not in ('pass', 'unsupported'):
-            counts[row['backend']]['function'] += 1
-        if row['accuracy_status'] == 'fail':
-            counts[row['backend']]['accuracy'] += 1
-    return {"case_keys": list(keys), "cases": len(keys), "counts": counts}
+    from autofusex.server import retest_queries
+    return retest_queries.failed_selection(store)
 
 
 def create_manual(store: Store, principal: Principal, body: dict):
@@ -557,7 +515,7 @@ def create_manual(store: Store, principal: Principal, body: dict):
     def action(conn):
         from autofusex.server.issues import _case_ids
         for user in users:
-            if not conn.execute("SELECT 1 FROM users WHERE user_id=? AND status='active' AND role IN ('admin','developer')", (user,)).fetchone():
+            if not read_db.fetch_one(conn, 'retests.action.12', "SELECT 1 FROM users WHERE user_id=? AND status='active' AND role IN ('admin','developer')", (user,)):
                 raise IssueError("invalid", f"inactive or unknown user: {user}")
         conn.executemany('INSERT OR IGNORE INTO retest_batch_users VALUES(?,?,?)',
                          [(principal.user_id, request_key, user) for user in users])
@@ -565,23 +523,19 @@ def create_manual(store: Store, principal: Principal, body: dict):
         for case_id in _case_ids(conn, keys):
             assigned_user = None
             for backend in dict.fromkeys(backends):
-                arches = [arch] if arch else [r[0] for r in conn.execute(
-                    "SELECT DISTINCT npu_arch FROM execution_heads WHERE case_id=? AND backend=?", (case_id, backend))]
+                arches = [arch] if arch else [r[0] for r in read_db.fetch_all(conn, 'retests.action.15', "SELECT DISTINCT npu_arch FROM execution_heads WHERE case_id=? AND backend=?", (case_id, backend))]
                 if not arches and arch is None:
                     # A newly selected backend inherits this case's known NPU chips.
-                    arches = [r[0] for r in conn.execute(
-                        "SELECT DISTINCT npu_arch FROM execution_heads WHERE case_id=? "
+                    arches = [r[0] for r in read_db.fetch_all(conn, 'retests.action.16', "SELECT DISTINCT npu_arch FROM execution_heads WHERE case_id=? "
                         "AND backend<>'cpu' AND npu_arch<>'' ORDER BY npu_arch", (case_id,))]
-                if not arches and conn.execute("SELECT case_source FROM cases WHERE case_id=?", (case_id,)).fetchone()[0] == 'baize_torch':
-                    arches = [r[0] for r in conn.execute(
-                        "SELECT DISTINCT npu_arch FROM clients WHERE user_id IN (" + ','.join('?' for _ in users) + ") AND deleted_at IS NULL "
-                        "AND last_seen_at>? AND npu_arch IS NOT NULL AND npu_arch<>'' AND npu_arch<>'unknown'",
-                        (*users, now - 300000))]
+                if not arches and read_db.fetch_one(conn, 'retests.action.19', "SELECT case_source FROM cases WHERE case_id=?", (case_id,))[0] == 'baize_torch':
+                    arches = [r[0] for r in read_db.fetch_all(conn, 'retests.action.17', "SELECT DISTINCT npu_arch FROM clients WHERE user_id IN (" + ','.join('?' for _ in users) + ") AND deleted_at IS NULL "
+                        "AND last_seen_at>? AND npu_arch IS NOT NULL AND npu_arch<>'' AND npu_arch<>'unknown'", (*users, now - 300000))]
                 if not arches:
                     skipped.append(case_id)
                     continue
                 for target_arch in arches:
-                    revision = conn.execute("SELECT case_revision FROM cases WHERE case_id=?", (case_id,)).fetchone()[0]
+                    revision = read_db.fetch_one(conn, 'retests.action.18', "SELECT case_revision FROM cases WHERE case_id=?", (case_id,))[0]
                     for _ in range(repetitions):
                         conn.execute(
                             "INSERT INTO retest_tasks(issue_id, round_no, case_id, npu_arch, backends, required_backend, "
@@ -595,29 +549,15 @@ def create_manual(store: Store, principal: Principal, body: dict):
 
 
 def manual_configuration(store: Store, principal: Principal, batch: str) -> dict:
-    principal.require_write()
-    conn = store.reader()
-    rows = conn.execute(
-        "SELECT c.case_key,t.required_backend,t.force_coverage FROM retest_tasks t "
-        "JOIN cases c ON c.case_id=t.case_id WHERE t.requested_by=? AND t.batch=? AND t.issue_id=''",
-        (principal.user_id, batch)).fetchall()
-    if not rows:
-        raise IssueError('not_found', 'retest batch not found', 404)
-    return dict(case_keys=list(dict.fromkeys(r['case_key'] for r in rows)),
-                backends=list(dict.fromkeys(r['required_backend'] for r in rows)),
-                force=any(r['force_coverage'] for r in rows),
-                user_ids=[r[0] for r in conn.execute(
-                    'SELECT user_id FROM retest_batch_users WHERE requested_by=? AND batch=? ORDER BY user_id',
-                    (principal.user_id, batch))])
+    from autofusex.server import retest_queries
+    return retest_queries.manual_configuration(store, principal, batch)
 
 
 def cancel_manual(store: Store, principal: Principal, batch: str, body: dict) -> dict:
     principal.require_write()
 
     def action(conn):
-        if not conn.execute(
-                "SELECT 1 FROM retest_tasks WHERE requested_by=? AND batch=? AND issue_id='' LIMIT 1",
-                (principal.user_id, batch)).fetchone():
+        if not read_db.fetch_one(conn, 'retests.action.8', "SELECT 1 FROM retest_tasks WHERE requested_by=? AND batch=? AND issue_id='' LIMIT 1", (principal.user_id, batch)):
             raise IssueError('not_found', 'retest batch not found', 404)
         cancelled = conn.execute(
             "UPDATE retest_tasks SET status='cancelled',result=NULL,detail='cancelled by requester',"
@@ -640,22 +580,16 @@ def add_manual_participants(store: Store, principal: Principal, batch: str, body
     users = list(dict.fromkeys(users))
 
     def action(conn):
-        if not conn.execute(
-                "SELECT 1 FROM retest_tasks WHERE requested_by=? AND batch=? AND issue_id='' LIMIT 1",
-                (principal.user_id, batch)).fetchone():
+        if not read_db.fetch_one(conn, 'retests.action.9', "SELECT 1 FROM retest_tasks WHERE requested_by=? AND batch=? AND issue_id='' LIMIT 1", (principal.user_id, batch)):
             raise IssueError('not_found', 'retest batch not found', 404)
         for user in users:
-            if not conn.execute(
-                    "SELECT 1 FROM users WHERE user_id=? AND status='active' AND role IN ('admin','developer')",
-                    (user,)).fetchone():
+            if not read_db.fetch_one(conn, 'retests.action.13', "SELECT 1 FROM users WHERE user_id=? AND status='active' AND role IN ('admin','developer')", (user,)):
                 raise IssueError('invalid', f'inactive or unknown user: {user}')
         before = conn.total_changes
         conn.executemany('INSERT OR IGNORE INTO retest_batch_users VALUES(?,?,?)',
                          [(principal.user_id, batch, user) for user in users])
         added = conn.total_changes - before
-        participants = [r[0] for r in conn.execute(
-            'SELECT user_id FROM retest_batch_users WHERE requested_by=? AND batch=? ORDER BY user_id',
-            (principal.user_id, batch))]
+        participants = [r[0] for r in read_db.fetch_all(conn, 'retests.action.3', 'SELECT user_id FROM retest_batch_users WHERE requested_by=? AND batch=? ORDER BY user_id', (principal.user_id, batch))]
         conn.execute('INSERT INTO audit_log(at,actor,action,detail) VALUES(?,?,?,?)',
                      (now_ms(), principal.user_id, 'retest.participants.add',
                       json.dumps(dict(batch=batch, user_ids=users, added=added))))
@@ -665,91 +599,15 @@ def add_manual_participants(store: Store, principal: Principal, batch: str, body
 
 
 def _retest_executions(conn, tasks: list[dict]) -> None:
-    """Attach execution links for a bounded page of tasks in one query."""
-    if not tasks:
-        return
-    by_task = {task["task_id"]: task for task in tasks}
-    marks = ",".join("?" for _ in by_task)
-    for task in tasks:
-        task["executions"] = []
-    for row in conn.execute(
-        f"SELECT x.task_id, e.exec_uuid, e.backend FROM retest_task_execs x "
-        f"JOIN executions e ON e.exec_id=x.exec_id WHERE x.task_id IN ({marks}) "
-        "ORDER BY x.task_id, e.exec_id", tuple(by_task)):
-        by_task[row["task_id"]]["executions"].append(
-            {"exec_uuid": row["exec_uuid"], "backend": row["backend"]})
+    from autofusex.server import retest_queries
+    return retest_queries._retest_executions(conn, tasks)
 
 
 def list_manual(store: Store, principal: Principal, limit: int = 50) -> list:
-    """Return compact batch summaries; task details are fetched per expanded batch."""
-    conn = store.reader()
-    batches = [dict(r) for r in conn.execute(
-        "SELECT requested_by, batch, MIN(created_at) AS created_at, COUNT(*) AS tasks, "
-        "SUM(status IN ('pending','leased')) AS running, SUM(result='pass') AS passed, "
-        "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, SUM(result='skip') AS skipped, "
-        "SUM(result='invalid' OR status='invalid') AS invalid "
-        ", SUM(status='cancelled') AS cancelled FROM retest_tasks WHERE issue_id='' AND batch IS NOT NULL GROUP BY requested_by,batch "
-        "ORDER BY MIN(task_id) DESC LIMIT ?", (limit,)).fetchall()]
-    assignments = {(b['requested_by'], b['batch']): [] for b in batches}
-    participants = {(b['requested_by'], b['batch']): [] for b in batches}
-    if batches:
-        marks = ",".join("?" for _ in batches)
-        for row in conn.execute(
-            "SELECT requested_by,batch, assigned_user AS user_id, COUNT(*) AS tasks FROM retest_tasks "
-            f"WHERE issue_id='' AND batch IN ({marks}) GROUP BY requested_by,batch, assigned_user "
-            "ORDER BY assigned_user", tuple(b['batch'] for b in batches)):
-            key = (row['requested_by'], row['batch'])
-            if key in assignments:
-                assignments[key].append(dict(row))
-        for row in conn.execute(
-                f'SELECT requested_by,batch,user_id FROM retest_batch_users WHERE batch IN ({marks}) ORDER BY user_id',
-                tuple(b['batch'] for b in batches)):
-            key = (row['requested_by'], row['batch'])
-            if key in participants:
-                participants[key].append(row['user_id'])
-    for batch in batches:
-        key = (batch['requested_by'], batch['batch'])
-        batch['participants'] = participants[key]
-        batch["assignments"] = assignments[key]
-        batch["items"] = []
-        batch["items_truncated"] = batch["tasks"] > 100
-    return batches
+    from autofusex.server import retest_queries
+    return retest_queries.list_manual(store, principal, limit)
 
 
 def list_manual_batch(store: Store, principal: Principal, batch: str, page: int = 1, limit: int = 100, requested_by: str | None = None) -> dict:
-    """Public batch details, identified by requester and batch key."""
-    if not isinstance(batch, str) or not batch:
-        raise IssueError("invalid", "batch is required")
-    if isinstance(page, bool) or not isinstance(page, int) or page < 1 \
-            or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
-        raise IssueError("invalid", "page must be positive and limit must be 1..200")
-    conn = store.reader()
-    if requested_by is None:
-        owners = conn.execute("SELECT DISTINCT requested_by FROM retest_tasks WHERE batch=? AND issue_id=''", (batch,)).fetchall()
-        if len(owners) > 1:
-            raise IssueError('invalid', 'requested_by is required for an ambiguous batch', 400)
-        requested_by = owners[0][0] if owners else ''
-    row = conn.execute(
-        "SELECT requested_by,batch, MIN(created_at) AS created_at, COUNT(*) AS tasks, "
-        "SUM(status IN ('pending','leased')) AS running, SUM(result='pass') AS passed, "
-        "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, SUM(result='skip') AS skipped, "
-        "SUM(result='invalid' OR status='invalid') AS invalid "
-        ", SUM(status='cancelled') AS cancelled FROM retest_tasks WHERE requested_by=? AND batch=? GROUP BY batch",
-        (requested_by, batch)).fetchone()
-    if row is None:
-        raise IssueError("not_found", "retest batch not found", 404)
-    result = dict(row)
-    pages = max(1, (result["tasks"] + limit - 1) // limit)
-    page = min(page, pages)
-    items = [dict(task) for task in conn.execute(
-        "SELECT t.task_id, c.case_key, t.backends, t.npu_arch, t.status, t.result, t.detail, t.assigned_user "
-        "FROM retest_tasks t JOIN cases c ON c.case_id=t.case_id "
-        "WHERE t.requested_by=? AND t.batch=? ORDER BY t.task_id LIMIT ? OFFSET ?",
-        (requested_by, batch, limit, (page - 1) * limit)).fetchall()]
-    _retest_executions(conn, items)
-    result.update(page=page, page_size=limit, pages=pages, items=items,
-                  assignments=[dict(assignment) for assignment in conn.execute(
-                      "SELECT assigned_user AS user_id, COUNT(*) AS tasks FROM retest_tasks "
-                      "WHERE requested_by=? AND batch=? GROUP BY assigned_user ORDER BY assigned_user",
-                      (requested_by, batch))])
-    return result
+    from autofusex.server import retest_queries
+    return retest_queries.list_manual_batch(store, principal, batch, page, limit, requested_by)

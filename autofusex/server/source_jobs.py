@@ -1,4 +1,5 @@
 """Fixed-source and whole-model task dispatch, separate from small-graph statistics."""
+from autofusex.server import db as read_db
 import json
 import uuid
 from autofusex.contracts.source_cases import validate
@@ -12,7 +13,7 @@ def register(store,principal,body):
     record=body['case'];validate(record,body['files'])
     bundle=canonical_json(body)
     with store.write() as db:
-        old=db.execute('SELECT bundle,owner FROM source_cases WHERE case_key=?',(record['case_key'],)).fetchone()
+        old=read_db.fetch_one(db, 'source_jobs.register.1', 'SELECT bundle,owner FROM source_cases WHERE case_key=?', (record['case_key'],))
         if old:
             if old['owner']!=principal.user_id:raise PermissionError('case belongs to another user')
             if old['bundle']!=bundle:raise ValueError('immutable case conflict')
@@ -25,9 +26,9 @@ def submit(store,principal,body):
     principal.require_write();spec=validate_task(body['spec'])
     key=spec['workload']['case_key'];identity=str(uuid.uuid5(uuid.NAMESPACE_URL,principal.user_id+':'+body['request_key']))
     with store.write() as db:
-        case=db.execute('SELECT * FROM source_cases WHERE case_key=?',(key,)).fetchone()
+        case=read_db.fetch_one(db, 'source_jobs.submit.1', 'SELECT * FROM source_cases WHERE case_key=?', (key,))
         if not case or case['owner']!=principal.user_id:raise LookupError('case not found')
-        old=db.execute('SELECT spec FROM source_jobs WHERE job_id=?',(identity,)).fetchone()
+        old=read_db.fetch_one(db, 'source_jobs.submit.2', 'SELECT spec FROM source_jobs WHERE job_id=?', (identity,))
         if old and old['spec']!=canonical_json(spec):raise ValueError('request key reused with different task')
         if not old:
             now=now_ms();db.execute('INSERT INTO source_jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)',
@@ -37,7 +38,7 @@ def submit(store,principal,body):
 
 def get(store,principal,identity):
     principal.require_write()
-    row=store.reader().execute('SELECT * FROM source_jobs WHERE job_id=? AND owner=?',(identity,principal.user_id)).fetchone()
+    row=read_db.fetch_one(store.reader(), 'source_jobs.get.1', 'SELECT * FROM source_jobs WHERE job_id=? AND owner=?', (identity,principal.user_id))
     if not row:raise LookupError('job not found')
     value=dict(row);value['spec']=json.loads(value['spec']);value['result']=json.loads(value['result']) if value['result'] else None
     return value
@@ -46,11 +47,11 @@ def get(store,principal,identity):
 def claim(store,principal,machine):
     principal.require_write();now=now_ms()
     with store.write() as db:
-        row=db.execute("SELECT * FROM source_jobs WHERE owner=? AND (state='queued' OR (state='leased' AND machine_id=?)) ORDER BY created_at LIMIT 1",(principal.user_id,machine)).fetchone()
+        row=read_db.fetch_one(db, 'source_jobs.claim.1', "SELECT * FROM source_jobs WHERE owner=? AND (state='queued' OR (state='leased' AND machine_id=?)) ORDER BY created_at LIMIT 1", (principal.user_id,machine))
         if not row:return {'job':None}
         lease=row['lease_id'] or str(uuid.uuid4())
         db.execute("UPDATE source_jobs SET state='leased',machine_id=?,lease_id=?,lease_until=?,updated_at=? WHERE job_id=?",(machine,lease,now+3600000,now,row['job_id']))
-        bundle=db.execute('SELECT bundle FROM source_cases WHERE case_key=?',(row['case_key'],)).fetchone()[0]
+        bundle=read_db.fetch_one(db, 'source_jobs.claim.2', 'SELECT bundle FROM source_cases WHERE case_key=?', (row['case_key'],))[0]
     return {'job':dict(job_id=row['job_id'],lease_id=lease,spec=json.loads(row['spec']),bundle=json.loads(bundle))}
 
 
@@ -61,7 +62,7 @@ def complete(store,principal,identity,body):
         raise ValueError('terminal result required')
     if not isinstance(result,dict) or len(canonical_json(result).encode())>512*1024:raise ValueError('invalid result')
     with store.write() as db:
-        row=db.execute('SELECT * FROM source_jobs WHERE job_id=? AND owner=?',(identity,principal.user_id)).fetchone()
+        row=read_db.fetch_one(db, 'source_jobs.complete.1', 'SELECT * FROM source_jobs WHERE job_id=? AND owner=?', (identity,principal.user_id))
         if not row:raise LookupError('job not found')
         if row['lease_id']!=body['lease_id']:raise ValueError('lease lost')
         if result.get('case',{}).get('case_key')!=row['case_key']:raise ValueError('result case mismatch')
@@ -75,7 +76,7 @@ def complete(store,principal,identity,body):
 
 def list_jobs(store,principal):
     principal.require_write()
-    rows=store.reader().execute('SELECT job_id FROM source_jobs WHERE owner=? ORDER BY created_at DESC LIMIT 100',(principal.user_id,)).fetchall()
+    rows=read_db.fetch_all(store.reader(), 'source_jobs.list_jobs.1', 'SELECT job_id FROM source_jobs WHERE owner=? ORDER BY created_at DESC LIMIT 100', (principal.user_id,))
     return {'items':[get(store,principal,row['job_id']) for row in rows]}
 
 
@@ -109,6 +110,6 @@ def artifact(store,principal,identity,body=None,path=None):
             content=put_content(db,raw)
             db.execute('INSERT OR REPLACE INTO source_artifacts VALUES (?,?,?)',(identity,name,content))
             return {'path':name,'sha256':expected['sha256']}
-        row=db.execute('SELECT content_id FROM source_artifacts WHERE job_id=? AND path=?',(identity,name)).fetchone()
+        row=read_db.fetch_one(db, 'source_jobs.artifact.1', 'SELECT content_id FROM source_artifacts WHERE job_id=? AND path=?', (identity,name))
         if not row:raise LookupError('artifact not uploaded')
         return get_content(db,row[0])

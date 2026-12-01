@@ -14,7 +14,7 @@ def _short(n):
 import pytest
 
 from autofusex.server import auth
-from autofusex.server import issues
+from autofusex.server import issues, issue_queries
 from autofusex.server import knowledge
 from autofusex.server import regression
 from autofusex.server import retests
@@ -688,7 +688,7 @@ def test_page_id_query_uses_ordered_indexes(world):
                                 ('WHERE dimension=? AND status=?', ['function', 'open'], 'issues_page_status')]:
         plan = ' '.join(row[3] for row in conn.execute(
             f'EXPLAIN QUERY PLAN SELECT issue_no FROM issues {clause} '
-            f'ORDER BY {issues._ISSUE_ORDER} LIMIT ? OFFSET ?', args + [50, 10000]))
+            f'ORDER BY {issue_queries._ISSUE_ORDER} LIMIT ? OFFSET ?', args + [50, 10000]))
         assert index in plan
         assert 'TEMP B-TREE' not in plan
 

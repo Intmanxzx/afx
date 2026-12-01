@@ -1,5 +1,6 @@
 """Connections, the single writer lock, settings and content blobs."""
 from __future__ import annotations
+from autofusex.server import db as read_db
 
 import hashlib
 import json
@@ -162,10 +163,10 @@ class Store:
     def settings(self, conn: sqlite3.Connection | None = None) -> dict:
         conn = conn or self.reader()
         return {row["key"]: {"value": json.loads(row["value"]), "revision": row["revision"]}
-                for row in conn.execute("SELECT key, value, revision FROM platform_settings")}
+                for row in read_db.fetch_all(conn, 'store.settings.1', "SELECT key, value, revision FROM platform_settings")}
 
     def setting(self, conn: sqlite3.Connection, key: str):
-        row = conn.execute("SELECT value FROM platform_settings WHERE key=?", (key,)).fetchone()
+        row = read_db.fetch_one(conn, 'store.setting.1', "SELECT value FROM platform_settings WHERE key=?", (key,))
         return json.loads(row["value"]) if row else DEFAULT_SETTINGS[key]
 
 
@@ -173,8 +174,7 @@ class Store:
 def put_content(conn: sqlite3.Connection, data: bytes) -> int:
     """Store bytes once by SHA-256 of the uncompressed content; verify on hit."""
     digest = hashlib.sha256(data).digest()
-    row = conn.execute("SELECT content_id, codec, data FROM content.contents WHERE sha256=?",
-                       (digest,)).fetchone()
+    row = read_db.fetch_one(conn, 'store.put_content.1', "SELECT content_id, codec, data FROM content.contents WHERE sha256=?", (digest,))
     if row is not None:
         existing = (get_content(conn, row["content_id"]) if row["codec"] == "upload-refs-v1"
                     else _decode(row["codec"], row["data"]))
@@ -191,8 +191,7 @@ def put_content(conn: sqlite3.Connection, data: bytes) -> int:
 def put_raw_upload(conn: sqlite3.Connection, data: bytes) -> int:
     """Keep canonical original bytes addressable, storing large fields by immutable ID."""
     digest = hashlib.sha256(data).digest()
-    existing = conn.execute(
-        "SELECT content_id FROM content.contents WHERE sha256=?", (digest,)).fetchone()
+    existing = read_db.fetch_one(conn, 'store.put_raw_upload.1', "SELECT content_id FROM content.contents WHERE sha256=?", (digest,))
     if existing is not None:
         if get_content(conn, existing[0]) != data:
             raise ValueError("content hash collision or corruption")
@@ -206,8 +205,7 @@ def put_raw_upload(conn: sqlite3.Connection, data: bytes) -> int:
         value = parent.pop(path[-1])
         encoded = value.encode() if path == ("log",) else canonical_json(value)
         ref = put_content(conn, encoded)
-        if conn.execute("SELECT codec FROM content.contents WHERE content_id=?",
-                        (ref,)).fetchone()[0] == "upload-refs-v1":
+        if read_db.fetch_one(conn, 'store.put_raw_upload.2', "SELECT codec FROM content.contents WHERE content_id=?", (ref,))[0] == "upload-refs-v1":
             # A JSON detail can itself equal a previously uploaded item. Keep
             # reference graphs one level deep, including for such valid inputs.
             return put_content(conn, data)
@@ -219,8 +217,7 @@ def put_raw_upload(conn: sqlite3.Connection, data: bytes) -> int:
 
 
 def get_content(conn: sqlite3.Connection, content_id: int) -> bytes | None:
-    row = conn.execute("SELECT sha256, codec, data FROM content.contents WHERE content_id=?",
-                       (content_id,)).fetchone()
+    row = read_db.fetch_one(conn, 'store.get_content.1', "SELECT sha256, codec, data FROM content.contents WHERE content_id=?", (content_id,))
     if row is None:
         return None
     if row["codec"] == "upload-refs-v1":
@@ -229,8 +226,7 @@ def get_content(conn: sqlite3.Connection, content_id: int) -> bytes | None:
         for path, ref in manifest["refs"]:
             if path not in (["log"], ["detail"], ["case", "spec"]):
                 raise ValueError("invalid upload reference path")
-            child = conn.execute(
-                "SELECT codec FROM content.contents WHERE content_id=?", (ref,)).fetchone()
+            child = read_db.fetch_one(conn, 'store.get_content.2', "SELECT codec FROM content.contents WHERE content_id=?", (ref,))
             if child is None or child[0] not in ("raw", "zlib"):
                 raise ValueError(f"missing or invalid upload reference {ref}")
             value = get_content(conn, ref)

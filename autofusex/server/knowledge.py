@@ -8,6 +8,7 @@ shorter (e.g. two-character Chinese words). The table stays small, so the
 LIKE fallback is cheap.
 """
 from __future__ import annotations
+from autofusex.server import db as read_db
 
 import json
 import re
@@ -77,11 +78,9 @@ def create(conn, principal: Principal, fields: dict, *, confidence: str, status:
     now = now_ms()
     evidence = None
     if issue is not None:
-        rounds = [dict(r) for r in conn.execute(
-            "SELECT round_no, kind, fix_version, outcome, pass_count, fail_count, invalid_count FROM issue_rounds "
+        rounds = [dict(r) for r in read_db.fetch_all(conn, 'knowledge.create.1', "SELECT round_no, kind, fix_version, outcome, pass_count, fail_count, invalid_count FROM issue_rounds "
             "WHERE issue_id=? ORDER BY round_no", (issue["issue_id"],))]
-        samples = [r[0] for r in conn.execute(
-            "SELECT c.case_key FROM issue_cases ic JOIN cases c ON c.case_id=ic.case_id WHERE ic.issue_id=? "
+        samples = [r[0] for r in read_db.fetch_all(conn, 'knowledge.create.2', "SELECT c.case_key FROM issue_cases ic JOIN cases c ON c.case_id=ic.case_id WHERE ic.issue_id=? "
             "AND ic.role='affected' ORDER BY ic.added_at LIMIT 5", (issue["issue_id"],))]
         evidence = {"issue_id": issue["issue_id"], "dimension": issue["dimension"], "backend": issue["backend"],
                     "case_count": issue["case_count"], "sample_cases": samples, "rounds": rounds,
@@ -136,8 +135,7 @@ def set_status(store: Store, principal: Principal, knowledge_id: str, body: dict
             raise IssueError("not_found", "knowledge not found", 404)
         conn.execute("INSERT INTO audit_log(at, actor, action, detail) VALUES(?,?,?,?)",
                      (now_ms(), principal.user_id, "knowledge.status", f"{knowledge_id} {status}"))
-        for row in conn.execute("SELECT target_id FROM knowledge_links WHERE knowledge_id=? AND target_kind='issue'",
-                                (knowledge_id,)).fetchall():
+        for row in read_db.fetch_all(conn, 'knowledge.action.1', "SELECT target_id FROM knowledge_links WHERE knowledge_id=? AND target_kind='issue'", (knowledge_id,)):
             event(conn, row[0], principal.user_id, "knowledge_status", None, None, f"{knowledge_id} {status}")
         return {"knowledge_id": knowledge_id, "status": status}
     return idempotent(store, principal, f"knowledge-status:{knowledge_id}", body.pop("request_key", None), body,
@@ -191,8 +189,8 @@ def search(conn, *, q=None, kind=None, op=None, dtype=None, backend=None, confid
                 where.append("(k.title LIKE ? ESCAPE '\\' OR k.keywords LIKE ? ESCAPE '\\' "
                              "OR k.body_md LIKE ? ESCAPE '\\')")
                 args.extend(["%" + _escape(term) + "%"] * 3)
-    rows = conn.execute(f"SELECT {_COLUMNS} FROM knowledge k WHERE {' AND '.join(where)} "
-                        "ORDER BY k.knowledge_no DESC LIMIT ?", args + [limit]).fetchall()
+    rows = read_db.fetch_all(conn, 'knowledge.search.1', f"SELECT {_COLUMNS} FROM knowledge k WHERE {' AND '.join(where)} "
+                        "ORDER BY k.knowledge_no DESC LIMIT ?", args + [limit])
     items = [_row(r) for r in rows]
     cursor = rows[-1]["knowledge_no"] if len(rows) == limit else None
     return {"items": items, "next_cursor": cursor}
@@ -203,30 +201,36 @@ def _escape(value: str) -> str:
 
 
 def get(conn, knowledge_id: str, *, include_unpublished=False) -> dict:
-    row = conn.execute(f"SELECT {_COLUMNS}, body_md FROM knowledge WHERE knowledge_id=?", (knowledge_id,)).fetchone()
-    if row is None or (row["status"] != "published" and not include_unpublished):
-        raise IssueError("not_found", "knowledge not found", 404)
-    out = _row({k: row[k] for k in row.keys() if k != "body_md"}, body=row["body_md"])
-    out["links"] = [dict(r) for r in conn.execute(
-        "SELECT target_kind, target_id FROM knowledge_links WHERE knowledge_id=?", (knowledge_id,))]
-    return out
+    with read_db.snapshot(conn):
+        row = read_db.fetch_one(conn, 'knowledge.get.1', f"SELECT {_COLUMNS}, body_md FROM knowledge WHERE knowledge_id=?", (knowledge_id,))
+        if row is None or (row["status"] != "published" and not include_unpublished):
+            raise IssueError("not_found", "knowledge not found", 404)
+        out = _row({k: row[k] for k in row.keys() if k != "body_md"}, body=row["body_md"])
+        out["links"] = [dict(r) for r in read_db.fetch_all(conn, 'knowledge.get.2', "SELECT target_kind, target_id FROM knowledge_links WHERE knowledge_id=?", (knowledge_id,))]
+        return out
 
 
 def related(conn, issue: dict, limit=5) -> list:
     """Published knowledge that shares the issue's backend, newest verified first."""
-    rows = conn.execute(
-        f"SELECT {_COLUMNS} FROM knowledge WHERE status='published' AND backends LIKE ? "
-        "ORDER BY (kind=?) DESC, (confidence='verified') DESC, knowledge_no DESC LIMIT ?",
-        ("%," + _escape(issue["backend"]) + ",%",
+    rows = read_db.fetch_all(conn, 'knowledge.related.1', f"SELECT {_COLUMNS} FROM knowledge WHERE status='published' AND backends LIKE ? "
+        "ORDER BY (kind=?) DESC, (confidence='verified') DESC, knowledge_no DESC LIMIT ?", ("%," + _escape(issue["backend"]) + ",%",
          {"function": "bugfix_function", "accuracy": "bugfix_accuracy"}.get(issue["dimension"], "perf_tuning"),
-         limit)).fetchall()
+         limit))
     return [{"knowledge_id": r["knowledge_id"], "title": r["title"], "kind": r["kind"],
              "confidence": r["confidence"]} for r in rows]
 
 
 def export_jsonl(conn):
     """Yield one JSON line per published entry, for external RAG indexing."""
-    for row in conn.execute(f"SELECT {_COLUMNS}, body_md FROM knowledge WHERE status='published' "
-                            "ORDER BY knowledge_no"):
-        item = _row({k: row[k] for k in row.keys() if k != "body_md"}, body=row["body_md"])
-        yield json.dumps(item, ensure_ascii=False) + "\n"
+    after = 0
+    with read_db.snapshot(conn):
+        while True:
+            rows = read_db.fetch_all(conn, 'knowledge.export_page',
+                f"SELECT {_COLUMNS}, body_md FROM knowledge WHERE status='published' "
+                "AND knowledge_no>? ORDER BY knowledge_no LIMIT 200", (after,))
+            if not rows:
+                return
+            for row in rows:
+                item = _row({k: row[k] for k in row.keys() if k != "body_md"}, body=row["body_md"])
+                yield json.dumps(item, ensure_ascii=False) + chr(10)
+            after = rows[-1]['knowledge_no']
