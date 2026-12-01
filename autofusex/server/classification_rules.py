@@ -87,14 +87,18 @@ def plan(store, rules, *, summary_only=True, progress=None):
         # Rules are corrective evidence and must be able to repair records
         # already stamped with the current classifier version.  Restricting
         # this scan to old versions would preserve earlier misclassifications.
-        for scanned, row in enumerate(conn.execute("SELECT e.*,c.case_key FROM executions e JOIN cases c ON c.case_id=e.case_id WHERE function_status IN ('gen_fail','ascgraph_fail','compile_fail','runtime_fail','build_fail','timeout')"), 1):
+        for scanned, row in enumerate(conn.execute("SELECT e.*,c.case_key,s.exec_id AS summary_id,s.summary AS persisted_summary FROM executions e JOIN cases c ON c.case_id=e.case_id LEFT JOIN execution_error_summaries s ON s.exec_id=e.exec_id AND s.detail_content_id IS e.detail_content_id AND s.log_content_id IS e.log_content_id AND s.fallback IS e.log_summary AND s.extractor_version=1 WHERE function_status IN ('gen_fail','ascgraph_fail','compile_fail','runtime_fail','build_fail','timeout')"), 1):
             if progress and scanned % 1000 == 0: progress(scanned, len(changes))
             # The public detail/list APIs derive the displayed summary from
             # saved Shape evidence; the originally reported summary may only
             # contain an outer SubprocException/InductorError wrapper.
             from .plog_summary import attach
             displayed = dict(row)
-            attach(conn, displayed)
+            if row['summary_id'] is not None:
+                displayed['log_summary'] = row['persisted_summary']
+            else:
+                attach(conn, displayed, store.classification_summary_cache, evidence=(
+                    row['detail_content_id'], row['log_content_id'], row['log_summary']))
             text = str(displayed['log_summary'] or '')
             if not summary_only:
                 text += '\n' + '\n'.join(str(x) for x in (get_content(conn, row['log_content_id']) if row['log_content_id'] else None, get_content(conn, row['detail_content_id']) if row['detail_content_id'] else None) if x)

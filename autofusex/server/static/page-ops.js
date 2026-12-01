@@ -211,6 +211,17 @@ async function settingsPanel(mode = "platform", selectTab = (tab,job) => go("ops
   rulesText.value = JSON.stringify(ruleData.rules || [], null, 2);
   const ruleOut = el("div", {role: "status", "aria-live": "polite", class: "panel"}, "预览结果将在这里显示。预览不会修改数据。");
   let ruleBusy = false;
+  const ruleButtons = [];
+  let remoteBusy = Boolean(ruleData.busy);
+  const setRuleBusy = () => ruleButtons.forEach(button => { button.disabled = ruleBusy || remoteBusy; });
+  const ruleButton = (props, text) => { const button = el("button", props, text); ruleButtons.push(button); setRuleBusy(); return button; };
+  const pollBusy = async () => {
+    if (!rulesText.isConnected) return;
+    try { remoteBusy = Boolean((await api("/api/admin/classification/rules")).busy); setRuleBusy(); }
+    catch (_) { /* Retry on the next poll. */ }
+    finally { if (rulesText.isConnected) setTimeout(pollBusy, 3000); }
+  };
+  setTimeout(pollBusy, 3000);
   let ruleRevision = ruleData.revision;
   let preview = null;
   const backups = el("select", {}, el("option", {value:""}, "选择历史备份"), (ruleData.history || []).map(h => el("option", {value:String(h.id)}, "版本 " + h.revision + " · " + time(h.at))));
@@ -221,6 +232,7 @@ async function settingsPanel(mode = "platform", selectTab = (tab,job) => go("ops
   const saveRules = async apply => {
     if (ruleBusy) return;
     ruleBusy = true;
+    setRuleBusy();
     ruleOut.textContent = !apply ? "正在预览，请稍候……只读取日志摘要，不会修改数据。" : "正在保存规则，请稍候……";
     try {
       const rules = JSON.parse(rulesText.value);
@@ -250,7 +262,7 @@ async function settingsPanel(mode = "platform", selectTab = (tab,job) => go("ops
       const job = await api("/api/admin/classification/jobs", {method:"POST", body:{request_key:rkey(), rules:saved["classification.rules"].value, preview_id:preview.id}});
       await selectTab("jobs",job.job_id);
     } catch (err) { ruleOut.replaceChildren(el("div", {class:"error-box",role:"alert"}, String(err.message || err))); }
-    finally { ruleBusy = false; }
+    finally { ruleBusy = false; setRuleBusy(); }
   };
   const save = async () => {
     const changes = {}, base = {};
@@ -269,7 +281,7 @@ async function settingsPanel(mode = "platform", selectTab = (tab,job) => go("ops
     } catch (err) { ruleOut.textContent = err.message; }
   };
   const platform = el("section", { class: "panel config-panel" }, el("h2", {}, "平台配置"), el("div", { class: "config-actions config-actions-top" }, el("button", { class: "primary", onclick: save }, "保存配置"), out), grid);
-  if (mode === "rules") return el("section", {class:"panel config-panel"}, el("h3", {}, "日志分类规则"), el("p", { class: "config-intro" }, "规则会同时用于新上报数据和存量刷新；匹配字段是页面显示的日志摘要。"), el("div", { class: "config-actions" }, el("button", { onclick: loadBuiltin }, "补全内置规则"), backups, el("button", {onclick:restoreBackup}, "载入备份")), rulesText, el("div", { class: "config-actions" }, el("button", { onclick: () => saveRules(false) }, "预览命中"), el("button", {onclick:() => saveRules("save")}, "保存规则"), el("button", { class: "primary", onclick: () => saveRules(true) }, "保存并刷新"), ruleOut));
+  if (mode === "rules") return el("section", {class:"panel config-panel"}, el("h3", {}, "日志分类规则"), el("p", { class: "config-intro" }, "规则会同时用于新上报数据和存量刷新；匹配字段是页面显示的日志摘要。"), el("div", { class: "config-actions" }, el("button", { onclick: loadBuiltin }, "补全内置规则"), backups, el("button", {onclick:restoreBackup}, "载入备份")), rulesText, el("div", { class: "config-actions" }, ruleButton({ onclick: () => saveRules(false) }, "预览命中"), ruleButton({onclick:() => saveRules("save")}, "保存规则"), ruleButton({ class: "primary", onclick: () => saveRules(true) }, "保存并刷新"), ruleOut));
   return el("div", {}, platform,
     el("h3", {}, `全局与特征必选回归用例（${pins.length}）`),
     pins.length ? el("table", { class: "grid" }, el("tbody", {}, pins.map(p => el("tr", {}, el("td", {}, p.scope === "global" ? "全局" : p.scope_value), el("td", {}, el("a", { href: "#", class: "mono small", onclick: e => { e.preventDefault(); openCase(p.case_key); } }, p.case_key)),

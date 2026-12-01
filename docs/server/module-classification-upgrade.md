@@ -167,3 +167,7 @@ classification_mlir.py 支持只读清单预览、离线应用和回滚，只修
 “保存并刷新”先保存规则，再 POST /api/admin/classification/jobs（request_key、规则快照）。请求立即返回持久化 job_id，页面跳转 #ops?tab=jobs&job=ID；每三秒读取任务状态，支持刷新或收藏此地址。GET 同路径列出最近 30 个任务，GET /ID 返回进度、失败原因、每条规则的更新数量与前 50 条结果样本。
 
 任务依次显示扫描摘要、更新分类、更新关联问题、重建统计、完成/失败。同一时间只允许一个活动任务。同一用户重复提交同 request_key 和同规则返回同一任务，不会重复写入。规则快照与状态保存在 core.db.classification_jobs；最终完成状态和分类修改在同一个事务提交。服务重启后继续未完成任务；尚未提交的事务由 SQLite 回滚后重新规划。保存规则成功而提交任务失败时，规则仍对新上报数据生效，可在刷新记录确认没有活动任务后重新提交。
+
+2026-12-01：分类预览按 detail/log 内容 ID 与原始 fallback 摘要缓存页面错误摘要，使用独立的进程内 LRU（最多 300000 条 / 128 MiB），规则修改后复用摘要，仍逐条匹配全部失败执行。扫描直接使用已查询的内容 ID，避免逐条再次查询 executions。缓存不保存缺失日志的提取结果，证据引用变化后自动重新提取。服务重启或缓存淘汰后仍需重新提取；首次预览仍有完整扫描成本。预览快照与提交范围保持原有语义。
+
+历史摘要补齐仅处理 function_status 为 gen_fail、ascgraph_fail、compile_fail、runtime_fail、build_fail、timeout 的执行；功能通过的精度失败、性能问题、普通成功以及 unsupported/invalid 均不读取 detail/log、不写摘要。写入前再次核对功能失败状态及内容引用。脚本可重复执行，按批提交。
