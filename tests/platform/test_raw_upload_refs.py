@@ -29,6 +29,29 @@ def test_upload_preserves_original_and_detail(env):
     assert hashlib.sha256(canonical_json(original)).digest() == row['content_hash']
 
 
+def test_success_upload_stores_compact_detail_without_log(env):
+    store, ingestor, principal = env
+    detail = {
+        'contexts': {'execution': {
+            'ascir_sources': '[{"shape_index": 0, "source": "large"}]',
+            'diagnostics': json.dumps({'error': 'verbose', 'shapes': {'0': {'error': 'verbose'}}}),
+        }},
+        'shape_views': {'0': {'shape_log': 'verbose'}},
+        'diagnostic_view': {'shape_log': 'verbose'},
+        'stage_timeline': [{'state': 'finished'}],
+        'lifecycle': [{'event': 'started'}],
+        'plog_errors': ['[ERROR] verbose'],
+    }
+    upload(ingestor, principal, body([item('compact-success-001', detail=detail,
+                                            log='verbose log')]))
+    row = store.reader().execute('SELECT detail_content_id,log_content_id FROM executions').fetchone()
+    saved = json.loads(get_content(store.reader(), row['detail_content_id']))
+    assert 'shape_views' not in saved and 'diagnostic_view' not in saved
+    assert 'stage_timeline' not in saved and 'lifecycle' not in saved
+    assert 'plog_errors' not in saved
+    assert 'ascir_sources' not in saved['contexts']['execution']
+
+
 @pytest.mark.parametrize('payload', [{}, {'log': '', 'detail': {}, 'case': {'spec': {}}},
                                      {'log': None, 'detail': None, 'case': {'spec': None}},
                                      {'detail': {'refs': [], 'payload': 'literal'}}])
