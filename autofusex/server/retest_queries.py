@@ -84,15 +84,15 @@ def list_manual(store: Store, principal: Principal, limit: int = 50) -> list:
             "SUM(status IN ('pending','leased')) AS running, SUM(result='pass') AS passed, "
             "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, SUM(result='skip') AS skipped, "
             "SUM(result='invalid' OR status='invalid') AS invalid "
-            ", SUM(status='cancelled') AS cancelled FROM retest_tasks WHERE issue_id='' AND batch IS NOT NULL GROUP BY requested_by,batch "
+            ", SUM(status='cancelled') AS cancelled FROM retest_tasks INDEXED BY retest_manual_summary WHERE issue_id='' AND batch IS NOT NULL GROUP BY requested_by,batch "
             "ORDER BY MIN(task_id) DESC LIMIT ?", (limit,))]
         assignments = {(b['requested_by'], b['batch']): [] for b in batches}
         participants = {(b['requested_by'], b['batch']): [] for b in batches}
         if batches:
             marks = ",".join("?" for _ in batches)
             for row in db.fetch_all(conn, 'retests.batch_assignments',
-                "SELECT requested_by,batch, assigned_user AS user_id, COUNT(*) AS tasks FROM retest_tasks "
-                f"WHERE issue_id='' AND batch IN ({marks}) GROUP BY requested_by,batch, assigned_user "
+                "SELECT requested_by,batch, assigned_user AS user_id, COUNT(*) AS tasks FROM retest_tasks INDEXED BY retest_manual_summary "
+                f"WHERE issue_id='' AND batch IS NOT NULL AND batch IN ({marks}) GROUP BY requested_by,batch, assigned_user "
                 "ORDER BY assigned_user", tuple(b['batch'] for b in batches)):
                 key = (row['requested_by'], row['batch'])
                 if key in assignments:

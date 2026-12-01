@@ -863,6 +863,10 @@ DROP TABLE coverage_skipped_tasks;
 
 # Repair completed rounds after migration 45 converted coverage failures to skips.
 CORE.append((46, None))
+CORE.append((47, """
+CREATE INDEX retest_manual_summary ON retest_tasks(requested_by,batch,created_at,status,result,assigned_user)
+WHERE issue_id='' AND batch IS NOT NULL;
+"""))
 
 CONTENT = [
     (1, """

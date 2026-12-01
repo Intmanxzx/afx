@@ -119,3 +119,33 @@ Offline schema/data migrations, backup consistency and aggregate rebuild functio
 are the explicit exceptions in test_query_boundary.py. New direct or dynamic SQL
 outside those functions fails the boundary test. Writes and transaction controls
 remain with their existing owners.
+
+### 2026-12-01 production validation
+
+Completed business read migration and boundary checks; platform suite 671 passed,
+then the final query/index checks and issue tests 128 passed. Production snapshot
+comparison preserved seven full response payloads. The source+chip overview timed
+out on the old code; removing its unnecessary executions join made it succeed.
+
+The first production trial exposed issue-page and retest-summary timeouts under
+live uploads, so the service was rolled back immediately. The final revision limits
+issues before calculating member counts and adds migration 47's covering partial
+retest_manual_summary index. Existing ordering and response values are preserved.
+
+Final deployment: afx, platform-unified-db-20261201, with the existing three read
+processes and dependencies pinned to the prior deployment. 40 staging requests,
+64 production loopback requests and 24 public HTTPS requests passed. The production
+observation covered eight rounds spaced ten seconds apart under continuing uploads;
+no query timeouts, database-lock errors or automatic restarts were observed. This
+is a short smoke/soak check, not a long-term capacity guarantee.
+
+Loopback median/max milliseconds: source case list 29.98/119.48, source+chip
+pipeline 38.35/581.00, issue list 34.30/1211.45, retest list 564.46/1121.14.
+51 installed server Python files matched the deployment wheel; wheel SHA-256:
+061d7a39391573ad003a48fb3ab2cb0642101092cffd8fdc8900375ceeac1772.
+
+Evidence and pre-change service unit are stored at
+/srv/afx-platform/private/unified-db-20261201. The prior deployment remains
+platform-issue-round-latest-20261201. Rollback restores afx-platform.service.before,
+runs systemctl daemon-reload and restarts afx-platform; migration 47 only adds an
+index and is compatible with the prior application.

@@ -100,12 +100,18 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
         pages = (total + limit - 1) // limit
         if page is not None:
             page = min(page, max(1, pages)); offset = (page - 1) * limit
+        # Limit the issue cohort before counting its members. Otherwise SQLite
+        # evaluates the correlated count for every issue before the sort/limit.
         rows = db.fetch_all(conn, 'issues.page', f"SELECT {_ISSUE_COLUMNS}, "
             f"(SELECT COUNT(DISTINCT ic.case_id) {membership} WHERE {match}) AS matched_case_count "
-            f"FROM issues {clause} ORDER BY "
+            f"FROM (SELECT * FROM issues {clause} ORDER BY "
             "CASE WHEN owner_user IS NOT NULL AND lease_id IS NOT NULL THEN 0 ELSE 1 END, "
             "CASE treatment WHEN 'high' THEN 0 WHEN 'normal' THEN 1 WHEN 'low' THEN 2 ELSE 3 END, "
-            f"{_ISSUE_RANK}, case_count DESC, issue_no DESC LIMIT ? OFFSET ?", [*match_args, *args, limit, offset])
+            f"{_ISSUE_RANK}, case_count DESC, issue_no DESC LIMIT ? OFFSET ?) AS issues "
+            "ORDER BY CASE WHEN owner_user IS NOT NULL AND lease_id IS NOT NULL THEN 0 ELSE 1 END, "
+            "CASE treatment WHEN 'high' THEN 0 WHEN 'normal' THEN 1 WHEN 'low' THEN 2 ELSE 3 END, "
+            f"{_ISSUE_RANK}, case_count DESC, issue_no DESC",
+            [*match_args, *args, limit, offset])
         items = [_display_issue(row) for row in rows]
         for item in items:
             item["backends"] = affected_backends(conn, item["issue_id"])

@@ -156,3 +156,21 @@ def test_scan_batches_cancel_close_and_keep_transaction():
             list(rows)
     assert db.scalar(conn, 'scan.recovered', 'SELECT 42') == 42
     conn.close()
+
+
+def test_source_chip_selector_does_not_join_execution_details(env):
+    store, _, _ = env
+    plan = selection(search.visual_query('source:nnsmith,baize', chips='a2a3'))
+    assert 'JOIN executions' not in plan.sql
+    assert 'execution_heads' in plan.sql
+    assert 'cases_source' in ' '.join(r[3] for r in store.reader().execute(
+        'EXPLAIN QUERY PLAN '+plan.sql, plan.args))
+
+
+def test_manual_summary_has_covering_index(env):
+    store, _, _ = env
+    plan = ' '.join(r[3] for r in store.reader().execute(
+        "EXPLAIN QUERY PLAN SELECT requested_by,batch,MIN(created_at),COUNT(*),SUM(status='pending') "
+        "FROM retest_tasks INDEXED BY retest_manual_summary "
+        "WHERE issue_id='' AND batch IS NOT NULL GROUP BY requested_by,batch"))
+    assert 'COVERING INDEX retest_manual_summary' in plan

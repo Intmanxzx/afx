@@ -127,11 +127,14 @@ def source_case_selector(query):
         return None
     case_sql, case_args = query.case_sql()
     head_sql, head_args = query.head_sql()
-    source = execution_source(head_sql)
+    columns = set(re.findall(r'\be\.([a-z_]+)', head_sql))
+    source = ('execution_heads h' if columns <= {'backend', 'npu_arch'} else
+              f'execution_heads h JOIN {execution_source(head_sql)} ON e.exec_id=h.exec_id')
     head_sql = head_sql.replace("e.backend", "h.backend").replace("e.npu_arch", "h.npu_arch")
     return (f"SELECT c.case_id FROM cases c WHERE {case_sql} AND EXISTS ("
-            f"SELECT 1 FROM execution_heads h JOIN {source} ON e.exec_id=h.exec_id "
-            f"WHERE h.case_id=c.case_id AND {head_sql})", [*case_args, *head_args])
+            f"SELECT 1 FROM {source} WHERE h.case_id=c.case_id AND {head_sql})",
+            [*case_args, *head_args])
+
 
 
 def comparison_join(query):
