@@ -165,3 +165,17 @@ Deployed as platform-ops-query-20261201. Full platform tests: 672 passed; final
 operations tests: 38 passed. Six two-request rounds on loopback and six on public
 HTTPS succeeded; recent loopback rounds were 0.47–0.79s with no automatic restart.
 Rollback unit: /srv/afx-platform/private/unified-db-20261201/ops.service.before.
+
+Operations historical aggregates now share a bounded Store-local ReadCache using
+30-second buckets. Concurrent misses share one calculation; failed reads are not
+cached. Keys retain client/filter scope. SQL uses the first request's exact rolling
+window, rather than rounding its cutoff. Online state, runtime, daemon controls,
+queue counts and diagnostic windows are read on every request; response dictionaries
+are rebuilt so cached rows cannot be changed by response assembly. The cache is
+128 entries / 8 MiB and is separate from data-version-invalidated page caches.
+
+Validated expiration, concurrent miss sharing, Store isolation and live client
+state updates. Platform suite: 674 passed. Deployed platform-ops-cache-20261201;
+six loopback and six public rounds of the two ops APIs passed. A calculation round
+was 561/621ms and subsequent cached rounds 38–59ms. No automatic restart.
+Rollback unit: /srv/afx-platform/private/unified-db-20261201/cache.service.before.

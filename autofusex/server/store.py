@@ -66,6 +66,8 @@ class Store:
         self._local = threading.local()
         from autofusex.server.read_cache import ReadCache
         self.response_cache = ReadCache(max_entries=128, max_bytes=32 * 1024 * 1024, size=len)
+        self.ops_stats_cache = ReadCache(max_entries=128, max_bytes=8 * 1024 * 1024,
+                                         size=lambda value: len(repr(value).encode()) + 64)
         # A full preview scans well beyond the small interactive-page cache.
         self.classification_summary_cache = ReadCache(
             max_entries=300000, max_bytes=128 * 1024 * 1024,
