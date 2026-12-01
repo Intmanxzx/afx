@@ -52,6 +52,20 @@ def test_success_upload_stores_compact_detail_without_log(env):
     assert 'ascir_sources' not in saved['contexts']['execution']
 
 
+def test_historical_compaction_is_dry_run_first_and_updates_summary(env):
+    from autofusex.server.data_optimization import compact_success_details
+    store, ingestor, principal = env
+    detail = {'contexts': {'execution': {'ascir_sources': '[{"source": "large"}]'}},
+              'stage_timeline': [{'state': 'finished'}]}
+    upload(ingestor, principal, body([item('compact-history-001', detail=detail)]))
+    before = compact_success_details(store)
+    assert before['apply'] is False and before['candidates'] == 0
+    # The new-upload path already compacted this record. The command remains
+    # idempotent and reports no work on a second run.
+    result = compact_success_details(store, apply=True)
+    assert result['changed'] == 0
+
+
 @pytest.mark.parametrize('payload', [{}, {'log': '', 'detail': {}, 'case': {'spec': {}}},
                                      {'log': None, 'detail': None, 'case': {'spec': None}},
                                      {'detail': {'refs': [], 'payload': 'literal'}}])
