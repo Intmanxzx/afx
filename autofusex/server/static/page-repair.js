@@ -1,6 +1,6 @@
 "use strict";
 // 修复闭环: issue list with a subway-style status track, and the issue detail drawer.
-import { el, api, qs, rkey, time, label, fmt, archLabel, STATUS_LABEL } from "./core.js";
+import { el, api, qs, rkey, time, label, fmt, archLabel, STATUS_LABEL, errorBox } from "./core.js";
 import { select, pagination, statusChip } from "./widgets.js";
 import { PAGES, go, openCase } from "./router.js";
 import { DEFAULT_BACKENDS, TREATMENTS, REPAIR_DEFAULT_RESULTS, REPAIR_DEFAULT_STATUSES } from "./result-filter.js";
@@ -92,10 +92,16 @@ PAGES.repair = async (root, params) => {
 };
 export async function issueDrawer(issueId) {
   openDrawer(el("div", { class: "empty" }, "加载中…"));
-  const [issue, cases, history, regression] = await Promise.all([api("/api/issues/" + issueId),
+  let issue, cases, history, regression;
+  try {
+    [issue, cases, history, regression] = await Promise.all([api("/api/issues/" + issueId),
     api("/api/issues/" + issueId + "/cases?scope=current"),
     api("/api/issues/" + issueId + "/cases?scope=history"),
     api("/api/issues/" + issueId + "/cases?role=regression")]);
+  } catch (err) {
+    openDrawer(errorBox(err), el("button", { onclick: () => issueDrawer(issueId) }, "重试"));
+    return;
+  }
   const rounds = el("div");
   for (const r of issue.rounds) rounds.append(roundPanel(issueId, r));
   const adminBox = isAdmin() && !["resolved", "closed"].includes(issue.status) ? el("div", { class: "toolbar" },
