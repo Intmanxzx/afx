@@ -75,6 +75,19 @@ def case_traits(conn, case_id: int) -> dict:
             "categories": ",".join(categories) or "uncategorized", "primary": primary_category(categories)}
 
 
+def _source_digest(source: str, *parts) -> bytes:
+    """NNSmith keeps its historical key; other sources get their own namespace."""
+    return _digest(*parts) if source == 'nnsmith' else _digest('case-source', source, *parts)
+
+
+def issue_sources(conn, issue_id: str) -> tuple[str, ...]:
+    """Return distinct case sources for an issue's affected evidence."""
+    return tuple(row[0] for row in read_db.fetch_all(
+        conn, 'issues.issue_sources',
+        "SELECT DISTINCT c.case_source FROM issue_cases ic JOIN cases c USING(case_id) "
+        "WHERE ic.issue_id=? AND ic.role='affected' ORDER BY c.case_source", (issue_id,)))
+
+
 _PLOG_PREFIX = re.compile(
     r"^\[ERROR\]\s+\w+\([^)]*\):\d{4}-\d{2}-\d{2}-\d{2}:\d{2}:\d{2}"
     r"(?:\.\d+)*\s+\[[^\]\r\n]+:\d+\]\d*\s*", re.I)
@@ -104,7 +117,7 @@ def function_signature(execution, traits):
     norm = normalize(execution["log_summary"]) or "No diagnostic evidence"
     attribution = status + ":" + stage
     # Graph composition is a filter trait, not part of a functional failure.
-    sig = _digest("function", attribution, norm)
+    sig = _source_digest(traits['case_source'], "function", attribution, norm)
     return sig, attribution, f"{attribution}: {norm} ({traits['primary']})"[:300]
 
 
@@ -119,12 +132,13 @@ def accuracy_bucket(execution) -> str:
 
 def accuracy_signature(execution, traits):
     primary = traits["primary"]
+    source = traits['case_source']
     classification = dict(execution).get('accuracy_classification')
     if classification:
         parts = [primary, classification.get('anomaly', 'unknown'), classification['severity'], classification['ratio'], classification['pattern']]
         category = ' · '.join(parts)
-        return _digest('accuracy-v3', *parts), category, '精度失败 · ' + category
-    return _digest("accuracy", primary), primary, f"精度失败 · {primary}"
+        return _source_digest(source, 'accuracy-v3', *parts), category, '精度失败 · ' + category
+    return _source_digest(source, "accuracy", primary), primary, f"精度失败 · {primary}"
 
 
 def slowdown_bucket(ratio: float) -> str:
@@ -137,7 +151,7 @@ def slowdown_bucket(ratio: float) -> str:
 
 def performance_signature(backend, anchor, ratio, traits):
     primary = traits["primary"]
-    return _digest("performance", primary), primary, f"性能问题 · {primary}"
+    return _source_digest(traits['case_source'], "performance", primary), primary, f"性能问题 · {primary}"
 
 
 def failure_dimension(execution) -> str | None:
@@ -174,8 +188,10 @@ def same_function_issue(conn, left, right):
     """Concurrent pre-upgrade repairs can retain IDs for the same new signature."""
     rows = read_db.fetch_all(conn, 'issues.same_function_issue.1', "SELECT category,log_summary,comparison_scope FROM issues WHERE issue_id IN (?,?) "
                         "AND dimension='function' AND cluster_generation=2", (left, right))
-    return len(rows) == 2 and rows[0]['comparison_scope'] == rows[1]['comparison_scope'] and rows[0]['category'] == rows[1]['category'] and (
-        normalize(rows[0]['log_summary']) == normalize(rows[1]['log_summary']))
+    return (len(rows) == 2 and rows[0]['comparison_scope'] == rows[1]['comparison_scope']
+            and rows[0]['category'] == rows[1]['category']
+            and normalize(rows[0]['log_summary']) == normalize(rows[1]['log_summary'])
+            and issue_sources(conn, left) == issue_sources(conn, right))
 
 
 # -- clustering hook ------------------------------------------------------------
