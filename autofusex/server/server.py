@@ -415,7 +415,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(issues.claim(store, principal, data(body)))
 
     @route('/api/issues/{issue_id}')
-    def issue_detail(issue_id: str = PathParam(pattern='^[FAP][0-9]{1,9}$'), principal=Depends(identity)):
+    def issue_detail(issue_id: str = PathParam(pattern='^(?:M?[FAP])[0-9]{1,9}$'), principal=Depends(identity)):
         return _success(issues.issue_detail(store, issue_id))
 
     @route('/api/issues/{issue_id}/cases')
@@ -658,7 +658,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def classification_rules(principal=Depends(administrator)):
         from autofusex.server.classification_rules import load_or_builtin, BUILTIN_RULES, history, KEY
         return _success({'rules': load_or_builtin(store), 'builtin_rules': BUILTIN_RULES,
-                         'revision': store.settings()[KEY]['revision'], 'history': history(store)})
+                         'revision': store.settings()[KEY]['revision'], 'history': history(store), 'busy': refresh_jobs.busy()})
 
     @route('/api/admin/classification/rules', 'PUT')
     def put_classification_rules(body: m.ClassificationRules, principal=Depends(administrator)):
@@ -674,9 +674,10 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         from autofusex.server.reclassification import apply_rule_changes
         rules = body.rules if body.rules is not None else load(store)
         if not body.apply: return _success(refresh_jobs.preview(principal.user_id, rules))
-        changes = plan(store, rules)
-        batch = body.batch_id or ('classification-rules-' + str(int(time.time())))
-        return _success({'count': apply_rule_changes(store, batch, changes), 'batch_id': batch, 'applied': True})
+        with refresh_jobs.exclusive():
+            changes = plan(store, rules)
+            batch = body.batch_id or ('classification-rules-' + str(int(time.time())))
+            return _success({'count': apply_rule_changes(store, batch, changes), 'batch_id': batch, 'applied': True})
 
     @route('/api/admin/classification/jobs', 'POST')
     def submit_classification_job(body: m.ClassificationJob, principal=Depends(administrator)):

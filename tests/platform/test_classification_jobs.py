@@ -91,3 +91,28 @@ def test_preview_applies_exact_set_without_rescan(env, monkeypatch):
     assert store.reader().execute('SELECT fail_stage FROM executions WHERE exec_uuid=?',('snapshot-later',)).fetchone()[0]=='unknown_retest'
     with pytest.raises(ValueError): jobs.submit('other','request',rules,preview['preview_id'])
     with pytest.raises(ValueError): jobs.submit('admin','changed',[],preview['preview_id'])
+
+
+def test_preview_and_refresh_share_admission(env, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    import autofusex.server.classification_jobs as module
+    store, _, _ = env
+    jobs = RefreshJobs(store)
+    entered, release = threading.Event(), threading.Event()
+    def slow(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return []
+    monkeypatch.setattr(module, 'plan', slow)
+    with ThreadPoolExecutor(1) as pool:
+        pending = pool.submit(jobs.preview, 'admin', [])
+        assert entered.wait(5)
+        assert jobs.busy()
+        with pytest.raises(ValueError, match='已有预览或刷新'):
+            jobs.preview('admin', [])
+        with pytest.raises(ValueError, match='已有预览或刷新'):
+            jobs.submit('admin', 'blocked', [])
+        release.set()
+        assert pending.result()['count'] == 0
+    assert not jobs.busy()
