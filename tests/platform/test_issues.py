@@ -725,6 +725,28 @@ def test_numbered_pages(world):
     assert shrunk['page'] == shrunk['total_pages'] == shrunk['total'] == 1
 
 
+def test_default_current_issue_page_does_not_materialize_all_members(monkeypatch, world):
+    from autofusex.server import db
+    seed_failures(world)
+    sqls = []
+    original_one, original_all = db.fetch_one, db.fetch_all
+
+    def capture_one(conn, name, sql, parameters=(), **kwargs):
+        if name in {'issues.count', 'issues.page'}:
+            sqls.append(sql)
+        return original_one(conn, name, sql, parameters, **kwargs)
+
+    def capture_all(conn, name, sql, parameters=(), **kwargs):
+        if name in {'issues.count', 'issues.page'}:
+            sqls.append(sql)
+        return original_all(conn, name, sql, parameters, **kwargs)
+
+    monkeypatch.setattr(db, 'fetch_one', capture_one)
+    monkeypatch.setattr(db, 'fetch_all', capture_all)
+    issues.list_issues(world.store, scope='current')
+    assert sqls and all('WITH matched AS MATERIALIZED' not in sql for sql in sqls)
+
+
 @pytest.mark.parametrize('kwargs', [dict(page=0), dict(page=-1), dict(page=1.5),
                                     dict(page=True), dict(page=1, after='1:1:1'),
                                     dict(page=1, limit=201)])
