@@ -333,7 +333,7 @@ def test_current_membership_backfill_preserves_candidate_evidence(world):
     assert evidence == [tuple(r) for r in conn.execute('SELECT * FROM issue_cases WHERE issue_id=?', (original,))]
     historical = issues.issue_cases(world.store, original, scope='history')['cases'][0]
     assert historical['run_kind'] == 'verify' and historical['function_status'] == 'pass'
-    assert historical['head_function_status'] == 'compile_fail'
+    assert historical['head_function_status'] == 'pass'
     assert historical['current_issue_id'] != original and historical['result'] == 'pass'
     target = historical['current_issue_id']
     current = issues.issue_cases(world.store, target, scope='current')['cases'][0]
@@ -1272,3 +1272,81 @@ def test_claimed_issues_precede_unclaimed_high_priority(world):
     rows = issues.list_issues(world.store, page=1, limit=2)['issues']
     assert [r['issue_id'] for r in rows] == [ids[1], ids[0]]
     assert issues.list_issues(world.store, page=2, limit=2)['issues'][0]['issue_id'] == ids[2]
+
+
+@pytest.mark.parametrize('scope', ['current', 'history', 'regression'])
+def test_issue_case_latest_includes_candidate_runs_in_time_order(world, scope):
+    world.upload([item('latest-initial', 980, status='compile_fail', fail_stage='mlir', summary='ERROR latest')])
+    issue_id = issues.list_issues(world.store)['issues'][0]['issue_id']
+    if scope != 'current':
+        with world.store.write() as conn:
+            if scope == 'history':
+                conn.execute('DELETE FROM issue_current WHERE issue_id=?', (issue_id,))
+            else:
+                conn.execute("UPDATE issue_cases SET role='regression' WHERE issue_id=?", (issue_id,))
+    kwargs = dict(role='regression') if scope == 'regression' else dict(scope=scope)
+
+    def latest():
+        return issues.issue_cases(world.store, issue_id, **kwargs)['cases'][0]
+
+    world.upload([item('latest-verify', 980, created=4000)], kind='verify')
+    assert latest()['head_exec_uuid'] == 'latest-verify'
+    assert latest()['head_run_kind'] == 'verify'
+    assert latest()['head_function_status'] == 'pass'
+    assert latest()['exec_uuid'] == 'latest-initial'  # historical evidence stays intact
+    world.upload([item('late-arrival', 980, created=2000)], kind='regress')
+    world.upload([item('other-backend', 980, backend='af-legacy', created=9000),
+                  item('other-chip', 980, npu_arch='other', created=9000)], kind='verify')
+    assert latest()['head_exec_uuid'] == 'latest-verify'
+    world.upload([item('latest-regress', 980, status='runtime_fail', created=4000)], kind='regress')
+    assert latest()['head_exec_uuid'] == 'latest-regress'  # tie breaks by exec_id, never prefers pass
+    with world.store.write() as conn:
+        conn.execute('UPDATE cases SET case_revision=case_revision+1 WHERE case_key=?', (seed(980),))
+    assert latest()['head_exec_uuid'] is None
+    assert latest()['function_status'] == 'compile_fail'
+
+
+@pytest.mark.parametrize('scenario', ['regress', 'verify', 'historical', 'admin', 'candidate', 'invalid', 'fail', 'cancelled'])
+def test_migration_repairs_finished_coverage_rounds_without_overriding_workflow(world, scenario):
+    from autofusex.server import schema
+    issue_id = seed_failures(world)['schedule']['issue_id']
+    lease = issues.claim(world.store, world.agent, dict(request_key=world.key(), issue_id=issue_id, agent_id='repair'))
+    issues.verify(world.store, world.agent, issue_id, dict(FIX, request_key=world.key(), lease_id=lease['lease_id']))
+    with world.store.write() as conn:
+        if scenario != 'verify':
+            conn.execute("UPDATE issue_rounds SET kind='regress' WHERE issue_id=?", (issue_id,))
+        conn.execute("UPDATE retest_tasks SET status='invalid',result='invalid',detail='no_autofuse_coverage',finished_at=1234 WHERE issue_id=?", (issue_id,))
+        retests._maybe_finish(conn, issue_id, 1)
+        finished = conn.execute('SELECT finished_at FROM issue_rounds WHERE issue_id=?', (issue_id,)).fetchone()[0]
+        if scenario == 'historical':
+            conn.execute('UPDATE issues SET round_no=2 WHERE issue_id=?', (issue_id,))
+            conn.execute("INSERT INTO issue_rounds(issue_id,round_no,kind,started_at,fix_version,fix_sha256) VALUES(?,2,'verify',1235,?,?)", (issue_id,FIX['fix_version'],FIX['fix_sha256']))
+        elif scenario == 'admin':
+            issues.event(conn, issue_id, 'root', 'admin_status_changed', 'claimed', 'claimed', 'keep here')
+        elif scenario == 'candidate':
+            conn.execute("UPDATE issues SET fix_sha256=? WHERE issue_id=?", ('b'*64, issue_id))
+        elif scenario in {'invalid', 'fail', 'cancelled'}:
+            state = 'invalid' if scenario == 'invalid' else ('done' if scenario == 'fail' else 'cancelled')
+            result = 'fail' if scenario == 'fail' else 'invalid'
+            conn.execute("UPDATE retest_tasks SET status=?,result=?,detail='other reason' WHERE task_id=(SELECT MIN(task_id) FROM retest_tasks WHERE issue_id=?)", (state,result,issue_id))
+        conn.execute('DELETE FROM schema_migrations WHERE version IN (45,46)')
+    # Exercise the actual startup migration, including old invalid -> skip conversion.
+    import sqlite3
+    with sqlite3.connect(world.store.core_path, isolation_level=None) as migration_conn:
+        schema.apply(migration_conn, 'main', schema.CORE)
+    rnd = world.store.reader().execute('SELECT * FROM issue_rounds WHERE issue_id=? AND round_no=1', (issue_id,)).fetchone()
+    assert rnd['finished_at'] == finished
+    expected = {'invalid':'invalid', 'fail':'failed', 'cancelled':'invalid'}.get(scenario, 'passed')
+    assert rnd['outcome'] == expected
+    state = world.issue(issue_id)['status']
+    if scenario == 'regress':
+        assert state == 'summarizing'
+    elif scenario == 'verify':
+        assert state == 'regressing'
+        assert world.issue(issue_id)['round_no'] == 2
+    else:
+        assert state == 'claimed'
+    before = [tuple(r) for r in world.store.reader().execute('SELECT * FROM issue_rounds')]
+    with world.store.write() as conn:
+        retests.repair_coverage_rounds(conn)
+    assert before == [tuple(r) for r in world.store.reader().execute('SELECT * FROM issue_rounds')]
