@@ -43,6 +43,19 @@ COMPARISONS = {
     ),
 }
 _TERM = re.compile(r"^(-?)([a-z]+):(.+)$")
+# Extend this set when a new generated case-key prefix is introduced.
+CASE_KEY_PREFIXES = "EF"
+_EXACT_CASE_KEY = re.compile(fr"[{CASE_KEY_PREFIXES}][0-9A-Za-z]{{26}}", re.IGNORECASE)
+
+
+def is_long_case_key(text: str | None) -> bool:
+    """Return whether text is a full-length generated case key.
+
+    Issue IDs also begin with ``F``/``A``/``P`` followed by digits, so the
+    issue list only auto-routes the long ``E...``/``F...`` case-key forms.
+    Explicit case searches continue to use the broader parser below.
+    """
+    return bool(text and _EXACT_CASE_KEY.fullmatch(text.strip()))
 
 
 def _terms(text: str) -> list[str]:
@@ -174,7 +187,10 @@ def parse(text: str | None) -> Query | None:
         raise SearchError(f"at most {MAX_TERMS} terms")
     query = Query(text=text.strip())
     for position, term in enumerate(terms):
-        if re.fullmatch(r"[EFef][0-9A-Za-z]{3,26}", term) or re.fullmatch(r"[BM]:\S{1,200}", term):
+        if _EXACT_CASE_KEY.fullmatch(term):
+            query.case.append(("c.case_key = ?", [term.upper()]))
+            continue
+        if re.fullmatch(r"[EFef][0-9A-Za-z]{3,25}", term) or re.fullmatch(r"[BM]:\S{1,200}", term):
             prefix = term if term[1] == ":" else term.upper()
             query.case.append(("c.case_key >= ? AND c.case_key < ?", [prefix, prefix + "\uffff"]))
             continue

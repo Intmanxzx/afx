@@ -48,6 +48,12 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
         raise IssueError("invalid", "page and after cannot be combined")
     if scope not in {"all", "current"}:
         raise IssueError("invalid", "scope must be all or current")
+    # The issue page's single search box is also used to find a problem by a
+    # full case key. Route the long generated key through the indexed case
+    # membership query instead of applying a broad issue-text LIKE predicate
+    # and then counting every related case.
+    if case_q is None and search.is_long_case_key(q):
+        case_q, q = q.strip(), None
     query = search.visual_query(case_q, results, selected_backends or backend, chips)
     if query and results and results != 'none':
         from autofusex.server.result_categories import category_sql
