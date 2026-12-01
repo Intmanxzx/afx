@@ -177,9 +177,17 @@ def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='
         rows = db.fetch_all(store.reader(), 'issues.current_cases',
             "SELECT ic.case_id,c.case_key,ic.npu_arch,ic.backend,e.exec_uuid,e.run_kind, "
             "e.function_status,e.fail_stage,e.accuracy_status,e.accuracy_ref,e.invalid_reason, "
-            "ic.issue_id AS current_issue_id,1 AS is_current,NULL AS result "
+            "ic.issue_id AS current_issue_id,1 AS is_current,NULL AS result, "
+            "he.function_status AS head_function_status,he.fail_stage AS head_fail_stage, "
+            "he.accuracy_status AS head_accuracy_status,he.accuracy_ref AS head_accuracy_ref, "
+            "he.invalid_reason AS head_invalid_reason,he.exec_uuid AS head_exec_uuid,he.run_kind AS head_run_kind "
             "FROM issue_current ic JOIN cases c USING(case_id) JOIN executions e ON e.exec_id=ic.exec_id "
-            "WHERE ic.issue_id=? ORDER BY ic.case_id,ic.npu_arch,ic.backend LIMIT ? OFFSET ?", (issue_id, limit, offset))
+            "LEFT JOIN executions he ON he.exec_id=(SELECT latest.exec_id FROM executions latest "
+            "WHERE latest.case_id=c.case_id AND latest.case_revision=c.case_revision "
+            "AND latest.backend=ic.backend AND latest.npu_arch=ic.npu_arch "
+            "ORDER BY latest.created_at DESC,latest.exec_id DESC LIMIT 1) "
+            "WHERE ic.issue_id=? ORDER BY ic.case_id,ic.npu_arch,ic.backend LIMIT ? OFFSET ?",
+            (issue_id, limit, offset))
         return dict(cases=[dict(r) for r in rows], next_cursor=offset+limit if len(rows)==limit else None)
     history = " AND (cur.issue_id IS NULL OR cur.issue_id<>ic.issue_id)" if scope == 'history' else ''
     rows = db.fetch_all(store.reader(), 'issues.history_cases',
@@ -187,11 +195,16 @@ def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='
         "e.function_status,e.fail_stage,e.accuracy_status,e.accuracy_ref,e.invalid_reason,e.exec_uuid,e.run_kind, "
         "cur.issue_id AS current_issue_id,COALESCE(cur.issue_id=ic.issue_id,0) AS is_current, "
         "he.function_status AS head_function_status,he.fail_stage AS head_fail_stage, "
-        "he.accuracy_status AS head_accuracy_status,he.accuracy_ref AS head_accuracy_ref,he.invalid_reason AS head_invalid_reason "
+        "he.accuracy_status AS head_accuracy_status,he.accuracy_ref AS head_accuracy_ref,he.invalid_reason AS head_invalid_reason, "
+        "he.exec_uuid AS head_exec_uuid,he.run_kind AS head_run_kind "
         "FROM issue_cases ic JOIN cases c USING(case_id) LEFT JOIN executions e ON e.exec_id=ic.last_exec_id "
         "LEFT JOIN issue_current cur ON cur.case_id=ic.case_id AND cur.backend=ic.backend AND cur.npu_arch=ic.npu_arch "
-        "LEFT JOIN execution_heads h ON h.case_id=ic.case_id AND h.backend=ic.backend AND h.npu_arch=ic.npu_arch "
-        "LEFT JOIN executions he ON he.exec_id=h.exec_id "
+        "LEFT JOIN executions he ON he.exec_id=(SELECT latest.exec_id FROM executions latest "
+        "WHERE latest.case_id=c.case_id AND latest.case_revision=c.case_revision "
+        "AND latest.backend=ic.backend AND latest.npu_arch=ic.npu_arch "
+        "ORDER BY latest.created_at DESC,latest.exec_id DESC LIMIT 1) "
         "WHERE ic.issue_id=? AND ic.role=? " + history +
         "ORDER BY ic.case_id,ic.npu_arch,ic.backend LIMIT ? OFFSET ?", (issue_id, role, limit, offset))
     return dict(cases=[dict(r) for r in rows], next_cursor=offset+limit if len(rows)==limit else None)
+
+

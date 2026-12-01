@@ -861,6 +861,9 @@ UPDATE issue_rounds SET invalid_count=(SELECT COUNT(*) FROM retest_tasks t
 DROP TABLE coverage_skipped_tasks;
 """))
 
+# Repair completed rounds after migration 45 converted coverage failures to skips.
+CORE.append((46, None))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(
@@ -934,6 +937,16 @@ def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
                 for name, kind in (("classifier_version", "INTEGER"), ("failure_owner", "TEXT")):
                     if name not in columns:
                         conn.execute(f"ALTER TABLE executions ADD COLUMN {name} {kind}")
+            elif sql is None and schema == "main" and version == 46:
+                from autofusex.server.retests import repair_coverage_rounds
+                conn.execute("CREATE INDEX IF NOT EXISTS executions_case_latest ON executions("
+                             "case_id,case_revision,backend,npu_arch,created_at DESC,exec_id DESC)")
+                previous_factory = conn.row_factory
+                try:
+                    conn.row_factory = sqlite3.Row
+                    repair_coverage_rounds(conn)
+                finally:
+                    conn.row_factory = previous_factory
             else:
                 for statement in _statements(sql):
                     conn.execute(_qualify(statement, schema))
