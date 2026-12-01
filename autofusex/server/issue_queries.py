@@ -95,7 +95,10 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
             raise IssueError("invalid", "q must be at most 128 characters")
         where.append("(issue_id LIKE ? OR title LIKE ? OR log_summary LIKE ?)")
         args.extend(["%" + q + "%"] * 3)
-    filtered_membership = bool(query or scope == "current")
+    # A plain current-scope page only needs to test issue_current and count
+    # the issues on the selected page. Materializing every current member
+    # before pagination makes the default page scan the whole execution set.
+    filtered_membership = bool(query)
     cohort = ""
     if filtered_membership:
         # Build matching issue membership once, rather than probing executions
@@ -105,6 +108,8 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
                   f"COUNT(DISTINCT ic.case_id) AS matched_case_count {membership} "
                   f"WHERE {member_predicate} GROUP BY ic.issue_id) ")
         where.append("issues.issue_id IN (SELECT issue_id FROM matched)")
+    elif scope == "current":
+        where.append("EXISTS (SELECT 1 FROM issue_current ic WHERE ic.issue_id=issues.issue_id)")
     offset = 0
     if after is not None:
         try:
