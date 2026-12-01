@@ -1,5 +1,6 @@
 """Execution upload: validation, case/environment upsert, heads and aggregates (design 4.3, 4.4)."""
 from __future__ import annotations
+from autofusex.server import db as read_db
 
 import hashlib
 import json
@@ -261,9 +262,7 @@ class Ingestor:
                                                "message": str(exc)}))
         try:
             with self.store.write() as conn:
-                previous = conn.execute(
-                    "SELECT body_hash, response FROM upload_requests WHERE user_id=? AND request_key=?",
-                    (principal.user_id, request["request_key"])).fetchone()
+                previous = read_db.fetch_one(conn, 'ingest.upload.1', "SELECT body_hash, response FROM upload_requests WHERE user_id=? AND request_key=?", (principal.user_id, request["request_key"]))
                 if previous is not None:
                     if previous["body_hash"] != body_hash:
                         raise UploadError("conflict", "request_key reused with a different body", 409)
@@ -298,8 +297,7 @@ class Ingestor:
 
     # -- dimensions ------------------------------------------------------------
     def _client(self, conn, user_id, client) -> int:
-        row = conn.execute("SELECT last_heartbeat_at FROM clients WHERE user_id=? AND machine_id=?",
-                           (user_id, client['machine_id'])).fetchone()
+        row = read_db.fetch_one(conn, 'ingest._client.1', "SELECT last_heartbeat_at FROM clients WHERE user_id=? AND machine_id=?", (user_id, client['machine_id']))
         if row is not None and row['last_heartbeat_at'] is not None:
             # Execution provenance can lag behind the independently upgraded
             # control agent. Only heartbeat owns the fleet control version.
@@ -307,8 +305,7 @@ class Ingestor:
         return upsert_client(conn, user_id, client)
 
     def _run(self, conn, user_id, client_id, run) -> int:
-        row = conn.execute("SELECT run_id, user_id, client_id, kind FROM runs WHERE run_uuid=?",
-                           (run["run_uuid"],)).fetchone()
+        row = read_db.fetch_one(conn, 'ingest._run.1', "SELECT run_id, user_id, client_id, kind FROM runs WHERE run_uuid=?", (run["run_uuid"],))
         if row is not None:
             if (row["user_id"], row["client_id"], row["kind"]) != (user_id, client_id, run["kind"]):
                 raise UploadError("conflict", "run_uuid belongs to another user, client or kind", 409)
@@ -321,7 +318,7 @@ class Ingestor:
         cached = self._env_ids.get(digest)
         if cached is not None:
             return cached
-        row = conn.execute("SELECT env_id FROM environments WHERE env_hash=?", (digest,)).fetchone()
+        row = read_db.fetch_one(conn, 'ingest._env.1', "SELECT env_id FROM environments WHERE env_hash=?", (digest,))
         if row is None:
             env_id = conn.execute(
                 f"INSERT INTO environments(env_hash, {', '.join(ENV_FIELDS)}) "
@@ -335,7 +332,7 @@ class Ingestor:
         key = (name, kind)
         if key in self._feature_ids:
             return self._feature_ids[key]
-        row = conn.execute("SELECT feature_id, kind FROM feature_registry WHERE name=?", (name,)).fetchone()
+        row = read_db.fetch_one(conn, 'ingest._feature.1', "SELECT feature_id, kind FROM feature_registry WHERE name=?", (name,))
         if row is None:
             feature_id = conn.execute(
                 "INSERT INTO feature_registry(name, kind, groupable, axis, created_at) VALUES(?,?,?,?,?)",
@@ -352,8 +349,7 @@ class Ingestor:
         if key in self._value_ids:
             return self._value_ids[key]
         conn.execute("INSERT OR IGNORE INTO feature_values(feature_id, value) VALUES(?,?)", key)
-        value_id = conn.execute("SELECT value_id FROM feature_values WHERE feature_id=? AND value=?",
-                                key).fetchone()[0]
+        value_id = read_db.fetch_one(conn, 'ingest._value.1', "SELECT value_id FROM feature_values WHERE feature_id=? AND value=?", key)[0]
         if len(self._value_ids) < 200_000:
             self._value_ids[key] = value_id
         return value_id
@@ -362,8 +358,8 @@ class Ingestor:
     def _case(self, conn, case, tie):
         """Return (case_id, revision of this upload, revision is current)."""
         now = now_ms()
-        row = conn.execute("SELECT case_id, case_source, case_revision, graph_fingerprint FROM cases "
-                           "WHERE case_key=?", (case["case_key"],)).fetchone()
+        row = read_db.fetch_one(conn, 'ingest._case.1', "SELECT case_id, case_source, case_revision, graph_fingerprint FROM cases "
+                           "WHERE case_key=?", (case["case_key"],))
         if row is not None and row["case_source"] != case["case_source"]:
             raise UploadError("conflict", f"{case['case_key']} already exists with another source")
         if row is not None:
@@ -372,8 +368,7 @@ class Ingestor:
             # Seeds are deterministic; only imported graphs can be replaced (design 3).
             if case["case_source"] == "nnsmith" or fingerprint is None or fingerprint == row["graph_fingerprint"]:
                 return case_id, revision, True
-            older = conn.execute("SELECT revision FROM case_revisions WHERE case_id=? AND graph_fingerprint=?",
-                                 (case_id, fingerprint)).fetchone()
+            older = read_db.fetch_one(conn, 'ingest._case.2', "SELECT revision FROM case_revisions WHERE case_id=? AND graph_fingerprint=?", (case_id, fingerprint))
             if older is not None:
                 return case_id, older[0], False
             self._retire_heads(conn, case_id, tie)
@@ -431,7 +426,7 @@ class Ingestor:
     def _retire_heads(self, conn, case_id, tie):
         """A replaced graph invalidates every current result of the case (design 3)."""
         dims = aggregates.case_dims(conn, case_id)
-        heads = conn.execute("SELECT exec_id FROM execution_heads WHERE case_id=?", (case_id,)).fetchall()
+        heads = read_db.fetch_all(conn, 'ingest._retire_heads.1', "SELECT exec_id FROM execution_heads WHERE case_id=?", (case_id,))
         for head in heads:
             row = aggregates.head_row(conn, head[0])
             conn.execute("DELETE FROM execution_heads WHERE case_id=? AND backend=? AND npu_arch=?",
@@ -441,8 +436,7 @@ class Ingestor:
 
     # -- executions ------------------------------------------------------------
     def _item(self, conn, user_id, client_id, run_id, run_kind, item, tie):
-        existing = conn.execute("SELECT content_hash FROM executions WHERE exec_uuid=?",
-                                (item["exec_uuid"],)).fetchone()
+        existing = read_db.fetch_one(conn, 'ingest._item.1', "SELECT content_hash FROM executions WHERE exec_uuid=?", (item["exec_uuid"],))
         if existing is not None:
             return ("duplicate" if existing[0] == item["content_hash"] else "conflict"), False
         reported_status, reported_stage = item['function_status'], item['fail_stage']
@@ -497,16 +491,14 @@ class Ingestor:
             return "accepted", True
         if issues.failure_dimension(item) is not None:
             if item["backend"] in self._issue_cfg["backends"]:
-                row = conn.execute("SELECT * FROM executions WHERE exec_id=?", (exec_id,)).fetchone()
+                row = read_db.fetch_one(conn, 'ingest._item.2', "SELECT * FROM executions WHERE exec_id=?", (exec_id,))
                 conn.execute("UPDATE executions SET issue_signature=? WHERE exec_id=?",
                              (issues.execution_signature(conn, row), exec_id))
         return "accepted", False
 
     def _advance_head(self, conn, case_id, exec_id, item, tie) -> bool:
-        head = conn.execute(
-            "SELECT h.exec_id, e.created_at FROM execution_heads h JOIN executions e ON e.exec_id=h.exec_id "
-            "WHERE h.case_id=? AND h.backend=? AND h.npu_arch=?",
-            (case_id, item["backend"], item["npu_arch"])).fetchone()
+        head = read_db.fetch_one(conn, 'ingest._advance_head.1', "SELECT h.exec_id, e.created_at FROM execution_heads h JOIN executions e ON e.exec_id=h.exec_id "
+            "WHERE h.case_id=? AND h.backend=? AND h.npu_arch=?", (case_id, item["backend"], item["npu_arch"]))
         if head is not None and (head["created_at"], head["exec_id"]) > (item["created_at"], exec_id):
             return False  # a late upload of an older execution stays history only
         dims = aggregates.case_dims(conn, case_id)
@@ -528,12 +520,10 @@ class Ingestor:
 def upsert_client(conn, user_id: str, client: dict) -> int:
     """Clients get a stable display name '<user display name>-npu<N>' in order of first appearance."""
     now = now_ms()
-    exists = conn.execute("SELECT client_id FROM clients WHERE user_id=? AND machine_id=?",
-                          (user_id, client["machine_id"])).fetchone()
+    exists = read_db.fetch_one(conn, 'ingest.upsert_client.1', "SELECT client_id FROM clients WHERE user_id=? AND machine_id=?", (user_id, client["machine_id"]))
     if exists is None:
-        ordinal = conn.execute("SELECT COALESCE(MAX(ordinal)+1, 0) FROM clients WHERE user_id=?",
-                               (user_id,)).fetchone()[0]
-        user = conn.execute("SELECT COALESCE(display_name, user_id) FROM users WHERE user_id=?", (user_id,)).fetchone()
+        ordinal = read_db.fetch_one(conn, 'ingest.upsert_client.4', "SELECT COALESCE(MAX(ordinal)+1, 0) FROM clients WHERE user_id=?", (user_id,))[0]
+        user = read_db.fetch_one(conn, 'ingest.upsert_client.2', "SELECT COALESCE(display_name, user_id) FROM users WHERE user_id=?", (user_id,))
         conn.execute("INSERT INTO clients(user_id, machine_id, first_seen_at, last_seen_at, ordinal, display_name) "
                      "VALUES(?,?,?,?,?,?)", (user_id, client["machine_id"], now, now, ordinal,
                                              f"{user[0] if user else user_id}-npu{ordinal}"))
@@ -544,8 +534,7 @@ def upsert_client(conn, user_id: str, client: dict) -> int:
         "afx_version=COALESCE(excluded.afx_version, afx_version), last_seen_at=excluded.last_seen_at",
         (user_id, client["machine_id"], client.get("client_home"), client.get("hostname"), client.get("npu_arch"), client.get("afx_version"),
          now, now))
-    return conn.execute("SELECT client_id FROM clients WHERE user_id=? AND machine_id=?",
-                        (user_id, client["machine_id"])).fetchone()[0]
+    return read_db.fetch_one(conn, 'ingest.upsert_client.3', "SELECT client_id FROM clients WHERE user_id=? AND machine_id=?", (user_id, client["machine_id"]))[0]
 
 
 def dim_bucket(dim: int) -> str:
@@ -579,7 +568,7 @@ def update_settings(store: Store, actor: str, changes: dict, base_revisions: dic
             if key not in DEFAULT_SETTINGS:
                 raise UploadError("invalid", f"unknown setting {key}")
             _check_setting(key, value)
-            row = conn.execute("SELECT revision,value FROM platform_settings WHERE key=?", (key,)).fetchone()
+            row = read_db.fetch_one(conn, 'ingest.update_settings.1', "SELECT revision,value FROM platform_settings WHERE key=?", (key,))
             if base_revisions.get(key) != row["revision"]:
                 raise UploadError("conflict", f"{key} changed since revision {base_revisions.get(key)}", 409)
             if key == 'classification.rules':

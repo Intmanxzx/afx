@@ -6,6 +6,7 @@ its applied_seq differs from core's ingest_seq (crash between the two files'
 commits, manual edits, threshold change) it is rebuilt from core.db.
 """
 from __future__ import annotations
+from autofusex.server import db as read_db
 
 import math
 import sqlite3
@@ -32,17 +33,14 @@ def ratio_bin(log2_ratio: float) -> int:
 
 def case_dims(conn: sqlite3.Connection, case_id: int):
     dims = [("all", "all")]
-    dims.extend((row[0], row[1]) for row in conn.execute(
-        "SELECT r.name, v.value FROM case_features f JOIN feature_registry r USING(feature_id) "
-        "JOIN feature_values v ON v.value_id=f.value_id WHERE f.case_id=? AND r.groupable=1",
-        (case_id,)))
+    dims.extend((row[0], row[1]) for row in read_db.fetch_all(conn, 'aggregates.case_dims.1', "SELECT r.name, v.value FROM case_features f JOIN feature_registry r USING(feature_id) "
+        "JOIN feature_values v ON v.value_id=f.value_id WHERE f.case_id=? AND r.groupable=1", (case_id,)))
     return dims
 
 
 def head_row(conn: sqlite3.Connection, exec_id: int):
-    return conn.execute(
-        "SELECT exec_id, case_id, backend, npu_arch, function_status, fail_stage, accuracy_status, "
-        "kernel_ns FROM executions WHERE exec_id=?", (exec_id,)).fetchone()
+    return read_db.fetch_one(conn, 'aggregates.head_row.1', "SELECT exec_id, case_id, backend, npu_arch, function_status, fail_stage, accuracy_status, "
+        "kernel_ns FROM executions WHERE exec_id=?", (exec_id,))
 
 
 def apply_stat(conn: sqlite3.Connection, row, dims, sign: int) -> None:
@@ -63,10 +61,8 @@ def apply_perf(conn: sqlite3.Connection, row, dims, sign: int, tie: float) -> No
     """Contribution of `row` paired with every other comparable head of the same case and arch."""
     if not perf_comparable(row):
         return
-    others = conn.execute(
-        "SELECT e.backend, e.function_status, e.accuracy_status, e.kernel_ns FROM execution_heads h "
-        "JOIN executions e ON e.exec_id=h.exec_id WHERE h.case_id=? AND h.npu_arch=? AND h.backend<>?",
-        (row["case_id"], row["npu_arch"], row["backend"])).fetchall()
+    others = read_db.fetch_all(conn, 'aggregates.apply_perf.1', "SELECT e.backend, e.function_status, e.accuracy_status, e.kernel_ns FROM execution_heads h "
+        "JOIN executions e ON e.exec_id=h.exec_id WHERE h.case_id=? AND h.npu_arch=? AND h.backend<>?", (row["case_id"], row["npu_arch"], row["backend"]))
     for other in others:
         if not perf_comparable(other):
             continue
@@ -148,13 +144,13 @@ GROUP BY 1,2,3,4,5,6,7""", (tie,))
 
 
 def consistent(conn: sqlite3.Connection) -> bool:
-    core = conn.execute("SELECT value FROM meta WHERE key='ingest_seq'").fetchone()[0]
-    applied = conn.execute("SELECT value FROM stats.stats_meta WHERE key='applied_seq'").fetchone()[0]
+    core = read_db.fetch_one(conn, 'aggregates.consistent.1', "SELECT value FROM meta WHERE key='ingest_seq'")[0]
+    applied = read_db.fetch_one(conn, 'aggregates.consistent.2', "SELECT value FROM stats.stats_meta WHERE key='applied_seq'")[0]
     return str(core) == str(applied)
 
 
 def advance_seq(conn: sqlite3.Connection) -> None:
     """Called at the end of each write that changed heads; keeps both files in step."""
     conn.execute("UPDATE meta SET value=CAST(value AS INTEGER)+1 WHERE key='ingest_seq'")
-    seq = conn.execute("SELECT value FROM meta WHERE key='ingest_seq'").fetchone()[0]
+    seq = read_db.fetch_one(conn, 'aggregates.advance_seq.1', "SELECT value FROM meta WHERE key='ingest_seq'")[0]
     conn.execute("UPDATE stats.stats_meta SET value=? WHERE key='applied_seq'", (str(seq),))

@@ -174,8 +174,7 @@ class Store:
 def put_content(conn: sqlite3.Connection, data: bytes) -> int:
     """Store bytes once by SHA-256 of the uncompressed content; verify on hit."""
     digest = hashlib.sha256(data).digest()
-    row = conn.execute("SELECT content_id, codec, data FROM content.contents WHERE sha256=?",
-                       (digest,)).fetchone()
+    row = read_db.fetch_one(conn, 'store.put_content.1', "SELECT content_id, codec, data FROM content.contents WHERE sha256=?", (digest,))
     if row is not None:
         existing = (get_content(conn, row["content_id"]) if row["codec"] == "upload-refs-v1"
                     else _decode(row["codec"], row["data"]))
@@ -192,8 +191,7 @@ def put_content(conn: sqlite3.Connection, data: bytes) -> int:
 def put_raw_upload(conn: sqlite3.Connection, data: bytes) -> int:
     """Keep canonical original bytes addressable, storing large fields by immutable ID."""
     digest = hashlib.sha256(data).digest()
-    existing = conn.execute(
-        "SELECT content_id FROM content.contents WHERE sha256=?", (digest,)).fetchone()
+    existing = read_db.fetch_one(conn, 'store.put_raw_upload.1', "SELECT content_id FROM content.contents WHERE sha256=?", (digest,))
     if existing is not None:
         if get_content(conn, existing[0]) != data:
             raise ValueError("content hash collision or corruption")
@@ -207,8 +205,7 @@ def put_raw_upload(conn: sqlite3.Connection, data: bytes) -> int:
         value = parent.pop(path[-1])
         encoded = value.encode() if path == ("log",) else canonical_json(value)
         ref = put_content(conn, encoded)
-        if conn.execute("SELECT codec FROM content.contents WHERE content_id=?",
-                        (ref,)).fetchone()[0] == "upload-refs-v1":
+        if read_db.fetch_one(conn, 'store.put_raw_upload.2', "SELECT codec FROM content.contents WHERE content_id=?", (ref,))[0] == "upload-refs-v1":
             # A JSON detail can itself equal a previously uploaded item. Keep
             # reference graphs one level deep, including for such valid inputs.
             return put_content(conn, data)

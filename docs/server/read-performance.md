@@ -106,3 +106,16 @@ in domain modules; db owns execution policy rather than all business SQL.
 
 Master PR 192 is included: issue case reads preserve latest results for the current
 case revision, and historical no-coverage round corrections remain in lifecycle code.
+
+
+### Read boundary enforcement
+
+All business SELECTs (including ingest, issue transitions and retest lease checks)
+use db on the caller's connection. db.scan provides context-managed fetchmany
+batches (500 rows by default), a 30-second DB-work budget per fetch and optional
+cancellation between batches. Application processing is outside each fetch budget;
+an outer time_limit can enforce an overall deadline. Early exit closes the cursor.
+Offline schema/data migrations, backup consistency and aggregate rebuild functions
+are the explicit exceptions in test_query_boundary.py. New direct or dynamic SQL
+outside those functions fails the boundary test. Writes and transaction controls
+remain with their existing owners.

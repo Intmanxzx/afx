@@ -76,15 +76,15 @@ class RefreshJobs:
         with self.store.write() as conn:
             snapshot = None
             if preview_id:
-                snapshot = conn.execute('SELECT * FROM classification_previews WHERE preview_id=? AND actor=?', (preview_id, actor)).fetchone()
+                snapshot = read_db.fetch_one(conn, 'classification_jobs._submit.2', 'SELECT * FROM classification_previews WHERE preview_id=? AND actor=?', (preview_id, actor))
                 if snapshot is None or snapshot['rules'] != rules:
                     raise ValueError('预览不存在或规则已变化，请重新预览')
-            old = conn.execute('SELECT job_id,rules,preview_id FROM classification_jobs WHERE actor=? AND request_key=?', (actor, request_key)).fetchone()
+            old = read_db.fetch_one(conn, 'classification_jobs._submit.1', 'SELECT job_id,rules,preview_id FROM classification_jobs WHERE actor=? AND request_key=?', (actor, request_key))
             if old:
                 if old['rules'] != rules or old['preview_id'] != preview_id: raise ValueError('request key reused with different rules or preview')
                 job_id = old['job_id']
             else:
-                if conn.execute("SELECT 1 FROM classification_jobs WHERE status IN ('queued','running')").fetchone():
+                if read_db.fetch_one(conn, 'classification_jobs._submit.3', "SELECT 1 FROM classification_jobs WHERE status IN ('queued','running')"):
                     raise ValueError('已有分类刷新任务，请在任务列表查看状态')
                 job_id = str(uuid.uuid4())
                 conn.execute('INSERT INTO classification_jobs(job_id,actor,request_key,rules,status,phase,created_at,updated_at,preview_id) VALUES(?,?,?,?,?,?,?,?,?)',
@@ -104,13 +104,13 @@ class RefreshJobs:
         try:
             while True:
                 with self.store.connect() as conn:
-                    row = conn.execute("SELECT * FROM classification_jobs WHERE status IN ('queued','running') ORDER BY created_at LIMIT 1").fetchone()
+                    row = read_db.fetch_one(conn, 'classification_jobs._run.1', "SELECT * FROM classification_jobs WHERE status IN ('queued','running') ORDER BY created_at LIMIT 1")
                 if row is None: return
                 job_id = row['job_id']
                 try:
                     if row['preview_id']:
                         with self.store.connect() as conn:
-                            snapshot = conn.execute('SELECT changes FROM classification_previews WHERE preview_id=?', (row['preview_id'],)).fetchone()
+                            snapshot = read_db.fetch_one(conn, 'classification_jobs._run.3', 'SELECT changes FROM classification_previews WHERE preview_id=?', (row['preview_id'],))
                         if snapshot is None: raise ValueError('预览快照不存在，请重新预览')
                         changes = json.loads(snapshot['changes'])
                         self._update(job_id, status='running', phase='applying', scanned=len(changes))
@@ -134,7 +134,7 @@ class RefreshJobs:
             with self.lock:
                 self.thread = None
                 with self.store.connect() as conn:
-                    pending = conn.execute("SELECT 1 FROM classification_jobs WHERE status IN ('queued','running')").fetchone()
+                    pending = read_db.fetch_one(conn, 'classification_jobs._run.2', "SELECT 1 FROM classification_jobs WHERE status IN ('queued','running')")
                 if pending:
                     self.thread = threading.Thread(target=self._run, daemon=True)
                     self.thread.start()

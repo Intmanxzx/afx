@@ -3,6 +3,7 @@
 This is an offline historical-data operation, not a client classification rule.
 It preserves status and original evidence, and records reversible stage changes.
 """
+from autofusex.server import db as read_db
 import json
 import re
 
@@ -129,32 +130,32 @@ def reason(row, detail):
 def plan(conn):
     """Build a reviewable manifest; latest heads are identified for replay export."""
     changes = []
-    rows = conn.execute(
+    with read_db.scan(conn, 'historical_retest.plan',
         "SELECT e.*, c.case_key, (h.exec_id IS NOT NULL) AS is_head "
         "FROM executions e JOIN cases c ON c.case_id=e.case_id LEFT JOIN execution_heads h "
         "ON h.case_id=e.case_id AND h.backend=e.backend AND h.npu_arch=e.npu_arch AND h.exec_id=e.exec_id "
         "WHERE e.capture_version<2 "
         "AND e.function_status IN ('build_fail','gen_fail','ascgraph_fail','compile_fail','runtime_fail') "
-        "AND COALESCE(e.fail_stage,'') NOT IN ('unknown_retest','environment') ORDER BY e.exec_id")
-    for row in rows:
-        why = reason(row, get_content(conn, row["detail_content_id"]) if row["detail_content_id"] else None)
-        if why is None:
-            continue
-        before = [row[k] for k in FIELDS]
-        after = [row["function_status"], STAGE, "unknown", row["classifier_version"]]
-        changes.append({"exec_id": row["exec_id"], "exec_uuid": row["exec_uuid"],
-                        "case_key": row["case_key"], "backend": row["backend"], "npu_arch": row["npu_arch"],
-                        "is_head": bool(row["is_head"]), "reason": why, "before": before, "after": after})
+        "AND COALESCE(e.fail_stage,'') NOT IN ('unknown_retest','environment') ORDER BY e.exec_id") as rows:
+        for row in rows:
+            why = reason(row, get_content(conn, row["detail_content_id"]) if row["detail_content_id"] else None)
+            if why is None:
+                continue
+            before = [row[k] for k in FIELDS]
+            after = [row["function_status"], STAGE, "unknown", row["classifier_version"]]
+            changes.append({"exec_id": row["exec_id"], "exec_uuid": row["exec_uuid"],
+                            "case_key": row["case_key"], "backend": row["backend"], "npu_arch": row["npu_arch"],
+                            "is_head": bool(row["is_head"]), "reason": why, "before": before, "after": after})
     return changes
 
 
 def apply(store, batch_id, changes):
     """Apply exactly the reviewed manifest, refusing stale records atomically."""
     with store.write() as conn:
-        if conn.execute("SELECT 1 FROM classification_changes WHERE batch_id=?", (batch_id,)).fetchone():
+        if read_db.fetch_one(conn, 'historical_retest.apply.1', "SELECT 1 FROM classification_changes WHERE batch_id=?", (batch_id,)):
             raise ValueError("batch already exists")
         for change in changes:
-            row = conn.execute("SELECT * FROM executions WHERE exec_id=?", (change["exec_id"],)).fetchone()
+            row = read_db.fetch_one(conn, 'historical_retest.apply.2', "SELECT * FROM executions WHERE exec_id=?", (change["exec_id"],))
             if (row is None or row["exec_uuid"] != change["exec_uuid"]
                     or [row[k] for k in FIELDS] != change["before"]):
                 raise ValueError("record changed after preview; rebuild manifest")

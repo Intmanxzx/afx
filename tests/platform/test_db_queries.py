@@ -133,3 +133,26 @@ def test_timeout_covers_fetch_and_slow_reads_are_logged(caplog, monkeypatch):
         assert 'outcome=timeout' in caplog.text
     finally:
         conn.close()
+
+
+def test_scan_batches_cancel_close_and_keep_transaction():
+    conn = sqlite3.connect(':memory:')
+    conn.execute('CREATE TABLE items(id INTEGER)')
+    conn.executemany('INSERT INTO items VALUES (?)', [(i,) for i in range(12)])
+    cancel = False
+    with db.scan(conn, 'scan.cancel', 'SELECT id FROM items', batch_size=3,
+                 cancelled=lambda: cancel) as rows:
+        assert [next(rows) for _ in range(3)] == [(0,), (1,), (2,)]
+        cancel = True
+        with pytest.raises(db.QueryCancelled):
+            next(rows)
+    assert conn.in_transaction
+    conn.rollback()
+    with db.scan(conn, 'scan.early', 'SELECT 1 UNION ALL SELECT 2', batch_size=1) as rows:
+        assert next(rows) == (1,)
+    assert list(rows) == []
+    with pytest.raises(db.QueryTimeout):
+        with db.scan(conn, 'scan.timeout', EXPENSIVE, timeout=0) as rows:
+            list(rows)
+    assert db.scalar(conn, 'scan.recovered', 'SELECT 42') == 42
+    conn.close()

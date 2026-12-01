@@ -96,3 +96,68 @@ def fetch_one(conn, name, sql, parameters=(), *, timeout=TIMEOUT_SECONDS):
 def scalar(conn, name, sql, parameters=(), *, timeout=TIMEOUT_SECONDS):
     row = fetch_one(conn, name, sql, parameters, timeout=timeout)
     return row[0] if row is not None else None
+
+
+@contextmanager
+def scan(conn, name, sql, parameters=(), *, batch_size=500, timeout=30.0, cancelled=None):
+    """Bound memory and each DB fetch; processing time is not a query deadline.
+
+    Callers own the snapshot/transaction and must use this context manager even
+    when stopping early. Cancellation is checked between batches. An enclosing
+    time_limit still bounds the complete operation when required.
+    """
+    if batch_size < 1:
+        raise ValueError('batch_size must be positive')
+    cursor = None
+    rows = 0
+    elapsed = 0.0
+    outcome = 'closed'
+
+    def step(action):
+        nonlocal elapsed
+        started = time.monotonic()
+        try:
+            with time_limit(conn, timeout):
+                return action()
+        finally:
+            elapsed += time.monotonic() - started
+
+    def batches():
+        nonlocal rows, outcome
+        while True:
+            if cancelled is not None and cancelled():
+                outcome = 'cancelled'
+                raise QueryCancelled(name)
+            batch = step(lambda: cursor.fetchmany(batch_size))
+            if not batch:
+                outcome = 'ok'
+                return
+            rows += len(batch)
+            yield from batch
+
+    iterator = None
+    try:
+        cursor = step(lambda: conn.execute(sql, parameters))
+        iterator = batches()
+        yield iterator
+    except QueryTimeout:
+        outcome = 'timeout'
+        raise
+    except QueryCancelled:
+        outcome = 'cancelled'
+        raise
+    except BaseException:
+        outcome = 'error'
+        raise
+    finally:
+        if iterator is not None:
+            iterator.close()
+        if cursor is not None:
+            cursor.close()
+        level = logging.WARNING if outcome not in ('ok', 'closed') or elapsed >= SLOW_SECONDS else logging.DEBUG
+        _LOG.log(level, 'db query=%s elapsed_ms=%.1f rows=%d outcome=%s sql=%s',
+                 name, elapsed * 1000, rows, outcome, sql)
+
+
+class QueryCancelled(RuntimeError):
+    """A background reader was cancelled between batches."""

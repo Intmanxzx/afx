@@ -6,6 +6,7 @@ idempotent by request_key and guarded by the issue lease: only the lease holder
 can move an issue forward; the web UI cannot bypass it.
 """
 from __future__ import annotations
+from autofusex.server import db as read_db
 
 import hashlib
 import json
@@ -65,10 +66,9 @@ def primary_category(categories) -> str:
 
 
 def case_traits(conn, case_id: int) -> dict:
-    row = conn.execute("SELECT case_key, case_source, case_revision, op_types, dtypes, node_count FROM cases "
-                       "WHERE case_id=?", (case_id,)).fetchone()
-    categories = sorted(r[0] for r in conn.execute(
-        "SELECT v.value FROM case_features f JOIN feature_registry r USING(feature_id) "
+    row = read_db.fetch_one(conn, 'issues.case_traits.1', "SELECT case_key, case_source, case_revision, op_types, dtypes, node_count FROM cases "
+                       "WHERE case_id=?", (case_id,))
+    categories = sorted(r[0] for r in read_db.fetch_all(conn, 'issues.case_traits.2', "SELECT v.value FROM case_features f JOIN feature_registry r USING(feature_id) "
         "JOIN feature_values v ON v.value_id=f.value_id WHERE f.case_id=? AND r.name='op_category'", (case_id,)))
     return {"case_key": row["case_key"], "case_source": row["case_source"], "revision": row["case_revision"],
             "ops": row["op_types"] or "", "dtypes": row["dtypes"] or "", "node_count": row["node_count"] or 0,
@@ -172,8 +172,8 @@ def accuracy_execution(conn, execution):
 
 def same_function_issue(conn, left, right):
     """Concurrent pre-upgrade repairs can retain IDs for the same new signature."""
-    rows = conn.execute("SELECT category,log_summary,comparison_scope FROM issues WHERE issue_id IN (?,?) "
-                        "AND dimension='function' AND cluster_generation=2", (left, right)).fetchall()
+    rows = read_db.fetch_all(conn, 'issues.same_function_issue.1', "SELECT category,log_summary,comparison_scope FROM issues WHERE issue_id IN (?,?) "
+                        "AND dimension='function' AND cluster_generation=2", (left, right))
     return len(rows) == 2 and rows[0]['comparison_scope'] == rows[1]['comparison_scope'] and rows[0]['category'] == rows[1]['category'] and (
         normalize(rows[0]['log_summary']) == normalize(rows[1]['log_summary']))
 
@@ -181,15 +181,13 @@ def same_function_issue(conn, left, right):
 # -- clustering hook ------------------------------------------------------------
 def _setting(conn, key):
     from autofusex.server.store import DEFAULT_SETTINGS
-    row = conn.execute("SELECT value FROM platform_settings WHERE key=?", (key,)).fetchone()
+    row = read_db.fetch_one(conn, 'issues._setting.1', "SELECT value FROM platform_settings WHERE key=?", (key,))
     return json.loads(row[0]) if row else DEFAULT_SETTINGS[key]
 
 
 def _execution(conn, exec_id):
-    return conn.execute(
-        "SELECT exec_id, case_id, case_revision, backend, npu_arch, function_status, fail_stage, accuracy_status, "
-        "accuracy_ref, max_abs_err, max_rel_err, kernel_ns, log_summary, created_at, detail_content_id, log_content_id FROM executions WHERE exec_id=?",
-        (exec_id,)).fetchone()
+    return read_db.fetch_one(conn, 'issues._execution.1', "SELECT exec_id, case_id, case_revision, backend, npu_arch, function_status, fail_stage, accuracy_status, "
+        "accuracy_ref, max_abs_err, max_rel_err, kernel_ns, log_summary, created_at, detail_content_id, log_content_id FROM executions WHERE exec_id=?", (exec_id,))
 
 
 def config(conn) -> dict:
@@ -247,7 +245,7 @@ def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserv
     target_id = None
     if signature:
         from autofusex.server.issue_pairs import scope_for, scoped_signature
-        source = conn.execute("SELECT * FROM issues WHERE issue_id=?", (source_id,)).fetchone() if source_id else None
+        source = read_db.fetch_one(conn, 'issues.reconcile.3', "SELECT * FROM issues WHERE issue_id=?", (source_id,)) if source_id else None
         # Receipt judgement retains the submitted scope even if today's Legacy
         # evidence moved. A failed candidate must not become a successful skip.
         scoped_sig = scoped_signature(signature[0], source['comparison_scope'] if source else scope_for(conn, execution))
@@ -263,14 +261,12 @@ def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserv
     conn.execute("UPDATE executions SET issue_signature=? WHERE exec_id=?",
                  (signature[0] if signature else None, execution['exec_id']))
     if source_id is None:
-        previous = conn.execute("SELECT issue_id FROM issue_current WHERE case_id=? AND backend=? AND npu_arch=?",
-                                (execution['case_id'],execution['backend'],execution['npu_arch'])).fetchone()
+        previous = read_db.fetch_one(conn, 'issues.reconcile.2', "SELECT issue_id FROM issue_current WHERE case_id=? AND backend=? AND npu_arch=?", (execution['case_id'],execution['backend'],execution['npu_arch']))
         if target_id:
             conn.execute("INSERT INTO issue_current VALUES(?,?,?,?,?) ON CONFLICT(case_id,backend,npu_arch) "
                          "DO UPDATE SET issue_id=excluded.issue_id,exec_id=excluded.exec_id",
                          (execution['case_id'],execution['backend'],execution['npu_arch'],target_id,execution['exec_id']))
-        elif execution['function_status'] != 'pass' or measured or not previous or conn.execute(
-                "SELECT dimension FROM issues WHERE issue_id=?", (previous[0],)).fetchone()[0] != 'performance':
+        elif execution['function_status'] != 'pass' or measured or not previous or read_db.fetch_one(conn, 'issues.reconcile.4', "SELECT dimension FROM issues WHERE issue_id=?", (previous[0],))[0] != 'performance':
             conn.execute("DELETE FROM issue_current WHERE case_id=? AND backend=? AND npu_arch=?",
                          (execution['case_id'],execution['backend'],execution['npu_arch']))
         if previous and previous[0] != target_id:
@@ -278,11 +274,9 @@ def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserv
                   f"case {execution['case_id']} {execution['backend']} → {target_id or 'none'}")
     if preserve_evidence:
         return target_id
-    rows = conn.execute(
-        "SELECT ic.issue_id, i.dimension, i.status, i.frozen_at FROM issue_cases ic JOIN issues i USING(issue_id) "
+    rows = read_db.fetch_all(conn, 'issues.reconcile.1', "SELECT ic.issue_id, i.dimension, i.status, i.frozen_at FROM issue_cases ic JOIN issues i USING(issue_id) "
         "WHERE ic.case_id=? AND ic.npu_arch=? AND ic.backend=? AND ic.role='affected' "
-        "AND ic.stale=0 AND COALESCE(ic.result,'')<>'skip'",
-        (execution["case_id"], execution["npu_arch"], execution["backend"])).fetchall()
+        "AND ic.stale=0 AND COALESCE(ic.result,'')<>'skip'", (execution["case_id"], execution["npu_arch"], execution["backend"]))
     for row in rows:
         if source_id is not None and row["issue_id"] != source_id:
             continue
@@ -310,13 +304,11 @@ def _timed(row) -> bool:
 
 
 def signature_target(conn, dimension, sig):
-    alias = conn.execute("SELECT issue_id FROM issue_signature_alias WHERE dimension=? AND backend=? AND signature=?",
-                         (dimension, "", sig)).fetchone()
+    alias = read_db.fetch_one(conn, 'issues.signature_target.1', "SELECT issue_id FROM issue_signature_alias WHERE dimension=? AND backend=? AND signature=?", (dimension, "", sig))
     if alias is not None:
-        issue = conn.execute("SELECT * FROM issues WHERE issue_id=?", (alias[0],)).fetchone()
+        issue = read_db.fetch_one(conn, 'issues.signature_target.2', "SELECT * FROM issues WHERE issue_id=?", (alias[0],))
     else:
-        issue = conn.execute("SELECT * FROM issues WHERE dimension=? AND cluster_generation=2 AND signature=?",
-                             (dimension, sig)).fetchone()
+        issue = read_db.fetch_one(conn, 'issues.signature_target.3', "SELECT * FROM issues WHERE dimension=? AND cluster_generation=2 AND signature=?", (dimension, sig))
     return issue
 
 
@@ -326,25 +318,22 @@ def _attach(conn, dimension, backend, sig, category, title, summary, execution, 
     scope = scope_for(conn, execution)
     raw_sig = sig
     sig = scoped_signature(sig, scope)
-    existing = conn.execute(
-        'SELECT i.* FROM issue_current ic JOIN issues i USING(issue_id) '
+    existing = read_db.fetch_one(conn, 'issues._attach.1', 'SELECT i.* FROM issue_current ic JOIN issues i USING(issue_id) '
         'WHERE ic.case_id=? AND ic.backend=? AND ic.npu_arch=? AND ic.exec_id=? '
-        'AND i.dimension=? AND i.comparison_scope=?',
-        (execution['case_id'], backend, execution['npu_arch'], execution['exec_id'], dimension, scope)).fetchone()
+        'AND i.dimension=? AND i.comparison_scope=?', (execution['case_id'], backend, execution['npu_arch'], execution['exec_id'], dimension, scope))
     if existing is not None and (existing['signature'] == sig or existing['canonical_signature'] == sig):
         return existing['issue_id']
     issue = signature_target(conn, dimension, sig)
     similar = None
     if issue is not None and (issue["frozen_at"] is not None or issue['status'] == 'verifying'):
         # A dependency refresh of the same head must not manufacture a successor.
-        member = conn.execute('SELECT exec_id FROM issue_current WHERE issue_id=? AND case_id=? '
-                              'AND backend=? AND npu_arch=?',
-                              (issue['issue_id'], execution['case_id'], backend, execution['npu_arch'])).fetchone()
+        member = read_db.fetch_one(conn, 'issues._attach.2', 'SELECT exec_id FROM issue_current WHERE issue_id=? AND case_id=? '
+                              'AND backend=? AND npu_arch=?', (issue['issue_id'], execution['case_id'], backend, execution['npu_arch']))
         if member is not None and member[0] == execution['exec_id']:
             return issue['issue_id']
         similar = issue
-        issue = conn.execute("SELECT * FROM issues WHERE dimension=? AND canonical_signature=? "
-                             "AND frozen_at IS NULL AND status<>'verifying' ORDER BY issue_no DESC LIMIT 1", (dimension, sig)).fetchone()
+        issue = read_db.fetch_one(conn, 'issues._attach.3', "SELECT * FROM issues WHERE dimension=? AND canonical_signature=? "
+                             "AND frozen_at IS NULL AND status<>'verifying' ORDER BY issue_no DESC LIMIT 1", (dimension, sig))
     if issue is None:
         stored_sig = _digest(sig.hex(), similar["issue_id"], secrets.token_hex(16)) if similar else sig
         cur = conn.execute(
@@ -366,10 +355,9 @@ def _attach(conn, dimension, backend, sig, category, title, summary, execution, 
                          (dimension, "", sig, issue_id))
             event(conn, issue_id, "system", "similar_issue", None, None, similar['issue_id'])
         event(conn, issue_id, "system", "created", None, "open", title[:300])
-        issue = conn.execute("SELECT * FROM issues WHERE issue_id=?", (issue_id,)).fetchone()
+        issue = read_db.fetch_one(conn, 'issues._attach.4', "SELECT * FROM issues WHERE issue_id=?", (issue_id,))
     issue_id = issue["issue_id"]
-    new_case = conn.execute("SELECT 1 FROM issue_cases WHERE issue_id=? AND case_id=? AND role='affected' LIMIT 1",
-                            (issue_id,execution['case_id'])).fetchone() is None
+    new_case = read_db.fetch_one(conn, 'issues._attach.5', "SELECT 1 FROM issue_cases WHERE issue_id=? AND case_id=? AND role='affected' LIMIT 1", (issue_id,execution['case_id'])) is None
     inserted = conn.execute(
         "INSERT OR IGNORE INTO issue_cases(issue_id, case_id, role, npu_arch, case_revision, first_exec_id, "
         "last_exec_id, added_at, backend, result) VALUES(?,?, 'affected', ?,?,?,?,?,?, 'fail')",
@@ -388,8 +376,7 @@ def mark_stale(conn, case_id: int, revision: int) -> None:
     """Imported case graph replaced: its old issue memberships no longer describe the case."""
     conn.execute("DELETE FROM issue_current WHERE case_id=?", (case_id,))
     conn.execute("DELETE FROM case_comparisons WHERE case_id=?", (case_id,))
-    rows = conn.execute("SELECT DISTINCT issue_id FROM issue_cases WHERE case_id=? AND case_revision<? AND stale=0 AND issue_id IN (SELECT issue_id FROM issues WHERE frozen_at IS NULL)",
-                        (case_id, revision)).fetchall()
+    rows = read_db.fetch_all(conn, 'issues.mark_stale.1', "SELECT DISTINCT issue_id FROM issue_cases WHERE case_id=? AND case_revision<? AND stale=0 AND issue_id IN (SELECT issue_id FROM issues WHERE frozen_at IS NULL)", (case_id, revision))
     conn.execute("UPDATE issue_cases SET stale=1 WHERE case_id=? AND case_revision<? AND issue_id IN (SELECT issue_id FROM issues WHERE frozen_at IS NULL)", (case_id, revision))
     for row in rows:
         event(conn, row[0], "system", "case_stale", None, None, f"case {case_id} graph replaced (rev {revision})")
@@ -407,8 +394,7 @@ def idempotent(store: Store, principal: Principal, route: str, request_key, body
         raise IssueError("invalid", "request_key must be a string of 1..128 chars")
     body_hash = hashlib.sha256(json.dumps([route, body], sort_keys=True).encode()).digest()
     with store.write() as conn:
-        row = conn.execute("SELECT body_hash, response FROM agent_requests WHERE user_id=? AND request_key=?",
-                           (principal.user_id, request_key)).fetchone()
+        row = read_db.fetch_one(conn, 'issues.idempotent.1', "SELECT body_hash, response FROM agent_requests WHERE user_id=? AND request_key=?", (principal.user_id, request_key))
         if row is not None:
             if row["body_hash"] != body_hash:
                 raise IssueError("conflict", "request_key reused with a different request", 409)
@@ -422,8 +408,8 @@ def idempotent(store: Store, principal: Principal, route: str, request_key, body
 
 def expire_leases(conn) -> None:
     now = now_ms()
-    for row in conn.execute("SELECT issue_id, status, owner_user, agent_id FROM issues WHERE lease_id IS NOT NULL "
-                            "AND lease_expires_at<=?", (now,)).fetchall():
+    for row in read_db.fetch_all(conn, 'issues.expire_leases.1', "SELECT issue_id, status, owner_user, agent_id FROM issues WHERE lease_id IS NOT NULL "
+                            "AND lease_expires_at<=?", (now,)):
         to_status = "open" if row["status"] == "claimed" else row["status"]
         conn.execute("UPDATE issues SET status=?, owner_user=NULL, agent_id=NULL, lease_id=NULL, "
                      "lease_expires_at=NULL, updated_at=? WHERE issue_id=?", (to_status, now, row["issue_id"]))
@@ -432,7 +418,7 @@ def expire_leases(conn) -> None:
 
 
 def _holder(conn, principal: Principal, issue_id: str, lease_id) -> sqlite3.Row:
-    issue = conn.execute("SELECT * FROM issues WHERE issue_id=?", (issue_id,)).fetchone()
+    issue = read_db.fetch_one(conn, 'issues._holder.1', "SELECT * FROM issues WHERE issue_id=?", (issue_id,))
     if issue is None:
         raise IssueError("not_found", "issue not found", 404)
     if not isinstance(lease_id, str) or issue["lease_id"] != lease_id or issue["owner_user"] != principal.user_id:
@@ -463,12 +449,11 @@ def claim(store: Store, principal: Principal, body: dict):
         raise IssueError("invalid", "dimension must be function, accuracy or performance")
 
     def action(conn):
-        held = conn.execute("SELECT issue_id FROM issues WHERE owner_user=? AND agent_id=? AND lease_id IS NOT NULL",
-                            (principal.user_id, agent_id)).fetchone()
+        held = read_db.fetch_one(conn, 'issues.action.1', "SELECT issue_id FROM issues WHERE owner_user=? AND agent_id=? AND lease_id IS NOT NULL", (principal.user_id, agent_id))
         if held is not None:
             raise IssueError("agent_busy", f"agent already holds {held[0]}; release it first", 409)
         if wanted is not None:
-            issue = conn.execute("SELECT * FROM issues WHERE issue_id=?", (wanted,)).fetchone()
+            issue = read_db.fetch_one(conn, 'issues.action.10', "SELECT * FROM issues WHERE issue_id=?", (wanted,))
             if issue is None:
                 raise IssueError("not_found", "issue not found", 404)
             if issue["treatment"] == "ignore" or issue["status"] in TERMINAL or issue["lease_id"] is not None:
@@ -481,8 +466,8 @@ def claim(store: Store, principal: Principal, body: dict):
             if backend:
                 where.append("EXISTS (SELECT 1 FROM issue_cases ic WHERE ic.issue_id=issues.issue_id AND ic.backend=?)")
                 args.append(backend)
-            issue = conn.execute(f"SELECT * FROM issues WHERE {' AND '.join(where)} "
-                                 "ORDER BY CASE treatment WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, case_count DESC, issue_no LIMIT 1", args).fetchone()
+            issue = read_db.fetch_one(conn, 'issues.action.11', f"SELECT * FROM issues WHERE {' AND '.join(where)} "
+                                 "ORDER BY CASE treatment WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, case_count DESC, issue_no LIMIT 1", args)
             if issue is None:
                 return None
         lease_id = secrets.token_hex(16)
@@ -549,13 +534,13 @@ def _round_users(conn, principal, issue_id, round_no, users=None, inherit=None):
         if not isinstance(users, list) or not users or any(not isinstance(u, str) for u in users):
             raise IssueError('invalid', 'user_ids must be a nonempty user list')
     elif inherit is not None:
-        users = [r[0] for r in conn.execute('SELECT user_id FROM issue_round_users WHERE issue_id=? AND round_no=?', (issue_id, inherit))]
+        users = [r[0] for r in read_db.fetch_all(conn, 'issues._round_users.2', 'SELECT user_id FROM issue_round_users WHERE issue_id=? AND round_no=?', (issue_id, inherit))]
     if not users:
-        owner = conn.execute('SELECT owner_user FROM issues WHERE issue_id=?', (issue_id,)).fetchone()
+        owner = read_db.fetch_one(conn, 'issues._round_users.1', 'SELECT owner_user FROM issues WHERE issue_id=?', (issue_id,))
         users = [owner[0] if owner and owner[0] else principal.user_id]
     users = list(dict.fromkeys(users))
     for user in users:
-        if not conn.execute("SELECT 1 FROM users WHERE user_id=? AND status='active' AND role IN ('admin','developer')", (user,)).fetchone():
+        if not read_db.fetch_one(conn, 'issues._round_users.3', "SELECT 1 FROM users WHERE user_id=? AND status='active' AND role IN ('admin','developer')", (user,)):
             raise IssueError('invalid', 'inactive or unknown user: ' + user)
     conn.executemany('INSERT INTO issue_round_users VALUES(?,?,?)', [(issue_id, round_no, user) for user in users])
 
@@ -563,15 +548,14 @@ def _round_users(conn, principal, issue_id, round_no, users=None, inherit=None):
 def _verify_action(conn, principal, issue_id, body, version, sha, fix_ref):
     from autofusex.server import retests
     if principal.role == 'admin':
-        issue = conn.execute("SELECT * FROM issues WHERE issue_id=?", (issue_id,)).fetchone()
+        issue = read_db.fetch_one(conn, 'issues._verify_action.2', "SELECT * FROM issues WHERE issue_id=?", (issue_id,))
         if issue is None:
             raise IssueError('not_found', 'issue not found', 404)
     else:
         issue = _holder(conn, principal, issue_id, body.get("lease_id"))
     supplemental = issue['frozen_at'] is not None
     if supplemental:
-        if issue['status'] in ('verifying', 'regressing') or conn.execute(
-                "SELECT 1 FROM retest_tasks WHERE issue_id=? AND status IN ('pending','leased')", (issue_id,)).fetchone():
+        if issue['status'] in ('verifying', 'regressing') or read_db.fetch_one(conn, 'issues._verify_action.3', "SELECT 1 FROM retest_tasks WHERE issue_id=? AND status IN ('pending','leased')", (issue_id,)):
             raise IssueError('wrong_state', 'an issue round is already running', 409)
     elif issue["status"] != "claimed":
         raise IssueError("wrong_state", f"verify needs status claimed, issue is {issue['status']}", 409)
@@ -581,9 +565,8 @@ def _verify_action(conn, principal, issue_id, body, version, sha, fix_ref):
         raise IssueError('invalid', 'an exact candidate version and SHA are required')
     # Verify every current member. Historical members that moved to another
     # issue are evidence, not targets for this issue's candidate.
-    cases = conn.execute(
-        "SELECT case_id,npu_arch,backend FROM issue_current WHERE issue_id=? "
-        "ORDER BY case_id,npu_arch,backend", (issue_id,)).fetchall()
+    cases = read_db.fetch_all(conn, 'issues._verify_action.1', "SELECT case_id,npu_arch,backend FROM issue_current WHERE issue_id=? "
+        "ORDER BY case_id,npu_arch,backend", (issue_id,))
     if not cases:
         raise IssueError("no_cases", "issue has no affected cases to verify", 409)
     round_no = issue["round_no"] + 1
@@ -614,7 +597,7 @@ def pin_cases(store: Store, principal: Principal, issue_id: str, body: dict):
         raise IssueError("invalid", "reason must be at most 500 chars")
 
     def action(conn):
-        issue = conn.execute("SELECT * FROM issues WHERE issue_id=?", (issue_id,)).fetchone()
+        issue = read_db.fetch_one(conn, 'issues.action.2', "SELECT * FROM issues WHERE issue_id=?", (issue_id,))
         if issue is None:
             raise IssueError("not_found", "issue not found", 404)
         if principal.role != "admin":
@@ -633,7 +616,7 @@ def pin_cases(store: Store, principal: Principal, issue_id: str, body: dict):
 def _case_ids(conn, keys):
     ids = []
     for key in dict.fromkeys(keys):
-        row = conn.execute("SELECT case_id FROM cases WHERE case_key=?", (key,)).fetchone()
+        row = read_db.fetch_one(conn, 'issues._case_ids.1', "SELECT case_id FROM cases WHERE case_key=?", (key,))
         if row is None:
             raise IssueError("not_found", f"unknown case {key[:64]}", 404)
         ids.append(row[0])
@@ -665,7 +648,7 @@ def close(store: Store, principal: Principal, issue_id: str, body: dict):
         raise IssueError("invalid", "reason is required (1..500 chars)")
 
     def action(conn):
-        issue = conn.execute("SELECT * FROM issues WHERE issue_id=?", (issue_id,)).fetchone()
+        issue = read_db.fetch_one(conn, 'issues.action.3', "SELECT * FROM issues WHERE issue_id=?", (issue_id,))
         if issue is None:
             raise IssueError("not_found", "issue not found", 404)
         if issue["status"] in TERMINAL:
@@ -683,8 +666,8 @@ def merge(store: Store, principal: Principal, issue_id: str, body: dict):
     target_id = body.get("into")
 
     def action(conn):
-        source = conn.execute("SELECT * FROM issues WHERE issue_id=?", (issue_id,)).fetchone()
-        target = conn.execute("SELECT * FROM issues WHERE issue_id=?", (target_id,)).fetchone()
+        source = read_db.fetch_one(conn, 'issues.action.4', "SELECT * FROM issues WHERE issue_id=?", (issue_id,))
+        target = read_db.fetch_one(conn, 'issues.action.5', "SELECT * FROM issues WHERE issue_id=?", (target_id,))
         if source is None or target is None or source["issue_id"] == target["issue_id"]:
             raise IssueError("invalid", "source and target must be two existing issues", 400)
         if source["dimension"] != target["dimension"]:
@@ -737,7 +720,7 @@ def set_treatment(store, principal, issue_id, body):
     if not isinstance(reason, str) or len(reason) > 500:
         raise IssueError("invalid", "reason must be at most 500 characters")
     def action(conn):
-        row = conn.execute("SELECT * FROM issues WHERE issue_id=?", (issue_id,)).fetchone()
+        row = read_db.fetch_one(conn, 'issues.action.6', "SELECT * FROM issues WHERE issue_id=?", (issue_id,))
         if row is None:
             raise IssueError("not_found", "issue not found", 404)
         # Ignoring explicitly withdraws work; stale workers cannot complete it.
@@ -789,7 +772,7 @@ def refresh_classified_executions(conn, exec_ids):
     """Reconcile only changed current heads, in the caller's transaction."""
     cfg = config(conn)
     for exec_id in set(exec_ids):
-        head = conn.execute("SELECT case_id FROM execution_heads WHERE exec_id=?", (exec_id,)).fetchone()
+        head = read_db.fetch_one(conn, 'issues.refresh_classified_executions.1', "SELECT case_id FROM execution_heads WHERE exec_id=?", (exec_id,))
         if head:
             on_head(conn, head[0], exec_id, cfg)
 
@@ -805,7 +788,7 @@ def set_status(store, principal, issue_id, body):
 
     def action(conn):
         from autofusex.server import retests, regression
-        issue = conn.execute('SELECT * FROM issues WHERE issue_id=?', (issue_id,)).fetchone()
+        issue = read_db.fetch_one(conn, 'issues.action.7', 'SELECT * FROM issues WHERE issue_id=?', (issue_id,))
         if issue is None:
             raise IssueError('not_found', 'issue not found', 404)
         if issue['status'] != body.get('expected_status'):
@@ -816,8 +799,8 @@ def set_status(store, principal, issue_id, body):
             raise IssueError('wrong_state', 'merged issues cannot change status; use the merge target', 409)
         if target in ('verifying', 'regressing', 'summarizing') and issue['treatment'] == 'ignore':
             raise IssueError('wrong_state', 'restore an ignored issue before starting work', 409)
-        running = conn.execute("SELECT 1 FROM retest_tasks WHERE issue_id=? AND status IN ('pending','leased')", (issue_id,)).fetchone()
-        latest = conn.execute('SELECT * FROM issue_rounds WHERE issue_id=? ORDER BY round_no DESC LIMIT 1', (issue_id,)).fetchone()
+        running = read_db.fetch_one(conn, 'issues.action.8', "SELECT 1 FROM retest_tasks WHERE issue_id=? AND status IN ('pending','leased')", (issue_id,))
+        latest = read_db.fetch_one(conn, 'issues.action.9', 'SELECT * FROM issue_rounds WHERE issue_id=? ORDER BY round_no DESC LIMIT 1', (issue_id,))
         if target in ('verifying', 'regressing', 'summarizing') and (running or latest and latest['finished_at'] is None):
             raise IssueError('wrong_state', 'return to claimed or open to cancel the running round first', 409)
         if target in ('regressing', 'summarizing'):
@@ -825,7 +808,7 @@ def set_status(store, principal, issue_id, body):
                 raise IssueError('wrong_state', 'latest round must pass on the current candidate', 409)
         if target == 'summarizing' and latest['kind'] != 'regress' and not latest['reuse_regression']:
             # A passed verify only goes straight to summary when no regression was selected.
-            if conn.execute("SELECT 1 FROM issue_cases WHERE issue_id=? AND role='regression'", (issue_id,)).fetchone():
+            if read_db.fetch_one(conn, 'issues.action.12', "SELECT 1 FROM issue_cases WHERE issue_id=? AND role='regression'", (issue_id,)):
                 raise IssueError('wrong_state', 'regression must pass before summarizing', 409)
             if issue['frozen_at'] is None and regression.select(conn, issue, issue['round_no'] + 1):
                 raise IssueError('wrong_state', 'regression candidates must be tested before summarizing', 409)
@@ -849,7 +832,7 @@ def set_status(store, principal, issue_id, body):
             if latest['kind'] != 'verify':
                 raise IssueError('wrong_state', 'submit verification before starting another regression', 409)
             number = issue['round_no'] + 1
-            targets = [tuple(r) for r in conn.execute("SELECT case_id,npu_arch,backend FROM issue_cases WHERE issue_id=? AND role='regression'", (issue_id,))]
+            targets = [tuple(r) for r in read_db.fetch_all(conn, 'issues.action.13', "SELECT case_id,npu_arch,backend FROM issue_cases WHERE issue_id=? AND role='regression'", (issue_id,))]
             if not targets and issue['frozen_at'] is None:
                 targets = [(c, a) for c, a, _ in regression.select(conn, issue, number)]
             if not targets:

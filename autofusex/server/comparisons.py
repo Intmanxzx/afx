@@ -4,6 +4,7 @@ All callers use the same predicates. Fail always means NOT pass, including
 unsupported, missing measurements and unknown outcomes on existing executions.
 Unknown is reserved for a missing backend execution on the current graph/chip.
 """
+from autofusex.server import db as read_db
 from autofusex.server.store import now_ms
 
 SUFFIXES = ('LegacyPassMlirFail', 'LegacyFailMlirPass', 'BothFail', 'BothPass')
@@ -41,8 +42,7 @@ def classify(legacy, mlir, anchor, slowdown):
 
 
 def current_heads(conn, case_id, arch):
-    return {r['backend']: r for r in conn.execute(
-        'SELECT e.* FROM execution_heads h JOIN executions e ON e.exec_id=h.exec_id '
+    return {r['backend']: r for r in read_db.fetch_all(conn, 'comparisons.current_heads.1', 'SELECT e.* FROM execution_heads h JOIN executions e ON e.exec_id=h.exec_id '
         'JOIN cases c ON c.case_id=h.case_id WHERE h.case_id=? AND h.npu_arch=? '
         'AND e.case_revision=c.case_revision', (case_id, arch))}
 
@@ -50,11 +50,11 @@ def current_heads(conn, case_id, arch):
 def refresh(conn, case_id, arch, cfg, *, heads=None):
     """Refresh evidence and return whether classification changed, in caller transaction."""
     heads = current_heads(conn, case_id, arch) if heads is None else heads
-    revision = conn.execute('SELECT case_revision FROM cases WHERE case_id=?', (case_id,)).fetchone()[0]
+    revision = read_db.fetch_one(conn, 'comparisons.refresh.2', 'SELECT case_revision FROM cases WHERE case_id=?', (case_id,))[0]
     legacy, mlir, anchor = (heads.get(name) for name in ('af-legacy', 'af-mlir', cfg['anchor']))
     tags = classify(legacy, mlir, anchor, cfg['slowdown'])
     evidence = tuple(row['exec_id'] if row is not None else None for row in (legacy, mlir, anchor))
-    old = conn.execute('SELECT * FROM case_comparisons WHERE case_id=? AND npu_arch=?', (case_id, arch)).fetchone()
+    old = read_db.fetch_one(conn, 'comparisons.refresh.1', 'SELECT * FROM case_comparisons WHERE case_id=? AND npu_arch=?', (case_id, arch))
     old_tags = tuple(old[k] for k in ('function_tag', 'accuracy_tag', 'performance_tag')) if old else None
     old_evidence = tuple(old[k] for k in ('legacy_exec_id', 'mlir_exec_id', 'anchor_exec_id')) if old else None
     if old is None or old_tags != tags or old_evidence != evidence or old['case_revision'] != revision:
