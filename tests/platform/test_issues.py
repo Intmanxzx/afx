@@ -145,7 +145,7 @@ def test_issue_pass_reuse_is_per_target(world, change):
                              FIX['fix_version'], 'b'*64 if change == 'sha' else FIX['fix_sha256'])
         duplicate = conn.execute('SELECT MAX(task_id) FROM retest_tasks').fetchone()[0]
     if change == 'environment':
-        environment['torch'] = 'different'
+        environment['torch_npu'] = 'different'
     installed = {'af-mlir': dict(version=FIX['fix_version'], sha256='b'*64 if change == 'sha' else FIX['fix_sha256'])}
     claimed = retests.claim(world.store, world.client, dict(request_key=world.key(), machine_id='m1', npu_arch='910b',
                            installed=installed, limit=20, coverage_environment=environment))['tasks']

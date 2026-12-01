@@ -325,7 +325,7 @@ def test_no_coverage_skips_only_proven_matching_environment(tmp_path):
     assert create('same')['tasks'] == 1
     assert claim('claim-same', environment) == []
     assert create('changed')['tasks'] == 1
-    changed = claim('claim-changed', dict(environment, torch_npu_build='c'*64))
+    changed = claim('claim-changed', dict(environment, torch_npu='changed'))
     assert len(changed) == 1
     assert create('force', force=True)['tasks'] == 1
     assert len(claim('claim-force', environment)) == 1

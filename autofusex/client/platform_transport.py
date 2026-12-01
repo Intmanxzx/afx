@@ -838,7 +838,11 @@ class Client:
         current = fresh_installed()
         backend = task.get('required', {}).get('backend')
         unavailable = bool(backend) and backend not in current
-        if not unavailable and current == claimed and not task_package_changed(task, current):
+        def identity(packages):
+            return (packages.get(backend),
+                    (packages.get('eager-npu') or {}).get('version'),
+                    (packages.get('triton-npu') or {}).get('version'))
+        if not unavailable and identity(current) == identity(claimed) and not task_package_changed(task, current):
             return False
         self.api.call('POST', f"/api/client/retests/{task['task_id']}/complete", {
             'request_key': f"environment-{task['task_id']}-{task['lease_id']}",

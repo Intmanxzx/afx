@@ -28,10 +28,11 @@ def test_skip_audit_survives_until_receipt_and_matches_task(tmp_path):
     assert skipped_evidence(dict(database=str(database), task_ids=['other-task'])) == []
 
 
-def test_environment_identity_excludes_host_but_includes_local_build_and_flags():
+def test_environment_identity_uses_only_candidate_and_backend_versions():
     environment = dict(torch='2.10', torch_npu='post7', torch_npu_build='a'*64,
                        cann='9.2', autofuse_binary='b'*64)
-    assert environment_key(environment) == environment_key(dict(environment, installation_id='other'))
-    for field in ('torch', 'torch_npu', 'torch_npu_build', 'cann', 'autofuse_binary', 'compiler_flags'):
+    for field in ('torch', 'torch_npu_build', 'compiler_flags', 'python', 'machine', 'installation_id'):
+        assert environment_key(environment) == environment_key(dict(environment, **{field: 'changed'}))
+    for field in ('torch_npu', 'cann', 'autofuse_binary', 'triton'):
         assert environment_key(environment) != environment_key(dict(environment, **{field: 'changed'}))
-    assert environment_key(dict(environment, torch_npu_build=None)) is None
+    assert environment_key(dict(environment, autofuse_binary=None)) is None
