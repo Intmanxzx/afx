@@ -334,7 +334,7 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
     # server.  Do not depend on client heartbeat deltas here: managed clients
     # can upload between heartbeats, and older clients did not report them.
     uploaded = {}
-    for row in read_db.fetch_all(conn, 'ops.summary.2', "SELECT client_id, COUNT(*) AS uploads FROM executions "
+    for row in read_db.fetch_all(conn, 'ops.summary.2', "SELECT client_id, COUNT(*) AS uploads FROM executions INDEXED BY executions_ops_received "
             "WHERE received_at>? AND backend<>'cpu' GROUP BY client_id", (now - 86_400_000,)):
         uploaded[row["client_id"]] = row["uploads"]
     clients = []

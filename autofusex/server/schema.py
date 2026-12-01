@@ -868,6 +868,12 @@ CREATE INDEX retest_manual_summary ON retest_tasks(requested_by,batch,created_at
 WHERE issue_id='' AND batch IS NOT NULL;
 """))
 
+CORE.append((48, """
+CREATE INDEX executions_ops_received ON executions(received_at,client_id) WHERE backend<>'cpu';
+CREATE INDEX executions_ops_client ON executions(client_id,created_at,case_id) WHERE backend<>'cpu';
+CREATE INDEX executions_ops_time ON executions(created_at,client_id,user_id,case_id,run_kind,function_status) WHERE backend<>'cpu';
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

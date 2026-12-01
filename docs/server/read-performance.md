@@ -149,3 +149,19 @@ Evidence and pre-change service unit are stored at
 platform-issue-round-latest-20261201. Rollback restores afx-platform.service.before,
 runs systemctl daemon-reload and restarts afx-platform; migration 47 only adds an
 index and is compatible with the prior application.
+
+### Operations dashboard follow-up
+
+The operations page was not covered by the earlier eight-endpoint production probe.
+Its received-at upload counts scanned the execution table; latest-per-client and
+shape efficiency reads also lacked suitable time/client indexes. Migration 48 adds
+three non-CPU partial indexes. Upload counts explicitly use executions_ops_received
+because SQLite otherwise preferred a full client-index scan to avoid grouping sort.
+On the same snapshot this SQL changed from 1.17s to 21ms; complete summary and
+efficiency responses remained identical at a fixed clock and took about 0.36s each.
+The UI starts both requests together, retaining the existing presentation and errors.
+
+Deployed as platform-ops-query-20261201. Full platform tests: 672 passed; final
+operations tests: 38 passed. Six two-request rounds on loopback and six on public
+HTTPS succeeded; recent loopback rounds were 0.47–0.79s with no automatic restart.
+Rollback unit: /srv/afx-platform/private/unified-db-20261201/ops.service.before.
