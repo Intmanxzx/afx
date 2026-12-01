@@ -101,13 +101,14 @@ const api = async path => { requested = new URL(path, 'http://localhost').search
     const allFields = panel().querySelectorAll('.visual-filter-field');
     const fields = allFields.filter(field => field.attrs['aria-label'] !== '用例来源');
     const sources = allFields.find(field => field.attrs['aria-label'] === '用例来源');
-    assert.deepEqual(sources.children[1].children.map(n => n.attrs['aria-pressed']), ['true','true']);
+    assert.equal(sources, undefined);
     assert.deepEqual(fields[0].children[1].children.map(n => n.attrs['aria-pressed']),
       Object.keys(BACKEND_LABEL).map(key => DEFAULT_BACKENDS.includes(key) ? 'true' : 'false'));
     assert.equal(resultFilterParams(new URLSearchParams()).selected_backends, 'af-legacy,af-mlir,triton-npu');
     assert.equal(resultFilterParams(new URLSearchParams({backends:'eager-npu'})).selected_backends, 'eager-npu');
-    assert.equal(resultFilterParams(new URLSearchParams({comparison_tags:'none,FLegacyPassMlirFail'})).q, 'tag:FLegacyPassMlirFail source:nnsmith,baize,baize_torch');
-    assert.equal(resultFilterParams(new URLSearchParams({sources:'baize', comparison_tags:'FLegacyPassMlirFail'}), {comparison:false}).q, 'source:baize,baize_torch');
+    assert.equal(resultFilterParams(new URLSearchParams({comparison_tags:'none,FLegacyPassMlirFail'})).q, 'tag:FLegacyPassMlirFail');
+    assert.equal(resultFilterParams(new URLSearchParams({q:'source:baize', comparison_tags:'FLegacyPassMlirFail'}), {comparison:false}).q, 'source:baize');
+    assert.equal(resultFilterParams(new URLSearchParams({sources:'nnsmith'})).q, null);
     assert.equal(fields[1].children[1].children[0].attrs['aria-pressed'], 'true');
     assert.equal(fields[1].children[1].children[1].attrs['aria-pressed'], repair ? 'true' : 'false');
     const comparisons = nodes(panel(), n => n.tag === 'button' && n.attrs['data-comparison-tag']);

@@ -176,7 +176,10 @@ def parse(text: str | None) -> Query | None:
         if len(values) > MAX_VALUES or not all(_VALUE.match(v) for v in values):
             raise SearchError(f"invalid value in term {position + 1}")
         if name == "source":
-            values = ["baize_torch" if value == "baize" else value for value in values]
+            values = list(dict.fromkeys("baize_torch" if value == "baize" else value for value in values))
+            marks = ",".join("?" * len(values))
+            query.case.append((f"c.case_source {'NOT IN' if negate else 'IN'} ({marks})", values))
+            continue
         marks = ",".join("?" * len(values))
         if name == "tag" or name == "compare" and raw != "legacy-pass-mlir-fail":
             from autofusex.server.comparisons import TAGS
@@ -265,6 +268,22 @@ def filtered_cases(conn, query: Query, cursor: int, limit: int) -> list:
 
 def filtered_buckets(conn, query: Query, *, backend=None, arch=None, dim="all"):
     """Head-level status counts for the filtered case set, same columns as stat_buckets."""
+    if dim == "all" and query.case and all(sql.startswith("c.case_source ") for sql, _ in query.case):
+        source_query = Query()
+        source_query.head = list(query.head)
+        if aggregate_compatible(source_query):
+            head_sql, args = query.head_sql()
+            where = [head_sql, "e.dim='source'"]
+            for sql, values in query.case:
+                where.append(sql.replace("c.case_source", "e.dim_value"))
+                args.extend(values)
+            if backend:
+                where.append("e.backend=?"); args.append(backend)
+            if arch:
+                where.append("e.npu_arch=?"); args.append(arch)
+            return conn.execute(
+                "SELECT 'all' AS dim_value, e.backend, e.function_status, e.fail_stage, e.accuracy_status, SUM(e.count) AS n "
+                "FROM stats.stat_buckets e WHERE " + ' AND '.join(where) + " GROUP BY 2,3,4,5", args).fetchall()
     # These predicates depend only on columns already present in stat_buckets.
     # Keep visual filters and status/stage/backend/arch searches on aggregates.
     if aggregate_compatible(query):

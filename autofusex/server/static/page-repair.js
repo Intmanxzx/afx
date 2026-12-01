@@ -64,7 +64,10 @@ PAGES.repair = async (root, params) => {
   const dimension = params.get("dimension") || "function";
   const status = params.get("status") || REPAIR_DEFAULT_STATUSES.join(",");
   const navigate = patch => go("repair", {...Object.fromEntries(params), ...patch});
-  const q = params.get("q") || "";
+  const searchText = params.get("q") || "";
+  const sourcePattern = /(?:^|[ ])-?source:[^ ]+/g;
+  const caseQuery = (searchText.match(sourcePattern) || []).map(term => term.trim()).join(" ") || null;
+  const q = searchText.replace(sourcePattern, " ").trim();
   const requestedPage = Number(params.get("page") || 1);
   const pageNumber = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const tabs = el("div", { class: "tabs" }, [["function", "功能问题"], ["accuracy", "精度问题"], ["performance", "性能问题"]].map(([k, t]) =>
@@ -78,7 +81,7 @@ PAGES.repair = async (root, params) => {
   const list = paginatedList(el("div", { class: "table-wrap" }, table), page => navigate({ page }), "问题");
   panel.append(list.element);
   const load = async () => {
-    const page = await api("/api/issues" + qs({ dimension, status, q, case_q:sourceFilterQuery(params, null), page: pageNumber, limit: 50, selected_backends:params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips:params.get("chips"), results:dimension === "function" ? params.get("results") || REPAIR_DEFAULT_RESULTS.join(",") : null, categories:params.get("categories"), treatment:params.get("treatment") || "low,normal,high", scope:params.get("scope") || "current" }));
+    const page = await api("/api/issues" + qs({ dimension, status, q, case_q:caseQuery, page: pageNumber, limit: 50, selected_backends:params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips:params.get("chips"), results:dimension === "function" ? params.get("results") || REPAIR_DEFAULT_RESULTS.join(",") : null, categories:params.get("categories"), treatment:params.get("treatment") || "low,normal,high", scope:params.get("scope") || "current" }));
     for (const issue of page.issues) body.append(el("tr", {},
       issueCell(issue),
       el("td", {}, (issue.backends || [issue.backend]).map(label).join(" · ")), el("td", {}, fmt(issue.matched_case_count) + " / " + fmt(issue.case_count)), el("td", {}, subway(issue)),
