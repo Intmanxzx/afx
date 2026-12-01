@@ -2,6 +2,12 @@
 // Small shared chart/table widgets used by several pages.
 import { el, fmt, pct, STAGE_LABEL } from "./core.js";
 
+export function operatorSummary(display, raw) {
+  const names = Array.isArray(display) ? display : (display || raw || '').split(',');
+  const original = Array.isArray(raw) ? raw.join(',') : (raw || '');
+  return el('div', {class:'muted small case-ops', 'data-tooltip':names.join(',') + '\n' + original}, names.slice(0,6).join(' · '));
+}
+
 export function stackBar(parts, total) {
   const track = el("div", { class: "track" });
   for (const [cls, n, title] of parts) if (n > 0) track.append(el("i", { class: cls, title: `${title} ${fmt(n)} (${pct(n, total)})`, style: { width: (100 * n / total) + "%" } }));
@@ -12,6 +18,19 @@ export function select(options, value, onchange, attrs = {}) {
   const s = el("select", attrs, options.map(([v, t]) => el("option", { value: v, selected: v === value }, t)));
   s.addEventListener("change", () => onchange(s.value));
   return s;
+}
+
+export function paginatedList(content, onchange, subject = "用例") {
+  const top = el("div", { class: "list-pagination" });
+  const bottom = el("div", { class: "list-pagination" });
+  const element = el("div", { class: "paginated-list" }, top, content, bottom);
+  return { element, update(current, pages, total) {
+    for (const [position, target] of [["顶部", top], ["底部", bottom]]) {
+      const nav = pagination(current, pages, total, onchange, subject);
+      nav.setAttribute("aria-label", subject + "列表" + position + "分页");
+      target.replaceChildren(nav);
+    }
+  }};
 }
 
 export function pagination(current, pages, total, onchange, subject = "问题") {

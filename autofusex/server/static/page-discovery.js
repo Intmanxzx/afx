@@ -2,7 +2,7 @@
 // 问题发现: execution records grouped by case (expanded/pivot views) + manual retests.
 import { el, store, BACKEND_LABEL, VIEW_KEY, COLS_KEY, api, qs, rkey, errorBox, label, archLabel, time, ns } from "./core.js";
 import { resultFilterParams, RESULT_ITEMS } from "./result-filter.js";
-import { select, stackBar, statusChip, pagination } from "./widgets.js";
+import { select, stackBar, statusChip, pagination, paginatedList, operatorSummary } from "./widgets.js";
 import { PAGES, go, render, caseDrawer, openCase } from "./router.js";
 import { isAdmin, me } from "./auth.js";
 import { showActionBar, hideActionBar, popMenu, openDrawer } from "./ui.js";
@@ -20,7 +20,8 @@ export const COLUMNS = [
   ["user_id", "用户"], ["client", "节点"], ["backend", "后端"], ["npu_arch", "芯片"], ["status", "结果"], ["log_summary", "日志摘要"],
   ["compile_ns", "编译"], ["kernel_ns", "Kernel"], ["e2e_ns", "E2E"], ["run", "批次"], ["created_at", "时间"],
 ];
-let discoverySelection = { filter: null, keys: new Set() };
+import { selectionStore, selectionControls } from './list-selection.js';
+const discoverySelection = selectionStore();
 PAGES.discovery = async (root, params) => {
   const tabs = el("div", { class: "tabs" },
     el("button", { class: params.get("sub") !== "retests" ? "active" : "", onclick: () => go("discovery", {}) }, "执行记录"),
@@ -33,49 +34,32 @@ PAGES.discovery = async (root, params) => {
   const panel = el("section", { class: "panel" });
   root.append(panel);
   const filterKey = JSON.stringify([me?.user_id, filters]);
-  if (discoverySelection.filter !== filterKey) discoverySelection = { filter: filterKey, keys: new Set() };
-  const selected = discoverySelection.keys;
+  const selected = discoverySelection.forFilter(filterKey);
   const table = el("div", { class: "table-wrap" });
-  const pagerTop = el("div", { class: "toolbar" });
-  const more = el("div", { class: "toolbar", style: { marginTop: "10px" } });
+  const list = paginatedList(table, page => go("discovery", { ...Object.fromEntries(params), page }), "用例");
   const colpick = el("div", { class: "colpick hidden" }, COLUMNS.map(([k, t]) => el("label", {},
     el("input", { type: "checkbox", checked: visible.has(k), onchange: e => { e.target.checked ? visible.add(k) : visible.delete(k); store.set(COLS_KEY, [...visible]); redraw(); } }), t)));
   const viewControls = el("div", { style: { marginLeft: "auto", display: "flex", gap: "8px", alignItems: "center" } },
     select([["expanded", "展开视图"], ["pivot", "后端透视"]], view, v => { store.set(VIEW_KEY, v); render(); }),
     el("button", { onclick: () => { colpick.classList.toggle("hidden"); if (colpick.classList.contains("hidden")) delete panel.dataset.custom; else panel.dataset.custom = "1"; } }, "显示列"));
-  const selectionError = el("div", { role: "status" });
-  panel.append(el("p", { class: "muted small" }, "按数据筛选和搜索条件选择用例；选择全部包含所有分页，选中后点击复测 / 全量回归。"), selectionError, colpick, pagerTop, table, more);
-  let selecting = false;
-  let selectionGeneration = 0;
-  const clearSelection = () => { selectionGeneration++; selected.clear(); redraw(); updateBar(); };
-  const selectAll = el("button", { title: "选择当前筛选命中的全部用例（包括其他页）", onclick: async () => {
-    selectionError.replaceChildren();
-    const generation = ++selectionGeneration;
-    selecting = true; selectAll.disabled = true; selectAll.textContent = "选择中…";
-    panel.dataset.custom = "1";
-    try {
-      const result = await api("/api/cases/selection" + qs(filters));
-      if (!panel.isConnected || generation !== selectionGeneration) return;
-      selected.clear(); for (const key of result.case_keys) selected.add(key);
-      redraw();
-    } catch (err) { if (panel.isConnected) selectionError.replaceChildren(errorBox(err)); }
-    finally { selecting = false; selectAll.disabled = false; selectAll.textContent = "选择全部"; if (panel.isConnected) updateBar(); }
-  } }, "选择全部");
-  panel.insertBefore(el("div", { class: "toolbar" }, selectAll,
-    el("button", { onclick: clearSelection }, "清空选择"), viewControls), colpick);
   let groups = [];
+  const selection = selectionControls({selected, panel, pageKeys:()=>groups.map(g=>g.case.case_key),
+    allKeys:async()=> (await api("/api/cases/selection" + qs(filters))).case_keys,
+    onchange:()=>{redraw();updateBar();}});
+  const clearSelection = selection.clear;
+  selection.toolbar.append(viewControls);
+  panel.append(el("p", {class:"muted small"}, "按数据筛选和搜索条件选择用例；选择全部包含所有分页，选中后点击复测 / 全量回归。"),
+    selection.status, selection.toolbar, colpick, list.element);
   const requestedPage = Number(params.get("page") || 1);
   const pageNumber = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
   const load = async () => {
     const page = await api("/api/cases" + qs({ ...filters, page: pageNumber, limit: 30 }));
     groups = page.groups;
     redraw();
-    for (const target of [pagerTop, more]) target.replaceChildren(
-      pagination(page.page, page.total_pages, page.total, targetPage =>
-        go("discovery", { ...Object.fromEntries(params), page: targetPage }), "用例"));
+    list.update(page.page, page.total_pages, page.total);
   };
   const updateBar = () => {
-    if (selected.size || selecting) panel.dataset.custom = "1"; else delete panel.dataset.custom;  // keep the selection through auto refresh
+    if (selected.size || selection.busy) panel.dataset.custom = "1"; else delete panel.dataset.custom;  // keep the selection through auto refresh
     if (!selected.size) return hideActionBar();
     showActionBar(el("span", {}, `已选 ${selected.size} 个用例`),
       el("button", { onclick: () => retestDrawer([...selected], groups) }, "复测 / 全量回归"),
@@ -102,7 +86,7 @@ function caseCell(group, selected, updateBar, rowSpan) {
   return el("td", { class: "case-cell", rowspan: rowSpan },
     el("div", {}, box, " ", el("a", { href: "#", class: "mono", title: c.case_key, onclick: e => { e.preventDefault(); caseDrawer(group); } }, c.case_key), menuBtn),
     el("div", { class: "muted small" }, `${c.case_source} · ${c.is_dynamic ? "动态" : "静态"} · ${c.node_count ?? "?"} 节点 · ${c.dtypes || ""}`),
-    el("div", { class: "muted small case-ops", "data-tooltip": (c.op_display || "") + "\n" + (c.op_types || "") }, (c.op_display || c.op_types || "").split(",").slice(0, 6).join(" · ")),
+    operatorSummary(c.op_display, c.op_types),
     el("div", { class: "mini-actions" },
       el("button", { class: "mini-btn", onclick: () => retestDrawer([c.case_key], [group]) }, "复测"),
       copyBtn,

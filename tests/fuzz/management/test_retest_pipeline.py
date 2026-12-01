@@ -69,7 +69,8 @@ def test_executor_keeps_pool_while_coordinator_adds_next_batch(tmp_path, monkeyp
     assert fake.call_count == 1
 
 
-def test_coordinator_claims_ahead_while_receipts_are_pending(tmp_path, monkeypatch):
+@pytest.mark.parametrize("case_source", ["nnsmith", "baize_torch"])
+def test_coordinator_claims_ahead_while_receipts_are_pending(tmp_path, monkeypatch, case_source):
     from types import SimpleNamespace
     from autofusex.client import retest_pipeline as pipeline, retest_queue, platform_transport
     tasks = []
@@ -80,7 +81,7 @@ def test_coordinator_claims_ahead_while_receipts_are_pending(tmp_path, monkeypat
     def claim(body):
         claims.append(body)
         start = len(tasks)
-        tasks.extend(dict(task_id=i) for i in range(start, start+20))
+        tasks.extend(dict(task_id=i, case_source=case_source) for i in range(start, start+20))
         return dict(tasks=tasks[-20:])
     api.claim_more.side_effect = claim
     client = SimpleNamespace(api=api, identity=lambda: {'device_model':'test'})
@@ -98,6 +99,7 @@ def test_coordinator_claims_ahead_while_receipts_are_pending(tmp_path, monkeypat
     with pytest.raises(RuntimeError, match='end probe'):
         pipeline.run(client, tmp_path)
     assert rounds == [20, 40, 40]
+    assert all(body["case_sources"] == ["nnsmith", "baize_torch"] for body in claims)
     assert len(claims)==2
 
 

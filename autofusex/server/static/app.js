@@ -32,7 +32,7 @@ for (const link of document.querySelectorAll("#nav a[data-page]")) {
 $("#search-form").addEventListener("submit", e => {
   e.preventDefault();
   const { page, params } = route();
-  go(page === "models" ? "discovery" : page, { ...Object.fromEntries(params), after: null, q: $("#search").value.trim() || null });
+  go(page, { ...Object.fromEntries(params), page: null, after: null, q: $("#search").value.trim() || null });
   hideSearchPanel();
 });
 $("#logout").addEventListener("click", () => {

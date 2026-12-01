@@ -16,6 +16,19 @@ for _name in DISPLAY_NAMES:
 CATEGORY_ALIASES = {rule.category.lower(): rule.category for rule in RULES}
 
 
+def operator_metadata(op):
+    """Shared display/category lookup for ATen identities and Torch source names."""
+    from autofusex.workloads.fuzz.generation.categories import OP_CATEGORY
+    name = op.removeprefix('torch.ops.').removeprefix('torch.')
+    exact = [rule for rule in RULES if rule.target == name]
+    packet = name.split('.')[1] if name.startswith('aten.') else name.split('.')[-1]
+    packet = {'multiply':'mul', 'subtract':'sub', 'divide':'div', 'concat':'cat',
+              'concatenate':'cat', 'absolute':'abs', 'negative':'neg'}.get(packet, packet)
+    matches = exact or [rule for rule in RULES if rule.target.split('.')[1] == packet]
+    return {'display_names': sorted({rule.display_name for rule in matches}) or [packet],
+            'categories': sorted({rule.category for rule in matches}) or [OP_CATEGORY.get(name, OP_CATEGORY.get(packet, 'Other'))]}
+
+
 def normalize_ops(values):
     if values is None:
         return None

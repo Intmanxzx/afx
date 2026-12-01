@@ -110,6 +110,9 @@ def reusable_coverage(conn, task, key):
 
 def claim(store: Store, principal: Principal, body: dict):
     principal.require_write()
+    sources = body.get('case_sources', ['nnsmith'])
+    if not isinstance(sources, list) or not sources or not set(sources) <= {'nnsmith', 'baize_torch'}:
+        raise IssueError('invalid', 'unsupported retest case sources')
     machine_id, arch = body.get("machine_id"), body.get("npu_arch")
     if not isinstance(machine_id, str) or not 1 <= len(machine_id) <= 128:
         raise IssueError("invalid", "machine_id is required")
@@ -149,8 +152,9 @@ def claim(store: Store, principal: Principal, body: dict):
                 "AND (t.lease_expires_at IS NULL OR t.lease_expires_at<=?) AND (t.retry_environment_key IS NULL OR t.retry_environment_key=?) AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
                 "OR t.required_version='*') AND ((t.issue_id<>'' AND EXISTS (SELECT 1 FROM issue_round_users ru WHERE ru.issue_id=t.issue_id AND ru.round_no=t.round_no AND ru.user_id=?)) OR (t.issue_id='' AND EXISTS (SELECT 1 FROM retest_batch_users u "
                 "WHERE u.requested_by=t.requested_by AND u.batch=t.batch AND u.user_id=?))) "
+                "AND t.case_id IN (SELECT case_id FROM cases WHERE case_source IN (" + ','.join('?' for _ in sources) + ")) "
                 "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id LIMIT ?",
-                (arch, now_ms(), execution_key_value, backend, version, sha, principal.user_id, principal.user_id, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
+                (arch, now_ms(), execution_key_value, backend, version, sha, principal.user_id, principal.user_id, *sources, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
             candidates.extend(rows)
         for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
             if len(tasks) >= limit:
@@ -485,6 +489,8 @@ def create_manual(store: Store, principal: Principal, body: dict):
         users = list(dict.fromkeys(users))
     else:
         users = [principal.user_id]
+    from autofusex.server.baize_imports import register_for_retest
+    register_for_retest(store, principal, keys)
     request_key = body.get("request_key")
 
     def action(conn):
@@ -505,6 +511,11 @@ def create_manual(store: Store, principal: Principal, body: dict):
                     arches = [r[0] for r in conn.execute(
                         "SELECT DISTINCT npu_arch FROM execution_heads WHERE case_id=? "
                         "AND backend<>'cpu' AND npu_arch<>'' ORDER BY npu_arch", (case_id,))]
+                if not arches and conn.execute("SELECT case_source FROM cases WHERE case_id=?", (case_id,)).fetchone()[0] == 'baize_torch':
+                    arches = [r[0] for r in conn.execute(
+                        "SELECT DISTINCT npu_arch FROM clients WHERE user_id IN (" + ','.join('?' for _ in users) + ") AND deleted_at IS NULL "
+                        "AND last_seen_at>? AND npu_arch IS NOT NULL AND npu_arch<>'' AND npu_arch<>'unknown'",
+                        (*users, now - 300000))]
                 if not arches:
                     skipped.append(case_id)
                     continue

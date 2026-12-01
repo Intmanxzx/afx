@@ -3,10 +3,10 @@ import json
 import math
 def spec_metadata(spec):
     graph = json.loads(spec.graph_json)
-    from autofusex.workloads.fuzz.nnsmith.aten_catalog import RULES
-    display = {rule.target: rule.display_name for rule in RULES}
+    from autofusex.workloads.fuzz.nnsmith.aten_catalog import BY_TARGET
     for node in graph['nodes']:
-        node['display_name'] = display.get(node['op'], node.get('display_name', node['op']))
+        rule = BY_TARGET.get(node['op'])
+        node['display_name'] = rule.display_name if rule else node.get('display_name', node['op'])
     ops = [node.get('display_name', node['op']) for node in graph['nodes']]
     if graph['reduce_axis'] is not None:
         ops.append('sum')

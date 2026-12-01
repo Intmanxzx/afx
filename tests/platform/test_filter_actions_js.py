@@ -17,6 +17,8 @@ def test_panel_actions_select_clear_and_restore_defaults():
     source = (root / "result-filter.js").read_text().split("\n", 1)[1].replace("export ", "")
     repair = (root / "page-repair.js").read_text()
     repair = repair[repair.index("PAGES.repair ="):repair.index("export async function issueDrawer")]
+    widgets = (root / 'widgets.js').read_text()
+    shared_list = widgets[widgets.index('export function paginatedList'):widgets.index('export function pagination')].replace('export ', '')
     script = r'''
 const assert = require('node:assert/strict');
 let timers = new Map(), nextTimer = 0;
@@ -55,7 +57,7 @@ const qs = values => '?' + new URLSearchParams(Object.entries(values).filter(([,
 let requested;
 const api = async path => { requested = new URL(path, 'http://localhost').searchParams;
   return {issues:[], page:1, total_pages:0, total:0}; };
-''' + constants + '\n' + source + '\n' + repair + r'''
+''' + constants + '\n' + source + '\n' + shared_list + '\n' + repair + r'''
 (async () => {
   for (const dimension of [null, 'function', 'accuracy', 'performance']) {
     const repair = dimension !== null;
@@ -96,12 +98,16 @@ const api = async path => { requested = new URL(path, 'http://localhost').search
     }
     click('恢复默认'); flush();
     assert.deepEqual(route, {q:'op:add', ...(repair ? {dimension} : {})});
-    const fields = panel().querySelectorAll('.visual-filter-field');
+    const allFields = panel().querySelectorAll('.visual-filter-field');
+    const fields = allFields.filter(field => field.attrs['aria-label'] !== '用例来源');
+    const sources = allFields.find(field => field.attrs['aria-label'] === '用例来源');
+    assert.deepEqual(sources.children[1].children.map(n => n.attrs['aria-pressed']), ['true','true']);
     assert.deepEqual(fields[0].children[1].children.map(n => n.attrs['aria-pressed']),
       Object.keys(BACKEND_LABEL).map(key => DEFAULT_BACKENDS.includes(key) ? 'true' : 'false'));
     assert.equal(resultFilterParams(new URLSearchParams()).selected_backends, 'af-legacy,af-mlir,triton-npu');
     assert.equal(resultFilterParams(new URLSearchParams({backends:'eager-npu'})).selected_backends, 'eager-npu');
-    assert.equal(resultFilterParams(new URLSearchParams({comparison_tags:'none,FLegacyPassMlirFail'})).q, 'tag:FLegacyPassMlirFail');
+    assert.equal(resultFilterParams(new URLSearchParams({comparison_tags:'none,FLegacyPassMlirFail'})).q, 'tag:FLegacyPassMlirFail source:nnsmith,baize,baize_torch');
+    assert.equal(resultFilterParams(new URLSearchParams({sources:'baize', comparison_tags:'FLegacyPassMlirFail'}), {comparison:false}).q, 'source:baize,baize_torch');
     assert.equal(fields[1].children[1].children[0].attrs['aria-pressed'], 'true');
     assert.equal(fields[1].children[1].children[1].attrs['aria-pressed'], repair ? 'true' : 'false');
     const comparisons = nodes(panel(), n => n.tag === 'button' && n.attrs['data-comparison-tag']);

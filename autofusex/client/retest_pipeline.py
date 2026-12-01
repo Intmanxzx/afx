@@ -160,13 +160,13 @@ def run(client, home):
                     result = client.api.claim_more(dict(request_key='claim-' + str(uuid.uuid4()),
                         machine_id=env.get('installation_id') or __import__('socket').gethostname(),
                         npu_arch=env.get('device_model') or 'unknown', installed=installed,
-                        coverage_environment=env, limit=20, group_case=True))
+                        case_sources=['nnsmith', 'baize_torch'], coverage_environment=env, limit=20, group_case=True))
                     next_claim = time.monotonic() + (5 if not result['tasks'] else 0)
                     tasks = client.api.pending()
                     activity = Store(home).get('retest_activity')
                     activity.update(phase='executing' if tasks else 'no_matching_tasks', at=time.time())
                     Store(home).put('retest_activity', activity)
-                if not tasks or not any(t.get('case_source', 'nnsmith') == 'nnsmith' for t in tasks):
+                if not tasks or not any(t.get('case_source', 'nnsmith') in {'nnsmith', 'baize_torch'} for t in tasks):
                     return
                 if not accepting:
                     executor.cancel()

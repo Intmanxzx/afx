@@ -1,9 +1,9 @@
 "use strict";
 // 修复闭环: issue list with a subway-style status track, and the issue detail drawer.
 import { el, api, qs, rkey, time, label, fmt, archLabel, STATUS_LABEL, errorBox } from "./core.js";
-import { select, pagination, statusChip } from "./widgets.js";
+import { select, paginatedList, statusChip } from "./widgets.js";
 import { PAGES, go, openCase } from "./router.js";
-import { DEFAULT_BACKENDS, TREATMENTS, REPAIR_DEFAULT_RESULTS, REPAIR_DEFAULT_STATUSES } from "./result-filter.js";
+import { sourceFilterQuery, DEFAULT_BACKENDS, TREATMENTS, REPAIR_DEFAULT_RESULTS, REPAIR_DEFAULT_STATUSES } from "./result-filter.js";
 import { isAdmin, me } from "./auth.js";
 import { openDrawer } from "./ui.js";
 import { knowledgeDrawer } from "./page-knowledge.js";
@@ -75,18 +75,16 @@ PAGES.repair = async (root, params) => {
   root.append(panel);
   const body = el("tbody");
   const table = el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["问题", "涉及后端", "匹配 / 总用例", "状态", "领取人", "更新时间"].map(t => el("th", {}, t)))), body);
-  const pagerTop = el("div", { class: "toolbar" });
-  const more = el("div", { class: "toolbar", style: { marginTop: "10px" } });
-  panel.append(pagerTop, el("div", { class: "table-wrap" }, table), more);
+  const list = paginatedList(el("div", { class: "table-wrap" }, table), page => navigate({ page }), "问题");
+  panel.append(list.element);
   const load = async () => {
-    const page = await api("/api/issues" + qs({ dimension, status, q, page: pageNumber, limit: 50, selected_backends:params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips:params.get("chips"), results:dimension === "function" ? params.get("results") || REPAIR_DEFAULT_RESULTS.join(",") : null, categories:params.get("categories"), treatment:params.get("treatment") || "low,normal,high", scope:params.get("scope") || "current" }));
+    const page = await api("/api/issues" + qs({ dimension, status, q, case_q:sourceFilterQuery(params, null), page: pageNumber, limit: 50, selected_backends:params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips:params.get("chips"), results:dimension === "function" ? params.get("results") || REPAIR_DEFAULT_RESULTS.join(",") : null, categories:params.get("categories"), treatment:params.get("treatment") || "low,normal,high", scope:params.get("scope") || "current" }));
     for (const issue of page.issues) body.append(el("tr", {},
       issueCell(issue),
       el("td", {}, (issue.backends || [issue.backend]).map(label).join(" · ")), el("td", {}, fmt(issue.matched_case_count) + " / " + fmt(issue.case_count)), el("td", {}, subway(issue)),
       el("td", { class: "small" }, issue.owner_user ? `${issue.owner_user} / ${issue.agent_id}` : "—"), el("td", { class: "small" }, time(issue.updated_at))));
     if (!body.children.length) body.append(el("tr", {}, el("td", { colspan: 6, class: "empty" }, "暂无问题")));
-    for (const target of [pagerTop, more]) target.replaceChildren(pagination(page.page, page.total_pages, page.total, pageNumber =>
-      navigate({ page: pageNumber })));
+    list.update(page.page, page.total_pages, page.total);
   };
   await load();
 };

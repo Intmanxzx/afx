@@ -175,6 +175,8 @@ def parse(text: str | None) -> Query | None:
         values = raw.split(",")
         if len(values) > MAX_VALUES or not all(_VALUE.match(v) for v in values):
             raise SearchError(f"invalid value in term {position + 1}")
+        if name == "source":
+            values = ["baize_torch" if value == "baize" else value for value in values]
         marks = ",".join("?" * len(values))
         if name == "tag" or name == "compare" and raw != "legacy-pass-mlir-fail":
             from autofusex.server.comparisons import TAGS

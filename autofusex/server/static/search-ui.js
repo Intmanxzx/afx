@@ -16,14 +16,22 @@ function currentTerm(input) {
   return { start, end, term: text.slice(start, end) };
 }
 function searchMatches(term) {
+  const fields = location.hash.startsWith('#models') ? [
+    {name:'name',label:'用例名称',example:'name:concat'},
+    {name:'path',label:'目录',example:'path:PyTorch'},
+    {name:'user',label:'上传者',example:'user:alice'},
+    {name:'category',label:'算子类型',example:'category:reduce'},
+    {name:'dtype',label:'数据类型',example:'dtype:float32'},
+    {name:'shape',label:'输入形状',example:'shape:1024'}
+  ] : SEARCH_FIELDS;
   const negate = term.startsWith("-") ? "-" : "";
   const body = negate ? term.slice(1) : term;
   const colon = body.indexOf(":");
   if (colon === -1) {
     const q = body.toLowerCase();
-    return { kind: "field", negate, items: SEARCH_FIELDS.filter(f => !q || f.name.startsWith(q)) };
+    return { kind: "field", negate, items: fields.filter(f => !q || f.name.startsWith(q)) };
   }
-  const field = SEARCH_FIELDS.find(f => f.name === body.slice(0, colon));
+  const field = fields.find(f => f.name === body.slice(0, colon));
   if (!field || !field.enum) return { kind: "none" };
   const already = body.slice(colon + 1), lastComma = already.lastIndexOf(","), typed = already.slice(lastComma + 1);
   const q = typed.toLowerCase();

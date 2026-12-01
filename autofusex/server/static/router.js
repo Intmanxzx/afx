@@ -38,12 +38,13 @@ export async function render() {
   const ticket = ++renderToken;
   for (const a of document.querySelectorAll("#nav a")) a.classList.toggle("active", a.dataset.page === page);
   $("#search").value = params.get("q") || "";
+  $("#search").placeholder = page === "models" ? "搜索用例名称，或 category:concat dtype:float32 user:alice" : "搜索，如 backend:af-mlir status:fail category:reduce error:tiling";
   closeDrawer();
   hideActionBar();
   overviewRedraw = null;
   const currentFilter = document.querySelector(".result-filter");
   const filterable = ["overview", "discovery", "repair"].includes(page) && params.get("sub") !== "retests";
-  document.body.classList.toggle("has-result-filter", filterable);
+  document.body.classList.toggle("has-result-filter", filterable || page === "models");
   if (!filterable || currentFilter?.filterPage !== page || !currentFilter?.matchesFilter(params, page === "repair")) {
     currentFilter?.remove();
     if (filterable) {
@@ -57,7 +58,7 @@ export async function render() {
   const content = el("div");
   if (q) content.append(el("div", { class: "filter-note" }, "已过滤：", el("span", { class: "mono" }, q),
     el("button", { onclick: () => go(page, { ...Object.fromEntries(params), q: null }) }, "清除")));
-  const visualKeys = new Set(["results", "backends", "chips", "categories", "treatment", "status", "scope", "page"]);
+  const visualKeys = new Set(["sources", "results", "backends", "chips", "categories", "treatment", "status", "scope", "page"]);
   const samePage = view && view.page === page && view.content.isConnected;
   const visualChange = samePage && [...new Set([...params.keys(), ...view.params.keys()])]
     .every(key => visualKeys.has(key) || params.get(key) === view.params.get(key));

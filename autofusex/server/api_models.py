@@ -90,6 +90,7 @@ class Installed(Payload):
 
 
 class ClaimRetests(RequestKey):
+    case_sources: list[Literal['nnsmith', 'baize_torch']] = Field(default_factory=lambda: ['nnsmith'], min_length=1, max_length=2)
     machine_id: str = Field(min_length=1, max_length=128)
     npu_arch: str = Field(min_length=1, max_length=32)
     installed: dict[str, Installed]
@@ -279,6 +280,11 @@ class Error(BaseModel):
 class SourceBundle(Payload):
     case: dict[str, Any]
     files: dict[str, str]
+
+
+class BaizeSource(Payload):
+    path: str = Field(min_length=1, max_length=1024)
+    data: str = Field(max_length=700000)
 
 
 class SourceJob(RequestKey):

@@ -61,8 +61,14 @@ export const RESULT_COLORS = {"c-build":"var(--loss-build)","c-compile":"var(--l
 export function selectedResults(params) {
   return new Set(params.has("results") ? params.get("results").split(",").filter(k => RESULT_ITEMS.some(([v]) => k === v)) : DEFAULT_RESULTS);
 }
+export const CASE_SOURCES = [["nnsmith", "nnsmith"], ["baize", "baize"]];
+export function sourceFilterQuery(params, q = params.get("q")) {
+  const selected = params.has("sources") ? params.get("sources").split(",") : CASE_SOURCES.map(([key]) => key);
+  const values = selected.flatMap(value => value === "baize" ? ["baize", "baize_torch"] : value === "nnsmith" ? [value] : []);
+  return [q, "source:" + (values.join(",") || "none")].filter(Boolean).join(" ");
+}
 export function resultFilterParams(params, options = {}) {
-  return { q: options.comparison === false ? params.get("q") : comparisonQuery(params), results: params.get("results") || DEFAULT_RESULTS.join(","), selected_backends: params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips: params.get("chips") || "a2a3" };
+  return { q: sourceFilterQuery(params, options.comparison === false ? params.get("q") : comparisonQuery(params)), results: params.get("results") || DEFAULT_RESULTS.join(","), selected_backends: params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips: params.get("chips") || "a2a3" };
 }
 let filterTimer = null;
 export function cancelFilterChange() { clearTimeout(filterTimer); filterTimer = null; }
@@ -74,27 +80,41 @@ export const REPAIR_DEFAULT_STATUSES = Object.keys(STATUS_LABEL).filter(key => !
 // A panel owns its draft until the user pauses; only then does routing load data.
 export function isFilterChangePending() { return filterTimer !== null; }
 export const FILTER_DELAY_MS = 800;
+export function filterActions(title, selectAll, clear, reset, toolbar = false) {
+  return el("div", { class: toolbar ? "toolbar result-filter-actions" : "filter-field-actions", role: "group", "aria-label": title + "筛选操作" },
+    [["全部选择", selectAll], ["全部清空", clear], ["恢复默认", reset]].map(([text, onclick]) =>
+      el("button", { type: "button", onclick }, text)));
+}
+
+export function filterPanel() {
+  const aside = el("aside", { class: "result-filter", "aria-label": "数据筛选" });
+  const body = el("div", { class: "result-filter-body", id: "result-filter-body" });
+  const toggle = el("button", { type: "button", class: "result-filter-toggle", "aria-controls": "result-filter-body", onclick: () => { collapsed = !collapsed; update(); } });
+  function update() {
+    aside.classList.toggle("collapsed", collapsed); body.hidden = collapsed;
+    toggle.setAttribute("aria-expanded", String(!collapsed)); toggle.textContent = collapsed ? "数据筛选 ›" : "‹ 收起筛选";
+  }
+  aside.append(toggle, body);
+  aside.addEventListener("keydown", e => { if (e.key === "Escape") { collapsed = true; update(); toggle.focus(); } });
+  update();
+  return { aside, body };
+}
+
 export function resultFilter(params, notify, arches = [], options = {}) {
   const repair = !!options.repair;
   const groups = repair ? RESULT_GROUPS.filter(([name]) => name !== "精度结果") : RESULT_GROUPS;
   const items = groups.flatMap(([, entries]) => entries);
   const defaults = repair ? REPAIR_DEFAULT_RESULTS : DEFAULT_RESULTS;
-  const keys = ["q", "backends", "chips", "results", "comparison_tags", ...(repair ? ["categories", "treatment", "status", "scope", "comparison_scope"] : [])];
+  const keys = ["q", "sources", "backends", "chips", "results", "comparison_tags", ...(repair ? ["categories", "treatment", "status", "scope", "comparison_scope"] : [])];
   params = new URLSearchParams(params);
   const fields = [];
-  const aside = el("aside", { class: "result-filter", "aria-label": "数据筛选" });
-  const body = el("div", { class: "result-filter-body", id: "result-filter-body" });
-  const toggle = el("button", { type: "button", class: "result-filter-toggle", "aria-controls": "result-filter-body", onclick: () => { collapsed = !collapsed; update(); } });
+  const { aside, body } = filterPanel();
   const countLabel = el("div", { class: "muted small" });
   const activeResults = () => new Set(params.has("results") ? params.get("results").split(",").filter(k => items.some(([v]) => v === k)) : defaults);
   // Keep the panel, its scroll position and focused button through filter loads
   // and pagination. Other route changes create a fresh panel.
   const signature = value => JSON.stringify([...value].filter(([key]) => key !== "page").sort(([a], [b]) => a.localeCompare(b)));
   aside.matchesFilter = (next, nextRepair) => repair === nextRepair && signature(params) === signature(next);
-  function update() {
-    aside.classList.toggle("collapsed", collapsed); body.hidden = collapsed;
-    toggle.setAttribute("aria-expanded", String(!collapsed)); toggle.textContent = collapsed ? "数据筛选 ›" : "‹ 收起筛选";
-  }
   function sync() {
     fields.forEach(field => field.sync());
     countLabel.textContent = "已选 " + activeResults().size + "/" + items.length;
@@ -107,11 +127,6 @@ export function resultFilter(params, notify, arches = [], options = {}) {
       filterTimer = null;
       if (aside.isConnected) notify({ ...Object.fromEntries(params), ...Object.fromEntries(keys.map(key => [key, params.get(key)])) });
     }, FILTER_DELAY_MS);
-  }
-  function actions(title, selectAll, clear, reset) {
-    return el("div", { class: "filter-field-actions", role: "group", "aria-label": title + "筛选操作" },
-      [["全部选择", selectAll], ["全部清空", clear], ["恢复默认", reset]].map(([text, onclick]) =>
-        el("button", { type: "button", onclick }, text)));
   }
   function field(title, key, entries, fallback, resultGroup = false) {
     const values = entries.map(([value]) => value);
@@ -138,7 +153,7 @@ export function resultFilter(params, notify, arches = [], options = {}) {
     }};
     fields.push(control);
     const section = el(resultGroup ? "div" : "section", { class: resultGroup ? "legend-group" : "visual-filter-field", role: "group", "aria-label": title },
-      el("div", { class: "filter-field-heading" }, heading, actions(title, () => apply(values), () => apply([]),
+      el("div", { class: "filter-field-heading" }, heading, filterActions(title, () => apply(values), () => apply([]),
         () => resultGroup ? apply(values.filter(value => fallback.includes(value))) : change({ [key]: null }))),
       el("div", { class: "legend-group-items" }, buttons));
     section.filterControl = control;
@@ -151,6 +166,7 @@ export function resultFilter(params, notify, arches = [], options = {}) {
   const chipField = () => field("芯片", "chips", chipOptions, repair ? chipOptions.map(([v]) => v) : ["a2a3"]);
   let chipSection = chipField();
   const allFilters = selected => ({
+    sources: selected ? CASE_SOURCES.map(([key]) => key).join(",") : "none",
     backends: selected ? backendOptions.map(([key]) => key).join(",") : "none",
     chips: selected ? chipOptions.map(([key]) => key).join(",") : "none",
     comparison_tags: options.comparison !== false && !selected ? "none" : null,
@@ -162,15 +178,14 @@ export function resultFilter(params, notify, arches = [], options = {}) {
       status: selected ? Object.keys(STATUS_LABEL).join(",") : "none"
     } : {})
   });
-  body.append(el("div", { class: "toolbar result-filter-actions", role: "group", "aria-label": "全部筛选操作" },
-    el("button", { type: "button", onclick: () => change(allFilters(true)) }, "全部选择"),
-    el("button", { type: "button", onclick: () => change(allFilters(false)) }, "全部清空"),
-    el("button", { type: "button", onclick: () => change({ backends: null, chips: null, results: null, comparison_tags: null,
-      ...(repair ? { categories: null, treatment: null, status: null, scope: null, comparison_scope: null } : {}) }) }, "恢复默认")));
+  body.append(filterActions("全部", () => change(allFilters(true)), () => change(allFilters(false)),
+    () => change({ sources: null, backends: null, chips: null, results: null, comparison_tags: null,
+      ...(repair ? { categories: null, treatment: null, status: null, scope: null, comparison_scope: null } : {}) }), true));
+  body.append(field("用例来源", "sources", CASE_SOURCES, CASE_SOURCES.map(([key]) => key)));
   body.append(field("后端", "backends", backendOptions, DEFAULT_BACKENDS), chipSection);
   if (!repair || (params.get("dimension") || "function") === "function") {
     body.append(el("div", { class: "filter-field-heading" }, el("h3", {}, "结果与阶段"),
-      actions("结果与阶段", () => change({ results: items.map(([key]) => key).join(",") }),
+      filterActions("结果与阶段", () => change({ results: items.map(([key]) => key).join(",") }),
         () => change({ results: "none" }), () => change({ results: null }))), countLabel,
       el("div", { class: "legend capability-legend" }, groups.map(([name, entries]) =>
         field(name, "results", entries.map(([key, cls, text, title]) => [key, text, cls, title]), defaults, true))));
@@ -183,7 +198,7 @@ export function resultFilter(params, notify, arches = [], options = {}) {
   const setTags = tags => { tags.add('Unknown'); change({comparison_tags: tags.size === COMPARISON_TAGS.length ? null : [...tags].join(',')}); };
   const comparisonPanel = el('section', {class:'visual-filter-comparison', 'aria-label':'后端对比'},
     el('div', {class:'filter-field-heading'}, el('h3', {}, '后端对比'),
-    actions('后端对比', () => setTags(new Set(COMPARISON_TAGS)), () => setTags(new Set()), () => setTags(new Set(COMPARISON_TAGS)))));
+    filterActions('后端对比', () => setTags(new Set(COMPARISON_TAGS)), () => setTags(new Set()), () => setTags(new Set(COMPARISON_TAGS)))));
   const comparisonGroups = el('div', {class:'legend capability-legend'});
   comparisonPanel.append(comparisonGroups);
   for (const [name, entries] of COMPARISON_GROUPS) {
@@ -194,8 +209,6 @@ export function resultFilter(params, notify, arches = [], options = {}) {
   }
   body.append(comparisonPanel);
   }
-  aside.append(toggle, body);
-  aside.addEventListener("keydown", e => { if (e.key === "Escape") { collapsed = true; update(); toggle.focus(); } });
   archOptions().then(values => {
     if (!aside.isConnected) return;
     const next = chips(values);
@@ -205,5 +218,5 @@ export function resultFilter(params, notify, arches = [], options = {}) {
     const fresh = chipField();
     chipSection.replaceWith(fresh); chipSection = fresh;
   }).catch(() => {});
-  sync(); update(); return aside;
+  sync(); return aside;
 }
