@@ -195,7 +195,8 @@ function roundPanel(issueId, round) {
         el("span", {class:"chip " + ({passed:"ok", failed:"bad", invalid:"warn"}[round.outcome] || "info")},
           {passed:"通过", failed:"失败", invalid:"无效"}[round.outcome] || "进行中")), toggle, retry),
     el("div", {class:"round-meta small muted"}, el("span", {}, "版本 " + (round.fix_version || "—")),
-      el("span", {}, "通过 " + fmt(round.pass_count) + " · 失败 " + fmt(round.fail_count) + " · 无效 " + fmt(round.invalid_count))), tasks);
+      el("span", {}, "通过 " + fmt(round.pass_count) + " · 失败 " + fmt(round.fail_count) + " · 无效 " + fmt(round.invalid_count),
+        " · ", el("span", {class:"round-no-autofuse"}, "无AF融合 " + fmt(round.no_autofuse_count || 0)))), tasks);
 }
 function evidenceVerdict(c) {
   const verdicts = {pass:["ok", "通过"], fail:["bad", "失败"], skip:["gray", "跳过"], invalid:["warn", "无效"]};

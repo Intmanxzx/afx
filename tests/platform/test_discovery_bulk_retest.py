@@ -240,9 +240,41 @@ def test_no_coverage_receipt_finishes_without_fabricating_execution(tmp_path):
                 exec_uuids=[], terminal_reason='no_autofuse_coverage')
     with pytest.raises(IssueError):
         retests.complete(w.store, w.admin, task['task_id'], dict(body))
-    assert retests.complete(w.store, w.client, task['task_id'], dict(body))['result'] == 'invalid'
-    assert retests.complete(w.store, w.client, task['task_id'], dict(body))['result'] == 'invalid'
+    assert retests.complete(w.store, w.client, task['task_id'], dict(body))['result'] == 'skip'
+    assert retests.complete(w.store, w.client, task['task_id'], dict(body))['result'] == 'skip'
     assert w.claim_tasks() == []
+    row = w.store.reader().execute('SELECT status,result,detail,lease_id,lease_expires_at FROM retest_tasks').fetchone()
+    assert tuple(row) == ('done', 'skip', 'no_autofuse_coverage', None, None)
+    for batch in (retests.list_manual(w.store, w.client)[0],
+                  retests.list_manual_batch(w.store, w.client, 'no-coverage')):
+        assert (batch['skipped'], batch['invalid'], batch['failed'], batch['running']) == (1, 0, 0, 0)
+    assert w.store.reader().execute('SELECT COUNT(*) FROM executions').fetchone()[0] == 1
+
+
+def test_migrate_no_coverage_tasks_to_skip(tmp_path):
+    from autofusex.server import schema
+    w = World(tmp_path)
+    w.upload([item('migrate-coverage', 1)])
+    for key in ('receipt', 'cached', 'unrelated'):
+        retests.create_manual(w.store, w.client, dict(request_key=key,
+            case_keys=[seed(1)], backends=['af-mlir']))
+    reasons = ('no_autofuse_coverage',
+               'no_autofuse_coverage: same environment, observation task 1',
+               'user_stop')
+    with w.store.write() as db:
+        for task_id, reason in enumerate(reasons, 1):
+            db.execute("UPDATE retest_tasks SET status='invalid',result='invalid',detail=?,finished_at=100 WHERE task_id=?",
+                       (reason, task_id))
+        db.execute('DELETE FROM schema_migrations WHERE version=45')
+    with w.store.connect(readonly=False) as db:
+        schema.apply(db, 'main', schema.CORE)
+        schema.apply(db, 'main', schema.CORE)
+    rows = w.store.reader().execute('SELECT status,result,detail,finished_at FROM retest_tasks ORDER BY task_id').fetchall()
+    assert [tuple(row) for row in rows] == [
+        ('done', 'skip', reasons[0], 100),
+        ('done', 'skip', reasons[1], 100),
+        ('invalid', 'invalid', reasons[2], 100),
+    ]
     assert w.store.reader().execute('SELECT COUNT(*) FROM executions').fetchone()[0] == 1
 
 
@@ -311,7 +343,7 @@ def test_no_coverage_is_revision_scoped(tmp_path):
     retests.complete(w.store, w.client, task['task_id'], dict(request_key='queued-finish',
         lease_id=task['lease_id'], installed=INSTALLED, exec_uuids=[], terminal_reason='no_autofuse_coverage'))
     assert w.claim_tasks() == []
-    assert w.store.reader().execute("SELECT COUNT(*) FROM retest_tasks WHERE status='invalid'").fetchone()[0] == 1
+    assert w.store.reader().execute("SELECT COUNT(*) FROM retest_tasks WHERE status='done' AND result='skip'").fetchone()[0] == 1
     with w.store.write() as db:
         db.execute('UPDATE cases SET case_revision=case_revision+1')
     assert retests.create_manual(w.store, w.client, dict(request_key='new-revision',

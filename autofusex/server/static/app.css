@@ -183,6 +183,7 @@ table.grid td.batch { border-left: 4px solid transparent; }
 .round-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px 6px; }
 .round-heading { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; }
 .round-toggle { flex-shrink: 0; color: var(--accent); font-size: 12px; }
+.round-no-autofuse { color: var(--bad); font-weight: 600; }
 .round-meta { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 0 14px 12px; }
 .round-tasks { border-top: 1px solid var(--line); }
 .round-task-table th:first-child { width: 46%; }

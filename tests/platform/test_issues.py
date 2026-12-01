@@ -542,6 +542,30 @@ def test_full_lifecycle(world):
     assert related[0]["knowledge_id"] == kb["knowledge_id"]
 
 
+@pytest.mark.parametrize('kind', ['verify', 'regress'])
+def test_no_coverage_skips_issue_cases_and_finishes_round(world, kind):
+    issue_id = seed_failures(world)['schedule']['issue_id']
+    lease = issues.claim(world.store, world.agent, dict(request_key=world.key(), issue_id=issue_id, agent_id='noaf'))
+    issues.verify(world.store, world.agent, issue_id, dict(FIX, request_key=world.key(), lease_id=lease['lease_id']))
+    if kind == 'regress':
+        with world.store.write() as conn:
+            conn.execute("UPDATE issue_rounds SET kind='regress' WHERE issue_id=?", (issue_id,))
+            conn.execute("UPDATE issue_cases SET role='regression' WHERE issue_id=?", (issue_id,))
+    tasks = world.claim_tasks()
+    for task in tasks:
+        result = retests.complete(world.store, world.client, task['task_id'], dict(request_key=world.key(),
+            lease_id=task['lease_id'], installed=INSTALLED, exec_uuids=[],
+            terminal_reason='no_autofuse_coverage'))
+        assert result['result'] == 'skip'
+    detail = world.issue(issue_id)
+    assert detail['rounds'][0]['outcome'] == 'passed'
+    assert detail['rounds'][0]['no_autofuse_count'] == len(tasks) > 0
+    assert detail['rounds'][0]['pass_count'] == detail['rounds'][0]['invalid_count'] == 0
+    rows = world.store.reader().execute("SELECT result FROM issue_cases WHERE issue_id=? AND role=?",
+        (issue_id, 'affected' if kind == 'verify' else 'regression')).fetchall()
+    assert rows and {row[0] for row in rows} == {'skip'}
+
+
 def test_invalid_results_do_not_count_as_failures(world):
     issue_id = seed_failures(world)["schedule"]["issue_id"]
     lease = issues.claim(world.store, world.agent, {"request_key": "c1", "agent_id": "a"})["lease_id"]

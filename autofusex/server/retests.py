@@ -166,8 +166,9 @@ def claim(store: Store, principal: Principal, body: dict):
                 execution_group = [row['batch'], row['case_id'], row['case_revision'], row['npu_arch'], repetition]
             cached = reusable_coverage(conn, row, key)
             if cached:
-                conn.execute("UPDATE retest_tasks SET status='invalid',result='invalid',detail=?,finished_at=?,coverage_environment_key=? WHERE task_id=?",
+                conn.execute("UPDATE retest_tasks SET status='done',result='skip',detail=?,finished_at=?,coverage_environment_key=? WHERE task_id=?",
                              (f"no_autofuse_coverage: same environment, observation task {cached[0]}", now_ms(), key, row['task_id']))
+                _coverage_skipped(conn, row)
                 continue
             # Reuse per-case evidence only after matching the requesting runtime.
             # A passed sample or round is never evidence for an untested target.
@@ -271,10 +272,10 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                              "client_id=NULL,lease_id=NULL,lease_expires_at=NULL,finished_at=NULL,"
                              "assigned_user=CASE WHEN issue_id='' THEN NULL ELSE assigned_user END,attempts=MAX(0,attempts-1) WHERE task_id=?", (task_id,))
                 return dict(task_id=task_id, result='requeued', detail=terminal_reason)
-            result = 'unknown' if terminal_reason == 'reference_worker_failed' else 'invalid'
+            result = {'reference_worker_failed': 'unknown', 'no_autofuse_coverage': 'skip'}.get(terminal_reason, 'invalid')
             conn.execute("UPDATE retest_tasks SET status=?,result=?,detail=?,finished_at=?, "
                          "lease_id=NULL,lease_expires_at=NULL WHERE task_id=?",
-                         ('done' if result == 'unknown' else 'invalid', result, terminal_reason, now_ms(), task_id))
+                         ('invalid' if result == 'invalid' else 'done', result, terminal_reason, now_ms(), task_id))
             if terminal_reason == 'no_autofuse_coverage' and task['required_backend'] in {'af-mlir', 'af-legacy'} and task['case_revision'] is not None:
                 # A receipt is a new observation, never a rewrite of an execution.
                 proven = any(isinstance(e.get('autofuse_coverage'), dict)
@@ -292,6 +293,9 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                               json.dumps(evidence), now_ms()))
 
             if task["issue_id"]:
+                if result == 'skip':
+                    _coverage_skipped(conn, task)
+                    return {"task_id": task_id, "result": result, "detail": terminal_reason}
                 if terminal_reason == 'environment_changed':
                     conn.execute("UPDATE retest_tasks SET status='invalid',result='invalid',detail=?,finished_at=?, "
                                  "lease_id=NULL,lease_expires_at=NULL WHERE issue_id=? AND round_no=? "
@@ -346,6 +350,17 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
     return idempotent(store, principal, f"retest-complete:{task_id}", body.pop("request_key", None), body, action)
 
 
+def _coverage_skipped(conn, task):
+    if not task['issue_id']:
+        return
+    role = 'affected' if task['kind'] == 'verify' else 'regression'
+    conn.execute("UPDATE issue_cases SET result='skip' WHERE issue_id=? AND role=? "
+                 "AND case_id=? AND npu_arch=? AND backend=? AND round_no=?",
+                 (task['issue_id'], role, task['case_id'], task['npu_arch'],
+                  task['required_backend'], task['round_no']))
+    _maybe_finish(conn, task['issue_id'], task['round_no'])
+
+
 def _judge(conn, task, rows, installed):
     """pass / fail / invalid for one task. Invalid never counts as a failure of the fix."""
     required = (task["required_version"], task["required_sha256"])
@@ -384,11 +399,14 @@ def _maybe_finish(conn, issue_id, round_no) -> None:
         return
     passed, failed, invalid = counts.get("pass", 0), counts.get("fail", 0), counts.get("invalid", 0) + counts.get("unknown", 0)
     skipped = counts.get("skip", 0)
+    no_af = conn.execute("SELECT COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=? "
+                         "AND status='done' AND result='skip' AND detail='no_autofuse_coverage'",
+                         (issue_id, round_no)).fetchone()[0]
     outcome = "failed" if failed else ("invalid" if invalid else "passed")
     conn.execute("UPDATE issue_rounds SET finished_at=?, outcome=?, pass_count=?, fail_count=?, invalid_count=? "
                  "WHERE issue_id=? AND round_no=?", (now_ms(), outcome, passed, failed, invalid, issue_id, round_no))
     issue = conn.execute("SELECT * FROM issues WHERE issue_id=?", (issue_id,)).fetchone()
-    detail = f"round {round_no} {rnd['kind']}: {passed} pass, {failed} fail, {invalid} invalid, {skipped} skip"
+    detail = f"round {round_no} {rnd['kind']}: {passed} pass, {failed} fail, {invalid} invalid, {skipped} skip, {no_af} 无AF融合"
     if outcome != "passed":
         # Back to the developer; without a live lease the issue returns to the pool.
         to_status = "claimed" if issue["lease_id"] else "open"
@@ -625,7 +643,7 @@ def list_manual(store: Store, principal: Principal, limit: int = 50) -> list:
     batches = [dict(r) for r in conn.execute(
         "SELECT requested_by, batch, MIN(created_at) AS created_at, COUNT(*) AS tasks, "
         "SUM(status IN ('pending','leased')) AS running, SUM(result='pass') AS passed, "
-        "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, "
+        "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, SUM(result='skip') AS skipped, "
         "SUM(result='invalid' OR status='invalid') AS invalid "
         ", SUM(status='cancelled') AS cancelled FROM retest_tasks WHERE issue_id='' AND batch IS NOT NULL GROUP BY requested_by,batch "
         "ORDER BY MIN(task_id) DESC LIMIT ?", (limit,)).fetchall()]
@@ -671,7 +689,7 @@ def list_manual_batch(store: Store, principal: Principal, batch: str, page: int 
     row = conn.execute(
         "SELECT requested_by,batch, MIN(created_at) AS created_at, COUNT(*) AS tasks, "
         "SUM(status IN ('pending','leased')) AS running, SUM(result='pass') AS passed, "
-        "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, "
+        "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, SUM(result='skip') AS skipped, "
         "SUM(result='invalid' OR status='invalid') AS invalid "
         ", SUM(status='cancelled') AS cancelled FROM retest_tasks WHERE requested_by=? AND batch=? GROUP BY batch",
         (requested_by, batch)).fetchone()
