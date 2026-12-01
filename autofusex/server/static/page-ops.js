@@ -117,8 +117,9 @@ function clientControls(client, latestVersion, part = null) {
         if (name === 'retest' && fresh && value === 'running' && recent &&
             ['no_matching_tasks', 'unavailable'].includes(activity.phase)) {
           const unavailable = activity.unavailable?.length ? '；不可用：' + activity.unavailable.join(', ') : '';
-          return el('span', {class: 'chip gray'}, '复测：' +
-            (activity.phase === 'unavailable' ? '无可用后端' : '无匹配任务') + unavailable);
+          return el('span', {class: 'chip ' + (activity.phase === 'unavailable' ? 'gray' : 'ok'),
+            'data-tooltip': (activity.phase === 'unavailable' ? '无可用后端' : '最近一次领取：无匹配任务') + unavailable},
+            activity.phase === 'unavailable' ? '复测：无可用后端' : '复测：已开启，空闲');
         }
         return el("span", {class: "chip " + (fresh && value === "running" ? "ok" : "gray")},
           `${fresh ? "" : "上次状态："}${label}：${name === "retest" && fresh ? ({running: "执行中", waiting_receipt: "等待回执", idle: "已开启，空闲", unknown: "待确认"}[client.retest_activity] || labels[value] || "未知") : labels[value] || "未知"}`);
