@@ -58,10 +58,13 @@ def synchronize(client, home, task, installed):
         config = json.loads((Path(home)/'task.json').read_text())['execution']
         request = dict(task=task, device=client.devices[0], threads=config['resources'].get('compile_threads',1))
         atomic(directory/'request.json', request)
-        env = os.environ.copy()
+        from autofusex.execution.environment import runtime_environment
+        env = runtime_environment(os.environ)
         # Source settings apply only to this child; backend routing remains owned by the selected backend.
         allowed = {'AUTOFUSE_FLAGS','AUTOFUSE_DFX_FLAGS','ASCEND_LAUNCH_BLOCKING','TORCHINDUCTOR_COMPILE_THREADS'}
-        settings = task['spec'].get('environment', {})
+        # Logging is execution policy, not a source-specific case setting.
+        settings = {k: v for k, v in task['spec'].get('environment', {}).items()
+                    if k != 'ASCEND_GLOBAL_LOG_LEVEL'}
         unsupported = set(settings)-allowed
         if unsupported:
             atomic(result_path, dict(error='Unsupported case environment: '+', '.join(sorted(unsupported))))
