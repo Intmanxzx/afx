@@ -121,8 +121,9 @@ def claim(store: Store, principal: Principal, body: dict):
     installed = _installed(body)
     environment, _ = coverage_context(body)
     key = environment_key(environment)
-    from autofusex.server.issue_retry import execution_key
+    from autofusex.server.issue_retry import execution_key, legacy_execution_key
     execution_key_value = execution_key(environment)
+    legacy_key_value = legacy_execution_key(environment)
     limit = body.get("limit", 5)
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_CLAIM:
         raise IssueError("invalid", f"limit must be 1..{MAX_CLAIM}")
@@ -144,17 +145,31 @@ def claim(store: Store, principal: Principal, body: dict):
                 continue
             if rejected:
                 conn.execute('DELETE FROM retest_backend_rejections WHERE client_id=? AND backend=?', (client_id, backend))
+            # Resolve all reusable targets before applying the claim limit.
+            # Cached passes must not hide abnormal cases behind empty client polls.
+            if execution_key_value:
+                from autofusex.server.issue_result_reuse import reuse_pending
+                rounds = conn.execute(
+                    "SELECT DISTINCT t.issue_id,t.round_no FROM retest_tasks t "
+                    "JOIN issue_round_users u USING(issue_id,round_no) "
+                    "WHERE t.issue_id<>'' AND t.status='pending' AND u.user_id=? "
+                    "AND t.npu_arch=? AND t.required_backend=? "
+                    "AND t.required_version=? AND t.required_sha256=?",
+                    (principal.user_id, arch, backend, version, sha)).fetchall()
+                for rnd in rounds:
+                    reuse_pending(conn, rnd['issue_id'], rnd['round_no'], backend, arch,
+                                  version, sha, execution_key_value, legacy_key_value)
             # Assignment is made only after capability matching. The requester
             # remains the batch owner; issue rounds retain exact package matching.
             rows = conn.execute(
                 "SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t LEFT JOIN issue_rounds r "
                 "ON r.issue_id=t.issue_id AND r.round_no=t.round_no WHERE t.status='pending' AND t.npu_arch=? "
-                "AND (t.lease_expires_at IS NULL OR t.lease_expires_at<=?) AND (t.retry_environment_key IS NULL OR t.retry_environment_key=?) AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
-                "OR t.required_version='*') AND ((t.issue_id<>'' AND EXISTS (SELECT 1 FROM issue_round_users ru WHERE ru.issue_id=t.issue_id AND ru.round_no=t.round_no AND ru.user_id=?)) OR (t.issue_id='' AND EXISTS (SELECT 1 FROM retest_batch_users u "
+                "AND (t.lease_expires_at IS NULL OR t.lease_expires_at<=?) AND (t.retry_environment_key IS NULL OR t.retry_environment_key IN (?,?)) AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
+                "OR t.required_version='*') AND ((t.issue_id<>'' AND (t.assigned_user=? OR (t.assigned_user IS NULL AND EXISTS (SELECT 1 FROM issue_round_users ru WHERE ru.issue_id=t.issue_id AND ru.round_no=t.round_no AND ru.user_id=?)))) OR (t.issue_id='' AND EXISTS (SELECT 1 FROM retest_batch_users u "
                 "WHERE u.requested_by=t.requested_by AND u.batch=t.batch AND u.user_id=?))) "
                 "AND t.case_id IN (SELECT case_id FROM cases WHERE case_source IN (" + ','.join('?' for _ in sources) + ")) "
                 "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id LIMIT ?",
-                (arch, now_ms(), execution_key_value, backend, version, sha, principal.user_id, principal.user_id, *sources, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
+                (arch, now_ms(), execution_key_value, legacy_key_value, backend, version, sha, principal.user_id, principal.user_id, principal.user_id, *sources, priorities['verify'], priorities['regress'], priorities['retest'], limit)).fetchall()
             candidates.extend(rows)
         for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
             if len(tasks) >= limit:
@@ -166,31 +181,9 @@ def claim(store: Store, principal: Principal, body: dict):
                 execution_group = [row['batch'], row['case_id'], row['case_revision'], row['npu_arch'], repetition]
             cached = reusable_coverage(conn, row, key)
             if cached:
-                conn.execute("UPDATE retest_tasks SET status='invalid',result='invalid',detail=?,finished_at=?,coverage_environment_key=? WHERE task_id=?",
+                conn.execute("UPDATE retest_tasks SET status='done',result='skip',detail=?,finished_at=?,coverage_environment_key=? WHERE task_id=?",
                              (f"no_autofuse_coverage: same environment, observation task {cached[0]}", now_ms(), key, row['task_id']))
-                continue
-            # Reuse per-case evidence only after matching the requesting runtime.
-            # A passed sample or round is never evidence for an untested target.
-            previous = None
-            if row['issue_id'] and execution_key_value:
-                previous = conn.execute(
-                    "SELECT task_id,result,status FROM retest_tasks WHERE issue_id=? AND task_id<? "
-                    "AND case_id=? AND case_revision=? AND npu_arch=? AND required_backend=? "
-                    "AND required_sha256=? AND execution_environment_key=? "
-                    "AND status IN ('done','invalid') ORDER BY task_id DESC LIMIT 1",
-                    (row['issue_id'], row['task_id'], row['case_id'], row['case_revision'],
-                     row['npu_arch'], row['required_backend'], row['required_sha256'], execution_key_value)).fetchone()
-            if previous and previous['status'] == 'done' and previous['result'] == 'pass':
-                conn.execute(
-                    "UPDATE retest_tasks SET status='done',result='pass',finished_at=?,detail=?,"
-                    "execution_environment_key=? WHERE task_id=?",
-                    (now_ms(), f"reused pass from task {previous['task_id']}", execution_key_value, row['task_id']))
-                conn.execute('INSERT INTO retest_task_execs SELECT ?,exec_id FROM retest_task_execs WHERE task_id=?',
-                             (row['task_id'], previous['task_id']))
-                role = 'affected' if row['kind'] == 'verify' else 'regression'
-                conn.execute("UPDATE issue_cases SET result='pass' WHERE issue_id=? AND role=? AND case_id=? AND npu_arch=? AND backend=?",
-                             (row['issue_id'], role, row['case_id'], row['npu_arch'], row['required_backend']))
-                _maybe_finish(conn, row['issue_id'], row['round_no'])
+                _coverage_skipped(conn, row)
                 continue
             if not row['issue_id'] and row['assigned_user'] != principal.user_id:
                 conn.execute('UPDATE retest_tasks SET assigned_user=? WHERE task_id=?', (principal.user_id, row['task_id']))
@@ -238,8 +231,9 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
     installed = {} if terminal_reason == 'backend_unavailable' and body.get('installed') == {} else _installed(body)
     environment, evidence = coverage_context(body)
     key = environment_key(environment)
-    from autofusex.server.issue_retry import execution_key
+    from autofusex.server.issue_retry import execution_key, legacy_execution_key
     execution_key_value = execution_key(environment)
+    legacy_key_value = legacy_execution_key(environment)
 
     def action(conn):
         task = conn.execute("SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t "
@@ -251,7 +245,7 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
         if task["status"] != "leased" or task["lease_id"] != body.get("lease_id") or client is None \
                 or client["user_id"] != principal.user_id:
             raise IssueError("lease_lost", "task lease is not held by this caller", 409)
-        if task['retry_environment_key'] and task['retry_environment_key'] != execution_key_value:
+        if task['retry_environment_key'] and task['retry_environment_key'] not in (execution_key_value, legacy_key_value):
             raise IssueError('environment_changed', 'retry requires the original execution environment', 409)
         conn.execute("UPDATE retest_tasks SET coverage_environment_key=?,execution_environment_key=? WHERE task_id=?", (key, execution_key_value, task_id))
         if terminal_reason:
@@ -271,10 +265,10 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                              "client_id=NULL,lease_id=NULL,lease_expires_at=NULL,finished_at=NULL,"
                              "assigned_user=CASE WHEN issue_id='' THEN NULL ELSE assigned_user END,attempts=MAX(0,attempts-1) WHERE task_id=?", (task_id,))
                 return dict(task_id=task_id, result='requeued', detail=terminal_reason)
-            result = 'unknown' if terminal_reason == 'reference_worker_failed' else 'invalid'
+            result = {'reference_worker_failed': 'unknown', 'no_autofuse_coverage': 'skip'}.get(terminal_reason, 'invalid')
             conn.execute("UPDATE retest_tasks SET status=?,result=?,detail=?,finished_at=?, "
                          "lease_id=NULL,lease_expires_at=NULL WHERE task_id=?",
-                         ('done' if result == 'unknown' else 'invalid', result, terminal_reason, now_ms(), task_id))
+                         ('invalid' if result == 'invalid' else 'done', result, terminal_reason, now_ms(), task_id))
             if terminal_reason == 'no_autofuse_coverage' and task['required_backend'] in {'af-mlir', 'af-legacy'} and task['case_revision'] is not None:
                 # A receipt is a new observation, never a rewrite of an execution.
                 proven = any(isinstance(e.get('autofuse_coverage'), dict)
@@ -292,6 +286,9 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                               json.dumps(evidence), now_ms()))
 
             if task["issue_id"]:
+                if result == 'skip':
+                    _coverage_skipped(conn, task)
+                    return {"task_id": task_id, "result": result, "detail": terminal_reason}
                 if terminal_reason == 'environment_changed':
                     conn.execute("UPDATE retest_tasks SET status='invalid',result='invalid',detail=?,finished_at=?, "
                                  "lease_id=NULL,lease_expires_at=NULL WHERE issue_id=? AND round_no=? "
@@ -346,6 +343,17 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
     return idempotent(store, principal, f"retest-complete:{task_id}", body.pop("request_key", None), body, action)
 
 
+def _coverage_skipped(conn, task):
+    if not task['issue_id']:
+        return
+    role = 'affected' if task['kind'] == 'verify' else 'regression'
+    conn.execute("UPDATE issue_cases SET result='skip' WHERE issue_id=? AND role=? "
+                 "AND case_id=? AND npu_arch=? AND backend=? AND round_no=?",
+                 (task['issue_id'], role, task['case_id'], task['npu_arch'],
+                  task['required_backend'], task['round_no']))
+    _maybe_finish(conn, task['issue_id'], task['round_no'])
+
+
 def _judge(conn, task, rows, installed):
     """pass / fail / invalid for one task. Invalid never counts as a failure of the fix."""
     required = (task["required_version"], task["required_sha256"])
@@ -384,11 +392,14 @@ def _maybe_finish(conn, issue_id, round_no) -> None:
         return
     passed, failed, invalid = counts.get("pass", 0), counts.get("fail", 0), counts.get("invalid", 0) + counts.get("unknown", 0)
     skipped = counts.get("skip", 0)
+    no_af = conn.execute("SELECT COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=? "
+                         "AND status='done' AND result='skip' AND detail='no_autofuse_coverage'",
+                         (issue_id, round_no)).fetchone()[0]
     outcome = "failed" if failed else ("invalid" if invalid else "passed")
     conn.execute("UPDATE issue_rounds SET finished_at=?, outcome=?, pass_count=?, fail_count=?, invalid_count=? "
                  "WHERE issue_id=? AND round_no=?", (now_ms(), outcome, passed, failed, invalid, issue_id, round_no))
     issue = conn.execute("SELECT * FROM issues WHERE issue_id=?", (issue_id,)).fetchone()
-    detail = f"round {round_no} {rnd['kind']}: {passed} pass, {failed} fail, {invalid} invalid, {skipped} skip"
+    detail = f"round {round_no} {rnd['kind']}: {passed} pass, {failed} fail, {invalid} invalid, {skipped} skip, {no_af} 无AF融合"
     if outcome != "passed":
         # Back to the developer; without a live lease the issue returns to the pool.
         to_status = "claimed" if issue["lease_id"] else "open"
@@ -625,7 +636,7 @@ def list_manual(store: Store, principal: Principal, limit: int = 50) -> list:
     batches = [dict(r) for r in conn.execute(
         "SELECT requested_by, batch, MIN(created_at) AS created_at, COUNT(*) AS tasks, "
         "SUM(status IN ('pending','leased')) AS running, SUM(result='pass') AS passed, "
-        "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, "
+        "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, SUM(result='skip') AS skipped, "
         "SUM(result='invalid' OR status='invalid') AS invalid "
         ", SUM(status='cancelled') AS cancelled FROM retest_tasks WHERE issue_id='' AND batch IS NOT NULL GROUP BY requested_by,batch "
         "ORDER BY MIN(task_id) DESC LIMIT ?", (limit,)).fetchall()]
@@ -671,7 +682,7 @@ def list_manual_batch(store: Store, principal: Principal, batch: str, page: int 
     row = conn.execute(
         "SELECT requested_by,batch, MIN(created_at) AS created_at, COUNT(*) AS tasks, "
         "SUM(status IN ('pending','leased')) AS running, SUM(result='pass') AS passed, "
-        "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, "
+        "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, SUM(result='skip') AS skipped, "
         "SUM(result='invalid' OR status='invalid') AS invalid "
         ", SUM(status='cancelled') AS cancelled FROM retest_tasks WHERE requested_by=? AND batch=? GROUP BY batch",
         (requested_by, batch)).fetchone()

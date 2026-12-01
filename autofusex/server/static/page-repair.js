@@ -104,7 +104,7 @@ export async function issueDrawer(issueId) {
     return;
   }
   const rounds = el("div");
-  for (const r of issue.rounds) rounds.append(roundPanel(issueId, r));
+  for (const r of issue.rounds) rounds.append(roundPanel(issueId, r, issue));
   const adminBox = isAdmin() && !["resolved", "closed"].includes(issue.status) ? el("div", { class: "toolbar" },
     el("button", { class: "danger", onclick: async () => { const reason = prompt("关闭原因（不修复/误报/重复）："); if (!reason) return; try { await api(`/api/admin/issues/${issueId}/close`, { method: "POST", body: { request_key: rkey(), reason } }); issueDrawer(issueId); } catch (err) { alert(err.message); } } }, "关闭问题"),
     el("button", { onclick: async () => { const into = prompt("合并到哪个问题 ID？"); if (!into) return; try { await api(`/api/admin/issues/${issueId}/merge`, { method: "POST", body: { request_key: rkey(), into: into.trim() } }); issueDrawer(issueId); } catch (err) { alert(err.message); } } }, "合并到…")) : null;
@@ -151,14 +151,27 @@ function roundTaskDetail(task) {
   }
   return el("span", {class:"muted", title:detail || null}, detail || "—");
 }
-function roundPanel(issueId, round) {
+function roundPanel(issueId, round, issue) {
+  const canRetry = !!issue && (isAdmin() || me?.role === 'developer') &&
+    round.round_no === issue.round_no && round.outcome !== 'passed' &&
+    !['closed','resolved','summarizing'].includes(issue.status);
   const tasks = el("div", {class:"round-tasks", hidden:true});
   const selected = new Set();
-  const retry = el("button", {hidden:!isAdmin(), onclick:async () => {
+  const userInputs = [];
+  const userPanel = el('div', {class:'toolbar', hidden:!canRetry || !isAdmin()});
+  if (canRetry && isAdmin()) api('/api/admin/users').then(data => {
+    userPanel.replaceChildren('执行用户', ...data.users.filter(u => u.status === 'active' && ['admin','developer'].includes(u.role)).map(u => {
+      const input = el('input', {type:'checkbox', value:u.user_id, checked:u.user_id === me?.user_id});
+      userInputs.push(input); return el('label', {}, input, ' ' + u.user_id);
+    }));
+  }).catch(err => userPanel.replaceChildren(errorBox(err)));
+  const retry = el("button", {hidden:!canRetry, onclick:async () => {
     if (!selected.size) { alert("请选择需要补跑的异常任务"); return; }
+    const userIds = userInputs.filter(i => i.checked).map(i => i.value);
+    if (isAdmin() && !userIds.length) { alert('至少选择一个执行用户'); return; }
     retry.disabled = true;
     try {
-      await api('/api/issues/' + issueId + '/verify', {method:'POST', body:{request_key:rkey(), round_no:round.round_no, task_ids:[...selected]}});
+      await api('/api/issues/' + issueId + '/verify', {method:'POST', body:{request_key:rkey(), round_no:round.round_no, task_ids:[...selected], ...(isAdmin() ? {user_ids:userIds} : {})}});
       issueDrawer(issueId);
     } catch (err) { alert(err.message); }
     finally { retry.disabled = false; }
@@ -175,7 +188,7 @@ function roundPanel(issueId, round) {
         el("table", {class:"grid round-task-table"},
           el("thead", {}, el("tr", {}, ["补跑", "用例", "芯片", "状态", "结果说明"].map(text => el("th", {scope:"col"}, text)))),
           el("tbody", {}, list.map(task => el("tr", {},
-            el("td", {}, isAdmin() && ['done','invalid','cancelled'].includes(task.status) && !['pass','skip'].includes(task.result)
+            el("td", {}, canRetry && ['done','invalid','cancelled'].includes(task.status) && !['pass','skip'].includes(task.result)
               ? el("input", {type:"checkbox", "aria-label":"补跑 " + task.case_key, onchange:e => {if(e.target.checked) selected.add(task.task_id); else selected.delete(task.task_id);}}) : "—"),
             el("td", {}, el("a", {href:"#", class:"mono small", onclick:e => {e.preventDefault(); openCase(task.case_key);}}, task.case_key)),
             el("td", {class:"small"}, archLabel(task.npu_arch)),
@@ -195,7 +208,8 @@ function roundPanel(issueId, round) {
         el("span", {class:"chip " + ({passed:"ok", failed:"bad", invalid:"warn"}[round.outcome] || "info")},
           {passed:"通过", failed:"失败", invalid:"无效"}[round.outcome] || "进行中")), toggle, retry),
     el("div", {class:"round-meta small muted"}, el("span", {}, "版本 " + (round.fix_version || "—")),
-      el("span", {}, "通过 " + fmt(round.pass_count) + " · 失败 " + fmt(round.fail_count) + " · 无效 " + fmt(round.invalid_count))), tasks);
+      el("span", {}, "通过 " + fmt(round.pass_count) + " · 失败 " + fmt(round.fail_count) + " · 无效 " + fmt(round.invalid_count),
+        " · ", el("span", {class:"round-no-autofuse"}, "无AF融合 " + fmt(round.no_autofuse_count || 0)))), userPanel, tasks);
 }
 function evidenceVerdict(c) {
   const verdicts = {pass:["ok", "通过"], fail:["bad", "失败"], skip:["gray", "跳过"], invalid:["warn", "无效"]};

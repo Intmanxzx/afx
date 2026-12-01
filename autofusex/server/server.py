@@ -447,6 +447,12 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def verify(issue_id: str, body: m.Verify | m.VerifyRetry, principal=Depends(writer)):
         """Submit verification as the lease holder or administrator.
 
+        For abnormal terminal tasks in the current round, send round_no and
+        task_ids instead of a candidate. Any developer may retry on their own
+        clients without an issue lease; administrators may pass user_ids to
+        assign those tasks. The candidate and original package fingerprint stay
+        fixed, and unaffected tasks and the issue owner retain their assignments.
+
         Sealed issues verify every retained affected case, including prior skips.
         Explicit version and SHA are required, including for repeated candidates. If the latest
         regression passed on the identical version and SHA, successful supplemental

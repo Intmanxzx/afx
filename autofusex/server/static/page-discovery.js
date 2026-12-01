@@ -294,7 +294,7 @@ async function renderRetests(root) {
   for (const r of rows) {
     const detailId = "retest-details-" + encodeURIComponent(JSON.stringify([r.requested_by, r.batch]));
     const batchDetails = el("div", { class: "retest-details-inner" });
-    const detail = el("tr", { class: "retest-details", id: detailId }, el("td", { colspan: 9 }, batchDetails));
+    const detail = el("tr", { class: "retest-details", id: detailId }, el("td", { colspan: 10 }, batchDetails));
     detail.hidden = !expandedRetestBatches.has(detailId);
     const loadBatch = loadRetestBatch(batchDetails, r.batch, r.requested_by);
     const participantLabel = el('div', { class: 'muted small' }, '参与用户：' + (r.participants || []).join('、'));
@@ -330,11 +330,11 @@ async function renderRetests(root) {
         toggle.setAttribute("aria-expanded", String(!detail.hidden));
       } }, el("span", { class: "retest-chevron", "aria-hidden": "true" }, "▶"), (r.batch || "").slice(0, 12));
     body.append(el("tr", {}, el("td", {}, toggle, el("div", { class: "muted small" }, "提交人：" + r.requested_by), participants), el("td", {}, time(r.created_at)),
-      el("td", {}, r.tasks), el("td", {}, r.running, r.cancelled ? el('div', { class: 'muted small' }, `已取消 ${r.cancelled}`) : null), el("td", {}, r.passed), el("td", {}, r.failed), el("td", {}, r.unknown || 0), el("td", {}, r.invalid),
+      el("td", {}, r.tasks), el("td", {}, r.running, r.cancelled ? el('div', { class: 'muted small' }, `已取消 ${r.cancelled}`) : null), el("td", {}, r.passed), el("td", {}, r.failed), el("td", {}, r.skipped || 0), el("td", {}, r.unknown || 0), el("td", {}, r.invalid),
       el("td", { style: { minWidth: "160px" } }, el("div", { class: "hbar", style: { gridTemplateColumns: "1fr" } },
-        stackBar([["c-uns", r.cancelled || 0, "已取消"], ["c-uns", r.unknown || 0, "未知"], ["c-pass", r.passed, "通过"], ["c-func", r.failed, "失败"], ["c-uns", r.invalid, "无效"], ["c-acc", r.running, "进行中"]], r.tasks)))), detail);
+        stackBar([["c-uns", r.cancelled || 0, "已取消"], ["c-uns", r.skipped || 0, "跳过"], ["c-uns", r.unknown || 0, "未知"], ["c-pass", r.passed, "通过"], ["c-func", r.failed, "失败"], ["c-uns", r.invalid, "无效"], ["c-acc", r.running, "进行中"]], r.tasks)))), detail);
   }
   root.append(el("section", { class: "panel" }, el("h2", {}, "全部复测"),
-    rows.length ? el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["批次", "提交时间", "任务", "进行中", "通过", "失败", "未知", "无效", "进度"].map(t => el("th", {}, t)))), body)
+    rows.length ? el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["批次", "提交时间", "任务", "进行中", "通过", "失败", "跳过", "未知", "无效", "进度"].map(t => el("th", {}, t)))), body)
       : el("div", { class: "empty" }, "还没有复测记录。在执行记录中选中用例后点击“复测”。")));
 }

@@ -32,6 +32,7 @@ class Verify(RequestKey):
 
 
 class VerifyRetry(RequestKey):
+    user_ids: Optional[list[str]] = Field(default=None, min_length=1, max_length=100)
     lease_id: Optional[str] = None
     round_no: int = Field(ge=1)
     task_ids: list[int] = Field(min_length=1, max_length=1000)
