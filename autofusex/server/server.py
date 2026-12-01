@@ -415,7 +415,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(issues.claim(store, principal, data(body)))
 
     @route('/api/issues/{issue_id}')
-    def issue_detail(issue_id: str = PathParam(pattern='^[FAP][0-9]{1,9}$'), principal=Depends(identity)):
+    def issue_detail(issue_id: str = PathParam(pattern='^(?:M?[FAP])[0-9]{1,9}$'), principal=Depends(identity)):
         return _success(issues.issue_detail(store, issue_id))
 
     @route('/api/issues/{issue_id}/cases')
