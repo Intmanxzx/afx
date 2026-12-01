@@ -30,6 +30,10 @@ def _snapshot(source: Path, target: Path) -> None:
     src = sqlite3.connect(f"file:{source}?mode=ro", uri=True)
     dst = sqlite3.connect(target)
     try:
+        # Pin the WAL read snapshot so concurrent ingestion does not repeatedly
+        # restart a large online backup between page batches.
+        src.execute("BEGIN")
+        src.execute("SELECT rootpage FROM sqlite_master LIMIT 1").fetchone()
         src.backup(dst, pages=4096)
         dst.execute("PRAGMA journal_mode=DELETE")
     finally:
@@ -49,7 +53,7 @@ def _gzip(source: Path, target: Path, *, compresslevel: int = 1) -> str:
 
 
 def create(data_dir, out_dir, *, include_content: bool = True, tmp_dir=None,
-           compression_level: int = 1) -> Path:
+           compression_level: int = 1, config_files=()) -> Path:
     """Write <out_dir>/afx-platform-<UTC>[-core].tar and return its path."""
     data_dir, out_dir = Path(data_dir), Path(out_dir)
     if not (data_dir / "core.db").exists():
@@ -75,6 +79,19 @@ def create(data_dir, out_dir, *, include_content: bool = True, tmp_dir=None,
         secret = (data_dir / "secret.key").read_bytes()
         (work / "secret.key").write_bytes(secret)
         manifest["files"]["secret.key"] = {"sha256": hashlib.sha256(secret).hexdigest(), "raw_size": len(secret)}
+        # Admission policy lives outside SQLite; select other config explicitly.
+        configs = ([data_dir / "client-access.json"]
+                   if (data_dir / "client-access.json").exists() else [])
+        configs += [Path(path) for path in config_files]
+        for path in configs:
+            member = path.name
+            if (member in manifest["files"] or member == "manifest.json"
+                    or member.endswith(".gz") or member.startswith(".")):
+                raise ValueError(f"invalid or duplicate configuration name: {member}")
+            body = path.read_bytes()
+            (work / member).write_bytes(body)
+            manifest["files"][member] = {"sha256": hashlib.sha256(body).hexdigest(),
+                                          "raw_size": len(body)}
         partial = out_dir / (name + ".partial")
         fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as handle, tarfile.open(fileobj=handle, mode="w") as tar:

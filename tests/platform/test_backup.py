@@ -126,3 +126,27 @@ def test_backup_consistent_while_writing(store, tmp_path):
                                "ON c.content_id=e.log_content_id WHERE e.log_content_id IS NOT NULL "
                                "AND c.content_id IS NULL").fetchone()[0]
         assert missing == 0
+
+
+def test_backup_includes_configuration_only(store, tmp_path):
+    policy = '{"enabled": true, "clients": []}'
+    (store.dir / "client-access.json").write_text(policy)
+    (store.dir / "rebuildable.cache").write_text("discard")
+    config = tmp_path / "afx-platform.service"
+    config.write_text("[Service]\nUser=root\n")
+    archive = backup.create(store.dir, tmp_path / "out", config_files=[config])
+    with tarfile.open(archive) as tar:
+        assert set(tar.getnames()) == {
+            "manifest.json", "core.db.gz", "content.db.gz", "secret.key",
+            "client-access.json", "afx-platform.service"}
+    target = tmp_path / "restore"
+    backup.restore(archive, target)
+    assert (target / "client-access.json").read_text() == policy
+    assert (target / "afx-platform.service").read_text() == config.read_text()
+
+
+def test_backup_rejects_duplicate_config(store, tmp_path):
+    config = tmp_path / "secret.key"
+    config.write_text("do not overwrite")
+    with pytest.raises(ValueError, match="duplicate configuration"):
+        backup.create(store.dir, tmp_path / "out", config_files=[config])

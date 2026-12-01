@@ -1,10 +1,11 @@
 [Unit]
-Description=Daily full AutofuseX platform backup
+Description=Daily AutofuseX platform backup at 06:00 Beijing time
 
 [Timer]
-OnCalendar=*-*-* 03:30:00
+OnCalendar=*-*-* 06:00:00 Asia/Shanghai
 Persistent=true
-RandomizedDelaySec=300
+AccuracySec=1s
+RandomizedDelaySec=0
 Unit=afx-platform-backup@full.service
 
 [Install]
