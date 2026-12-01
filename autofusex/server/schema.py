@@ -868,6 +868,18 @@ CREATE INDEX retest_manual_summary ON retest_tasks(requested_by,batch,created_at
 WHERE issue_id='' AND batch IS NOT NULL;
 """))
 
+CORE.append((48, """
+CREATE INDEX executions_ops_received ON executions(received_at,client_id) WHERE backend<>'cpu';
+CREATE INDEX executions_ops_client ON executions(client_id,created_at,case_id) WHERE backend<>'cpu';
+CREATE INDEX executions_ops_time ON executions(created_at,client_id,user_id,case_id,run_kind,function_status) WHERE backend<>'cpu';
+"""))
+
+from autofusex.server.result_categories import category_sql
+CORE.append((49, f"""
+CREATE INDEX executions_result_filter ON executions(({category_sql().replace('e.', '')}),backend,exec_id,npu_arch,case_id,function_status,fail_stage,accuracy_status,user_id);
+CREATE INDEX execution_heads_exec ON execution_heads(exec_id,case_id,backend,npu_arch);
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

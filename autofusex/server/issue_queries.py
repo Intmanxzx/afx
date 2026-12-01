@@ -49,6 +49,10 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
     if scope not in {"all", "current"}:
         raise IssueError("invalid", "scope must be all or current")
     query = search.visual_query(case_q, results, selected_backends or backend, chips)
+    if query and results and results != 'none':
+        from autofusex.server.result_categories import category_sql
+        values = [v for v in results.split(',') if v != 'none']
+        query.head[-1] = (f"({category_sql()}) IN ({','.join('?' for _ in values)})", values)
     hs, ha = query.head_sql() if query else ("1", [])
     cs, ca = query.case_sql() if query else ("1", [])
     membership = ("FROM issue_cases ic JOIN cases c ON c.case_id=ic.case_id "
@@ -59,7 +63,9 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
                       "JOIN executions e ON e.exec_id=ic.exec_id ")
         match = "ic.issue_id=issues.issue_id"
     match += f" AND ({hs}) AND ({cs})"
-    membership = membership.replace('executions e', search.execution_source(hs))
+    membership = membership.replace('executions e',
+        'executions e INDEXED BY executions_result_filter'
+        if '(CASE' in hs and 'case_comparisons' not in hs else search.execution_source(hs))
     if not query or not query.case:
         membership = membership.replace('JOIN cases c ON c.case_id=ic.case_id ', '')
     match_args = [*ha, *ca]
@@ -83,9 +89,16 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
             raise IssueError("invalid", "q must be at most 128 characters")
         where.append("(issue_id LIKE ? OR title LIKE ? OR log_summary LIKE ?)")
         args.extend(["%" + q + "%"] * 3)
-    if query or scope == "current":
-        where.append(f"EXISTS (SELECT 1 {membership} WHERE {match})")
-        args.extend(match_args)
+    filtered_membership = bool(query or scope == "current")
+    cohort = ""
+    if filtered_membership:
+        # Build matching issue membership once, rather than probing executions
+        # separately for every issue in both count and page queries.
+        member_predicate = match.replace("ic.issue_id=issues.issue_id", "1")
+        cohort = (f"WITH matched AS MATERIALIZED (SELECT ic.issue_id, "
+                  f"COUNT(DISTINCT ic.case_id) AS matched_case_count {membership} "
+                  f"WHERE {member_predicate} GROUP BY ic.issue_id) ")
+        where.append("issues.issue_id IN (SELECT issue_id FROM matched)")
     offset = 0
     if after is not None:
         try:
@@ -96,14 +109,17 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
     clause = "WHERE " + " AND ".join(where) if where else ""
     conn = store.reader()
     with db.snapshot(conn):
-        total = db.fetch_one(conn, 'issues.count', f"SELECT COUNT(*) FROM issues {clause}", args)[0]
+        total = db.fetch_one(conn, 'issues.count', cohort + f"SELECT COUNT(*) FROM issues {clause}", [*(match_args if filtered_membership else []), *args])[0]
         pages = (total + limit - 1) // limit
         if page is not None:
             page = min(page, max(1, pages)); offset = (page - 1) * limit
         # Limit the issue cohort before counting its members. Otherwise SQLite
         # evaluates the correlated count for every issue before the sort/limit.
-        rows = db.fetch_all(conn, 'issues.page', f"SELECT {_ISSUE_COLUMNS}, "
-            f"(SELECT COUNT(DISTINCT ic.case_id) {membership} WHERE {match}) AS matched_case_count "
+        matched_count = ("(SELECT matched_case_count FROM matched WHERE matched.issue_id=issues.issue_id)"
+                         if filtered_membership else
+                         f"(SELECT COUNT(DISTINCT ic.case_id) {membership} WHERE {match})")
+        rows = db.fetch_all(conn, 'issues.page', cohort + f"SELECT {_ISSUE_COLUMNS}, "
+            f"{matched_count} AS matched_case_count "
             f"FROM (SELECT * FROM issues {clause} ORDER BY "
             "CASE WHEN owner_user IS NOT NULL AND lease_id IS NOT NULL THEN 0 ELSE 1 END, "
             "CASE treatment WHEN 'high' THEN 0 WHEN 'normal' THEN 1 WHEN 'low' THEN 2 ELSE 3 END, "

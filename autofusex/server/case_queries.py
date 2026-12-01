@@ -27,7 +27,7 @@ class CaseSelection:
             f'SELECT case_id FROM ({self.sql}) WHERE case_id<? ORDER BY case_id DESC LIMIT ?',
             (*self.args, cursor, limit))]
 
-    def page(self, conn, page, limit):
+    def page(self, conn, page, limit, *, count_cache=None):
         # Selective tag queries benefit from materializing the cohort once.
         # Broad selectors stream by case ID to avoid sorting all matching heads.
         with db.snapshot(conn):
@@ -42,7 +42,12 @@ class CaseSelection:
                 total = rows[0][0]
                 ids = [r[1] for r in rows if r[1] is not None]
             else:
-                total = self.count(conn)
+                if count_cache is None:
+                    total = self.count(conn)
+                else:
+                    revision = db.scalar(conn, 'cases.count_revision',
+                                         'SELECT revision FROM read_revision WHERE id=1')
+                    total = count_cache.get((revision, self.sql, self.args), lambda: self.count(conn))
                 page = min(page, max(1, (total + limit - 1) // limit))
                 ids = [r[0] for r in db.fetch_all(conn, 'cases.page',
                     f'{self.sql} ORDER BY 1 DESC LIMIT ? OFFSET ?',

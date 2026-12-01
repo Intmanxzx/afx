@@ -397,14 +397,14 @@ def visual_query(q=None, results=None, selected_backends=None, chips=None):
         query.head.append(('(' + ' OR '.join(parts) + ')', args))
     if results is not None:
         values = results.split(',')
-        from autofusex.server.result_categories import RESULT_KEYS, category_sql
+        from autofusex.server.result_categories import RESULT_KEYS, filter_sql
         if not values or not set(values) <= RESULT_KEYS | {'none'}:
             raise SearchError('invalid result filter')
         # "none" is the empty UI selection, never a stored result category.
         # A constant false predicate lets SQLite skip the entire head scan.
         values = [value for value in values if value != 'none']
         if values:
-            query.head.append((f"({category_sql()}) IN ({','.join('?' for _ in values)})", values))
+            query.head.append(filter_sql(values))
         else:
             query.head.append(('0', []))
     return query if query.head or query.case else None

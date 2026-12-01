@@ -314,6 +314,23 @@ def delete_client(store: Store, principal: Principal, client_id: int):
     return {"client_id": client_id, "deleted": True}
 
 
+STATS_CACHE_MS = 30_000
+
+
+def _statistics(store, name, sql, parameters=(), *, one=False, time_window=False, cache_parameters=None):
+    """Cache historical aggregates only, never principals or live client state."""
+    cache_parameters = tuple(parameters) if cache_parameters is None else cache_parameters
+    if time_window:
+        cache_parameters = (*cache_parameters[:-1], cache_parameters[-1] // STATS_CACHE_MS)
+    key = (name, sql, cache_parameters, one, now_ms() // STATS_CACHE_MS)
+    def load():
+        fetch = read_db.fetch_one if one else read_db.fetch_all
+        return fetch(store.reader(), name, sql, parameters)
+    # Callers read SQLite rows without mutating them; response dictionaries are
+    # constructed separately on every request.
+    return store.ops_stats_cache.get(key, load)
+
+
 def summary(store: Store, principal: Principal | None = None, scope: str = "all") -> dict:
     """Fleet summary. Throughput is counted from the stored executions (by when they ran, CPU
     baselines excluded) so it matches the overview; heartbeat counters would also count re-uploads
@@ -327,15 +344,15 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
     # All viewers may see the fleet; mutation routes still enforce ownership.
     see_all = scope == "all"
     ran = {}
-    for row in read_db.fetch_all(conn, 'ops.summary.1', "SELECT client_id, COUNT(*) AS executions, COALESCE(SUM(run_kind<>'fuzz'),0) AS retests FROM executions "
-            "WHERE created_at>? AND backend<>'cpu' GROUP BY client_id", (now - 86_400_000,)):
+    for row in _statistics(store, 'ops.summary.1', "SELECT client_id, COUNT(*) AS executions, COALESCE(SUM(run_kind<>'fuzz'),0) AS retests FROM executions "
+            "WHERE created_at>? AND backend<>'cpu' GROUP BY client_id", (now - 86_400_000,), time_window=True):
         ran[row["client_id"]] = (row["executions"], row["retests"])
     # Uploads are authoritative once an execution row is accepted by the
     # server.  Do not depend on client heartbeat deltas here: managed clients
     # can upload between heartbeats, and older clients did not report them.
     uploaded = {}
-    for row in read_db.fetch_all(conn, 'ops.summary.2', "SELECT client_id, COUNT(*) AS uploads FROM executions "
-            "WHERE received_at>? AND backend<>'cpu' GROUP BY client_id", (now - 86_400_000,)):
+    for row in _statistics(store, 'ops.summary.2', "SELECT client_id, COUNT(*) AS uploads FROM executions INDEXED BY executions_ops_received "
+            "WHERE received_at>? AND backend<>'cpu' GROUP BY client_id", (now - 86_400_000,), time_window=True):
         uploaded[row["client_id"]] = row["uploads"]
     clients = []
     for row in read_db.fetch_all(conn, 'ops.summary.3', "SELECT client_id, user_id, machine_id, client_home, display_name, hostname, npu_arch, afx_version, backend_versions, "
@@ -354,8 +371,8 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
         item["mine"] = viewer is not None and item["user_id"] == viewer
         item["online"] = is_online(item["last_heartbeat_at"], now)
         item["retest_activity"] = retest_activity(item, raw_runtime, now)
-        totals = read_db.fetch_one(conn, 'ops.summary.8', f"SELECT {', '.join(f'COALESCE(SUM({n}),0) AS {n}' for n in COUNTERS)} FROM metric_rollups "
-            "WHERE client_id=? AND hour>?", (item["client_id"], hour - 24))
+        totals = _statistics(store, 'ops.summary.8', f"SELECT {', '.join(f'COALESCE(SUM({n}),0) AS {n}' for n in COUNTERS)} FROM metric_rollups "
+            "WHERE client_id=? AND hour>?", (item["client_id"], hour - 24), one=True)
         item["last_24h"] = dict(totals)
         item["last_24h"]["executions"], item["last_24h"]["retests"] = ran.get(item["client_id"], (0, 0))
         item["last_24h"]["uploads"] = uploaded.get(item["client_id"], 0)
@@ -390,8 +407,8 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
         owned = [c for c in clients if c["user_id"] == user_id]
         ids = [c["client_id"] for c in owned]
         marks = ",".join("?" for _ in ids)
-        recent = read_db.fetch_one(conn, 'ops.summary.9', f"SELECT COUNT(DISTINCT case_id) FROM executions WHERE client_id IN ({marks}) AND created_at>=? AND backend<>'cpu'", [*ids, now - 600_000])[0] if ids else 0
-        latest = read_db.fetch_one(conn, 'ops.summary.10', f"SELECT MAX(created_at) FROM executions WHERE client_id IN ({marks}) AND backend<>'cpu'", ids)[0] if ids else None
+        recent = _statistics(store, 'ops.summary.9', f"SELECT COUNT(DISTINCT case_id) FROM executions WHERE client_id IN ({marks}) AND created_at>=? AND backend<>'cpu'", [*ids, now - 600_000], one=True, time_window=True)[0] if ids else 0
+        latest = _statistics(store, 'ops.summary.10', f"SELECT MAX(created_at) FROM executions WHERE client_id IN ({marks}) AND backend<>'cpu'", ids, one=True)[0] if ids else None
         users.append({"user_id": user_id, "clients": len(owned),
                       "online_clients": sum(c["online"] for c in owned),
                       "card_count": sum(c["card_count"] for c in owned) if all(c["card_count"] is not None for c in owned) else None,
@@ -402,12 +419,12 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
                       "executions_10m": recent, "cases_per_minute": round(recent / 10, 2),
                       "last_execution_at": latest})
     buckets = {}
-    for r in read_db.fetch_all(conn, 'ops.summary.4', "SELECT created_at/3600000 AS hour, COUNT(DISTINCT case_id) AS cases, "
+    for r in _statistics(store, 'ops.summary.4', "SELECT created_at/3600000 AS hour, COUNT(DISTINCT case_id) AS cases, "
             "COUNT(*) AS executions, COALESCE(SUM(run_kind<>'fuzz'),0) AS retests "
             "FROM executions WHERE created_at>=? AND backend<>'cpu' GROUP BY 1", ((hour - 47) * 3_600_000,)):
         buckets[r["hour"]] = {"hour": r["hour"], "cases": r["cases"], "executions": r["executions"], "retests": r["retests"],
                               "uploads": 0, "upload_errors": 0}
-    for r in read_db.fetch_all(conn, 'ops.summary.5', "SELECT hour, SUM(uploads) AS uploads, SUM(upload_errors) AS upload_errors FROM metric_rollups "
+    for r in _statistics(store, 'ops.summary.5', "SELECT hour, SUM(uploads) AS uploads, SUM(upload_errors) AS upload_errors FROM metric_rollups "
                           "WHERE hour>? GROUP BY hour", (hour - 48,)):
         entry = buckets.setdefault(r["hour"], {"hour": r["hour"], "executions": 0, "retests": 0, "uploads": 0, "upload_errors": 0})
         entry["uploads"], entry["upload_errors"] = r["uploads"], r["upload_errors"]
@@ -447,8 +464,7 @@ def efficiency(store: Store, client_id=None, limit: int = 100) -> dict:
         where += " AND e.client_id=?"; args.append(client_id)
     # Aggregate each execution first so dynamic shapes do not multiply execution
     # counts. Runs that fail before producing any shapes remain Case errors.
-    rows = read_db.fetch_all(conn, 'ops.efficiency.users',
-        "WITH per_execution AS ("
+    rows = _statistics(store, 'ops.efficiency.users', "WITH per_execution AS ("
         "SELECT e.exec_id, e.user_id, e.client_id, e.case_id, e.created_at, e.function_status, "
         "COUNT(s.exec_id) AS completed, "
         "SUM(CASE WHEN s.function_status='pass' AND COALESCE(s.accuracy_status,'skipped')<>'fail' "
@@ -466,7 +482,7 @@ def efficiency(store: Store, client_id=None, limit: int = 100) -> dict:
         "SUM(p.completed) AS completed, SUM(p.success) AS success, SUM(p.completed-p.success) AS failed, "
         "SUM(p.completed=0 AND p.has_failure=1) AS case_errors, "
         "MIN(p.first_at) AS first_at, MAX(p.last_at) AS last_at "
-        "FROM per_case p JOIN user_clients c USING(user_id) GROUP BY p.user_id", args)
+        "FROM per_case p JOIN user_clients c USING(user_id) GROUP BY p.user_id", args, cache_parameters=(client_id,))
     users = []
     for row in rows:
         user = dict(row)

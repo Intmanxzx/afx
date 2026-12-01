@@ -149,3 +149,52 @@ Evidence and pre-change service unit are stored at
 platform-issue-round-latest-20261201. Rollback restores afx-platform.service.before,
 runs systemctl daemon-reload and restarts afx-platform; migration 47 only adds an
 index and is compatible with the prior application.
+
+### Operations dashboard follow-up
+
+The operations page was not covered by the earlier eight-endpoint production probe.
+Its received-at upload counts scanned the execution table; latest-per-client and
+shape efficiency reads also lacked suitable time/client indexes. Migration 48 adds
+three non-CPU partial indexes. Upload counts explicitly use executions_ops_received
+because SQLite otherwise preferred a full client-index scan to avoid grouping sort.
+On the same snapshot this SQL changed from 1.17s to 21ms; complete summary and
+efficiency responses remained identical at a fixed clock and took about 0.36s each.
+The UI starts both requests together, retaining the existing presentation and errors.
+
+Deployed as platform-ops-query-20261201. Full platform tests: 672 passed; final
+operations tests: 38 passed. Six two-request rounds on loopback and six on public
+HTTPS succeeded; recent loopback rounds were 0.47–0.79s with no automatic restart.
+Rollback unit: /srv/afx-platform/private/unified-db-20261201/ops.service.before.
+
+Operations historical aggregates now share a bounded Store-local ReadCache using
+30-second buckets. Concurrent misses share one calculation; failed reads are not
+cached. Keys retain client/filter scope. SQL uses the first request's exact rolling
+window, rather than rounding its cutoff. Online state, runtime, daemon controls,
+queue counts and diagnostic windows are read on every request; response dictionaries
+are rebuilt so cached rows cannot be changed by response assembly. The cache is
+128 entries / 8 MiB and is separate from data-version-invalidated page caches.
+
+Validated expiration, concurrent miss sharing, Store isolation and live client
+state updates. Platform suite: 674 passed. Deployed platform-ops-cache-20261201;
+six loopback and six public rounds of the two ops APIs passed. A calculation round
+was 561/621ms and subsequent cached rounds 38–59ms. No automatic restart.
+Rollback unit: /srv/afx-platform/private/unified-db-20261201/cache.service.before.
+
+### Default discovery and repair filters
+
+Actual UI defaults reproduced additional slow reads missed by unfiltered probes:
+repair count/page repeatedly probed membership; discovery counted all matching
+heads for each page. Migration 49 indexes the shared result-category expression.
+Repair materializes matching issue counts per query. Common discovery result
+filters use equivalent direct predicates (exhaustively checked over status/stage/
+accuracy combinations); page totals are cached by exact read revision and filter,
+so navigation reuses totals and uploads invalidate them immediately.
+
+Full platform suite: 676 passed. Default repair/discovery response payloads match
+the prior version on the production snapshot. Deployed platform-default-query-20261201.
+Three rounds of two pages for each endpoint passed on loopback and public HTTPS.
+Observed first loopback pages: repair 1310ms, discovery 1502ms; second pages 592ms
+and 96ms. Warm responses: 12–25ms. Cold first loads still have measurable latency;
+these measurements do not establish browser rendering performance. No automatic
+restart. Evidence: private/unified-db-20261201/pages-production.jsonl; rollback unit
+pages.service.before in the same directory.

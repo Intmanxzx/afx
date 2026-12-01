@@ -6,6 +6,8 @@ import { PAGES, render, openCase, go } from "./router.js";
 import { me, isAdmin } from "./auth.js";
 
 PAGES.ops = async (root, params) => {
+  const efficiencyRequest = api("/api/ops/efficiency").then(
+    data => ({ data }), error => ({ error }));
   const data = await api("/api/ops/summary?scope=all");
   const mb = Object.values(data.db_bytes).reduce((a, b) => a + b, 0) / 1048576;
   root.append(el("div", { class: "tiles" }, [["在线客户端", fmt(data.online_clients)], ["近 24 小时执行", fmt(data.executions_24h), "按执行发生时间统计，不含 CPU 基线；含复测"], ["待上传", fmt(data.pending_uploads)],
@@ -48,7 +50,9 @@ PAGES.ops = async (root, params) => {
     el("div", { class: "table-wrap" }, clientsTable)
   );
   root.append(clientsPanel);
-  const efficiencyData = await api("/api/ops/efficiency");
+  const efficiencyResult = await efficiencyRequest;
+  if (efficiencyResult.error) throw efficiencyResult.error;
+  const efficiencyData = efficiencyResult.data;
   const efficiencyUsers = new Map((efficiencyData.users || []).map(u => [u.user_id, u]));
   const overviewRows = (data.users || []).map(u => {
     const e = efficiencyUsers.get(u.user_id) || {};
