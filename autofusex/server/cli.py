@@ -34,6 +34,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("rebuild-stats", help="recompute stats.db from core.db")
 
+    optimize = sub.add_parser("compact-data", help="dry-run or apply historical success-detail compaction")
+    optimize.add_argument("--apply", action="store_true", help="write compact blobs and update references")
+    optimize.add_argument("--batch-size", type=int, default=200)
+
     backup = sub.add_parser("backup", help="consistent online backup to one .tar archive")
     backup.add_argument("--out", required=True, help="directory for the archive")
     backup.add_argument("--core-only", action="store_true", help="skip content.db (logs, case specs)")
@@ -126,6 +130,11 @@ def main(argv=None) -> int:
             with store.write() as conn:
                 aggregates.rebuild(conn, store.setting(conn, "perf.tie_threshold"))
             print(json.dumps({"ok": True}))
+            return 0
+        if args.command == "compact-data":
+            from autofusex.server.data_optimization import compact_success_details
+            result = compact_success_details(store, apply=args.apply, batch_size=args.batch_size)
+            print(json.dumps({"ok": True, **result}))
             return 0
     except ValueError as exc:
         print(json.dumps({"ok": False, "error": str(exc)}), file=sys.stderr)
