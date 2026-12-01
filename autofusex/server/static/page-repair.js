@@ -126,7 +126,7 @@ export async function issueDrawer(issueId) {
     })) : null, adminBox, isAdmin() ? adminStatusEditor(issue) : null,
     el("h3", {}, "验证与回归"), issue.rounds.length ? rounds : el("div", { class: "muted" }, "尚未提交验证"),
     caseSection(issueId, cases, "current", "当前关联用例"),
-    el("p", {class:"muted small"}, "最新执行结果用于判断用例目前是否通过；历史记录仅说明当时的结果。候选修复包的结果见验证与回归轮次。"),
+    el("p", {class:"muted small"}, "最新执行结果包含普通执行、复测、验证和回归，按同一构图版本、后端与芯片的执行时间排序。历史记录保留当时的结果。"),
     caseSection(issueId, history, "history", "历史关联用例"),
     regression.cases.length ? caseSection(issueId, regression, "regression", "回归证据") : null,
     el("h3", {}, "事件"), el("ul", { class: "timeline" }, issue.events.map(e => el("li", {}, `${time(e.at)} · ${e.actor} · ${e.kind}`, e.to_status ? ` → ${STATUS_LABEL[e.to_status] || e.to_status}` : "", e.detail ? el("div", { class: "muted" }, e.detail) : null))));
@@ -209,7 +209,7 @@ function caseList(cases, mode = "evidence") {
     : ["用例", "芯片", "后端", "最新执行结果", "历史记录（当时）"];
   const currentStatus = c => c.head_function_status ? statusChip({backend:c.backend, function_status:c.head_function_status,
     fail_stage:c.head_fail_stage, accuracy_status:c.head_accuracy_status, accuracy_ref:c.head_accuracy_ref,
-    invalid_reason:c.head_invalid_reason}) : current && c.function_status ? statusChip(c) : "暂无结果";
+    invalid_reason:c.head_invalid_reason}) : "暂无结果";
   const source = c => ({verify:"候选包验证", regress:"候选包回归", fuzz:"普通执行", retest:"普通复测", import:"导入执行"}[c.run_kind] || "历史证据");
   return el("table", { class: "grid issue-cases" },
     el("thead", {}, el("tr", {}, headers.map(t => el("th", {}, t)))),

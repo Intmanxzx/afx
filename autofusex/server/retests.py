@@ -412,6 +412,56 @@ def _maybe_finish(conn, issue_id, round_no) -> None:
         to_status = "claimed" if issue["lease_id"] else "open"
         _move(conn, issue, to_status, f"{rnd['kind']}_{outcome}", detail)
         return
+    _finish_passed(conn, issue, rnd, detail)
+
+
+def repair_coverage_rounds(conn):
+    """Rejudge finished coverage-skip rounds; resume only their unchanged workflow."""
+    rounds = conn.execute(
+        "SELECT r.* FROM issue_rounds r WHERE r.finished_at IS NOT NULL AND r.outcome='invalid' "
+        "AND EXISTS(SELECT 1 FROM retest_tasks t WHERE t.issue_id=r.issue_id AND t.round_no=r.round_no "
+        "AND t.status='done' AND t.result='skip' AND t.detail='no_autofuse_coverage') "
+        "ORDER BY r.issue_id,r.round_no").fetchall()
+    for rnd in rounds:
+        issue_id, number = rnd['issue_id'], rnd['round_no']
+        counts = {r[0]: r[1] for r in conn.execute(
+            "SELECT COALESCE(result,status),COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=? GROUP BY 1",
+            (issue_id, number))}
+        # An interrupted or manually cancelled round is not a completed validation.
+        if (set(counts) - {'pass', 'fail', 'invalid', 'unknown', 'skip'} or conn.execute(
+                "SELECT 1 FROM retest_tasks WHERE issue_id=? AND round_no=? AND status NOT IN ('done','invalid')",
+                (issue_id, number)).fetchone()):
+            continue
+        passed, failed = counts.get('pass', 0), counts.get('fail', 0)
+        invalid = counts.get('invalid', 0) + counts.get('unknown', 0)
+        outcome = 'failed' if failed else ('invalid' if invalid else 'passed')
+        conn.execute("UPDATE issue_rounds SET outcome=?,pass_count=?,fail_count=?,invalid_count=? "
+                     "WHERE issue_id=? AND round_no=?", (outcome, passed, failed, invalid, issue_id, number))
+        if outcome == rnd['outcome']:
+            continue
+        detail = (f"round {number} {rnd['kind']}: {passed} pass, {failed} fail, {invalid} invalid, "
+                  f"{counts.get('skip', 0)} skip; no_autofuse_coverage corrected from invalid to skip")
+        issue = conn.execute("SELECT * FROM issues WHERE issue_id=?", (issue_id,)).fetchone()
+        last = conn.execute("SELECT * FROM issue_events WHERE issue_id=? AND to_status IS NOT NULL "
+                            "ORDER BY event_id DESC LIMIT 1", (issue_id,)).fetchone()
+        latest = conn.execute("SELECT MAX(round_no) FROM issue_rounds WHERE issue_id=?", (issue_id,)).fetchone()[0]
+        resume = (outcome == 'passed' and issue['status'] in {'open', 'claimed'}
+                  and issue['round_no'] == number == latest and not issue['duplicate_of']
+                  and issue['treatment'] != 'ignore'
+                  and (issue['fix_version'], issue['fix_sha256']) == (rnd['fix_version'], rnd['fix_sha256'])
+                  and last is not None and last['kind'] == f"{rnd['kind']}_invalid"
+                  and last['to_status'] == issue['status']
+                  and (last['detail'] or '').startswith(f"round {number} {rnd['kind']}:")
+                  and not conn.execute("SELECT 1 FROM retest_tasks WHERE issue_id=? AND status IN ('pending','leased')",
+                                       (issue_id,)).fetchone())
+        event(conn, issue_id, 'system', 'coverage_round_recalculated', None, None, detail)
+        if resume:
+            _finish_passed(conn, issue, rnd, detail)
+
+
+def _finish_passed(conn, issue, rnd, detail):
+    """Advance a passed round, also used when repairing migrated coverage skips."""
+    issue_id, round_no = issue['issue_id'], rnd['round_no']
     if rnd["kind"] == "regress":
         _move(conn, issue, "summarizing", "regress_passed", detail)
         return
