@@ -170,6 +170,30 @@ def seed_failures(world):
     return {i["category"].split(":")[-1]: i for i in listed}
 
 
+def test_issue_search_routes_full_case_key_through_case_membership(world):
+    seed_failures(world)
+    rows = issues.list_issues(world.store, q=seed(1), scope="current")["issues"]
+    assert rows
+    assert rows[0]["current_case_count"] >= 1
+
+
+def test_issue_search_routes_full_f_case_key_through_case_membership(world):
+    f_case = case(999)
+    f_case["case_key"] = "F" + "0" * 26
+    world.upload([item("exec-fcase-0001", 999, status="compile_fail", fail_stage="schedule",
+                       summary="Schedule failed at 0x1f tile 32", c=f_case)])
+    rows = issues.list_issues(world.store, q=f_case["case_key"], scope="current")["issues"]
+    assert rows
+    assert rows[0]["current_case_count"] == 1
+
+
+def test_issue_id_search_is_not_reinterpreted_as_case_key(world):
+    seed_failures(world)
+    issue_id = issues.list_issues(world.store)["issues"][0]["issue_id"]
+    rows = issues.list_issues(world.store, q=issue_id)["issues"]
+    assert [row["issue_id"] for row in rows] == [issue_id]
+
+
 def test_clustering_groups_same_normalized_error(world):
     by_category = seed_failures(world)
     assert set(by_category) == {"schedule", "unknown_retest"}
