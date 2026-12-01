@@ -157,3 +157,14 @@ def test_empty_results_selection_does_not_scan_heads(env):
     assert query.head_sql()[1] == ['pass']
     with pytest.raises(search.SearchError):
         search.visual_query(results='none', chips="bad'")
+
+
+def test_source_filter_uses_case_column_and_source_buckets(env):
+    store, ingestor, principal = env
+    assert upload(ingestor, principal, body([item('source-fast-path')]))['accepted'] == 1
+    query = search.parse('source:baize,baize_torch')
+    assert query.case_sql() == ('c.case_source IN (?)', ['baize_torch'])
+    with store.write() as conn:
+        conn.execute('DELETE FROM case_features')
+    assert queries.pipeline(store, q='source:nnsmith', chips='a2a3')['lanes'] == queries.pipeline(store, chips='a2a3')['lanes']
+    assert queries.pipeline(store, q='-source:nnsmith', chips='a2a3')['total_cases'] == 0

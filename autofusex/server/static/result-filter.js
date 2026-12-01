@@ -63,9 +63,7 @@ export function selectedResults(params) {
 }
 export const CASE_SOURCES = [["nnsmith", "nnsmith"], ["baize", "baize"]];
 export function sourceFilterQuery(params, q = params.get("q")) {
-  const selected = params.has("sources") ? params.get("sources").split(",") : CASE_SOURCES.map(([key]) => key);
-  const values = selected.flatMap(value => value === "baize" ? ["baize", "baize_torch"] : value === "nnsmith" ? [value] : []);
-  return [q, "source:" + (values.join(",") || "none")].filter(Boolean).join(" ");
+  return q;
 }
 export function resultFilterParams(params, options = {}) {
   return { q: sourceFilterQuery(params, options.comparison === false ? params.get("q") : comparisonQuery(params)), results: params.get("results") || DEFAULT_RESULTS.join(","), selected_backends: params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips: params.get("chips") || "a2a3" };
@@ -166,7 +164,6 @@ export function resultFilter(params, notify, arches = [], options = {}) {
   const chipField = () => field("芯片", "chips", chipOptions, repair ? chipOptions.map(([v]) => v) : ["a2a3"]);
   let chipSection = chipField();
   const allFilters = selected => ({
-    sources: selected ? CASE_SOURCES.map(([key]) => key).join(",") : "none",
     backends: selected ? backendOptions.map(([key]) => key).join(",") : "none",
     chips: selected ? chipOptions.map(([key]) => key).join(",") : "none",
     comparison_tags: options.comparison !== false && !selected ? "none" : null,
@@ -181,7 +178,6 @@ export function resultFilter(params, notify, arches = [], options = {}) {
   body.append(filterActions("全部", () => change(allFilters(true)), () => change(allFilters(false)),
     () => change({ sources: null, backends: null, chips: null, results: null, comparison_tags: null,
       ...(repair ? { categories: null, treatment: null, status: null, scope: null, comparison_scope: null } : {}) }), true));
-  body.append(field("用例来源", "sources", CASE_SOURCES, CASE_SOURCES.map(([key]) => key)));
   body.append(field("后端", "backends", backendOptions, DEFAULT_BACKENDS), chipSection);
   if (!repair || (params.get("dimension") || "function") === "function") {
     body.append(el("div", { class: "filter-field-heading" }, el("h3", {}, "结果与阶段"),
