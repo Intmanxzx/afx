@@ -836,6 +836,10 @@ CREATE TABLE execution_error_summaries(
 );
 """))
 
+CORE.append((44, """
+CREATE INDEX IF NOT EXISTS cases_source ON cases(case_source,case_id);
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

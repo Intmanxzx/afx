@@ -120,6 +120,19 @@ def execution_source(predicate):
     return 'executions e INDEXED BY executions_filter' if columns <= covered else 'executions e'
 
 
+def source_case_selector(query):
+    """Test heads per source case, stopping after the first matching head."""
+    if not query.case or not all(sql.startswith("c.case_source ") for sql, _ in query.case):
+        return None
+    case_sql, case_args = query.case_sql()
+    head_sql, head_args = query.head_sql()
+    source = execution_source(head_sql)
+    head_sql = head_sql.replace("e.backend", "h.backend").replace("e.npu_arch", "h.npu_arch")
+    return (f"SELECT c.case_id FROM cases c WHERE {case_sql} AND EXISTS ("
+            f"SELECT 1 FROM execution_heads h JOIN {source} ON e.exec_id=h.exec_id "
+            f"WHERE h.case_id=c.case_id AND {head_sql})", [*case_args, *head_args])
+
+
 def comparison_join(query):
     """Drive positive tag filters from their persisted index, once per cohort."""
     prefix = ('EXISTS (SELECT 1 FROM case_comparisons cc WHERE cc.case_id=e.case_id '
@@ -368,6 +381,11 @@ def field_values(store) -> dict:
 
 
 def filtered_case_count(conn, query: Query) -> int:
+    selector = source_case_selector(query) if query.needs_heads else None
+    if selector:
+        sql, args = selector
+        with time_limit(conn):
+            return conn.execute(f"SELECT COUNT(*) FROM ({sql})", args).fetchone()[0]
     case_sql, case_args = query.case_sql()
     comparison = comparison_join(query)
     if comparison:

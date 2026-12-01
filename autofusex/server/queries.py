@@ -225,6 +225,9 @@ def case_page(store: Store, *, after: int | None = None, limit: int = 50, backen
             if comparison:
                 source, predicate, args = comparison
                 selector = f'SELECT DISTINCT h.case_id FROM {source} WHERE {predicate}'
+            source_selector = search.source_case_selector(query)
+            if source_selector:
+                selector, args = source_selector
         else:
             selector, args = f"SELECT c.case_id FROM cases c WHERE {case_sql}", case_args
     elif backend is None:
