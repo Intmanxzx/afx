@@ -1,4 +1,4 @@
-"""Read-only execution provenance. Never read upload credentials."""
+"""Shared runtime environment policy and read-only execution provenance."""
 import hashlib
 import importlib.metadata
 import importlib.util
@@ -7,6 +7,16 @@ from pathlib import Path
 import platform
 import sys
 from functools import lru_cache
+
+
+def runtime_environment(base, *, dump=False):
+    """Default to errors, preserve explicit levels, and enable debug logs for dumps."""
+    env = dict(base)
+    if dump:
+        env['ASCEND_GLOBAL_LOG_LEVEL'] = '0'
+    else:
+        env.setdefault('ASCEND_GLOBAL_LOG_LEVEL', '3')
+    return env
 
 
 @lru_cache(maxsize=512)

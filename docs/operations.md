@@ -14,6 +14,12 @@ afx start
 
 接入平台时，首次初始化改用 `afx init --token YOUR_TOKEN`。`start` 自动启动 daemon 并登记当前 Python 环境，任务按拉取的配置执行。配置、设备选择和重放见[客户端配置与重放](client/configuration.md)。`init` 不安装 Torch/CANN。已有客户端无需重新初始化；更换运行环境或安装包后使用 `afx restart`。
 
+执行端默认使用 `ASCEND_GLOBAL_LOG_LEVEL=3`（ERROR），适用于 Baize 和 NNSmith。
+可通过执行环境中的同名变量自行设置级别，普通 replay 也会沿用该设置；
+使用 `--dump` 时切换为 `0`（DEBUG），以便收集详细日志。
+Baize 导入源码中的同名设置仅保留在来源记录中，执行时使用上述统一策略，
+不影响用例的可执行性。
+
 ## 托管客户端首次准备
 
 本节是管理员手工安装受信环境的进阶流程；普通客户端使用上面的 `init/start` 即可。

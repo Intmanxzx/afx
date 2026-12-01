@@ -26,3 +26,13 @@ def test_facts_uses_registered_pythonpath_not_control_path(tmp_path, monkeypatch
     from autofusex.client.installation import execution_env
     root = execution_env({})['PYTHONPATH']
     assert seen == [root + ':/selected-cann/python', root]
+
+
+def test_execution_environment_uses_shared_ascend_log_level():
+    from autofusex.client.installation import execution_env
+    original = {'ASCEND_GLOBAL_LOG_LEVEL': '0', 'PYTHONPATH': '/selected-cann/python'}
+    env = execution_env(original)
+    assert env['ASCEND_GLOBAL_LOG_LEVEL'] == '0'
+    assert env['PYTHONPATH'].endswith(':/selected-cann/python')
+    assert original['ASCEND_GLOBAL_LOG_LEVEL'] == '0'
+    assert execution_env({})['ASCEND_GLOBAL_LOG_LEVEL'] == '3'

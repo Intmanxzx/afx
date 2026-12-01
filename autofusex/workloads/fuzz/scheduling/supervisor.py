@@ -154,7 +154,8 @@ def _worker_command(ledger, database, task):
 
 def _debug_env(base, scratch, debug_dir=None, backend=None, dump=False):
     """Apply explicit dump policy before Torch/compiler imports in a worker."""
-    env = dict(base)
+    from autofusex.execution.environment import runtime_environment
+    env = runtime_environment(base, dump=dump)
     for key in ('TORCH_COMPILE_DEBUG_DIR', 'DUMP_GE_GRAPH', 'DUMP_GRAPH_LEVEL', 'DUMP_GRAPH_PATH'):
         env.pop(key, None)
     env['TORCH_COMPILE_DEBUG'] = '1' if dump else '0'

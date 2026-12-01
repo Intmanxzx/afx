@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from autofusex.workloads.fuzz.scheduling.supervisor import _debug_env
 from autofusex.workloads.fuzz.torch_backend import _ensure_backend_dfx_flag
 
@@ -34,3 +36,13 @@ def test_cpu_debug_environment_does_not_enable_npu_graph_dump(tmp_path):
     env = _debug_env({}, tmp_path / "scratch", tmp_path / "debug", "cpu")
     assert "DUMP_GE_GRAPH" not in env
     assert env["TORCH_COMPILE_DEBUG"] == "0"
+
+
+@pytest.mark.parametrize('level', [None, '0', '1', '2', '3', '4'])
+@pytest.mark.parametrize('dump', [False, True])
+def test_ascend_logging_respects_explicit_levels_and_dump(tmp_path, level, dump):
+    base = {} if level is None else {'ASCEND_GLOBAL_LOG_LEVEL': level}
+    original = dict(base)
+    env = _debug_env(base, tmp_path / 'scratch', tmp_path / 'debug', 'af-mlir', dump=dump)
+    assert env['ASCEND_GLOBAL_LOG_LEVEL'] == ('0' if dump else level or '3')
+    assert base == original
