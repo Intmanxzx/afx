@@ -2,6 +2,8 @@
 import json
 import re
 
+EXTRACTOR_VERSION = 1
+
 _ERROR = re.compile(r'(?<![A-Za-z])ERROR(?![A-Za-z])')
 
 
@@ -19,9 +21,18 @@ def extract(detail=None, log=None):
     return summary(detail, log)
 
 
-def attach(conn, row, cache=None):
+def attach(conn, row, cache=None, *, evidence=None):
     from autofusex.server.store import get_content
-    ids = conn.execute('SELECT detail_content_id,log_content_id,log_summary FROM executions WHERE exec_id=?', (row['exec_id'],)).fetchone()
+    ids = evidence if evidence is not None else conn.execute(
+        'SELECT detail_content_id,log_content_id,log_summary FROM executions WHERE exec_id=?',
+        (row['exec_id'],)).fetchone()
+    saved = conn.execute(
+        'SELECT summary FROM execution_error_summaries WHERE exec_id=? '
+        'AND detail_content_id IS ? AND log_content_id IS ? AND fallback IS ? '
+        'AND extractor_version=?', (row['exec_id'], *ids, EXTRACTOR_VERSION)).fetchone()
+    if saved is not None:
+        row['log_summary'] = saved[0]
+        return
     def load():
         detail, log, complete = None, None, True
         if ids[0] is not None:
@@ -40,3 +51,8 @@ def attach(conn, row, cache=None):
     # classification changes. Missing restored blobs must be retried later.
     value, _ = cache.get(tuple(ids), load) if cache is not None else load()
     row['log_summary'] = value
+
+
+def persist(conn, exec_id, detail_id, log_id, fallback, value):
+    conn.execute('INSERT OR REPLACE INTO execution_error_summaries VALUES(?,?,?,?,?,?)',
+                 (exec_id, detail_id, log_id, fallback, EXTRACTOR_VERSION, value))

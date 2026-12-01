@@ -482,6 +482,11 @@ class Ingestor:
                      (item['upload_protocol_version'], item['capture_version'], reported_status, reported_stage, raw_id, exec_id))
         if detail_id is not None:
             conn.execute("UPDATE executions SET detail_content_id=? WHERE exec_id=?", (detail_id, exec_id))
+        from .plog_summary import persist
+        persist(conn, exec_id, detail_id, log_id, item.get("log_summary"),
+                displayed_summary(json.loads(raw_detail) if raw_detail else None,
+                                  item["log"].decode(errors="replace") if item.get("log") else None,
+                                  item.get("log_summary")))
         if item["shapes"]:
             conn.executemany(
                 "INSERT INTO execution_shapes VALUES(?,?,?,?,?,?,?,?)",

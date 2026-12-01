@@ -166,3 +166,61 @@ def test_query_timeout_keeps_status_across_process_boundary():
     from autofusex.server.search import SearchError
     error = pickle.loads(pickle.dumps(SearchError('too broad', 408, 'query_timeout')))
     assert (str(error), error.status, error.code) == ('too broad', 408, 'query_timeout')
+
+
+def test_persisted_summary_survives_restart_without_loading_logs(env, monkeypatch):
+    from autofusex.server import store as storage
+    from autofusex.server.store import Store
+    from autofusex.server.classification_rules import plan
+    from autofusex.server.plog_summary import attach
+    store, ingestor, principal = env
+    upload(ingestor, principal, body([item('persisted-summary', backend='af-mlir',
+        status='compile_fail', detail={'error_summary': "error: persisted diagnostic"})]))
+    reopened = Store.open_readonly(store.dir)
+    def forbid(*args):
+        raise AssertionError('persisted summary must not read blobs')
+    monkeypatch.setattr(storage, 'get_content', forbid)
+    row = dict(reopened.reader().execute('SELECT exec_id FROM executions').fetchone())
+    attach(reopened.reader(), row)
+    assert row['log_summary'] == 'error: persisted diagnostic'
+    rules = [{'id': 'persisted-rule', 'pattern': 'persisted diagnostic',
+              'result': {'function_status': 'compile_fail', 'fail_stage': 'mlir', 'failure_owner': 'autofuse'}}]
+    assert len(plan(reopened, rules)) == 1
+
+
+def test_backfill_uses_same_summary_as_discovery(env):
+    from tools.backfill_error_summaries import backfill
+    store, ingestor, principal = env
+    upload(ingestor, principal, body([item('historical-summary', status='compile_fail',
+        detail={'shape_results': [{'shape_index': 0, 'error_summary': 'error: historical diagnostic'}]})]))
+    with store.write() as conn:
+        conn.execute('DELETE FROM execution_error_summaries')
+    assert backfill(store, pause=0) == 1
+    assert store.reader().execute('SELECT summary FROM execution_error_summaries').fetchone()[0] == 'error: historical diagnostic'
+    assert backfill(store, pause=0) == 0
+
+
+def test_backfill_excludes_accuracy_performance_and_nonfailures(env, monkeypatch):
+    from tools import backfill_error_summaries as module
+    store, ingestor, principal = env
+    records = [item('scope-functional', status='compile_fail',
+                    detail={'error_summary': 'error: functional diagnostic'}),
+               item('scope-accuracy', status='pass', accuracy='fail'),
+               item('scope-performance', status='pass', kernel=999999),
+               item('scope-success', status='pass'),
+               item('scope-unsupported', status='unsupported'),
+               item('scope-invalid', status='invalid')]
+    upload(ingestor, principal, body(records))
+    with store.write() as conn:
+        conn.execute('DELETE FROM execution_error_summaries')
+    original = module.get_content
+    allowed = set()
+    for row in store.reader().execute("SELECT detail_content_id,log_content_id FROM executions WHERE exec_uuid='scope-functional'"):
+        allowed.update(v for v in row if v is not None)
+    def checked(conn, content_id):
+        assert content_id in allowed, 'must not load evidence for accuracy/performance/success'
+        return original(conn, content_id)
+    monkeypatch.setattr(module, 'get_content', checked)
+    assert module.backfill(store, pause=0) == 1
+    rows = store.reader().execute('SELECT e.exec_uuid FROM execution_error_summaries s JOIN executions e USING(exec_id)').fetchall()
+    assert [row[0] for row in rows] == ['scope-functional']

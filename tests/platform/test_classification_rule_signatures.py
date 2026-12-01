@@ -102,3 +102,32 @@ def test_configured_kernel_rule_ingest_uses_displayed_shape_summary(env):
         status='compile_fail', log_summary='InductorError: SubprocException: outer wrapper', detail=detail)]))
     row = store.reader().execute('SELECT function_status,fail_stage,failure_owner FROM executions').fetchone()
     assert tuple(row) == ('compile_fail', 'fused_kernel', 'npu_runtime')
+
+
+def test_preview_reuses_summaries_across_rule_edits_and_checks_new_evidence(env, monkeypatch):
+    from test_platform import body, item, upload
+    from autofusex.server.classification_rules import plan
+    from autofusex.server import store as storage
+    import json
+    store, ingestor, principal = env
+    upload(ingestor, principal, body([item('preview-cache', backend='af-mlir',
+        status='compile_fail', detail={'error_summary': 'error: original marker'})]))
+    def rule(marker):
+        return [{'id': 'cache-probe', 'pattern': marker, 'backend': 'af-mlir',
+                 'result': {'function_status': 'compile_fail', 'fail_stage': 'mlir',
+                            'failure_owner': 'autofuse'}}]
+    first = plan(store, rule('original marker'))
+    assert len(first) == 1
+    original = storage.get_content
+    def forbid(*args):
+        raise AssertionError('repeat preview must not decompress evidence again')
+    monkeypatch.setattr(storage, 'get_content', forbid)
+    assert plan(store, rule('original.*marker')) == first
+    assert plan(store, rule('replacement marker')) == []
+    monkeypatch.setattr(storage, 'get_content', original)
+    with store.write() as conn:
+        content_id = storage.put_content(conn, json.dumps({'error_summary': 'error: replacement marker'}).encode())
+        conn.execute('UPDATE executions SET detail_content_id=?', (content_id,))
+    changed = plan(store, rule('replacement marker'))
+    assert len(changed) == 1
+    assert changed[0]['log_summary'] == 'error: replacement marker'

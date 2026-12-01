@@ -825,6 +825,17 @@ CORE.append((41, """
 CREATE INDEX executions_comparison_filter ON executions(exec_id,case_id,case_revision,backend,npu_arch,function_status,fail_stage,accuracy_status,user_id);
 """))
 
+CORE.append((42, """
+CREATE TABLE execution_error_summaries(
+  exec_id INTEGER PRIMARY KEY REFERENCES executions(exec_id) ON DELETE CASCADE,
+  detail_content_id INTEGER,
+  log_content_id INTEGER,
+  fallback TEXT,
+  extractor_version INTEGER NOT NULL,
+  summary TEXT
+);
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

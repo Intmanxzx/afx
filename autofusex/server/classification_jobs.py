@@ -3,6 +3,7 @@ import json
 import threading
 import uuid
 from collections import Counter
+from contextlib import contextmanager
 from .store import now_ms
 from .classification_rules import merge_builtins, plan
 from .reclassification import apply_rule_changes
@@ -14,6 +15,8 @@ class RefreshJobs:
         self.lock = threading.Lock()
         self.thread = None
         self.phase = {}
+        self.admission = threading.Lock()
+        self.preview_active = False
 
     def list(self):
         return [self.get(r[0]) for r in self.store.reader().execute(
@@ -28,7 +31,38 @@ class RefreshJobs:
         if job_id in self.phase: result['phase'] = self.phase[job_id]
         return result
 
+    def busy(self):
+        return self.preview_active or self.store.reader().execute(
+            "SELECT 1 FROM classification_jobs WHERE status IN ('queued','running') LIMIT 1").fetchone() is not None
+
+    @contextmanager
+    def exclusive(self):
+        if not self.admission.acquire(blocking=False):
+            raise ValueError('已有预览或刷新任务正在执行，请等待任务结束')
+        try:
+            if self.busy():
+                raise ValueError('已有预览或刷新任务正在执行，请等待任务结束')
+            self.preview_active = True
+            try:
+                yield
+            finally:
+                self.preview_active = False
+        finally:
+            self.admission.release()
+
     def preview(self, actor, rules):
+        with self.exclusive():
+            return self._preview(actor, rules)
+
+    def submit(self, actor, request_key, rules, preview_id=None):
+        if not self.admission.acquire(blocking=False):
+            raise ValueError('已有预览或刷新任务正在执行，请等待任务结束')
+        try:
+            return self._submit(actor, request_key, rules, preview_id)
+        finally:
+            self.admission.release()
+
+    def _preview(self, actor, rules):
         rules = merge_builtins(rules)
         changes = plan(self.store, rules)
         preview_id = str(uuid.uuid4())
@@ -37,7 +71,7 @@ class RefreshJobs:
                          (preview_id, actor, json.dumps(rules, sort_keys=True), json.dumps(changes), now_ms()))
         return {'preview_id': preview_id, 'changes': changes, 'count': len(changes), 'applied': False}
 
-    def submit(self, actor, request_key, rules, preview_id=None):
+    def _submit(self, actor, request_key, rules, preview_id=None):
         rules = json.dumps(merge_builtins(rules), sort_keys=True)
         with self.store.write() as conn:
             snapshot = None
