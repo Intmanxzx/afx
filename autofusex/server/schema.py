@@ -874,11 +874,61 @@ CREATE INDEX executions_ops_client ON executions(client_id,created_at,case_id) W
 CREATE INDEX executions_ops_time ON executions(created_at,client_id,user_id,case_id,run_kind,function_status) WHERE backend<>'cpu';
 """))
 
-from autofusex.server.result_categories import category_sql
+from autofusex.server.result_categories import category_sql, DISCOVERY_DEFAULT_PREDICATE
 CORE.append((49, f"""
 CREATE INDEX executions_result_filter ON executions(({category_sql().replace('e.', '')}),backend,exec_id,npu_arch,case_id,function_status,fail_stage,accuracy_status,user_id);
 CREATE INDEX execution_heads_exec ON execution_heads(exec_id,case_id,backend,npu_arch);
 """))
+
+# Narrow current-head read model, maintained in the same core transaction.
+_head_category = category_sql().replace('e.', 'NEW.')
+CORE.append((50, f"""
+CREATE TABLE case_selection_revision(id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);
+INSERT INTO case_selection_revision VALUES(1,0);
+CREATE TABLE head_filters(
+ case_id INTEGER NOT NULL, backend TEXT NOT NULL, npu_arch TEXT NOT NULL,
+ exec_id INTEGER NOT NULL, function_status TEXT NOT NULL, fail_stage TEXT,
+ accuracy_status TEXT, user_id TEXT NOT NULL, result_category TEXT NOT NULL,
+ PRIMARY KEY(case_id,backend,npu_arch)
+) WITHOUT ROWID;
+CREATE INDEX head_filters_result ON head_filters(result_category,backend,npu_arch,case_id);
+CREATE INDEX head_filters_exec ON head_filters(exec_id);
+CREATE INDEX head_filters_default ON head_filters(case_id) WHERE {DISCOVERY_DEFAULT_PREDICATE};
+INSERT INTO head_filters
+ SELECT h.case_id,h.backend,h.npu_arch,h.exec_id,e.function_status,e.fail_stage,
+ e.accuracy_status,e.user_id,{category_sql()} FROM execution_heads h
+ JOIN executions e INDEXED BY executions_filter ON e.exec_id=h.exec_id;
+CREATE TRIGGER head_filters_insert AFTER INSERT ON execution_heads BEGIN
+ INSERT INTO head_filters SELECT NEW.case_id,NEW.backend,NEW.npu_arch,NEW.exec_id,
+ e.function_status,e.fail_stage,e.accuracy_status,e.user_id,{category_sql()}
+ FROM executions e WHERE e.exec_id=NEW.exec_id;
+END;
+CREATE TRIGGER head_filters_delete AFTER DELETE ON execution_heads BEGIN
+ DELETE FROM head_filters WHERE case_id=OLD.case_id AND backend=OLD.backend AND npu_arch=OLD.npu_arch;
+END;
+CREATE TRIGGER head_filters_update AFTER UPDATE ON execution_heads BEGIN
+ DELETE FROM head_filters WHERE case_id=OLD.case_id AND backend=OLD.backend AND npu_arch=OLD.npu_arch;
+ INSERT INTO head_filters SELECT NEW.case_id,NEW.backend,NEW.npu_arch,NEW.exec_id,
+ e.function_status,e.fail_stage,e.accuracy_status,e.user_id,{category_sql()}
+ FROM executions e WHERE e.exec_id=NEW.exec_id;
+END;
+CREATE TRIGGER head_filters_execution_delete AFTER DELETE ON executions BEGIN
+ DELETE FROM head_filters WHERE exec_id=OLD.exec_id;
+END;
+CREATE TRIGGER head_filters_execution_update
+ AFTER UPDATE OF function_status,fail_stage,accuracy_status,user_id ON executions
+ WHEN OLD.function_status IS NOT NEW.function_status OR OLD.fail_stage IS NOT NEW.fail_stage
+ OR OLD.accuracy_status IS NOT NEW.accuracy_status OR OLD.user_id IS NOT NEW.user_id BEGIN
+ UPDATE head_filters SET function_status=NEW.function_status,fail_stage=NEW.fail_stage,
+ accuracy_status=NEW.accuracy_status,user_id=NEW.user_id,result_category={_head_category}
+ WHERE exec_id=NEW.exec_id;
+END;
+""" + ''.join(f"""
+CREATE TRIGGER case_selection_revision_{table}_{event.lower()} AFTER {event} ON {table} BEGIN
+ UPDATE case_selection_revision SET revision=revision+1 WHERE id=1;
+END;
+""" for table in ('head_filters','cases','case_features','feature_registry','feature_values')
+    for event in ('INSERT','UPDATE','DELETE'))))
 
 CONTENT = [
     (1, """

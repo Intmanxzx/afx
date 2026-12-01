@@ -211,7 +211,8 @@ def case_page(store: Store, *, after: int | None = None, limit: int = 50, backen
     if page is None:
         ids = cohort.after(conn, cursor, limit)
     else:
-        ids, total, page, total_pages = cohort.page(conn, page, limit, count_cache=store.case_count_cache)
+        ids, total, page, total_pages = cohort.page(conn, page, limit, count_cache=store.case_count_cache,
+                                                     selection_cache=store.case_selection_cache)
     groups = []
     for cid in ids:
         case = dict(db.fetch_one(conn, 'cases.detail', f"SELECT {_CASE_COLUMNS} FROM cases WHERE case_id=?", (cid,)))
