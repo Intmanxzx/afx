@@ -20,7 +20,9 @@ import sqlite3
 import tarfile
 import tempfile
 import time
+from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 FORMAT = "afx-platform-backup/1"
 _CHUNK = 1 << 20
@@ -54,12 +56,13 @@ def _gzip(source: Path, target: Path, *, compresslevel: int = 1) -> str:
 
 def create(data_dir, out_dir, *, include_content: bool = True, tmp_dir=None,
            compression_level: int = 1, config_files=()) -> Path:
-    """Write <out_dir>/afx-platform-<UTC>[-core].tar and return its path."""
+    """Write <out_dir>/afx-platform-<Beijing time>[-core].tar and return its path."""
     data_dir, out_dir = Path(data_dir), Path(out_dir)
     if not (data_dir / "core.db").exists():
         raise ValueError(f"{data_dir} has no core.db")
     out_dir.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    stamp = datetime.now(timezone.utc).astimezone(
+        ZoneInfo("Asia/Shanghai")).strftime("%Y%m%dT%H%M%S%z")
     name = f"afx-platform-{stamp}{'' if include_content else '-core'}.tar"
     members = ["core.db"] + (["content.db"] if include_content else [])
     with tempfile.TemporaryDirectory(dir=tmp_dir) as work:
