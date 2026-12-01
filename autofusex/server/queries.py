@@ -7,8 +7,8 @@ from __future__ import annotations
 import json
 
 from autofusex.server.aggregates import RATIO_BINS_PER_OCTAVE
-from autofusex.server import search
-from autofusex.server.read_queries import snapshot
+from autofusex.server import db, search
+from autofusex.server.case_queries import selection
 from autofusex.server.store import Store, get_content
 
 BASELINES = ("cpu", "eager-npu")
@@ -34,9 +34,9 @@ def pipeline(store: Store, arch: str | None = None, q: str | None = None, result
         rows = search.filtered_buckets(conn, query, arch=arch)
     else:
         clause, args = _arch_clause(arch)
-        rows = conn.execute(
+        rows = db.fetch_all(conn, 'overview.buckets',
             "SELECT backend, function_status, fail_stage, accuracy_status, SUM(count) AS n FROM stats.stat_buckets "
-            f"WHERE dim='all'{clause} GROUP BY 1,2,3,4", args).fetchall()
+            f"WHERE dim='all'{clause} GROUP BY 1,2,3,4", args)
     lanes = {}
     for row in rows:
         lane = lanes.setdefault(row["backend"], {"backend": row["backend"], "family": FAMILIES.get(row["backend"]),
@@ -76,8 +76,8 @@ def pipeline(store: Store, arch: str | None = None, q: str | None = None, result
         # Every case run on this chip has at least one head there; the busiest lane bounds it.
         total = max((lane["executed"] for lane in lanes.values()), default=0)
     else:
-        total = int(conn.execute("SELECT value FROM meta WHERE key='case_count'").fetchone()[0])
-    arches = [r[0] for r in conn.execute(
+        total = int(db.fetch_one(conn, 'overview.total', "SELECT value FROM meta WHERE key='case_count'")[0])
+    arches = [r[0] for r in db.fetch_all(conn, 'overview.arches',
         "SELECT DISTINCT npu_arch FROM stats.stat_buckets WHERE npu_arch<>'' ORDER BY npu_arch")]
     return {"total_cases": total, "npu_arch": arch, "arches": arches, "q": query.text if query else None, "shared_stages": {k: list(v) for k, v in SHARED_STAGES.items()},
             "lanes": sorted(lanes.values(), key=lambda lane: (not lane["baseline"], lane["backend"]))}
@@ -91,9 +91,9 @@ def backend_stats(store: Store, backend: str, dim: str = "all", arch: str | None
         rows = search.filtered_buckets(conn, query, backend=backend, arch=arch, dim=dim)
     else:
         clause, args = _arch_clause(arch)
-        rows = conn.execute(
+        rows = db.fetch_all(conn, 'overview.backend_buckets',
             "SELECT dim_value, function_status, fail_stage, accuracy_status, SUM(count) AS n FROM stats.stat_buckets "
-            f"WHERE backend=? AND dim=?{clause} GROUP BY 1,2,3,4", (backend, dim) + args).fetchall()
+            f"WHERE backend=? AND dim=?{clause} GROUP BY 1,2,3,4", (backend, dim) + args)
     groups = {}
     for row in rows:
         group = groups.setdefault(row["dim_value"], {"value": row["dim_value"], "total": 0, "pass": 0,
@@ -133,9 +133,9 @@ def perf_pair(store: Store, x: str, y: str, dim: str = "all", arch: str | None =
     if query:
         rows = search.filtered_perf(conn, query, bx, by, dim, arch, store.setting(conn, "perf.tie_threshold"))
     else:
-        rows = conn.execute(
+        rows = db.fetch_all(conn, 'overview.perf_buckets',
             "SELECT dim_value, verdict, ratio_bin, SUM(count) AS n, SUM(sum_log) AS s FROM stats.perf_pair_buckets "
-            f"WHERE backend_x=? AND backend_y=? AND dim=?{clause} GROUP BY 1,2,3", (bx, by, dim) + args).fetchall()
+            f"WHERE backend_x=? AND backend_y=? AND dim=?{clause} GROUP BY 1,2,3", (bx, by, dim) + args)
     swap = {"faster": "slower", "slower": "faster", "tie": "tie"}
     groups = {}
     for row in rows:
@@ -161,7 +161,7 @@ def perf_pair(store: Store, x: str, y: str, dim: str = "all", arch: str | None =
 
 
 def dims(store: Store) -> list:
-    return ["all"] + [row[0] for row in store.reader().execute(
+    return ["all"] + [row[0] for row in db.fetch_all(store.reader(), 'overview.dimensions',
         "SELECT name FROM feature_registry WHERE groupable=1 ORDER BY name")]
 
 
@@ -196,101 +196,36 @@ def case_page(store: Store, *, after: int | None = None, limit: int = 50, backen
     conn = store.reader()
     cursor = after if after is not None else 1 << 62
     query = search.visual_query(q, results, selected_backends, chips)
-    args = []
-    if case_id is not None:
-        selector, args = "SELECT case_id FROM cases WHERE case_id=?", [case_id]
-    elif case_key is not None:
-        selector, args = "SELECT case_id FROM cases WHERE case_key=?", [case_key]
-    elif query is not None:
-        if backend is not None or status is not None:
+    if case_id is None and case_key is None:
+        if query is not None and (backend is not None or status is not None):
             raise QueryError("combine backend/status into q, e.g. backend:af-mlir status:fail")
-        case_sql, case_args = query.case_sql()
-        if query.needs_heads:
-            head_sql, head_args = query.head_sql()
-            source = search.execution_source(head_sql)
-            head_sql = head_sql.replace('e.backend', 'h.backend').replace('e.npu_arch', 'h.npu_arch')
-            case_join = "JOIN cases c ON c.case_id=h.case_id " if query.case else ""
-            if query.case and all(sql.startswith('c.case_id IN (SELECT cc.case_id FROM case_comparisons cc ') for sql, _ in query.case):
-                case_sql = case_sql.replace('c.case_id IN (', 'h.case_id IN (')
-                case_join = ''
-            # Broad visual filters need case-ordered heads: the backend index
-            # requires sorting/deduplicating the entire cohort even for page 1.
-            # Keep selective case/tag queries on the planner's indexed path.
-            heads = ('execution_heads h INDEXED BY sqlite_autoindex_execution_heads_1 CROSS JOIN '
-                     if not query.case else 'execution_heads h JOIN ')
-            selector = (f"SELECT DISTINCT h.case_id FROM {heads}{source} ON e.exec_id=h.exec_id "
-                        f"{case_join}WHERE {head_sql} AND {case_sql}")
-            args = [*head_args, *case_args]
-            comparison = search.comparison_join(query)
-            if comparison:
-                source, predicate, args = comparison
-                selector = f'SELECT DISTINCT h.case_id FROM {source} WHERE {predicate}'
-            source_selector = search.source_case_selector(query)
-            if source_selector:
-                selector, args = source_selector
-        else:
-            selector, args = f"SELECT c.case_id FROM cases c WHERE {case_sql}", case_args
-    elif backend is None:
-        selector = "SELECT case_id FROM cases"
-    else:
-        where, args = ["h.backend=?"], [backend]
-        if arch is not None:
-            where.append("h.npu_arch=?")
-            args.append(arch)
-        if status is not None:
-            where.append(search.STATUS[status])
-        selector = ("SELECT DISTINCT h.case_id FROM execution_heads h JOIN executions e ON e.exec_id=h.exec_id "
-                    f"WHERE {' AND '.join(where)}")
+        if query is None and backend is not None:
+            query = search.Query(head=[("e.backend=?", [backend])])
+            if arch is not None:
+                query.head.append(("e.npu_arch=?", [arch]))
+            if status is not None:
+                query.head.append((search.STATUS[status], []))
+    cohort = selection(query, case_id=case_id, case_key=case_key)
     if keys_only:
-        with search.time_limit(conn):
-            keys = [r[0] for r in conn.execute(
-                f"SELECT case_key FROM cases WHERE case_id IN ({selector}) ORDER BY case_id DESC", args)]
-        return {"case_keys": keys}
+        return {"case_keys": cohort.keys(conn)}
     if page is None:
-        with search.time_limit(conn):
-            ids = [r[0] for r in conn.execute(
-                f"SELECT case_id FROM ({selector}) WHERE case_id<? ORDER BY case_id DESC LIMIT ?",
-                [*args, cursor, limit])]
+        ids = cohort.after(conn, cursor, limit)
     else:
-        # Materialize matching IDs once: counting and paging a selective tag
-        # cohort otherwise repeats all head lookups and deduplication. Keep
-        # broad case-ordered selectors streaming for their cheap page lookup.
-        if query is not None and search.comparison_join(query):
-            with search.time_limit(conn):
-                rows = conn.execute(
-                    f"WITH matched AS MATERIALIZED ({selector}), "
-                    "totals AS (SELECT COUNT(*) AS total FROM matched), "
-                    "selected AS (SELECT case_id FROM matched ORDER BY case_id DESC LIMIT ? "
-                    "OFFSET (SELECT (MIN(?, MAX(1, (total+?-1)/?))-1)*? FROM totals)) "
-                    "SELECT total, case_id FROM totals LEFT JOIN selected ON 1 ORDER BY case_id DESC",
-                    [*args, limit, page, limit, limit, limit]).fetchall()
-            total = rows[0][0]
-            total_pages = (total + limit - 1) // limit
-            page = min(page, max(1, total_pages))
-            ids = [row[1] for row in rows if row[1] is not None]
-        else:
-            with snapshot(conn):
-                with search.time_limit(conn):
-                    total = conn.execute(f"SELECT COUNT(*) FROM ({selector})", args).fetchone()[0]
-                    total_pages = (total + limit - 1) // limit
-                    page = min(page, max(1, total_pages))
-                with search.time_limit(conn):
-                    ids = [r[0] for r in conn.execute(
-                        f"{selector} ORDER BY 1 DESC LIMIT ? OFFSET ?",
-                        [*args, limit, (page - 1) * limit])]
+        ids, total, page, total_pages = cohort.page(conn, page, limit)
     groups = []
     for cid in ids:
-        case = dict(conn.execute(f"SELECT {_CASE_COLUMNS} FROM cases WHERE case_id=?", (cid,)).fetchone())
-        executions = [dict(row) for row in conn.execute(
+        case = dict(db.fetch_one(conn, 'cases.detail', f"SELECT {_CASE_COLUMNS} FROM cases WHERE case_id=?", (cid,)))
+        executions = [dict(row) for row in db.fetch_all(conn, 'cases.executions',
             f"SELECT {_EXEC_COLUMNS} FROM executions e WHERE e.case_id=? ORDER BY e.created_at DESC, e.exec_id DESC "
             "LIMIT ?", (cid, MAX_EXECUTIONS_PER_CASE + 1))]
-        heads = {row[0] for row in conn.execute("SELECT exec_id FROM execution_heads WHERE case_id=?", (cid,))}
+        heads = {row[0] for row in db.fetch_all(conn, 'cases.heads',
+            "SELECT exec_id FROM execution_heads WHERE case_id=?", (cid,))}
         for execution in executions:
             from autofusex.server.plog_summary import attach
             attach(conn, execution, store.summary_cache)
             execution["is_head"] = execution["exec_id"] in heads
             execution["stale_graph"] = execution["case_revision"] != case["case_revision"]
-        comparisons = [dict(row) for row in conn.execute(
+        comparisons = [dict(row) for row in db.fetch_all(conn, 'cases.comparisons',
             'SELECT * FROM case_comparisons WHERE case_id=?', (cid,))]
         groups.append({"case": case, "executions": executions[:MAX_EXECUTIONS_PER_CASE],
                        "comparisons": comparisons,
@@ -304,20 +239,24 @@ def case_page(store: Store, *, after: int | None = None, limit: int = 50, backen
 
 def execution_detail(store: Store, exec_uuid: str, *, log_limit: int = 64 * 1024) -> dict | None:
     conn = store.reader()
-    row = conn.execute(f"SELECT {_EXEC_COLUMNS}, e.case_id, e.env_id, e.log_content_id FROM executions e "
-                       "WHERE e.exec_uuid=?", (exec_uuid,)).fetchone()
+    row = db.fetch_one(conn, 'executions.detail',
+        f"SELECT {_EXEC_COLUMNS}, e.case_id, e.env_id, e.log_content_id FROM executions e "
+                       "WHERE e.exec_uuid=?", (exec_uuid,))
     if row is None:
         return None
     out = dict(row)
-    fallback_summary = conn.execute('SELECT log_summary FROM executions WHERE exec_id=?', (out['exec_id'],)).fetchone()[0]
-    env = conn.execute("SELECT * FROM environments WHERE env_id=?", (out.pop("env_id"),)).fetchone()
+    fallback_summary = db.fetch_one(conn, 'executions.summary',
+        'SELECT log_summary FROM executions WHERE exec_id=?', (out['exec_id'],))[0]
+    env = db.fetch_one(conn, 'executions.environment',
+        "SELECT * FROM environments WHERE env_id=?", (out.pop("env_id"),))
     out["env"] = {k: env[k] for k in env.keys() if k not in ("env_id", "env_hash")}
-    out["case_key"] = conn.execute("SELECT case_key FROM cases WHERE case_id=?", (out["case_id"],)).fetchone()[0]
-    out["shapes"] = [dict(r) for r in conn.execute(
+    out["case_key"] = db.fetch_one(conn, 'executions.case_key',
+        "SELECT case_key FROM cases WHERE case_id=?", (out["case_id"],))[0]
+    out["shapes"] = [dict(r) for r in db.fetch_all(conn, 'executions.shapes',
         "SELECT shape_index, function_status, accuracy_status, max_abs_err, max_rel_err, kernel_ns, e2e_ns "
         "FROM execution_shapes WHERE exec_id=? ORDER BY shape_index", (out["exec_id"],))]
-    detail_id = conn.execute("SELECT detail_content_id FROM executions WHERE exec_id=?",
-                             (out["exec_id"],)).fetchone()[0]
+    detail_id = db.fetch_one(conn, 'executions.detail_content',
+        "SELECT detail_content_id FROM executions WHERE exec_id=?", (out["exec_id"],))[0]
     if detail_id is not None:
         data = get_content(conn, detail_id)
         out["detail"] = json.loads(data) if data is not None else None
@@ -340,11 +279,12 @@ def case_history(store: Store, case_key: str, *, after=None, limit: int = 50) ->
     if not 1 <= limit <= 200:
         raise QueryError("limit must be 1..200")
     conn = store.reader()
-    case = conn.execute(f"SELECT {_CASE_COLUMNS} FROM cases WHERE case_key=?", (case_key,)).fetchone()
+    case = db.fetch_one(conn, 'cases.history_detail',
+        f"SELECT {_CASE_COLUMNS} FROM cases WHERE case_key=?", (case_key,))
     if case is None:
         raise QueryError("case not found")
     case = dict(case)
-    case['coverage_exclusions'] = [dict(r) for r in conn.execute(
+    case['coverage_exclusions'] = [dict(r) for r in db.fetch_all(conn, 'cases.coverage_exclusions',
         "SELECT o.backend,o.npu_arch,'no_autofuse_coverage' AS reason,o.task_id,o.installed,o.observed_at,"
         "o.environment_key,o.environment,o.evidence,o.case_revision,u.user_id,u.display_name AS user_name,"
         "cl.hostname AS client_name FROM coverage_observations o "
@@ -353,16 +293,17 @@ def case_history(store: Store, case_key: str, *, after=None, limit: int = 50) ->
     for observation in case['coverage_exclusions']:
         observation['environment'] = json.loads(observation['environment'])
         observation['evidence'] = json.loads(observation['evidence'])
-    rows = [dict(r) for r in conn.execute(
-        f"SELECT {_EXEC_COLUMNS} FROM executions e WHERE e.case_id=? AND e.exec_id<? ORDER BY e.exec_id DESC LIMIT ?",
-        (case["case_id"], after if after is not None else 1 << 62, limit))]
-    heads = {r[0] for r in conn.execute("SELECT exec_id FROM execution_heads WHERE case_id=?", (case["case_id"],))}
+    rows = [dict(r) for r in db.fetch_all(conn, 'cases.history',
+        f"SELECT {_EXEC_COLUMNS} FROM executions e WHERE e.case_id=? AND e.exec_id<? ORDER BY e.exec_id DESC LIMIT ?", (case["case_id"], after if after is not None else 1 << 62, limit))]
+    heads = {r[0] for r in db.fetch_all(conn, 'cases.history_heads',
+        "SELECT exec_id FROM execution_heads WHERE case_id=?", (case["case_id"],))}
     for row in rows:
         from autofusex.server.plog_summary import attach
         attach(conn, row, store.summary_cache)
         row["is_head"] = row["exec_id"] in heads
         row["stale_graph"] = row["case_revision"] != case["case_revision"]
-    total = conn.execute("SELECT COUNT(*) FROM executions WHERE case_id=?", (case["case_id"],)).fetchone()[0]
+    total = db.fetch_one(conn, 'cases.history_count',
+        "SELECT COUNT(*) FROM executions WHERE case_id=?", (case["case_id"],))[0]
     return {"case": case, "executions": rows, "total": total,
             "next_cursor": rows[-1]["exec_id"] if len(rows) == limit else None}
 
@@ -370,7 +311,7 @@ def case_history(store: Store, case_key: str, *, after=None, limit: int = 50) ->
 def case_spec(store: Store, case_key: str) -> dict:
     """Graph metadata saved with the case (nodes with display names, shape variants, weights)."""
     conn = store.reader()
-    row = conn.execute("SELECT spec_content_id FROM cases WHERE case_key=?", (case_key,)).fetchone()
+    row = db.fetch_one(conn, 'cases.spec', "SELECT spec_content_id FROM cases WHERE case_key=?", (case_key,))
     if row is None:
         raise QueryError("case not found")
     if row[0] is None:
@@ -380,7 +321,7 @@ def case_spec(store: Store, case_key: str) -> dict:
 
 
 def clients(store: Store) -> list:
-    return [dict(row) for row in store.reader().execute(
+    return [dict(row) for row in db.fetch_all(store.reader(), 'clients.list',
         "SELECT client_id, user_id, machine_id, display_name, hostname, npu_arch, afx_version, first_seen_at, "
         "last_seen_at FROM clients WHERE deleted_at IS NULL ORDER BY last_seen_at DESC")]
 

@@ -1,18 +1,6 @@
 """Snapshot-safe public list responses using the shared bounded cache."""
 import json
-from contextlib import contextmanager
-
-
-@contextmanager
-def snapshot(conn):
-    owner = not conn.in_transaction
-    if owner:
-        conn.execute('BEGIN')
-    try:
-        yield conn
-    finally:
-        if owner:
-            conn.execute('ROLLBACK')
+from autofusex.server.db import snapshot
 
 
 def response(store, kind, parameters, compute):

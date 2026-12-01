@@ -1,0 +1,88 @@
+"""One case cohort for counts, cursor/page navigation and bulk selection.
+
+Plans retain source and comparison index paths. Head predicates must match the
+same execution; joining arbitrary historical executions changes that meaning.
+"""
+from dataclasses import dataclass
+import re
+
+from autofusex.server import db, search
+
+
+@dataclass(frozen=True)
+class CaseSelection:
+    sql: str
+    args: tuple = ()
+    materialize: bool = False
+
+    def count(self, conn):
+        return db.scalar(conn, 'cases.count', f'SELECT COUNT(*) FROM ({self.sql})', self.args)
+
+    def keys(self, conn):
+        return [r[0] for r in db.fetch_all(conn, 'cases.selection',
+            f'SELECT case_key FROM cases WHERE case_id IN ({self.sql}) ORDER BY case_id DESC', self.args)]
+
+    def after(self, conn, cursor, limit):
+        return [r[0] for r in db.fetch_all(conn, 'cases.cursor',
+            f'SELECT case_id FROM ({self.sql}) WHERE case_id<? ORDER BY case_id DESC LIMIT ?',
+            (*self.args, cursor, limit))]
+
+    def page(self, conn, page, limit):
+        # Selective tag queries benefit from materializing the cohort once.
+        # Broad selectors stream by case ID to avoid sorting all matching heads.
+        with db.snapshot(conn):
+            if self.materialize:
+                rows = db.fetch_all(conn, 'cases.page_materialized',
+                    f'WITH matched AS MATERIALIZED ({self.sql}), '
+                    'totals AS (SELECT COUNT(*) AS total FROM matched), '
+                    'selected AS (SELECT case_id FROM matched ORDER BY case_id DESC LIMIT ? '
+                    'OFFSET (SELECT (MIN(?, MAX(1, (total+?-1)/?))-1)*? FROM totals)) '
+                    'SELECT total, case_id FROM totals LEFT JOIN selected ON 1 ORDER BY case_id DESC',
+                    (*self.args, limit, page, limit, limit, limit))
+                total = rows[0][0]
+                ids = [r[1] for r in rows if r[1] is not None]
+            else:
+                total = self.count(conn)
+                page = min(page, max(1, (total + limit - 1) // limit))
+                ids = [r[0] for r in db.fetch_all(conn, 'cases.page',
+                    f'{self.sql} ORDER BY 1 DESC LIMIT ? OFFSET ?',
+                    (*self.args, limit, (page - 1) * limit))]
+        total_pages = (total + limit - 1) // limit
+        return ids, total, min(page, max(1, total_pages)), total_pages
+
+
+def selection(query=None, *, case_id=None, case_key=None):
+    if case_id is not None:
+        return CaseSelection('SELECT case_id FROM cases WHERE case_id=?', (case_id,))
+    if case_key is not None:
+        return CaseSelection('SELECT case_id FROM cases WHERE case_key=?', (case_key,))
+    if query is None:
+        return CaseSelection('SELECT case_id FROM cases')
+    case_sql, case_args = query.case_sql()
+    if not query.needs_heads:
+        return CaseSelection(f'SELECT c.case_id FROM cases c WHERE {case_sql}', tuple(case_args))
+    source_selector = search.source_case_selector(query)
+    if source_selector:
+        sql, args = source_selector
+        return CaseSelection(sql, tuple(args))
+    comparison = search.comparison_join(query)
+    if comparison:
+        source, predicate, args = comparison
+        return CaseSelection(f'SELECT DISTINCT h.case_id FROM {source} WHERE {predicate}', tuple(args), True)
+    head_sql, head_args = query.head_sql()
+    columns = set(re.findall(r'\be\.([a-z_]+)', head_sql))
+    # Chip/backend-only queries need no execution row, for every consumer.
+    if not query.case and columns <= {'backend', 'npu_arch'}:
+        return CaseSelection('SELECT DISTINCT h.case_id FROM execution_heads h WHERE '
+                             + head_sql.replace('e.', 'h.'), tuple(head_args))
+    source = search.execution_source(head_sql)
+    head_sql = head_sql.replace('e.backend', 'h.backend').replace('e.npu_arch', 'h.npu_arch')
+    case_join = 'JOIN cases c ON c.case_id=h.case_id ' if query.case else ''
+    if query.case and all(sql.startswith('c.case_id IN (SELECT cc.case_id FROM case_comparisons cc ')
+                          for sql, _ in query.case):
+        case_sql = case_sql.replace('c.case_id IN (', 'h.case_id IN (')
+        case_join = ''
+    heads = ('execution_heads h INDEXED BY sqlite_autoindex_execution_heads_1 CROSS JOIN '
+             if not query.case else 'execution_heads h JOIN ')
+    return CaseSelection(f'SELECT DISTINCT h.case_id FROM {heads}{source} ON e.exec_id=h.exec_id '
+                         f'{case_join}WHERE {head_sql} AND {case_sql}', tuple([*head_args, *case_args]))

@@ -261,7 +261,8 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
 
     async def business_error(request, exc):
         return JSONResponse(_error(exc.code, str(exc)), exc.status)
-    for error_type in (UploadError, issues.IssueError, search.SearchError):
+    from autofusex.server.db import QueryTimeout
+    for error_type in (UploadError, issues.IssueError, search.SearchError, QueryTimeout):
         app.add_exception_handler(error_type, business_error)
 
     @app.exception_handler(ValueError)

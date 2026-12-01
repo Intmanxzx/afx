@@ -11,14 +11,15 @@ from __future__ import annotations
 
 import re
 import sqlite3
-import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+
+from autofusex.server import db
 
 MAX_LENGTH = 256
 MAX_TERMS = 8
 MAX_VALUES = 50
-TIMEOUT_SECONDS = 2.0
+TIMEOUT_SECONDS = db.TIMEOUT_SECONDS
 
 HEAD_FIELDS = {"backend": "e.backend", "arch": "e.npu_arch", "user": "e.user_id", "stage": "e.fail_stage"}
 FEATURE_FIELDS = {"op": ("op", "op_display"), "dtype": ("dtype",), "category": ("op_category",),
@@ -252,31 +253,17 @@ def parse(text: str | None) -> Query | None:
 
 @contextmanager
 def time_limit(conn: sqlite3.Connection, seconds: float = TIMEOUT_SECONDS):
-    deadline = time.monotonic() + seconds
-    conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 20_000)
+    """Compatibility for existing search consumers; execution policy lives in db."""
     try:
-        yield
-    except sqlite3.OperationalError as exc:
-        if "interrupted" in str(exc):
-            raise SearchError("query too broad, add more conditions", 408, "query_timeout") from None
-        raise
-    finally:
-        conn.set_progress_handler(None, 0)
+        with db.time_limit(conn, seconds):
+            yield
+    except db.QueryTimeout as exc:
+        raise SearchError(str(exc), exc.status, exc.code) from None
 
 
 def filtered_cases(conn, query: Query, cursor: int, limit: int) -> list:
-    case_sql, case_args = query.case_sql()
-    with time_limit(conn):
-        if query.needs_heads:
-            head_sql, head_args = query.head_sql()
-            rows = conn.execute(
-                f"SELECT DISTINCT h.case_id FROM execution_heads h JOIN {execution_source(head_sql)} ON e.exec_id=h.exec_id "
-                f"JOIN cases c ON c.case_id=h.case_id WHERE h.case_id<? AND {head_sql} AND {case_sql} "
-                "ORDER BY h.case_id DESC LIMIT ?", [cursor, *head_args, *case_args, limit]).fetchall()
-        else:
-            rows = conn.execute(f"SELECT c.case_id FROM cases c WHERE c.case_id<? AND {case_sql} "
-                                "ORDER BY c.case_id DESC LIMIT ?", [cursor, *case_args, limit]).fetchall()
-    return [r[0] for r in rows]
+    from autofusex.server.case_queries import selection
+    return selection(query).after(conn, cursor, limit)
 
 
 def filtered_buckets(conn, query: Query, *, backend=None, arch=None, dim="all"):
@@ -294,9 +281,9 @@ def filtered_buckets(conn, query: Query, *, backend=None, arch=None, dim="all"):
                 where.append("e.backend=?"); args.append(backend)
             if arch:
                 where.append("e.npu_arch=?"); args.append(arch)
-            return conn.execute(
+            return db.fetch_all(conn, 'overview.source_buckets',
                 "SELECT 'all' AS dim_value, e.backend, e.function_status, e.fail_stage, e.accuracy_status, SUM(e.count) AS n "
-                "FROM stats.stat_buckets e WHERE " + ' AND '.join(where) + " GROUP BY 2,3,4,5", args).fetchall()
+                "FROM stats.stat_buckets e WHERE " + ' AND '.join(where) + " GROUP BY 2,3,4,5", args)
     # These predicates depend only on columns already present in stat_buckets.
     # Keep visual filters and status/stage/backend/arch searches on aggregates.
     if aggregate_compatible(query):
@@ -307,9 +294,9 @@ def filtered_buckets(conn, query: Query, *, backend=None, arch=None, dim="all"):
             where.append("e.backend=?"); args.append(backend)
         if arch:
             where.append("e.npu_arch=?"); args.append(arch)
-        return conn.execute(
+        return db.fetch_all(conn, 'overview.filtered_buckets',
             "SELECT e.dim_value, e.backend, e.function_status, e.fail_stage, e.accuracy_status, SUM(e.count) AS n "
-            "FROM stats.stat_buckets e WHERE " + ' AND '.join(where) + " GROUP BY 1,2,3,4,5", args).fetchall()
+            "FROM stats.stat_buckets e WHERE " + ' AND '.join(where) + " GROUP BY 1,2,3,4,5", args)
     head_sql, head_args = query.head_sql()
     case_sql, case_args = query.case_sql()
     join, value = "", "'all'"
@@ -346,12 +333,10 @@ def filtered_buckets(conn, query: Query, *, backend=None, arch=None, dim="all"):
             predicate += ' AND ' + ' AND '.join(extra)
         from_sql = source + join
         args = ([dim] if dim != 'all' else []) + comparison_args + extra_args
-    with time_limit(conn):
-        return conn.execute(
-            f"SELECT {value} AS dim_value, e.backend AS backend, e.function_status AS function_status, "
-            "COALESCE(e.fail_stage,'') AS fail_stage, COALESCE(e.accuracy_status,'') AS accuracy_status, "
-            f"COUNT(*) AS n FROM {from_sql} WHERE {predicate} GROUP BY 1,2,3,4,5",
-            args).fetchall()
+    return db.fetch_all(conn, 'overview.head_buckets',
+        f"SELECT {value} AS dim_value, e.backend AS backend, e.function_status AS function_status, "
+        "COALESCE(e.fail_stage,'') AS fail_stage, COALESCE(e.accuracy_status,'') AS accuracy_status, "
+        f"COUNT(*) AS n FROM {from_sql} WHERE {predicate} GROUP BY 1,2,3,4,5", args)
 
 
 def field_values(store) -> dict:
@@ -364,7 +349,7 @@ def field_values(store) -> dict:
     conn = store.reader()
 
     def feature(name):
-        return [r[0] for r in conn.execute(
+        return [r[0] for r in db.fetch_all(conn, 'search.feature_values',
             "SELECT v.value FROM feature_values v JOIN feature_registry r USING(feature_id) "
             "WHERE r.name=? ORDER BY v.value", (name,))]
 
@@ -374,47 +359,16 @@ def field_values(store) -> dict:
         "category": feature("op_category"),
         "size": feature("size_bucket"),
         "dim": feature("dim_bucket"),
-        "arch": [r[0] for r in conn.execute(
+        "arch": [r[0] for r in db.fetch_all(conn, 'search.arches',
             "SELECT DISTINCT npu_arch FROM stats.stat_buckets WHERE npu_arch<>'' ORDER BY npu_arch")],
-        "user": [{"id": r[0], "name": r[1] or r[0]} for r in conn.execute("SELECT user_id, display_name FROM users ORDER BY COALESCE(display_name, user_id), user_id")],
+        "user": [{"id": r[0], "name": r[1] or r[0]} for r in db.fetch_all(conn, 'search.users',
+            "SELECT user_id, display_name FROM users ORDER BY COALESCE(display_name, user_id), user_id")],
     }
 
 
 def filtered_case_count(conn, query: Query) -> int:
-    selector = source_case_selector(query) if query.needs_heads else None
-    if selector:
-        sql, args = selector
-        with time_limit(conn):
-            return conn.execute(f"SELECT COUNT(*) FROM ({sql})", args).fetchone()[0]
-    case_sql, case_args = query.case_sql()
-    comparison = comparison_join(query)
-    if comparison:
-        source, predicate, args = comparison
-        with time_limit(conn):
-            return conn.execute(f'SELECT COUNT(DISTINCT h.case_id) FROM {source} WHERE {predicate}', args).fetchone()[0]
-    with time_limit(conn):
-        if query.needs_heads:
-            head_sql, head_args = query.head_sql()
-            # Backend/chip-only cohorts are fully represented by the compact
-            # heads table. Avoid fetching every wide execution row merely to
-            # count case IDs (the default overview selects a chip family).
-            columns = set(re.findall(r'\be\.([a-z_]+)', head_sql))
-            if not query.case and columns <= {'backend', 'npu_arch'}:
-                return conn.execute(
-                    'SELECT COUNT(DISTINCT h.case_id) FROM execution_heads h WHERE '
-                    + head_sql.replace('e.', 'h.'), head_args).fetchone()[0]
-            source = execution_source(head_sql)
-            head_sql = head_sql.replace('e.backend', 'h.backend').replace('e.npu_arch', 'h.npu_arch')
-            heads = ('execution_heads h INDEXED BY sqlite_autoindex_execution_heads_1 CROSS JOIN '
-                     if not query.case else 'execution_heads h JOIN ')
-            case_join = 'JOIN cases c ON c.case_id=h.case_id ' if query.case else ''
-            if query.case and all(sql.startswith('c.case_id IN (SELECT cc.case_id FROM case_comparisons cc ') for sql, _ in query.case):
-                case_sql = case_sql.replace('c.case_id IN (', 'h.case_id IN (')
-                case_join = ''
-            return conn.execute(f"SELECT COUNT(DISTINCT h.case_id) FROM {heads}{source} "
-                                f"ON e.exec_id=h.exec_id {case_join}WHERE {head_sql} "
-                                f"AND {case_sql}", [*head_args, *case_args]).fetchone()[0]
-        return conn.execute(f"SELECT COUNT(*) FROM cases c WHERE {case_sql}", case_args).fetchone()[0]
+    from autofusex.server.case_queries import selection
+    return selection(query).count(conn)
 
 
 def visual_query(q=None, results=None, selected_backends=None, chips=None):
@@ -471,16 +425,14 @@ def filtered_perf(conn, query, bx, by, dim, arch, tie):
         join = ('JOIN case_features f ON f.case_id=c.case_id JOIN feature_registry r ON r.feature_id=f.feature_id '
                 'AND r.name=? JOIN feature_values v ON v.value_id=f.value_id ')
         value = 'v.value'; prefix = [dim]
-    with time_limit(conn):
-        rows = conn.execute(
-            f'SELECT {value} AS value, ex.kernel_ns AS kx, ey.kernel_ns AS ky FROM cases c '
-            'JOIN execution_heads hx ON hx.case_id=c.case_id AND hx.backend=? '
-            'JOIN execution_heads hy ON hy.case_id=c.case_id AND hy.npu_arch=hx.npu_arch AND hy.backend=? '
-            'JOIN executions ex ON ex.exec_id=hx.exec_id JOIN executions ey ON ey.exec_id=hy.exec_id ' + join +
-            "WHERE ex.function_status='pass' AND ey.function_status='pass' "
-            "AND COALESCE(ex.accuracy_status,'')<>'fail' AND COALESCE(ey.accuracy_status,'')<>'fail' "
-            "AND ex.kernel_ns>0 AND ey.kernel_ns>0 AND " + ' AND '.join(where),
-            [bx, by, *prefix, *args]).fetchall()
+    rows = db.fetch_all(conn, 'overview.filtered_perf',
+        f'SELECT {value} AS value, ex.kernel_ns AS kx, ey.kernel_ns AS ky FROM cases c '
+        'JOIN execution_heads hx ON hx.case_id=c.case_id AND hx.backend=? '
+        'JOIN execution_heads hy ON hy.case_id=c.case_id AND hy.npu_arch=hx.npu_arch AND hy.backend=? '
+        'JOIN executions ex ON ex.exec_id=hx.exec_id JOIN executions ey ON ey.exec_id=hy.exec_id ' + join +
+        "WHERE ex.function_status='pass' AND ey.function_status='pass' "
+        "AND COALESCE(ex.accuracy_status,'')<>'fail' AND COALESCE(ey.accuracy_status,'')<>'fail' "
+        "AND ex.kernel_ns>0 AND ey.kernel_ns>0 AND " + ' AND '.join(where), [bx, by, *prefix, *args])
     buckets = {}
     for row in rows:
         ratio = row['kx'] / row['ky']; log = math.log2(ratio)
