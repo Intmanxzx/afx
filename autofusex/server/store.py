@@ -1,5 +1,6 @@
 """Connections, the single writer lock, settings and content blobs."""
 from __future__ import annotations
+from autofusex.server import db as read_db
 
 import hashlib
 import json
@@ -162,10 +163,10 @@ class Store:
     def settings(self, conn: sqlite3.Connection | None = None) -> dict:
         conn = conn or self.reader()
         return {row["key"]: {"value": json.loads(row["value"]), "revision": row["revision"]}
-                for row in conn.execute("SELECT key, value, revision FROM platform_settings")}
+                for row in read_db.fetch_all(conn, 'store.settings.1', "SELECT key, value, revision FROM platform_settings")}
 
     def setting(self, conn: sqlite3.Connection, key: str):
-        row = conn.execute("SELECT value FROM platform_settings WHERE key=?", (key,)).fetchone()
+        row = read_db.fetch_one(conn, 'store.setting.1', "SELECT value FROM platform_settings WHERE key=?", (key,))
         return json.loads(row["value"]) if row else DEFAULT_SETTINGS[key]
 
 
@@ -219,8 +220,7 @@ def put_raw_upload(conn: sqlite3.Connection, data: bytes) -> int:
 
 
 def get_content(conn: sqlite3.Connection, content_id: int) -> bytes | None:
-    row = conn.execute("SELECT sha256, codec, data FROM content.contents WHERE content_id=?",
-                       (content_id,)).fetchone()
+    row = read_db.fetch_one(conn, 'store.get_content.1', "SELECT sha256, codec, data FROM content.contents WHERE content_id=?", (content_id,))
     if row is None:
         return None
     if row["codec"] == "upload-refs-v1":
@@ -229,8 +229,7 @@ def get_content(conn: sqlite3.Connection, content_id: int) -> bytes | None:
         for path, ref in manifest["refs"]:
             if path not in (["log"], ["detail"], ["case", "spec"]):
                 raise ValueError("invalid upload reference path")
-            child = conn.execute(
-                "SELECT codec FROM content.contents WHERE content_id=?", (ref,)).fetchone()
+            child = read_db.fetch_one(conn, 'store.get_content.2', "SELECT codec FROM content.contents WHERE content_id=?", (ref,))
             if child is None or child[0] not in ("raw", "zlib"):
                 raise ValueError(f"missing or invalid upload reference {ref}")
             value = get_content(conn, ref)

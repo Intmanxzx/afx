@@ -1,4 +1,5 @@
 """Approval-based enrollment. Only credential digests are persisted."""
+from autofusex.server import db as read_db
 import re
 import secrets
 from autofusex.server.auth import _hash, _audit, _USER_RE, ROLES, AuthError
@@ -27,10 +28,9 @@ def apply(store, body):
     receipt = secrets.token_urlsafe(32)
     with store.write() as db:
         db.execute("UPDATE registration_requests SET status='expired' WHERE status IN ('pending','approved') AND expires_at<=?", (now,))
-        if db.execute('SELECT 1 FROM users WHERE user_id=?', (user,)).fetchone() or db.execute(
-            "SELECT 1 FROM registration_requests WHERE user_id=? AND status IN ('pending','approved')", (user,)).fetchone():
+        if read_db.fetch_one(db, 'accounts.apply.1', 'SELECT 1 FROM users WHERE user_id=?', (user,)) or read_db.fetch_one(db, 'accounts.apply.2', "SELECT 1 FROM registration_requests WHERE user_id=? AND status IN ('pending','approved')", (user,)):
             raise AccountError('该用户名已有账号或待处理申请', 409)
-        if db.execute("SELECT count(*) FROM registration_requests WHERE status IN ('pending','approved')").fetchone()[0] >= 1000:
+        if read_db.fetch_one(db, 'accounts.apply.3', "SELECT count(*) FROM registration_requests WHERE status IN ('pending','approved')")[0] >= 1000:
             raise AccountError('申请队列已满，请稍后再试', 429)
         # Retain a bounded amount of anonymous application text.
         db.execute("DELETE FROM registration_requests WHERE expires_at<?", (now - 30 * 86400000,))
@@ -43,7 +43,7 @@ def _request(db, store, body):
     receipt = _body(body).get('receipt')
     if not isinstance(receipt, str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}', receipt):
         raise AccountError('申请凭证无效', 404)
-    row = db.execute('SELECT * FROM registration_requests WHERE receipt_hash=?', (_hash(store, 'application:' + receipt),)).fetchone()
+    row = read_db.fetch_one(db, 'accounts._request.1', 'SELECT * FROM registration_requests WHERE receipt_hash=?', (_hash(store, 'application:' + receipt),))
     if row is None:
         raise AccountError('申请凭证无效', 404)
     return row
@@ -72,11 +72,11 @@ def claim(store, body):
         row = _request(db, store, body)
         if row['expires_at'] <= now_ms() or row['status'] != 'approved':
             raise AccountError('申请尚未批准、已领取或已过期', 409)
-        user = db.execute('SELECT status FROM users WHERE user_id=?', (row['user_id'],)).fetchone()
+        user = read_db.fetch_one(db, 'accounts.claim.1', 'SELECT status FROM users WHERE user_id=?', (row['user_id'],))
         if not user or user['status'] != 'active':
             raise AccountError('账号已禁用', 403)
         # An administrator reset invalidates the original claim path.
-        if db.execute('SELECT 1 FROM user_tokens WHERE user_id=?', (row['user_id'],)).fetchone():
+        if read_db.fetch_one(db, 'accounts.claim.2', 'SELECT 1 FROM user_tokens WHERE user_id=?', (row['user_id'],)):
             raise AccountError('凭据已由管理员签发，请联系管理员', 409)
         token = _issue(db, store, row['user_id'], row['user_id'])
         db.execute("UPDATE registration_requests SET status='claimed' WHERE id=?", (row['id'],))
@@ -87,8 +87,8 @@ def listing(store, principal):
     principal.require_admin()
     with store.write() as db:
         db.execute("UPDATE registration_requests SET status='expired' WHERE status IN ('pending','approved') AND expires_at<=?", (now_ms(),))
-        requests = [dict(r) for r in db.execute("SELECT id,user_id,status,created_at,expires_at FROM registration_requests WHERE status='pending' ORDER BY id")]
-        users = [dict(r) for r in db.execute('SELECT user_id,role,status,created_at,last_seen_at FROM users ORDER BY created_at DESC')]
+        requests = [dict(r) for r in read_db.fetch_all(db, 'accounts.listing.1', "SELECT id,user_id,status,created_at,expires_at FROM registration_requests WHERE status='pending' ORDER BY id")]
+        users = [dict(r) for r in read_db.fetch_all(db, 'accounts.listing.2', 'SELECT user_id,role,status,created_at,last_seen_at FROM users ORDER BY created_at DESC')]
     return dict(requests=requests, users=users)
 
 
@@ -99,14 +99,14 @@ def review(store, principal, body):
     if action not in ('approve', 'reject') or role not in ROLES or type(body.get('id')) is not int:
         raise AccountError('无效的审核参数')
     with store.write() as db:
-        row = db.execute('SELECT * FROM registration_requests WHERE id=?', (body['id'],)).fetchone()
+        row = read_db.fetch_one(db, 'accounts.review.1', 'SELECT * FROM registration_requests WHERE id=?', (body['id'],))
         target = 'approved' if action == 'approve' else 'rejected'
         if row and row['status'] == target:
             return dict(status=target)
         if not row or row['status'] != 'pending' or row['expires_at'] <= now_ms():
             raise AccountError('申请已处理或已过期', 409)
         if action == 'approve':
-            if db.execute('SELECT 1 FROM users WHERE user_id=?', (row['user_id'],)).fetchone():
+            if read_db.fetch_one(db, 'accounts.review.2', 'SELECT 1 FROM users WHERE user_id=?', (row['user_id'],)):
                 raise AccountError('用户名已存在', 409)
             db.execute('INSERT INTO users(user_id,role,created_at) VALUES(?,?,?)', (row['user_id'], role, now_ms()))
         db.execute('UPDATE registration_requests SET status=?,reviewed_by=? WHERE id=?', (target, principal.user_id, row['id']))
@@ -121,14 +121,14 @@ def manage(store, principal, body):
     if not isinstance(user, str) or action not in ('enable', 'disable', 'role', 'reset-token'):
         raise AccountError('无效的用户操作')
     with store.write() as db:
-        row = db.execute('SELECT * FROM users WHERE user_id=?', (user,)).fetchone()
+        row = read_db.fetch_one(db, 'accounts.manage.1', 'SELECT * FROM users WHERE user_id=?', (user,))
         if not row:
             raise AccountError('用户不存在', 404)
         role = body.get('role') if action == 'role' else row['role']
         if action == 'role' and role not in ROLES:
             raise AccountError('角色必须是 developer 或 admin')
         if row['role'] == 'admin' and row['status'] == 'active' and (action == 'disable' or role != 'admin'):
-            if db.execute("SELECT count(*) FROM users WHERE role='admin' AND status='active'").fetchone()[0] <= 1:
+            if read_db.fetch_one(db, 'accounts.manage.2', "SELECT count(*) FROM users WHERE role='admin' AND status='active'")[0] <= 1:
                 raise AccountError('不能禁用或降级最后一个管理员', 409)
         if action == 'reset-token':
             token = _issue(db, store, user, principal.user_id)

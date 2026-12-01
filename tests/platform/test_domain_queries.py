@@ -60,3 +60,28 @@ def test_domain_timeouts_use_common_http_contract(tmp_path, monkeypatch, kind):
         headers={'Authorization': 'Bearer ' + token})
     assert response.status_code == 408, response.text
     assert response.json()['error']['code'] == 'query_timeout'
+
+
+@pytest.mark.parametrize('prefix,path', [
+    ('profile.', '/api/profile/axes'),
+    ('knowledge.', '/api/knowledge/search'),
+    ('server.', '/api/overview/totals'),
+    ('task_config.', '/api/config/me'),
+])
+def test_remaining_api_timeouts_use_common_contract(tmp_path, monkeypatch, prefix, path):
+    from fastapi.testclient import TestClient
+    from autofusex.server.server import create_app
+    w = World(tmp_path)
+    token = auth.issue_token(w.store, 'dev')
+    original = db._fetch
+
+    def fetch(conn, name, *args, **kwargs):
+        if name.startswith(prefix):
+            raise db.QueryTimeout()
+        return original(conn, name, *args, **kwargs)
+
+    monkeypatch.setattr(db, '_fetch', fetch)
+    response = TestClient(create_app(w.store)).get(path,
+        headers={'Authorization': 'Bearer ' + token})
+    assert response.status_code == 408, response.text
+    assert response.json()['error']['code'] == 'query_timeout'

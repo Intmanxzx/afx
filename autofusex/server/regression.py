@@ -9,6 +9,7 @@ Only cases whose current head on the issue backend and arch passes are taken
 preview and the frozen selection agree.
 """
 from __future__ import annotations
+from autofusex.server import db as read_db
 
 import hashlib
 import random
@@ -30,25 +31,20 @@ def select(conn, issue, round_no: int, budget: int | None = None):
     budget = min(budget, _setting(conn, "regression.max_budget"))
     shares = _setting(conn, "regression.shares")
     rng = random.Random(selection_seed(issue["issue_id"], round_no))
-    arches = [r[0] for r in conn.execute(
-        "SELECT DISTINCT npu_arch FROM issue_cases WHERE issue_id=? AND role='affected' AND stale=0",
-        (issue["issue_id"],))]
+    arches = [r[0] for r in read_db.fetch_all(conn, 'regression.select.1', "SELECT DISTINCT npu_arch FROM issue_cases WHERE issue_id=? AND role='affected' AND stale=0", (issue["issue_id"],))]
     if not arches:
         return []
-    affected = {r[0] for r in conn.execute(
-        "SELECT case_id FROM issue_cases WHERE issue_id=? AND role='affected'", (issue["issue_id"],))}
+    affected = {r[0] for r in read_db.fetch_all(conn, 'regression.select.2', "SELECT case_id FROM issue_cases WHERE issue_id=? AND role='affected'", (issue["issue_id"],))}
     picked: dict = {}
 
     def passing_arch(case_id):
         for arch in arches:
-            row = conn.execute(
-                "SELECT e.function_status, e.accuracy_status FROM execution_heads h JOIN executions e "
+            row = read_db.fetch_one(conn, 'regression.passing_arch.1', "SELECT e.function_status, e.accuracy_status FROM execution_heads h JOIN executions e "
                 "ON e.exec_id=h.exec_id WHERE h.case_id=? AND h.npu_arch=? AND h.backend IN "
                 "(SELECT backend FROM issue_cases WHERE issue_id=? AND role='affected' AND npu_arch=?) "
                 "GROUP BY h.case_id HAVING MIN(e.function_status='pass' AND COALESCE(e.accuracy_status,'')='pass')=1 "
                 "AND COUNT(DISTINCT h.backend)=(SELECT COUNT(DISTINCT backend) FROM issue_cases WHERE issue_id=? "
-                "AND role='affected' AND npu_arch=?)",
-                (case_id, arch, issue["issue_id"], arch, issue["issue_id"], arch)).fetchone()
+                "AND role='affected' AND npu_arch=?)", (case_id, arch, issue["issue_id"], arch, issue["issue_id"], arch))
             if row is not None and row[0] == "pass" and row[1] == "pass":
                 return arch
         return None
@@ -84,25 +80,21 @@ def select(conn, issue, round_no: int, budget: int | None = None):
 
 
 def _pins(conn, issue_id, affected):
-    feature_values = {f"{r[0]}={r[1]}" for r in conn.execute(
-        "SELECT DISTINCT fr.name, v.value FROM issue_cases ic JOIN case_features f ON f.case_id=ic.case_id "
+    feature_values = {f"{r[0]}={r[1]}" for r in read_db.fetch_all(conn, 'regression._pins.1', "SELECT DISTINCT fr.name, v.value FROM issue_cases ic JOIN case_features f ON f.case_id=ic.case_id "
         "JOIN feature_registry fr ON fr.feature_id=f.feature_id JOIN feature_values v ON v.value_id=f.value_id "
         "WHERE ic.issue_id=? AND ic.role='affected'", (issue_id,))}
-    rows = conn.execute("SELECT scope, scope_value, case_id FROM regression_pins WHERE revoked_at IS NULL AND "
-                        "(scope='global' OR (scope='issue' AND scope_value=?) OR scope='feature') ORDER BY pin_id",
-                        (issue_id,)).fetchall()
+    rows = read_db.fetch_all(conn, 'regression._pins.2', "SELECT scope, scope_value, case_id FROM regression_pins WHERE revoked_at IS NULL AND "
+                        "(scope='global' OR (scope='issue' AND scope_value=?) OR scope='feature') ORDER BY pin_id", (issue_id,))
     return [r["case_id"] for r in rows if r["scope"] != "feature" or r["scope_value"] in feature_values]
 
 
 def _recent(conn, value_id, limit=RECENT_PER_VALUE):
-    return [r[0] for r in conn.execute(
-        "SELECT case_id FROM case_features WHERE value_id=? ORDER BY case_id DESC LIMIT ?", (value_id, limit))]
+    return [r[0] for r in read_db.fetch_all(conn, 'regression._recent.1', "SELECT case_id FROM case_features WHERE value_id=? ORDER BY case_id DESC LIMIT ?", (value_id, limit))]
 
 
 def _neighbors(conn, issue, affected, rng):
     weights = {}
-    for row in conn.execute(
-            "SELECT f.value_id, fr.name, COUNT(*) FROM case_features f JOIN feature_registry fr USING(feature_id) "
+    for row in read_db.fetch_all(conn, 'regression._neighbors.1', "SELECT f.value_id, fr.name, COUNT(*) FROM case_features f JOIN feature_registry fr USING(feature_id) "
             f"WHERE f.case_id IN ({','.join('?' * len(affected))}) AND fr.name IN ('op','op_category','dtype') "
             "GROUP BY 1, 2", tuple(affected)):
         weights[row[0]] = NEIGHBOR_WEIGHTS[row[1]]
@@ -128,16 +120,14 @@ def _sentinels(conn, issue, affected, rng):
 
 
 def _values(conn, name):
-    return [r[0] for r in conn.execute(
-        "SELECT v.value_id FROM feature_values v JOIN feature_registry fr USING(feature_id) WHERE fr.name=? "
+    return [r[0] for r in read_db.fetch_all(conn, 'regression._values.1', "SELECT v.value_id FROM feature_values v JOIN feature_registry fr USING(feature_id) WHERE fr.name=? "
         "ORDER BY v.value_id", (name,))]
 
 
 def _history(conn, issue, affected, rng):
     """Up to three representative cases per resolved issue, most recently resolved first."""
     per_issue_limit, seen, filtered = 3, {}, []
-    for row in conn.execute(
-            "SELECT ic.issue_id, ic.case_id FROM issues i JOIN issue_cases ic ON ic.issue_id=i.issue_id "
+    for row in read_db.fetch_all(conn, 'regression._history.1', "SELECT ic.issue_id, ic.case_id FROM issues i JOIN issue_cases ic ON ic.issue_id=i.issue_id "
             "AND ic.role='affected' WHERE i.status='resolved' AND ic.backend IN (SELECT backend FROM issue_cases WHERE issue_id=?) AND i.issue_id<>? "
             "ORDER BY i.resolved_at DESC, ic.added_at LIMIT 3000", (issue["issue_id"], issue["issue_id"])):
         if seen.get(row[0], 0) < per_issue_limit:
@@ -163,21 +153,20 @@ def _random(conn, issue, affected, rng):
 
 def preview(store, issue_id: str) -> dict:
     conn = store.reader()
-    issue = conn.execute("SELECT * FROM issues WHERE issue_id=?", (issue_id,)).fetchone()
-    if issue is None:
-        from autofusex.server.issues import IssueError
-        raise IssueError("not_found", "issue not found", 404)
-    round_no = issue["round_no"] + (2 if issue["status"] in ("open", "claimed") else 1)
-    picks = select(conn, issue, round_no)
-    keys = {r[0]: r[1] for r in conn.execute(
-        f"SELECT case_id, case_key FROM cases WHERE case_id IN ({','.join('?' * len(picks))})",
-        [p[0] for p in picks])} if picks else {}
-    counts: dict = {}
-    for _, _, reason in picks:
-        counts[reason] = counts.get(reason, 0) + 1
-    return {"issue_id": issue_id, "round_no": round_no, "budget": _setting(conn, "regression.budget"),
-            "counts": counts,
-            "cases": [{"case_key": keys[c], "npu_arch": a, "reason": r} for c, a, r in picks]}
+    with read_db.snapshot(conn):
+        issue = read_db.fetch_one(conn, 'regression.preview.1', "SELECT * FROM issues WHERE issue_id=?", (issue_id,))
+        if issue is None:
+            from autofusex.server.issues import IssueError
+            raise IssueError("not_found", "issue not found", 404)
+        round_no = issue["round_no"] + (2 if issue["status"] in ("open", "claimed") else 1)
+        picks = select(conn, issue, round_no)
+        keys = {r[0]: r[1] for r in read_db.fetch_all(conn, 'regression.preview.2', f"SELECT case_id, case_key FROM cases WHERE case_id IN ({','.join('?' * len(picks))})", [p[0] for p in picks])} if picks else {}
+        counts: dict = {}
+        for _, _, reason in picks:
+            counts[reason] = counts.get(reason, 0) + 1
+        return {"issue_id": issue_id, "round_no": round_no, "budget": _setting(conn, "regression.budget"),
+                "counts": counts,
+                "cases": [{"case_key": keys[c], "npu_arch": a, "reason": r} for c, a, r in picks]}
 
 
 # -- pins (admin) --------------------------------------------------------------
@@ -186,8 +175,7 @@ def list_pins(store, scope=None) -> list:
     if scope is not None:
         where += " AND p.scope=?"
         args = (scope,)
-    return [dict(r) for r in store.reader().execute(
-        "SELECT p.pin_id, p.scope, p.scope_value, c.case_key, p.added_by, p.reason, p.created_at "
+    return [dict(r) for r in read_db.fetch_all(store.reader(), 'regression.list_pins.1', "SELECT p.pin_id, p.scope, p.scope_value, c.case_key, p.added_by, p.reason, p.created_at "
         f"FROM regression_pins p JOIN cases c ON c.case_id=p.case_id WHERE {where} ORDER BY p.pin_id", args)]
 
 

@@ -4,6 +4,7 @@ No per-event detail is kept: heartbeats carry counter deltas that are folded
 into one row per client per hour and expired after ROLLUP_DAYS.
 """
 from __future__ import annotations
+from autofusex.server import db as read_db
 
 import json
 import re
@@ -48,7 +49,7 @@ def latest_pypi_version(store, *, refresh=False):
 def _reconcile_update_timeouts(store):
     now = now_ms()
     with store.write() as conn:
-        rows = conn.execute("SELECT client_id, target_afx_version, update_status FROM clients WHERE target_afx_version IS NOT NULL").fetchall()
+        rows = read_db.fetch_all(conn, 'ops._reconcile_update_timeouts.1', "SELECT client_id, target_afx_version, update_status FROM clients WHERE target_afx_version IS NOT NULL")
         for row in rows:
             try:
                 status = json.loads(row['update_status'] or '{}')
@@ -161,7 +162,7 @@ def heartbeat(store: Store, principal: Principal, body: dict) -> dict:
             safe = dict(state=progress['state'], version=str(progress.get('version',''))[:64])
             # The server owns stop/upgrade phases and deadlines. Client progress can
             # update the visible state, but must not move an orchestration backwards.
-            existing = conn.execute('SELECT target_afx_version, update_status FROM clients WHERE client_id=?', (client_id,)).fetchone()
+            existing = read_db.fetch_one(conn, 'ops.heartbeat.4', 'SELECT target_afx_version, update_status FROM clients WHERE client_id=?', (client_id,))
             current = json.loads(existing['update_status'] or '{}') if existing and existing['update_status'] else {}
             if existing and existing['target_afx_version'] and current.get('phase') in {'stopping', 'upgrading'}:
                 if progress['state'] in {'succeeded', 'failed', 'needs_attention'}:
@@ -183,17 +184,16 @@ def heartbeat(store: Store, principal: Principal, body: dict) -> dict:
                 raise IssueError('invalid', 'invalid workload states')
             conn.execute('UPDATE clients SET workload_states=? WHERE client_id=?',
                          (json.dumps(workload_states), client_id))
-        controls_row = conn.execute('SELECT workload_controls FROM clients WHERE client_id=?', (client_id,)).fetchone()
+        controls_row = read_db.fetch_one(conn, 'ops.heartbeat.1', 'SELECT workload_controls FROM clients WHERE client_id=?', (client_id,))
         workload_controls = json.loads(controls_row[0] or '{}')
         for name, value in (workload_states or {}).items():
             pending = workload_controls.get(name)
             if pending and value.get('request_id') == pending['request_id'] and value['state'] == pending['state']:
                 del workload_controls[name]
         conn.execute('UPDATE clients SET workload_controls=? WHERE client_id=?', (json.dumps(workload_controls), client_id))
-        row = conn.execute("SELECT target_afx_version, afx_version, update_request_id, target_daemon_state, daemon_request_id, daemon_state FROM clients WHERE client_id=?",
-                           (client_id,)).fetchone()
+        row = read_db.fetch_one(conn, 'ops.heartbeat.2', "SELECT target_afx_version, afx_version, update_request_id, target_daemon_state, daemon_request_id, daemon_state FROM clients WHERE client_id=?", (client_id,))
         target = row["target_afx_version"]
-        progress_row = conn.execute("SELECT update_status FROM clients WHERE client_id=?", (client_id,)).fetchone()
+        progress_row = read_db.fetch_one(conn, 'ops.heartbeat.3', "SELECT update_status FROM clients WHERE client_id=?", (client_id,))
         progress = json.loads(progress_row[0]) if progress_row and progress_row[0] else {}
         if (target is not None and target == row["afx_version"]
                 and body.get("update_ack") == row["update_request_id"]):
@@ -278,7 +278,7 @@ def request_daemon_state(store: Store, principal: Principal, body: dict):
     if workload is not None and (workload not in {'fuzz', 'retest'} or state == 'restart'):
         raise IssueError('invalid', 'invalid workload control')
     def action(conn):
-        row = conn.execute("SELECT user_id, workload_states, workload_controls, target_afx_version FROM clients WHERE client_id=? AND deleted_at IS NULL", (client_id,)).fetchone()
+        row = read_db.fetch_one(conn, 'ops.action.1', "SELECT user_id, workload_states, workload_controls, target_afx_version FROM clients WHERE client_id=? AND deleted_at IS NULL", (client_id,))
         if row is None: raise IssueError("not_found", "client not found", 404)
         if principal.role != "admin" and row["user_id"] != principal.user_id:
             raise IssueError("forbidden", "client is owned by another user", 403)
@@ -303,7 +303,7 @@ def request_daemon_state(store: Store, principal: Principal, body: dict):
 def delete_client(store: Store, principal: Principal, client_id: int):
     principal.require_admin()
     with store.write() as conn:
-        row = conn.execute("SELECT client_id, display_name, last_heartbeat_at FROM clients WHERE client_id=? AND deleted_at IS NULL", (client_id,)).fetchone()
+        row = read_db.fetch_one(conn, 'ops.delete_client.1', "SELECT client_id, display_name, last_heartbeat_at FROM clients WHERE client_id=? AND deleted_at IS NULL", (client_id,))
         if row is None:
             raise IssueError("not_found", "client not found", 404)
         if is_online(row[2], now_ms()):
@@ -327,21 +327,18 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
     # All viewers may see the fleet; mutation routes still enforce ownership.
     see_all = scope == "all"
     ran = {}
-    for row in conn.execute(
-            "SELECT client_id, COUNT(*) AS executions, COALESCE(SUM(run_kind<>'fuzz'),0) AS retests FROM executions "
+    for row in read_db.fetch_all(conn, 'ops.summary.1', "SELECT client_id, COUNT(*) AS executions, COALESCE(SUM(run_kind<>'fuzz'),0) AS retests FROM executions "
             "WHERE created_at>? AND backend<>'cpu' GROUP BY client_id", (now - 86_400_000,)):
         ran[row["client_id"]] = (row["executions"], row["retests"])
     # Uploads are authoritative once an execution row is accepted by the
     # server.  Do not depend on client heartbeat deltas here: managed clients
     # can upload between heartbeats, and older clients did not report them.
     uploaded = {}
-    for row in conn.execute(
-            "SELECT client_id, COUNT(*) AS uploads FROM executions "
+    for row in read_db.fetch_all(conn, 'ops.summary.2', "SELECT client_id, COUNT(*) AS uploads FROM executions "
             "WHERE received_at>? AND backend<>'cpu' GROUP BY client_id", (now - 86_400_000,)):
         uploaded[row["client_id"]] = row["uploads"]
     clients = []
-    for row in conn.execute(
-            "SELECT client_id, user_id, machine_id, client_home, display_name, hostname, npu_arch, afx_version, backend_versions, "
+    for row in read_db.fetch_all(conn, 'ops.summary.3', "SELECT client_id, user_id, machine_id, client_home, display_name, hostname, npu_arch, afx_version, backend_versions, "
             "workload_controls, workload_states, target_afx_version, update_status, target_daemon_state, daemon_request_id, daemon_state, daemon_state_at, last_heartbeat_at, last_seen_at, busy, pending_uploads, runtime, runtime_at, devices "
             "FROM clients WHERE deleted_at IS NULL "
             # Keep dashboard rows in registration order as heartbeats and status change.
@@ -357,9 +354,8 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
         item["mine"] = viewer is not None and item["user_id"] == viewer
         item["online"] = is_online(item["last_heartbeat_at"], now)
         item["retest_activity"] = retest_activity(item, raw_runtime, now)
-        totals = conn.execute(
-            f"SELECT {', '.join(f'COALESCE(SUM({n}),0) AS {n}' for n in COUNTERS)} FROM metric_rollups "
-            "WHERE client_id=? AND hour>?", (item["client_id"], hour - 24)).fetchone()
+        totals = read_db.fetch_one(conn, 'ops.summary.8', f"SELECT {', '.join(f'COALESCE(SUM({n}),0) AS {n}' for n in COUNTERS)} FROM metric_rollups "
+            "WHERE client_id=? AND hour>?", (item["client_id"], hour - 24))
         item["last_24h"] = dict(totals)
         item["last_24h"]["executions"], item["last_24h"]["retests"] = ran.get(item["client_id"], (0, 0))
         item["last_24h"]["uploads"] = uploaded.get(item["client_id"], 0)
@@ -394,9 +390,8 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
         owned = [c for c in clients if c["user_id"] == user_id]
         ids = [c["client_id"] for c in owned]
         marks = ",".join("?" for _ in ids)
-        recent = conn.execute(f"SELECT COUNT(DISTINCT case_id) FROM executions WHERE client_id IN ({marks}) AND created_at>=? AND backend<>'cpu'",
-                              [*ids, now - 600_000]).fetchone()[0] if ids else 0
-        latest = conn.execute(f"SELECT MAX(created_at) FROM executions WHERE client_id IN ({marks}) AND backend<>'cpu'", ids).fetchone()[0] if ids else None
+        recent = read_db.fetch_one(conn, 'ops.summary.9', f"SELECT COUNT(DISTINCT case_id) FROM executions WHERE client_id IN ({marks}) AND created_at>=? AND backend<>'cpu'", [*ids, now - 600_000])[0] if ids else 0
+        latest = read_db.fetch_one(conn, 'ops.summary.10', f"SELECT MAX(created_at) FROM executions WHERE client_id IN ({marks}) AND backend<>'cpu'", ids)[0] if ids else None
         users.append({"user_id": user_id, "clients": len(owned),
                       "online_clients": sum(c["online"] for c in owned),
                       "card_count": sum(c["card_count"] for c in owned) if all(c["card_count"] is not None for c in owned) else None,
@@ -407,23 +402,20 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
                       "executions_10m": recent, "cases_per_minute": round(recent / 10, 2),
                       "last_execution_at": latest})
     buckets = {}
-    for r in conn.execute(
-            "SELECT created_at/3600000 AS hour, COUNT(DISTINCT case_id) AS cases, "
+    for r in read_db.fetch_all(conn, 'ops.summary.4', "SELECT created_at/3600000 AS hour, COUNT(DISTINCT case_id) AS cases, "
             "COUNT(*) AS executions, COALESCE(SUM(run_kind<>'fuzz'),0) AS retests "
             "FROM executions WHERE created_at>=? AND backend<>'cpu' GROUP BY 1", ((hour - 47) * 3_600_000,)):
         buckets[r["hour"]] = {"hour": r["hour"], "cases": r["cases"], "executions": r["executions"], "retests": r["retests"],
                               "uploads": 0, "upload_errors": 0}
-    for r in conn.execute("SELECT hour, SUM(uploads) AS uploads, SUM(upload_errors) AS upload_errors FROM metric_rollups "
+    for r in read_db.fetch_all(conn, 'ops.summary.5', "SELECT hour, SUM(uploads) AS uploads, SUM(upload_errors) AS upload_errors FROM metric_rollups "
                           "WHERE hour>? GROUP BY hour", (hour - 48,)):
         entry = buckets.setdefault(r["hour"], {"hour": r["hour"], "executions": 0, "retests": 0, "uploads": 0, "upload_errors": 0})
         entry["uploads"], entry["upload_errors"] = r["uploads"], r["upload_errors"]
     series = [buckets[h] for h in sorted(buckets)]
-    versions = [r[0] for r in conn.execute(
-        "SELECT afx_version FROM clients WHERE afx_version IS NOT NULL GROUP BY afx_version")]
+    versions = [r[0] for r in read_db.fetch_all(conn, 'ops.summary.6', "SELECT afx_version FROM clients WHERE afx_version IS NOT NULL GROUP BY afx_version")]
     latest = max(versions, key=_version_key) if versions else None
     sizes = {p.name: p.stat().st_size for p in store.dir.glob("*.db") if p.is_file()}
-    queue = {r[0]: r[1] for r in conn.execute(
-        "SELECT status, COUNT(*) FROM retest_tasks WHERE status IN ('pending','leased') GROUP BY status")}
+    queue = {r[0]: r[1] for r in read_db.fetch_all(conn, 'ops.summary.7', "SELECT status, COUNT(*) FROM retest_tasks WHERE status IN ('pending','leased') GROUP BY status")}
     return {
         "online_clients": sum(c["online"] for c in clients),
         "executions_24h": sum(c["last_24h"]["executions"] for c in clients),
@@ -445,7 +437,7 @@ def efficiency(store: Store, client_id=None, limit: int = 100) -> dict:
         sql += " AND w.client_id=?"
         args.append(client_id)
     windows = []
-    for row in conn.execute(sql + " ORDER BY w.received_at DESC LIMIT ?", args + [min(limit, 200)]):
+    for row in read_db.fetch_all(conn, 'ops.efficiency.1', sql + " ORDER BY w.received_at DESC LIMIT ?", args + [min(limit, 200)]):
         windows.append({"client_id": row["client_id"], "user_id": row["user_id"], "client_name": row["display_name"],
                         "window_id": row["window_id"], "received_at": row["received_at"],
                         "rows": json.loads(row["payload"])})
@@ -455,7 +447,7 @@ def efficiency(store: Store, client_id=None, limit: int = 100) -> dict:
         where += " AND e.client_id=?"; args.append(client_id)
     # Aggregate each execution first so dynamic shapes do not multiply execution
     # counts. Runs that fail before producing any shapes remain Case errors.
-    rows = conn.execute(
+    rows = read_db.fetch_all(conn, 'ops.efficiency.users',
         "WITH per_execution AS ("
         "SELECT e.exec_id, e.user_id, e.client_id, e.case_id, e.created_at, e.function_status, "
         "COUNT(s.exec_id) AS completed, "

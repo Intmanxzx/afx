@@ -1,4 +1,5 @@
 """Shared import assets with contributor provenance. Never executes Python."""
+from autofusex.server import db as read_db
 import base64
 import hashlib
 import json
@@ -35,7 +36,7 @@ def upload(store, principal, body):
         with db:
             db.execute('BEGIN IMMEDIATE')
             if record['state'] == 'extracted':
-                same_name = db.execute("SELECT record FROM imports WHERE state='extracted' AND json_extract(record,'$.name')=? ORDER BY key LIMIT 1", (record['name'],)).fetchone()
+                same_name = read_db.fetch_one(db, 'baize_imports.upload.1', "SELECT record FROM imports WHERE state='extracted' AND json_extract(record,'$.name')=? ORDER BY key LIMIT 1", (record['name'],))
                 if same_name:
                     old = json.loads(same_name[0])
                     if old['source_sha256'] == record['source_sha256']:
@@ -44,7 +45,7 @@ def upload(store, principal, body):
                     record['updated_at'] = record['uploaded_at']
                     record['updated_by'] = principal.user_id
                     updated = True
-                existing = db.execute("SELECT record FROM imports WHERE state='extracted' AND json_extract(record,'$.source_sha256')=? ORDER BY key LIMIT 1", (record['source_sha256'],)).fetchone()
+                existing = read_db.fetch_one(db, 'baize_imports.upload.2', "SELECT record FROM imports WHERE state='extracted' AND json_extract(record,'$.source_sha256')=? ORDER BY key LIMIT 1", (record['source_sha256'],))
                 if existing and not updated:
                     return dict(json.loads(existing[0]), duplicate=True)
             save_record(db, record)
@@ -55,7 +56,7 @@ def upload(store, principal, body):
 
 
 def save_record(db, record):
-    previous = db.execute('SELECT record FROM imports WHERE key=?', (record['import_key'],)).fetchone()
+    previous = read_db.fetch_one(db, 'baize_imports.save_record.1', 'SELECT record FROM imports WHERE key=?', (record['import_key'],))
     contributors = set(record.get('contributors', []))
     if previous:
         old = json.loads(previous[0])
@@ -87,17 +88,17 @@ def index(root):
         db.execute('CREATE INDEX IF NOT EXISTS imports_state ON imports(state,key)')
         db.execute("CREATE INDEX IF NOT EXISTS imports_source ON imports(json_extract(record,'$.source_sha256')) WHERE state='extracted'")
         db.execute('CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY)')
-        if not db.execute("SELECT 1 FROM metadata WHERE key='migrated'").fetchone():
+        if not read_db.fetch_one(db, 'baize_imports.index.1', "SELECT 1 FROM metadata WHERE key='migrated'"):
             for path in sorted((root / 'records').glob('*.json')):
                 save_record(db, json.loads(path.read_text()))
             db.execute("INSERT INTO metadata VALUES ('migrated')")
-        if not db.execute("SELECT 1 FROM metadata WHERE key='shared-v1'").fetchone():
+        if not read_db.fetch_one(db, 'baize_imports.index.2', "SELECT 1 FROM metadata WHERE key='shared-v1'"):
             owners = {}
             core = root.parent.parent / 'core.db'
             if core.exists():
                 with sqlite3.connect(core) as users:
                     owners = {hashlib.sha256(row[0].encode()).hexdigest(): row[0]
-                              for row in users.execute('SELECT user_id FROM users')}
+                              for row in read_db.fetch_all(users, 'baize_imports.index.5', 'SELECT user_id FROM users')}
             for legacy in sorted(root.parent.iterdir()):
                 if not re.fullmatch('[0-9a-f]{64}', legacy.name) or not legacy.is_dir():
                     continue
@@ -121,8 +122,8 @@ def index(root):
                     save_record(db, record)
                     atomic(root / 'records' / (record['import_key'] + '.json'), record)
             db.execute("INSERT INTO metadata VALUES ('shared-v1')")
-        if not db.execute("SELECT 1 FROM metadata WHERE key='library-v4'").fetchone():
-            for (raw,) in db.execute('SELECT record FROM imports').fetchall():
+        if not read_db.fetch_one(db, 'baize_imports.index.3', "SELECT 1 FROM metadata WHERE key='library-v4'"):
+            for (raw,) in read_db.fetch_all(db, 'baize_imports.index.4', 'SELECT record FROM imports'):
                 record = json.loads(raw)
                 enrich(root, record)
                 save_record(db, record)
@@ -166,18 +167,18 @@ def listing(store, principal, *, after='', limit=100, q='', state='', page=1, so
             term(field if sep else 'path',value if sep else token,negative)
         where=' AND '.join(clauses)
         if keys_only:
-            return {'case_keys':['B:'+r[0] for r in db.execute('SELECT key FROM imports WHERE '+where+' ORDER BY key',args)]}
-        total=db.execute('SELECT count(*) FROM imports WHERE '+where,args).fetchone()[0]
-        counts=dict(db.execute("SELECT state,count(*) FROM imports WHERE state='extracted' GROUP BY state"))
-        facets={field:[r[0] for r in db.execute('SELECT DISTINCT value FROM imports,json_each('+fields[field]+") WHERE state='extracted' ORDER BY value")] for field in ('user','op','dtype','category')}
+            return {'case_keys':['B:'+r[0] for r in read_db.fetch_all(db, 'baize_imports.listing.5', 'SELECT key FROM imports WHERE '+where+' ORDER BY key', args)]}
+        total=read_db.fetch_one(db, 'baize_imports.listing.2', 'SELECT count(*) FROM imports WHERE '+where, args)[0]
+        counts=dict(read_db.fetch_all(db, 'baize_imports.counts', "SELECT state,count(*) FROM imports WHERE state='extracted' GROUP BY state"))
+        facets={field:[r[0] for r in read_db.fetch_all(db, 'baize_imports.listing.3', 'SELECT DISTINCT value FROM imports,json_each('+fields[field]+") WHERE state='extracted' ORDER BY value")] for field in ('user','op','dtype','category')}
         direction='DESC' if sort=='desc' else 'ASC'
         ordered=" ORDER BY CAST(json_extract(record,'$.uploaded_at') AS INTEGER) "+direction+',key '+direction
         offset=(page-1)*limit
         if after:
-            keys=[r[0] for r in db.execute('SELECT key FROM imports WHERE '+where+ordered,args)]
+            keys=[r[0] for r in read_db.fetch_all(db, 'baize_imports.listing.4', 'SELECT key FROM imports WHERE '+where+ordered, args)]
             if after not in keys: raise ValueError('invalid import cursor')
             offset=keys.index(after)+1
-        rows=db.execute('SELECT record FROM imports WHERE '+where+ordered+' LIMIT ? OFFSET ?', [*args,limit,offset]).fetchall()
+        rows=read_db.fetch_all(db, 'baize_imports.listing.1', 'SELECT record FROM imports WHERE '+where+ordered+' LIMIT ? OFFSET ?', [*args,limit,offset])
         items=[json.loads(row[0]) for row in rows]
         return dict(items=items,total=total,counts=counts,facets=facets,page=page,page_size=limit,total_pages=(total+limit-1)//limit,
                     next_cursor=items[-1]['import_key'] if items and offset+limit<total else None)
@@ -196,10 +197,10 @@ def register_for_retest(store, principal, keys):
     cases = []
     try:
         for key in dict.fromkeys(selected):
-            row = db.execute("SELECT record FROM imports WHERE key=? AND state='extracted'", (key[2:],)).fetchone()
+            row = read_db.fetch_one(db, 'baize_imports.register_for_retest.1', "SELECT record FROM imports WHERE key=? AND state='extracted'", (key[2:],))
             if row is None:
                 # Existing externally registered Baize cases remain usable.
-                if store.reader().execute('SELECT 1 FROM cases WHERE case_key=?', (key,)).fetchone():
+                if read_db.fetch_one(store.reader(), 'baize_imports.register_for_retest.2', 'SELECT 1 FROM cases WHERE case_key=?', (key,)):
                     continue
                 raise ValueError('Baize case not found: ' + key)
             record = json.loads(row[0])

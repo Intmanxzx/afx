@@ -1,4 +1,5 @@
 """Durable refresh jobs; completion is committed atomically with the changes."""
+from autofusex.server import db as read_db
 import json
 import threading
 import uuid
@@ -19,11 +20,11 @@ class RefreshJobs:
         self.preview_active = False
 
     def list(self):
-        return [self.get(r[0]) for r in self.store.reader().execute(
+        return [self.get(r[0]) for r in read_db.fetch_all(self.store.reader(), 'classification_jobs.list',
             'SELECT job_id FROM classification_jobs ORDER BY created_at DESC LIMIT 30')]
 
     def get(self, job_id):
-        row = self.store.reader().execute('SELECT * FROM classification_jobs WHERE job_id=?', (job_id,)).fetchone()
+        row = read_db.fetch_one(self.store.reader(), 'classification_jobs.get.1', 'SELECT * FROM classification_jobs WHERE job_id=?', (job_id,))
         if row is None: raise LookupError('refresh job not found')
         result = dict(row)
         result.pop('rules')
@@ -32,8 +33,7 @@ class RefreshJobs:
         return result
 
     def busy(self):
-        return self.preview_active or self.store.reader().execute(
-            "SELECT 1 FROM classification_jobs WHERE status IN ('queued','running') LIMIT 1").fetchone() is not None
+        return self.preview_active or read_db.fetch_one(self.store.reader(), 'classification_jobs.busy.1', "SELECT 1 FROM classification_jobs WHERE status IN ('queued','running') LIMIT 1") is not None
 
     @contextmanager
     def exclusive(self):

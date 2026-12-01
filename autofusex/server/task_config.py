@@ -1,4 +1,5 @@
 """User task overrides, inheriting the administrator's default when absent."""
+from autofusex.server import db as read_db
 import json
 from autofusex.contracts.configuration import fingerprint
 from autofusex.workloads.fuzz.configuration import validate
@@ -15,10 +16,10 @@ def get(store, principal, *, administrator=False):
     owner='*' if administrator else principal.user_id
     with store.write() as db:
         db.execute('CREATE TABLE IF NOT EXISTS task_profiles(owner TEXT PRIMARY KEY,spec TEXT NOT NULL,updated INTEGER NOT NULL)')
-        row=db.execute('SELECT spec FROM task_profiles WHERE owner=?',(owner,)).fetchone()
+        row=read_db.fetch_one(db, 'task_config.get.1', 'SELECT spec FROM task_profiles WHERE owner=?', (owner,))
         source='personal'
         if row is None:
-            row=db.execute("SELECT spec FROM task_profiles WHERE owner='*'").fetchone()
+            row=read_db.fetch_one(db, 'task_config.get.2', "SELECT spec FROM task_profiles WHERE owner='*'")
             source='administrator_default'
         spec=validate(json.loads(row[0])) if row else default()
     return dict(config=spec,revision=fingerprint(spec),source=source)

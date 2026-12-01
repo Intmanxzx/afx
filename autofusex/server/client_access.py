@@ -1,4 +1,5 @@
 """Operator-controlled admission gate; independent of client software versions."""
+from autofusex.server import db as read_db
 import json
 import os
 from pathlib import Path
@@ -60,11 +61,11 @@ def allowed(store, principal, path, method, body, policy=None):
         machine = (body.get('client') or {}).get('machine_id')
     elif path.startswith('/api/client/retests/') and path.endswith('/complete'):
         task = path.split('/')[-2]
-        row = store.reader().execute('SELECT c.machine_id FROM retest_tasks r JOIN clients c ON c.client_id=r.client_id WHERE r.task_id=? AND c.user_id=? AND r.lease_id=?', (task, principal.user_id, body.get('lease_id'))).fetchone()
+        row = read_db.fetch_one(store.reader(), 'client_access.allowed.1', 'SELECT c.machine_id FROM retest_tasks r JOIN clients c ON c.client_id=r.client_id WHERE r.task_id=? AND c.user_id=? AND r.lease_id=?', (task, principal.user_id, body.get('lease_id')))
         machine = row[0] if row else None
     elif path.startswith('/api/source-jobs/') and path != '/api/source-jobs/claim':
         job = path.split('/')[3]
-        row = store.reader().execute('SELECT machine_id FROM source_jobs WHERE job_id=? AND owner=? AND lease_id=?', (job, principal.user_id, body.get('lease_id'))).fetchone()
+        row = read_db.fetch_one(store.reader(), 'client_access.allowed.2', 'SELECT machine_id FROM source_jobs WHERE job_id=? AND owner=? AND lease_id=?', (job, principal.user_id, body.get('lease_id')))
         machine = row[0] if row else None
     # Source publication in the old wire format carries no machine identity.
     # During maintenance it stays closed rather than trusting a shared user token.

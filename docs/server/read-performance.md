@@ -88,3 +88,21 @@ case_queries.selection 将搜索条件编译为一个 CaseSelection，供总数�
 这是本地合成数据的预热单请求对照，不代表现网耗时、冷缓存或并发容量。来源筛选的差异在本次小样本波动范围内；仅后端/芯片条件减少了执行表访问。
 
 问题/复测迁移对照覆盖当前和历史关联、分页边界、详情及复现、同名不同发起人批次、复用配置和失败全选，共 23 个完整响应与迁移前一致。80 个用例、160 个复测任务的本地预热测试中，整组请求中位耗时由 2.34ms 变为 2.45ms（5 次交替执行）；此数据仅用于检查本次抽取的开销，不代表大规模生产性能。另有测试在批次摘要查询后并发更新任务，验证本次任务页仍使用原快照，下次请求能读取新状态。
+
+
+### Remaining API reads
+
+Profile, regression selection, knowledge, fleet/efficiency, source jobs, Baize imports,
+classification status/rules, account/authentication, task configuration, settings and
+content reads now use the named db fetch functions. Reads inside mutations retain
+the caller's connection and transaction. Profile computations, regression previews,
+knowledge details and overview cache checks use shared snapshots. Knowledge export
+reads 200 records at a time in one snapshot; the HTTP response still buffers JSONL.
+
+This does not apply the interactive two-second policy to schema migrations,
+background classification scans, ingestion/statistics rebuilds, or lifecycle writes.
+Those operations retain their existing job and transaction ownership. SQL remains
+in domain modules; db owns execution policy rather than all business SQL.
+
+Master PR 192 is included: issue case reads preserve latest results for the current
+case revision, and historical no-coverage round corrections remain in lifecycle code.
