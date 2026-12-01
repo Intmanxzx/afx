@@ -16,6 +16,36 @@ No diagnostic evidence，不用生成代码或弃用警告作为错误。issue.l
 
 ## 查询
 
+### Legacy / MLIR 对比与成对 issue
+
+当前对比状态按 case、构图版本和精确芯片计算，记录 Legacy、MLIR 与性能基准的
+执行 ID。两条 AF 记录齐全时各生成一个 F/A/P 标记；缺少任一侧记录时为 Unknown。
+每组后缀为 LegacyPassMlirFail、LegacyFailMlirPass、BothFail、BothPass。
+Fail 表示非 Pass：功能要求 function_status=pass，精度另要求 accuracy_status=pass，
+性能另要求两侧精度通过、有有效 kernel 时间且低于既定慢速阈值。
+缺少测量数据属于未通过；Unknown 仅表示缺少后端执行记录。
+
+搜索支持 tag:ALegacyPassMlirFail、tag:Unknown，可与芯片、算子等条件组合。
+用例 API 返回 comparisons 和对照执行 ID，页面标记可点击筛选。
+
+Legacy 明确精度通过时，MLIR 功能、精度、性能问题分别进入 MF、MA、MP；
+其余失败进入 F、A、P。同一对共用 pair_no，独立领取和验证；默认优先级分别为
+normal 和 low。验证或回归中的同类新问题建立 high 优先级后继并通过 similar_to 关联。
+详情提供 paired_issue_id；配对关系与后继关系互不替代。
+
+当前执行头变化统一进入 issues.refresh_case_state，更新对比和所有相关后端归属。
+历史乱序上传不改变当前结果；构图替换清理旧对照。验证回执沿用固定任务与源 issue
+范围；缺少明确精度通过不能作为修复成功。历史成员与轮次继续保留审计。
+
+存量刷新须在私有备份副本预演，再停止服务写入执行：
+
+    PYTHONPATH=. python tools/issue_comparison_refresh.py DATA --offline
+    PYTHONPATH=. python tools/issue_comparison_refresh.py DATA --offline --apply
+
+默认事务回滚预览（Store 初始化仍会迁移 schema）。重复执行不会重复创建 issue。
+tools/comparison_refresh_audit.py 用于隔离副本，检查原始执行、身份、任务和轮次哈希，
+并检查第二次刷新无新增 issue、无成员迁移。不能用破坏性的 issue_rebuild 代替该流程。
+
 GET /api/issues（公开读取，标准 data envelope）：
 
 | 参数 | 说明 |
@@ -28,6 +58,7 @@ GET /api/issues（公开读取，标准 data envelope）：
 | treatment | ignore / low / normal / high，可多选 |
 | status | open / claimed / verifying / regressing / summarizing / resolved / closed，可多选 |
 | scope | current：当前失败关联；all：包含历史关联，默认 all |
+| comparison_scope | general：普通类，mlir：M 类；逗号分隔多选，none 表示空选择 |
 | q | issue ID、标题或日志文本搜索，最多 128 字符 |
 | case_q | 复用 case 搜索表达式，例如 category:Reduce |
 | page, limit | 页码从 1 开始，每页 1–200，默认 50 |
@@ -168,6 +199,19 @@ execution_heads 重建。知识正文及证据、手工复测、全局/feature p
 
 ### 问题发现批量复测
 
+总览与问题发现的“数据筛选 → 后端对比”提供“Legacy 精度通过 / MLIR 未通过”
+快捷按钮，搜索框也可输入 `tag:ALegacyPassMlirFail`。
+条件作用于同一用例、同一构图版本、同一精确芯片型号的当前 execution_heads：
+Legacy 的功能与精度均须明确为 pass；MLIR 为未精度通过。
+包含所有失败、unsupported、invalid 和精度未知；缺少任一后端记录则为 Unknown。
+旧记录曾经通过不作为依据，缺少同芯片 Legacy 精度通过证据时不纳入。
+
+快捷按钮保留其他搜索条件与芯片选择，切换展示后端为 af-mlir，并选中全部结果类别，
+避免默认隐藏的失败类别漏选。手动输入搜索条件时仍与当前结果、后端和芯片条件取交集。
+关闭按钮仅移除对比搜索条件；后端和结果选择可通过“恢复默认”重置。
+过滤结果支持分页、选择全部与批量复测。此筛选用于优先分析 MLIR 失败，
+不会将未命中的用例自动归因为公共流程问题，也不会修改 issue 状态。
+
 “选择全部”选择当前搜索及结果、后端、芯片筛选命中的所有用例，包括其他页；
 选择结果是点击时的固定用例列表，翻页保留，改变筛选或清空选择后重置。
 复用操作栏的复测和加入回归集。单次支持至多 200,000 个用例。
@@ -220,11 +264,11 @@ fuzz 新生成的无覆盖用例继续在客户端跳过，不创建执行记录
 
 继续使用 POST /api/issues/{issue_id}/verify，不增加新路由或详情页按钮。
 当前租约持有人携带 lease_id，管理员可省略 lease_id。request_key 必填；重复请求幂等。
-封存问题验证全部涉及用例，含此前 Skip 和未覆盖用例，不受 verify.max_cases 截断。
+验证执行全量当前关联用例，历史关联不参与；不受 verify.max_cases 截断。回归执行全量回归证据用例，保留 case/backend/芯片，每个目标独立检查证据，仅当 pyautofuse.so SHA、用例版本、后端、芯片和执行环境一致且最近结果为 Pass 时复用；其余目标实际执行。
 fix_version 与 fix_sha256 每次必须显式提供，补验相同候选包也不例外。换包后未提供 fix_ref 时清空旧引用，避免把旧代码链接归到新包。
 客户端仍须上报匹配的版本及 SHA 才能领取和完成任务；仅版本号相同、SHA 不同视为换包。
 已有验证或回归正在运行时返回 409。
-若最近一轮回归已通过且候选版本、SHA 都一致，响应 reuse_regression=true，补充验证通过后直接进入总结中；否则仍跑封存的回归集合。失败或无效结果仍退回修复。
+补充验证通过后仍覆盖全量回归证据集合，可按目标复用符合上述条件的 Pass。失败或无效结果仍退回修复。
 
 ### 管理员状态调整
 

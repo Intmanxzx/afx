@@ -23,7 +23,10 @@ def _local_manifest(existing=None):
     manifest.setdefault('python', sys.executable)
     manifest.update(id='local', name='local')
     env = dict(manifest.get('env') or {})
-    env.update({key: os.environ[key] for key in _EXECUTION_ENV_KEYS if os.environ.get(key)})
+    # A daemon's login PATH must not replace the registered compiler paths.
+    for key in _EXECUTION_ENV_KEYS:
+        if os.environ.get(key):
+            env.setdefault(key, os.environ[key])
     manifest['env'] = env
     return manifest
 

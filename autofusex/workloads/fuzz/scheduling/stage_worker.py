@@ -4,6 +4,7 @@ Backend sessions never cross workers. All dynamic shapes run in one invocation
 of the shared execute loop. Only CPU output artifacts survive the invocation.
 """
 import gc
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -43,6 +44,42 @@ def perform(job, device_transition=None):
     from autofusex.execution.backends import create_backend
     from autofusex.workloads.fuzz.execution import execute
     kind = job['kind']
+    if kind in {'compile', 'npu_execute'}:
+        # Explicit split-stage protocol. Backends own serialization; the
+        # worker never pickles a live callable or silently falls back.
+        from autofusex.contracts.execution import ExecutionConfig, EvaluationConfig
+        from autofusex.execution.backends import create_backend
+        config = ExecutionConfig(**job['config'])
+        import torch
+        torch.set_num_threads(config.compile_threads)
+        evaluation = EvaluationConfig(**job['evaluation'])
+        adapter = create_backend(config)
+        adapter.device_lease_wait = job.get('device_lease_wait', 30)
+        adapter.validated_shared_case = True
+        bundle = bundle_from(job['bundle'], job['directory'])
+        if not getattr(adapter.capabilities, 'transferable_compilation', False):
+            raise ValueError('backend does not support transferable compilation')
+        if kind == 'compile':
+            adapter.check(bundle, evaluation)
+            prepared = adapter.prepare(bundle)
+            artifact = adapter.export_compiled(prepared, job['artifact_directory'])
+            return {'artifact': artifact, 'directory': job['artifact_directory'],
+                    'backend': adapter.name, 'transferable': True}
+        artifact = job['artifact']
+        expected_kind = getattr(adapter, 'compiled_artifact_kind', lambda: None)()
+        if expected_kind is None or artifact.get('kind') != expected_kind:
+            raise ValueError('compiled artifact kind is incompatible with backend loader')
+        adapter._split_bundle = bundle
+        prepared = adapter.load_compiled(artifact, job['artifact_directory'], bundle=bundle)
+        outputs, starts = [], {}
+        from autofusex.execution.core_logs import capture_tail
+        from autofusex.workloads.fuzz.execution import execute
+        with capture_tail(forward=True):
+            result = execute(bundle, adapter, evaluation, deferred=True,
+                             outputs=outputs, shape_starts=starts, prepared=prepared)
+        output = write_arrays(Path(job['directory']) / job['output_file'], outputs)
+        return {'result': result, 'outputs': output, 'shape_starts': starts,
+                'device_memory_bytes': None, 'persistent_runtime': False}
     if kind == 'generate':
         from autofusex.workloads.fuzz.generation import materialize, workload_id
         from autofusex.workloads.fuzz.generation.runtime import source_evidence
@@ -84,7 +121,7 @@ def perform(job, device_transition=None):
     torch.set_num_threads(config.compile_threads)
     evaluation = EvaluationConfig(**job['evaluation'])
     adapter = create_backend(config)
-    adapter.device_lease_wait=job.get('device_lease_wait',0)
+    adapter.device_lease_wait=job.get('device_lease_wait',30)
     adapter.validated_shared_case = True
     if job.get('compile_overlap'):
         adapter.device_transition = device_transition
@@ -189,6 +226,11 @@ def perform(job, device_transition=None):
 
 
 def main(fd):
+    import faulthandler
+    # capture_tail redirects fd 2 during native execution. Keep a dedicated
+    # descriptor to the parent so a crash stack survives helper termination.
+    crash_log = os.fdopen(os.dup(2), 'w')
+    faulthandler.enable(file=crash_log, all_threads=True)
     sock = socket.socket(fileno=int(fd))
     count = 0
     while True:
@@ -202,7 +244,8 @@ def main(fd):
                 send(sock, {'event': event})
                 if receive(sock) != {'granted': event}:
                     raise RuntimeError('invalid device transition acknowledgement')
-            result = perform(job, transition)
+            with job_log(job.get('log_path'), crash_log):
+                result = perform(job, transition)
             response = {'ok': True, 'value': result}
         except Exception as exc:
             from autofusex.execution.failure_details import excerpt
@@ -210,6 +253,39 @@ def main(fd):
         response.update(started=started, finished=time.monotonic_ns(), worker_pid=os.getpid(), temperature='cold' if count==0 else 'warm')
         count += 1
         send(sock, response)
+
+
+@contextmanager
+def job_log(path, crash_log):
+    """Write native output and fatal stacks directly to a durable case file."""
+    if not path:
+        yield
+        return
+    import faulthandler
+    from autofusex.client.cleanup import case_log_lease
+    directory = Path(path).parent
+    from contextlib import ExitStack
+    with ExitStack() as stack:
+        stack.enter_context(case_log_lease(directory))
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        output = stack.enter_context(os.fdopen(fd, 'a'))
+        sys.stdout.flush(); sys.stderr.flush()
+        saved = [os.dup(n) for n in (1, 2)]
+        try:
+            for n in (1, 2):
+                os.dup2(output.fileno(), n)
+            faulthandler.enable(file=output, all_threads=True)
+            yield
+        except BaseException:
+            import traceback
+            traceback.print_exc(file=output)
+            raise
+        finally:
+            sys.stdout.flush(); sys.stderr.flush()
+            faulthandler.enable(file=crash_log, all_threads=True)
+            for n, original in zip((1, 2), saved):
+                os.dup2(original, n)
+                os.close(original)
 
 
 if __name__ == '__main__':

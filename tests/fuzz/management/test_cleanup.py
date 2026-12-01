@@ -268,3 +268,45 @@ def test_retest_contention_retries_without_blocking_upgrade_cleanup(tmp_path):
     assert report['lock_busy']==1 and retry_delay(report)==30
     assert report['update_artifacts_removed']==1
     assert retry_delay(sweep(store,NOW))==3600
+
+
+def test_case_log_retention_protects_writers_and_recent_files(tmp_path):
+    from autofusex.client.cleanup import case_log_lease
+    store = Store(tmp_path)
+    old = store.home / 'cases' / 'seed' / 'old'
+    active = old.with_name('active')
+    recent = old.with_name('recent')
+    for directory in (old, active, recent):
+        with case_log_lease(directory):
+            (directory / 'worker.log').write_text('crash stack')
+        age(directory)
+    (recent / 'worker.log').touch()
+    with case_log_lease(active):
+        age(active)
+        result = sweep(store, NOW + 1)
+        assert not old.exists()
+        assert active.exists() and recent.exists()
+        assert result['case_logs_removed'] == 1
+        assert result['case_logs_active'] == 1
+    result = sweep(store, NOW + 1)
+    assert not active.exists() and recent.exists()
+    assert result['case_logs_removed'] == 1
+
+
+def test_case_log_cleanup_disabled_and_symlinks_preserved(tmp_path):
+    from autofusex.client.cleanup import case_log_lease
+    store = Store(tmp_path)
+    directory = store.home / 'cases' / 'seed' / 'old'
+    with case_log_lease(directory):
+        (directory / 'worker.log').write_text('log')
+    age(directory)
+    (store.home / 'task.json').write_text(json.dumps({'cleanup': {'debug_days': 0}}))
+    assert sweep(store, NOW)['case_logs_removed'] == 0
+    assert directory.exists()
+    (store.home / 'task.json').unlink()
+    target = tmp_path / 'outside'
+    target.write_text('keep')
+    (directory / 'linked').symlink_to(target)
+    result = sweep(store, NOW)
+    assert directory.exists() and target.read_text() == 'keep'
+    assert result['case_logs_skipped'] == 1

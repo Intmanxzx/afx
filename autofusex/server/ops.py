@@ -25,11 +25,11 @@ _PYPI_LOCK = threading.Lock()
 _UPDATE_TIMEOUT_MS = 300_000
 
 
-def latest_pypi_version(store):
+def latest_pypi_version(store, *, refresh=False):
     now = now_ms()
     with _PYPI_LOCK:
         cached = dict(_PYPI_CACHE)
-    if cached.get('version') and now - cached.get('at', 0) < 300_000:
+    if not refresh and cached.get('version') and now - cached.get('at', 0) < 300_000:
         return cached['version']
     try:
         with urllib.request.urlopen('https://pypi.org/pypi/autofusex/json', timeout=5) as response:
@@ -40,6 +40,8 @@ def latest_pypi_version(store):
             return value
     except (OSError, ValueError, KeyError, TypeError):
         pass
+    if refresh:
+        raise IssueError('unavailable', '查询 PyPI 最新版本失败，请稍后重试', 502)
     return cached.get('version')
 
 
@@ -59,6 +61,22 @@ def _reconcile_update_timeouts(store):
             failed_phase = 'stop_timeout' if phase == 'stopping' else 'upgrade_timeout'
             conn.execute("UPDATE clients SET update_status=?, target_afx_version=NULL, update_request_id=NULL, target_daemon_state=NULL, daemon_request_id=NULL WHERE client_id=?",
                          (json.dumps({'state': 'failed', 'version': row['target_afx_version'], 'phase': failed_phase, 'failed_at': now}), row['client_id']))
+
+
+def retest_activity(client, runtime, now):
+    """Separate enabled/leased work from recent execution evidence."""
+    if not client['online']:
+        return 'offline'
+    fresh = [run for run in runtime
+             if isinstance(run.get('age'), (int, float))
+             and 0 <= run['age'] + max(0, now - (client.get('runtime_at') or 0)) / 1000 <= 180]
+    if client.get('busy'):
+        if any(run.get('state') == 'running' and run.get('active_cases', 0) > 0 for run in fresh):
+            return 'running'
+        return 'waiting_receipt' if fresh else 'unknown'
+    state = client.get('workload_states', {}).get('retest', {}).get('state')
+    return {'running': 'idle', 'stopped': 'stopped', 'stopping': 'stopping',
+            'error': 'error'}.get(state, 'unknown')
 
 
 def is_online(last_heartbeat_at, now):
@@ -205,11 +223,15 @@ def heartbeat(store: Store, principal: Principal, body: dict) -> dict:
                          (json.dumps({'state': 'running', 'version': target, 'phase': 'upgrading', 'started_at': now}), client_id))
             progress = {'state': 'running', 'version': target, 'phase': 'upgrading', 'started_at': now}
         update_ready = target is not None and progress.get('phase') == 'upgrading'
+    with store.connect(readonly=True) as settings_conn:
+        scheduling_priorities = {kind: store.settings(settings_conn)['scheduling.priority.' + kind]['value']
+                                 for kind in ('verify', 'regress', 'retest', 'fuzz')}
     return {"client_id": client_id, "update_to": target if update_ready else None,
             "update_request_id": row["update_request_id"] if target else None,
             "daemon_state": daemon_target,
             "daemon_request_id": daemon_request if daemon_target else None,
             "workload_controls": workload_controls,
+            "scheduling_priorities": scheduling_priorities,
             "server_time": now, "windows_accepted": accepted}
 
 
@@ -334,6 +356,7 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
         item["runtime"] = raw_runtime if mine else []
         item["mine"] = viewer is not None and item["user_id"] == viewer
         item["online"] = is_online(item["last_heartbeat_at"], now)
+        item["retest_activity"] = retest_activity(item, raw_runtime, now)
         totals = conn.execute(
             f"SELECT {', '.join(f'COALESCE(SUM({n}),0) AS {n}' for n in COUNTERS)} FROM metric_rollups "
             "WHERE client_id=? AND hour>?", (item["client_id"], hour - 24)).fetchone()

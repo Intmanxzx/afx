@@ -1,4 +1,5 @@
 import json
+import pytest
 from autofusex.client.store import Store
 from autofusex.client.retest_queue import submit
 from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
@@ -57,7 +58,7 @@ def test_retest_inherits_active_run_and_is_idempotent(tmp_path):
     assert json.loads(row['evaluation']) == {'correctness': True, 'performance': True, 'warmup_steps': 7, 'measured_steps': 13}
     assert json.loads(row['execution'])['compile_threads'] == 3
     assert candidates(ledger, row) == ['npu:0', 'npu:1']
-    assert ledger.priorities()[row['id']] == 100
+    assert ledger.priorities()[row['id']] == 50
     # Lost response after claim must not enqueue the same remote task again.
     ledger.claim(row['id'])
     assert submit(tmp_path, task)['task_ids'] == saved['task_ids']
@@ -111,7 +112,9 @@ def test_cancelled_retest_reports_terminal_receipt(tmp_path, monkeypatch):
     assert saved['delivered']
 
 
-def test_retest_uploads_baseline_but_completes_original_task(tmp_path, monkeypatch):
+@pytest.mark.parametrize('failed_attempt', [None, 'baseline', 'target'])
+@pytest.mark.parametrize('failure_status', ['environment', 'conflict'])
+def test_retest_uploads_baseline_but_completes_original_task(tmp_path, monkeypatch, failed_attempt, failure_status):
     from types import SimpleNamespace
     from unittest.mock import Mock
     from autofusex.client import retest_queue, platform_transport, daemon
@@ -129,10 +132,17 @@ def test_retest_uploads_baseline_but_completes_original_task(tmp_path, monkeypat
     mapper.context.return_value={'diagnostics':json.dumps({'baseline_exec_uuid':'baseline'})}
     monkeypatch.setattr(platform_transport,'Mapper',lambda _:mapper)
     upload = Mock(return_value={'target':'accepted','baseline':'accepted'})
+    if failed_attempt:
+        upload.return_value[failed_attempt] = failure_status
+        client.state.conn.execute.return_value.fetchone.return_value = ('environment: device busy',)
     monkeypatch.setattr(platform_transport,'upload_new',upload)
     assert retest_queue._synchronize(client,tmp_path)==1
     assert upload.call_args.kwargs['attempt_ids']==['baseline','target']
-    assert api.call.call_args.args[2]['exec_uuids']==['target']
+    body = api.call.call_args.args[2]
+    assert body['exec_uuids'] == ([] if failed_attempt else ['target'])
+    if failed_attempt:
+        assert body['terminal_reason'] == 'upload_failed: environment: device busy'
+    assert saved['delivered']
     mapper.conn.close.assert_called_once()
 
 

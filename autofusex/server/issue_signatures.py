@@ -15,8 +15,10 @@ def migrate(store, *, apply=False):
         conn.execute('SAVEPOINT function_signatures')
         groups = defaultdict(list)
         for row in conn.execute("SELECT * FROM issues WHERE dimension='function' AND cluster_generation=2"):
+            from autofusex.server.issue_pairs import scoped_signature
             signature = issues._digest('function', row['category'],
                                        issues.normalize(row['log_summary']) or 'No diagnostic evidence')
+            signature = scoped_signature(signature, row['comparison_scope'])
             groups[signature].append(row)
         report = dict(applied=apply, updated=0, merged=[], deferred=[])
         # Keep an existing canonical signature stable; on the first upgrade prefer

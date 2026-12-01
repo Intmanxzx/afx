@@ -45,11 +45,11 @@ def select(conn, issue, round_no: int, budget: int | None = None):
                 "SELECT e.function_status, e.accuracy_status FROM execution_heads h JOIN executions e "
                 "ON e.exec_id=h.exec_id WHERE h.case_id=? AND h.npu_arch=? AND h.backend IN "
                 "(SELECT backend FROM issue_cases WHERE issue_id=? AND role='affected' AND npu_arch=?) "
-                "GROUP BY h.case_id HAVING MIN(e.function_status='pass' AND COALESCE(e.accuracy_status,'')<>'fail')=1 "
+                "GROUP BY h.case_id HAVING MIN(e.function_status='pass' AND COALESCE(e.accuracy_status,'')='pass')=1 "
                 "AND COUNT(DISTINCT h.backend)=(SELECT COUNT(DISTINCT backend) FROM issue_cases WHERE issue_id=? "
                 "AND role='affected' AND npu_arch=?)",
                 (case_id, arch, issue["issue_id"], arch, issue["issue_id"], arch)).fetchone()
-            if row is not None and row[0] == "pass" and row[1] != "fail":
+            if row is not None and row[0] == "pass" and row[1] == "pass":
                 return arch
         return None
 

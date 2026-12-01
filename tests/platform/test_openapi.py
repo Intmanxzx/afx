@@ -16,7 +16,9 @@ def test_discovery_contract(tmp_path):
     documented = {(path, method) for path, methods in spec['paths'].items() for method in methods}
     assert live == documented
     body = spec['paths']['/api/issues/{issue_id}/verify']['post']['requestBody']
-    assert body['content']['application/json']['schema']['$ref'].endswith('/Verify')
+    alternatives = body['content']['application/json']['schema']['anyOf']
+    assert {v['$ref'].split('/')[-1] for v in alternatives} == {'Verify', 'VerifyRetry'}
+    assert {'round_no', 'task_ids'} <= set(spec['components']['schemas']['VerifyRetry']['required'])
     assert 'fix_sha256' in spec['components']['schemas']['Verify']['required']
     assert any(p['name'] == 'backend' and p['required']
                for p in spec['paths']['/api/overview/backend']['get']['parameters'])

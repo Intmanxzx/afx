@@ -747,6 +747,84 @@ ALTER TABLE clients ADD COLUMN workload_controls TEXT;
 ALTER TABLE clients ADD COLUMN workload_states TEXT;
 """))
 
+CORE.append((35, """
+CREATE TABLE retest_backend_rejections(
+ client_id INTEGER NOT NULL,
+ backend TEXT NOT NULL,
+ version TEXT NOT NULL,
+ sha256 TEXT NOT NULL,
+ rejected_at INTEGER NOT NULL,
+ PRIMARY KEY(client_id, backend)
+);
+"""))
+
+CORE.append((36, """
+CREATE TABLE retest_batch_users(
+ requested_by TEXT NOT NULL,
+ batch TEXT NOT NULL,
+ user_id TEXT NOT NULL,
+ PRIMARY KEY(requested_by,batch,user_id)
+);
+INSERT OR IGNORE INTO retest_batch_users
+ SELECT DISTINCT requested_by,batch,assigned_user FROM retest_tasks
+ WHERE issue_id='' AND batch IS NOT NULL AND requested_by IS NOT NULL AND assigned_user IS NOT NULL;
+INSERT OR IGNORE INTO retest_batch_users
+ SELECT DISTINCT requested_by,batch,requested_by FROM retest_tasks t
+ WHERE issue_id='' AND batch IS NOT NULL AND requested_by IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM retest_batch_users u WHERE u.requested_by=t.requested_by AND u.batch=t.batch);
+"""))
+
+CORE.append((37, """
+CREATE TABLE issue_round_users(
+ issue_id TEXT NOT NULL, round_no INTEGER NOT NULL, user_id TEXT NOT NULL,
+ PRIMARY KEY(issue_id,round_no,user_id)
+);
+INSERT OR IGNORE INTO issue_round_users
+ SELECT r.issue_id,r.round_no,i.owner_user FROM issue_rounds r JOIN issues i USING(issue_id)
+ WHERE i.owner_user IS NOT NULL;
+"""))
+
+CORE.append((38, """
+ALTER TABLE retest_tasks ADD COLUMN execution_environment_key TEXT;
+ALTER TABLE retest_tasks ADD COLUMN retry_environment_key TEXT;
+"""))
+
+CORE.append((39, """
+CREATE TABLE case_comparisons(
+ case_id INTEGER NOT NULL, case_revision INTEGER NOT NULL, npu_arch TEXT NOT NULL,
+ legacy_exec_id INTEGER, mlir_exec_id INTEGER, anchor_exec_id INTEGER,
+ function_tag TEXT NOT NULL, accuracy_tag TEXT NOT NULL, performance_tag TEXT NOT NULL,
+ updated_at INTEGER NOT NULL,
+ PRIMARY KEY(case_id,npu_arch)
+) WITHOUT ROWID;
+CREATE INDEX comparisons_function ON case_comparisons(function_tag,case_id,npu_arch);
+CREATE INDEX comparisons_accuracy ON case_comparisons(accuracy_tag,case_id,npu_arch);
+CREATE INDEX comparisons_performance ON case_comparisons(performance_tag,case_id,npu_arch);
+CREATE TRIGGER comparison_revision_insert AFTER INSERT ON case_comparisons BEGIN
+ UPDATE read_revision SET revision=revision+1 WHERE id=1;
+END;
+CREATE TRIGGER comparison_revision_update AFTER UPDATE ON case_comparisons BEGIN
+ UPDATE read_revision SET revision=revision+1 WHERE id=1;
+END;
+CREATE TRIGGER comparison_revision_delete AFTER DELETE ON case_comparisons BEGIN
+ UPDATE read_revision SET revision=revision+1 WHERE id=1;
+END;
+"""))
+
+CORE.append((40, """
+ALTER TABLE issues ADD COLUMN comparison_scope TEXT NOT NULL DEFAULT 'general';
+ALTER TABLE issues ADD COLUMN pair_no INTEGER;
+UPDATE issues SET pair_no=issue_no;
+DROP INDEX issues_cluster_v2;
+CREATE UNIQUE INDEX issues_cluster_v2 ON issues(dimension,comparison_scope,signature) WHERE cluster_generation=2;
+CREATE UNIQUE INDEX issues_pair_scope ON issues(dimension,pair_no,comparison_scope);
+CREATE INDEX issues_scope_status ON issues(comparison_scope,status);
+"""))
+
+CORE.append((41, """
+CREATE INDEX executions_comparison_filter ON executions(exec_id,case_id,case_revision,backend,npu_arch,function_status,fail_stage,accuracy_status,user_id);
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

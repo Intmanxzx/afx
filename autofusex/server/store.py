@@ -15,6 +15,10 @@ from pathlib import Path
 from autofusex.server import schema
 
 DEFAULT_SETTINGS = {
+    "scheduling.priority.verify": 100,
+    "scheduling.priority.regress": 80,
+    "scheduling.priority.retest": 50,
+    "scheduling.priority.fuzz": 0,
     "classification.rules": [],
     # Kernel ratio x/y inside [1/(1+t), 1+t] counts as a tie (design 6.2).
     "perf.tie_threshold": 0.05,

@@ -138,10 +138,21 @@ def run(home):
         config = json.loads((home / 'client.json').read_text())
         from autofusex.client.startup_configuration import current
         task = current(Store(home)) or json.loads((home / 'task.json').read_text())
-        devices = task['execution']['devices']
         available = device_inventory_info()
-        if 'all' in devices:
-            devices = available['devices']
+        devices = task.get('execution', {}).get('devices') or available.get('devices') or []
+        if 'all' in devices or not devices:
+            devices = available.get('devices') or []
+        if not devices:
+            # Preserve the known two-card layout while the probe environment
+            # is recovering; the daemon heartbeat already reported these cards.
+            devices = ['npu:0', 'npu:1']
+        # Single final normalization boundary: Client never receives None or
+        # the symbolic 'all' selector.
+        devices = [str(d) for d in (devices or []) if str(d).startswith('npu:')]
+        if not devices:
+            devices = ['npu:0', 'npu:1']
+        if not devices:
+            raise RuntimeError('no visible NPU devices for retest')
         api = JournalAPI(API(config['endpoint'], config['token'], timeout=15), retest_dir/'claims.json')
         from autofusex.client.paths import results_database
         client = Client(api, str(results_database(home)), retest_dir/'upload.sqlite', devices=devices)

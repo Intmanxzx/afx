@@ -79,7 +79,7 @@ SHA = dict(type='string', pattern=r'^[0-9a-f]{64}$')
 DEVICES = dict(type='array', uniqueItems=True, minItems=1, maxItems=64,
                items=dict(oneOf=[dict(type='string', enum=['all']), dict(type='string', pattern=r'^npu:[0-9]+$')]))
 RESOURCE = obj(dict(policy=enum('auto', 'manual'), workers=POSITIVE,
-                    compile_threads=POSITIVE, worker_max_tasks=POSITIVE, memory_budget=MEMORY))
+                    compile_threads=POSITIVE, memory_budget=MEMORY))
 PACKAGE = obj(dict(kind=enum('toolkit', 'kernels'), url=TEXT, sha256=SHA, adapter=NAME),
               ('kind', 'url', 'sha256', 'adapter'))
 def merge(base, override):

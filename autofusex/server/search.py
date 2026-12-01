@@ -32,6 +32,15 @@ STATUS = {
     "unsupported": "e.function_status='unsupported'",
 }
 _VALUE = re.compile(r"^[A-Za-z0-9_.:/+<>=*-]{1,64}$")
+COMPARISONS = {
+    # Anchor to MLIR so chip/result filters apply to the failing execution.
+    'legacy-pass-mlir-fail': (
+        "(e.backend='af-mlir' AND " + STATUS['fail'] +
+        " AND EXISTS (SELECT 1 FROM execution_heads lh JOIN executions le ON le.exec_id=lh.exec_id "
+        "WHERE lh.case_id=e.case_id AND lh.npu_arch=e.npu_arch AND lh.backend='af-legacy' "
+        "AND le.case_revision=e.case_revision AND le.function_status='pass' AND le.accuracy_status='pass'))"
+    ),
+}
 _TERM = re.compile(r"^(-?)([a-z]+):(.+)$")
 
 
@@ -82,6 +91,11 @@ class Query:
 
     @property
     def needs_heads(self) -> bool:
+        # A single positive tag is already materialized per current graph/chip.
+        # With additional head filters we must retain the correlated predicate
+        # so tags and backend/chip/result conditions match the same execution.
+        if len(self.head) == 1 and self.head[0][0].startswith('EXISTS (SELECT 1 FROM case_comparisons cc '):
+            return False
         return bool(self.head)
 
     def head_sql(self):
@@ -99,9 +113,38 @@ def _join(parts):
 
 def execution_source(predicate):
     """Use the narrow covering index only when it contains every predicate field."""
-    columns = set(re.findall(r'\be.([a-z_]+)', predicate))
+    columns = set(re.findall(r'\be\.([a-z_]+)', predicate))
     covered = {'exec_id', 'backend', 'npu_arch', 'function_status', 'fail_stage', 'accuracy_status', 'user_id'}
+    if 'case_comparisons' in predicate and columns <= covered | {'case_id', 'case_revision'}:
+        return 'executions e INDEXED BY executions_comparison_filter'
     return 'executions e INDEXED BY executions_filter' if columns <= covered else 'executions e'
+
+
+def comparison_join(query):
+    """Drive positive tag filters from their persisted index, once per cohort."""
+    prefix = ('EXISTS (SELECT 1 FROM case_comparisons cc WHERE cc.case_id=e.case_id '
+              'AND cc.case_revision=e.case_revision AND cc.npu_arch=e.npu_arch AND (')
+    tags = [(sql, args) for sql, args in query.head if sql.startswith(prefix)]
+    if len(tags) != 1:
+        return None
+    sql, args = tags[0]
+    rest = [(s, a) for s, a in query.head if s != sql]
+    head_sql, head_args = _join(rest)
+    case_sql, case_args = _join([(s, a) for s, a in query.case
+        if not s.startswith('c.case_id IN (SELECT cc.case_id FROM case_comparisons cc ')])
+    predicate = '(' + sql[len(prefix):-2] + ') AND ' + head_sql + ' AND ' + case_sql
+    predicate = predicate.replace('e.backend', 'h.backend').replace('e.npu_arch', 'h.npu_arch')
+    source = ('case_comparisons cc JOIN execution_heads h ON h.case_id=cc.case_id AND h.npu_arch=cc.npu_arch '
+              'JOIN executions e INDEXED BY executions_comparison_filter ON e.exec_id=h.exec_id '
+              'AND e.case_revision=cc.case_revision ' +
+              ('JOIN cases c ON c.case_id=h.case_id ' if case_args else ''))
+    if sql[len(prefix):-2] in ('1', "cc.function_tag <> 'Unknown'"):
+        source = ('execution_heads h INDEXED BY sqlite_autoindex_execution_heads_1 CROSS JOIN '
+                  'executions e INDEXED BY executions_comparison_filter ON e.exec_id=h.exec_id '
+                  'JOIN case_comparisons cc ON cc.case_id=h.case_id AND cc.npu_arch=h.npu_arch '
+                  'AND cc.case_revision=e.case_revision ' +
+                  ('JOIN cases c ON c.case_id=h.case_id ' if case_args else ''))
+    return source, predicate, [*args, *head_args, *case_args]
 
 
 def parse(text: str | None) -> Query | None:
@@ -135,7 +178,40 @@ def parse(text: str | None) -> Query | None:
         if name == "source":
             values = ["baize_torch" if value == "baize" else value for value in values]
         marks = ",".join("?" * len(values))
-        if name == "status":
+        if name == "tag" or name == "compare" and raw != "legacy-pass-mlir-fail":
+            from autofusex.server.comparisons import TAGS
+            if not set(values) <= TAGS:
+                raise SearchError('unknown comparison tag')
+            tag_parts, tag_args = [], []
+            for prefix, column in [('F', 'function_tag'), ('A', 'accuracy_tag'), ('P', 'performance_tag')]:
+                selected = [v for v in values if v.startswith(prefix) or v == 'Unknown' and prefix == 'F']
+                if selected:
+                    tag_parts.append(f"cc.{column} IN ({','.join('?' * len(selected))})")
+                    tag_args.extend(selected)
+            tag_sql = ' OR '.join(tag_parts)
+            # A complete F/A/P group covers every paired cohort. Avoid a
+            # multi-index OR over twelve equivalent branches for all-but-Unknown.
+            from autofusex.server.comparisons import SUFFIXES
+            if any(all(p + suffix in values for suffix in SUFFIXES) for p in 'FAP'):
+                tag_sql = '1' if 'Unknown' in values else "cc.function_tag <> 'Unknown'"
+                tag_args = []
+            sql = ('EXISTS (SELECT 1 FROM case_comparisons cc WHERE cc.case_id=e.case_id '
+                   'AND cc.case_revision=e.case_revision AND cc.npu_arch=e.npu_arch '
+                   f'AND ({tag_sql}))')
+            query.head.append(((f'NOT {sql}' if negate else sql), tag_args))
+            if not negate:
+                # Seed case selection from the tag indexes before hydrating
+                # wide execution rows. The head predicate still enforces chip
+                # and graph identity, including combinations of multiple tags.
+                query.case.append((
+                    'c.case_id IN (SELECT cc.case_id FROM case_comparisons cc WHERE '
+                    f'{tag_sql})', tag_args))
+        elif name == "compare":
+            if not all(v in COMPARISONS for v in values):
+                raise SearchError(f"compare must be one of {', '.join(COMPARISONS)}")
+            sql = "(" + " OR ".join(COMPARISONS[v] for v in values) + ")"
+            query.head.append(((f"NOT {sql}" if negate else sql), []))
+        elif name == "status":
             if not all(v in STATUS for v in values):
                 raise SearchError(f"status must be one of {', '.join(STATUS)}")
             sql = "(" + " OR ".join(STATUS[v] for v in values) + ")"
@@ -154,7 +230,7 @@ def parse(text: str | None) -> Query | None:
             query.case.append(("c.case_key " + ("<>" if negate else "=") + " ?", [values[0]]))
         else:
             raise SearchError(f"unknown field {name}; use one of "
-                              f"{', '.join(sorted({*HEAD_FIELDS, *FEATURE_FIELDS, 'status', 'error', 'case'}))}")
+                              f"{', '.join(sorted({*HEAD_FIELDS, *FEATURE_FIELDS, 'status', 'error', 'case', 'compare', 'tag'}))}")
     return query
 
 
@@ -178,7 +254,7 @@ def filtered_cases(conn, query: Query, cursor: int, limit: int) -> list:
         if query.needs_heads:
             head_sql, head_args = query.head_sql()
             rows = conn.execute(
-                "SELECT DISTINCT h.case_id FROM execution_heads h JOIN executions e ON e.exec_id=h.exec_id "
+                f"SELECT DISTINCT h.case_id FROM execution_heads h JOIN {execution_source(head_sql)} ON e.exec_id=h.exec_id "
                 f"JOIN cases c ON c.case_id=h.case_id WHERE h.case_id<? AND {head_sql} AND {case_sql} "
                 "ORDER BY h.case_id DESC LIMIT ?", [cursor, *head_args, *case_args, limit]).fetchall()
         else:
@@ -219,12 +295,30 @@ def filtered_buckets(conn, query: Query, *, backend=None, arch=None, dim="all"):
     if arch:
         where.append("h.npu_arch=?")
         args.append(arch)
+    source = execution_source(head_sql)
+    predicate = ' AND '.join(where).replace('e.backend', 'h.backend').replace('e.npu_arch', 'h.npu_arch')
+    case_join = 'JOIN cases c ON c.case_id=h.case_id '
+    if dim == 'all' and query.case and all(sql.startswith('c.case_id IN (SELECT cc.case_id FROM case_comparisons cc ') for sql, _ in query.case):
+        predicate = predicate.replace('c.case_id IN (', 'h.case_id IN (')
+        case_join = ''
+    from_sql = f'execution_heads h JOIN {source} ON e.exec_id=h.exec_id {case_join}{join}'
+    comparison = comparison_join(query)
+    if comparison:
+        source, predicate, comparison_args = comparison
+        extra, extra_args = [], []
+        if backend:
+            extra.append('h.backend=?'); extra_args.append(backend)
+        if arch:
+            extra.append('h.npu_arch=?'); extra_args.append(arch)
+        if extra:
+            predicate += ' AND ' + ' AND '.join(extra)
+        from_sql = source + join
+        args = ([dim] if dim != 'all' else []) + comparison_args + extra_args
     with time_limit(conn):
         return conn.execute(
             f"SELECT {value} AS dim_value, e.backend AS backend, e.function_status AS function_status, "
             "COALESCE(e.fail_stage,'') AS fail_stage, COALESCE(e.accuracy_status,'') AS accuracy_status, "
-            "COUNT(*) AS n FROM execution_heads h JOIN executions e ON e.exec_id=h.exec_id "
-            f"JOIN cases c ON c.case_id=h.case_id {join}WHERE {' AND '.join(where)} GROUP BY 1,2,3,4,5",
+            f"COUNT(*) AS n FROM {from_sql} WHERE {predicate} GROUP BY 1,2,3,4,5",
             args).fetchall()
 
 
@@ -256,6 +350,11 @@ def field_values(store) -> dict:
 
 def filtered_case_count(conn, query: Query) -> int:
     case_sql, case_args = query.case_sql()
+    comparison = comparison_join(query)
+    if comparison:
+        source, predicate, args = comparison
+        with time_limit(conn):
+            return conn.execute(f'SELECT COUNT(DISTINCT h.case_id) FROM {source} WHERE {predicate}', args).fetchone()[0]
     with time_limit(conn):
         if query.needs_heads:
             head_sql, head_args = query.head_sql()
@@ -267,8 +366,16 @@ def filtered_case_count(conn, query: Query) -> int:
                 return conn.execute(
                     'SELECT COUNT(DISTINCT h.case_id) FROM execution_heads h WHERE '
                     + head_sql.replace('e.', 'h.'), head_args).fetchone()[0]
-            return conn.execute("SELECT COUNT(DISTINCT h.case_id) FROM execution_heads h JOIN executions e "
-                                f"ON e.exec_id=h.exec_id JOIN cases c ON c.case_id=h.case_id WHERE {head_sql} "
+            source = execution_source(head_sql)
+            head_sql = head_sql.replace('e.backend', 'h.backend').replace('e.npu_arch', 'h.npu_arch')
+            heads = ('execution_heads h INDEXED BY sqlite_autoindex_execution_heads_1 CROSS JOIN '
+                     if not query.case else 'execution_heads h JOIN ')
+            case_join = 'JOIN cases c ON c.case_id=h.case_id ' if query.case else ''
+            if query.case and all(sql.startswith('c.case_id IN (SELECT cc.case_id FROM case_comparisons cc ') for sql, _ in query.case):
+                case_sql = case_sql.replace('c.case_id IN (', 'h.case_id IN (')
+                case_join = ''
+            return conn.execute(f"SELECT COUNT(DISTINCT h.case_id) FROM {heads}{source} "
+                                f"ON e.exec_id=h.exec_id {case_join}WHERE {head_sql} "
                                 f"AND {case_sql}", [*head_args, *case_args]).fetchone()[0]
         return conn.execute(f"SELECT COUNT(*) FROM cases c WHERE {case_sql}", case_args).fetchone()[0]
 
@@ -319,7 +426,7 @@ def filtered_perf(conn, query, bx, by, dim, arch, tie):
         where.append('hx.npu_arch=?'); args.append(arch)
     # Filter the cohort with one matching head; compare both measured backends
     # for those cases on that same chip, without multiplying feature rows.
-    where.append('EXISTS (SELECT 1 FROM execution_heads h JOIN executions e ON e.exec_id=h.exec_id '
+    where.append(f'EXISTS (SELECT 1 FROM execution_heads h JOIN {execution_source(head_sql)} ON e.exec_id=h.exec_id '
                  'WHERE h.case_id=c.case_id AND h.npu_arch=hx.npu_arch AND ' + head_sql + ')')
     args.extend(head_args)
     join, value, prefix = '', "'all'", []
@@ -349,4 +456,4 @@ def filtered_perf(conn, query, bx, by, dim, arch, tie):
 def aggregate_compatible(query):
     if query.case:
         return False
-    return not any("e.user_id" in sql or "e.log_summary" in sql for sql, _ in query.head)
+    return not any("e.user_id" in sql or "e.log_summary" in sql or "SELECT" in sql for sql, _ in query.head)

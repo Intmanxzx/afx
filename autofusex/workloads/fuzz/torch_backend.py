@@ -1,5 +1,6 @@
 """Torch execution adapter; heavy imports occur only after capability checks."""
 from autofusex.execution.backends.base import UnsupportedBackend
+from pathlib import Path
 
 
 def _ensure_backend_dfx_flag(flags: str, mode: str) -> str:
@@ -20,7 +21,34 @@ class TorchAdapter:
         self.name = config.backend
         # Workers are keyed by backend and device, so one backend's compiler state never reaches another;
         # the stage worker resets dynamo/device caches after every session before offering reuse.
-        self.capabilities = self.Capabilities(persistent_runtime=True)
+        # TorchInductor's callable contains process-local compiler/runtime
+        # state; until a backend-specific export/load implementation exists it
+        # must not cross the producer/consumer boundary.
+        # The generated callable is process-local, but AscendC's compiled
+        # shared objects live in a host-shared TorchInductor cache. The split
+        # path may transfer that cache manifest and rebuild the callable.
+        # Cache manifests are experimental until the backend can load a
+        # compiled callable without invoking prepare/compile again.
+        transferable = self._standalone_npu_supported()
+        self.capabilities = self.Capabilities(persistent_runtime=True,
+                                              independent_compile=transferable,
+                                              transferable_compilation=transferable)
+
+    def _standalone_npu_supported(self):
+        """Probe whether this Torch build can load a compiled NPU artifact.
+
+        Torch 2.10's generic standalone_compile path has no ``npu`` device
+        entry and must not be advertised as a transferable backend.
+        """
+        if self.name not in {'af-mlir', 'af-legacy'}:
+            return False
+        try:
+            import inspect
+            import torch._inductor
+            return hasattr(torch._inductor, 'standalone_compile') and bool(
+                getattr(torch._inductor, 'NPU_STANDALONE_COMPILE', False))
+        except (ImportError, AttributeError, RuntimeError):
+            return False
 
     def check(self, bundle, evaluation):
         from autofusex.workloads.fuzz.generation import plan
@@ -65,7 +93,7 @@ class TorchAdapter:
         if npu:
             from autofusex.execution.backends.device_lease import DeviceLease
             identity = str(torch.npu.get_device_properties(self.device).uuid)
-            self.lease = DeviceLease(identity).acquire(timeout=getattr(self,'device_lease_wait',0))
+            self.lease = DeviceLease(identity).acquire(timeout=getattr(self,'device_lease_wait',30))
             # Inductor/runtime helpers also consult the current device; explicit
             # tensor .to(npu:1) alone does not bind generated launches to card 1.
             self.old_device = torch.npu.current_device()
@@ -114,6 +142,39 @@ class TorchAdapter:
         return self._compile(execute_graph(torch, graph,
             {t.name: self._tensor(bundle, t) for t in bundle.spec.weights},
             [t.name for t in bundle.spec.inputs], self.device), bundle)
+
+    def export_compiled(self, prepared, directory):
+        if self.name not in {'af-mlir', 'af-legacy'}:
+            raise UnsupportedBackend('backend has no transferable cache')
+        import os, json
+        from autofusex.workloads.fuzz.scheduling.cache_manifest import shared_cache, dump
+        cache = os.environ.get('TORCHINDUCTOR_CACHE_DIR')
+        if not cache or not Path(cache).exists():
+            raise UnsupportedBackend('AscendC cache directory unavailable')
+        manifest = shared_cache(cache, backend=self.name, device=self.config.device, fingerprint=Path(cache).name)
+        # This is a cache bundle, not a generic callable artifact.  The
+        # consumer must select the matching backend loader and may not assume
+        # that another backend's .so/cache layout is compatible.
+        manifest['artifact_kind'] = 'ascendc-inductor-cache'
+        manifest['root'] = str(Path(cache).resolve())
+        dump(manifest, Path(directory) / 'manifest.json')
+        return {'manifest': 'manifest.json', 'shared': True,
+                'kind': 'ascendc-inductor-cache', 'backend': self.name}
+
+    def compiled_artifact_kind(self):
+        return 'ascendc-inductor-cache' if self.name in {'af-mlir', 'af-legacy'} else None
+
+    def load_compiled(self, artifact, directory, *, bundle=None):
+        import json
+        from autofusex.workloads.fuzz.scheduling.cache_manifest import validate
+        manifest = json.loads((Path(directory) / artifact['manifest']).read_text())
+        root = Path(manifest['root'])
+        if not validate(manifest, root):
+            raise ValueError('shared compiled cache manifest mismatch')
+        bundle = bundle or getattr(self, '_split_bundle', None)
+        if bundle is None:
+            raise ValueError('bundle required to rebuild compiled callable')
+        return self.prepare(bundle)
 
     def _compile(self, forward, bundle):
         torch = self.torch

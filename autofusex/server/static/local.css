@@ -490,3 +490,5 @@ pre{
 .case-table tr.case-history-row:hover{background:var(--history-hover-bg,#e2eaf4)}
 .history-toggle{white-space:nowrap}
 .history-footer td{padding:10px}
+
+.client-fleet th,.client-fleet td{padding:8px 10px;vertical-align:top}

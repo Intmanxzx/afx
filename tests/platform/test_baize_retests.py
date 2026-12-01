@@ -37,3 +37,17 @@ def test_shared_first_retest_and_source_query(tmp_path):
     assert queries.case_page(w.store,q='source:baize',keys_only=True)['case_keys']==[key]
     assert queries.case_page(w.store,q='source:nnsmith',keys_only=True)['case_keys']==[]
     assert retests.list_manual(w.store,w.client)[0]['tasks']==1
+
+
+def test_first_baize_retest_uses_participant_clients_and_source_capability(tmp_path):
+    w = World(tmp_path)
+    record = baize_imports.upload(w.store,w.admin,dict(path='case.py',data=base64.b64encode(SOURCE.encode()).decode()))
+    with w.store.write() as conn:
+        upsert_client(conn,'dev',dict(machine_id='participant-client',npu_arch='910b'))
+    result = retests.create_manual(w.store,w.admin,dict(request_key='participant-baize',
+        case_keys=['B:'+record['import_key']],backends=['af-mlir'],user_ids=['root','dev']))
+    assert result['tasks'] == 1
+    request = dict(machine_id='participant-client',npu_arch='910b',installed=INSTALLED)
+    assert retests.claim(w.store,w.client,dict(request,request_key='old-client'))['tasks'] == []
+    tasks = retests.claim(w.store,w.client,dict(request,request_key='new-client',case_sources=['nnsmith','baize_torch']))['tasks']
+    assert len(tasks) == 1 and tasks[0]['case_source'] == 'baize_torch'

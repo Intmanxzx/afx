@@ -20,7 +20,7 @@ function overviewData(path) {
 PAGES.overview = async (root, params) => {
   if (root.forceRefresh) overviewCache.clear();
   const totalsDone = renderTotals(root);
-  const filters = resultFilterParams(params);
+  const filters = resultFilterParams(params, { comparison: false });
   const active = selectedResults(params);
   const arch = "";
   const cohort = { q: filters.q, chips: filters.chips };

@@ -11,25 +11,40 @@ PAGES.ops = async (root, params) => {
   root.append(el("div", { class: "tiles" }, [["在线客户端", fmt(data.online_clients)], ["近 24 小时执行", fmt(data.executions_24h), "按执行发生时间统计，不含 CPU 基线；含复测"], ["待上传", fmt(data.pending_uploads)],
     ["复测队列", `${fmt(data.retest_queue.pending || 0)} 等待 / ${fmt(data.retest_queue.leased || 0)} 执行中`], ["数据库", mb.toFixed(1) + " MB"]].map(([k, v, tip]) =>
     el("div", { class: "tile", "data-tooltip": tip }, el("div", { class: "v" }, v), el("div", { class: "k" }, k)))));
-  const clientRows = data.clients.map(c => el("tr", {},
-    el("td", {}, el("span", { class: "chip " + (c.online ? "ok" : "gray") }, c.online ? (c.busy ? "复测中" : "在线") : "离线")),
+  const makeClientRows = () => data.clients.map(c => el("tr", {},
+    el("td", {}, el("span", { class: "chip " + (c.online ? "ok" : "gray") }, c.online ? "在线" : "离线")),
     el("td", {}, el("b", {}, c.display_name || "—")),
-    el("td", { class: "small", style: { maxWidth: "280px", overflowWrap: "anywhere" }, "data-tooltip": c.client_home || "客户端尚未上报目录" }, c.client_home || "未上报"),
+    el("td", { class: "small", style: { width: "160px", maxWidth: "160px", whiteSpace: "normal", overflowWrap: "anywhere" }, "data-tooltip": c.client_home || "客户端尚未上报目录" }, c.client_home || "未上报"),
     el("td", {}, archLabel(c.npu_arch)),
     el("td", {}, c.card_count == null ? "未上报" : fmt(c.card_count)),
     el("td", {}, c.afx_version || "—", c.afx_version && data.latest_afx_version && c.afx_version !== data.latest_afx_version ? el("span", { class: "chip warn", style: { marginLeft: "4px" } }, "落后") : null,
       c.target_afx_version && c.update_status ? el("span", { class: "chip info" }, ({queued:"等待升级",running:"升级中",activating:"切换中"})[c.update_status.state] || "升级中") : null,
       c.target_afx_version ? el("span", { class: "chip info", style: { marginLeft: "4px" } }, "→ " + c.target_afx_version) : null),
-    el("td", { class: "small" }, Object.entries(c.backend_versions).filter(([, v]) => v).map(([k, v]) => `${label(k)} ${v}`).join(" · ") || "—"),
-    el("td", {}, clientControls(c, data.latest_afx_version)),
+    el("td", { class: "small", style: { maxWidth: "180px", whiteSpace: "normal", overflowWrap: "anywhere" } }, [["Autofuse", c.backend_versions?.autofuse], ["TorchNPU", c.backend_versions?.["torch-npu"]], ["TritonNPU", c.backend_versions?.["triton-ascend"] ?? c.backend_versions?.["triton-npu"]]].map(([name, version]) => el("div", {}, name + ": " + (version || "未上报")))),
+    el("td", {}, clientControls(c, data.latest_afx_version, "status")),
+    el("td", {}, clientControls(c, data.latest_afx_version, "actions")),
     el("td", { class: "small", "data-tooltip": "客户端主动上报的心跳时间；在线状态按此字段判断" }, c.last_heartbeat_at ? time(c.last_heartbeat_at) : "未收到心跳")
   ));
-  const clientsTable = el("table", { class: "grid" },
-    el("thead", {}, el("tr", {}, ["状态", "节点", "客户端目录", "芯片", "可见 NPU 数", "afx", "后端版本", "操作", "最后心跳"].map(t => el("th", {}, t)))),
-    el("tbody", {}, clientRows)
+  const clientsTable = el("table", { class: "grid client-fleet" },
+    el("thead", {}, el("tr", {}, ["状态", "节点", "客户端目录", "芯片", "NPU数", "afx", "后端版本", "执行状态", "操作", "最后心跳"].map(t => el("th", {}, t)))),
+    el("tbody", {}, makeClientRows())
   );
+  const latestVersion = el("span", { class: "small", "aria-live": "polite" }, "最新版本 " + (data.latest_afx_version || "暂未获取"));
+  const versionError = el("span", { class: "small", role: "alert" });
+  const refreshVersion = el("button", { class: "mini-btn", type: "button", "aria-label": "刷新客户端最新版本", onclick: async () => {
+    refreshVersion.disabled = true;
+    refreshVersion.textContent = "查询中…";
+    versionError.textContent = "";
+    try {
+      const result = await api("/api/ops/client-version");
+      data.latest_afx_version = result.latest_afx_version;
+      latestVersion.textContent = "最新版本 " + data.latest_afx_version;
+      clientsTable.tBodies[0].replaceChildren(...makeClientRows());
+    } catch (err) { versionError.textContent = err.message; }
+    finally { refreshVersion.disabled = false; refreshVersion.textContent = "刷新"; }
+  } }, "刷新");
   const clientsPanel = el("section", { class: "panel" },
-    el("h2", {}, "客户端", el("span", { class: "spacer" }), data.latest_afx_version ? el("span", { class: "small" }, "最新版本 " + data.latest_afx_version) : null),
+    el("h2", {}, "客户端", el("span", { class: "spacer" }), latestVersion, refreshVersion, versionError),
     el("div", { class: "table-wrap" }, clientsTable)
   );
   root.append(clientsPanel);
@@ -86,7 +101,7 @@ PAGES.ops = async (root, params) => {
   area.append(nav,body); root.append(area);
   await select(params.get("tab") || "tasks",params.get("job"),false);
 };
-function clientControls(client, latestVersion) {
+function clientControls(client, latestVersion, part = null) {
   const fresh = client.online && client.daemon_state_at && Date.now() - client.daemon_state_at < 300000;
   const state = { running: "运行中", stopped: "已停止" }[client.daemon_state];
   let status = el("span", { class: "chip " + (fresh && client.daemon_state === "running" ? "ok" : "gray"),
@@ -94,15 +109,23 @@ function clientControls(client, latestVersion) {
     state ? (fresh ? state : "上次状态：" + state) : "状态未上报");
   if (client.workload_states?.fuzz && client.workload_states?.retest) {
     const labels = { running: "已开启", stopped: "已停止", stopping: "停止中", error: "异常" };
-    status = el("span", {style: {display: "inline-flex", gap: "4px"}},
+    status = el("span", {style: {display: "inline-flex", flexDirection: "column", alignItems: "flex-start", gap: "4px"}},
       ...[["fuzz", "Fuzz"], ["retest", "复测"]].map(([name, label]) => {
         const value = client.workload_states[name].state;
+        const activity = client.workload_states[name].activity;
+        const recent = activity && Date.now() / 1000 - activity.at < 120;
+        if (name === 'retest' && fresh && value === 'running' && recent &&
+            ['no_matching_tasks', 'unavailable'].includes(activity.phase)) {
+          const unavailable = activity.unavailable?.length ? '；不可用：' + activity.unavailable.join(', ') : '';
+          return el('span', {class: 'chip gray'}, '复测：' +
+            (activity.phase === 'unavailable' ? '无可用后端' : '无匹配任务') + unavailable);
+        }
         return el("span", {class: "chip " + (fresh && value === "running" ? "ok" : "gray")},
-          `${fresh ? "" : "上次状态："}${label}：${labels[value] || "未知"}`);
+          `${fresh ? "" : "上次状态："}${label}：${name === "retest" && fresh ? ({running: "执行中", waiting_receipt: "等待回执", idle: "已开启，空闲", unknown: "待确认"}[client.retest_activity] || labels[value] || "未知") : labels[value] || "未知"}`);
       }));
   }
-  if (!me || !(isAdmin() || client.mine)) return status;
-  const actions = el("div", { style: { display: "flex", gap: "4px", flexWrap: "nowrap", whiteSpace: "nowrap", width: "max-content" } });
+  if (!me || !(isAdmin() || client.mine)) return part === "actions" ? el("span", {}, "—") : status;
+  const actions = el("div", { style: { display: "flex", gap: "4px", flexWrap: "wrap", maxWidth: "145px" } });
   const supported = !!client.workload_states?.fuzz && !!client.workload_states?.retest;
   for (const [workload, label] of [["fuzz", "fuzz"], ["retest", "复测"]]) {
     const pending = client.workload_controls?.[workload];
@@ -136,12 +159,12 @@ function clientControls(client, latestVersion) {
     catch (err) { button.disabled = false; alert(err.message); }
   } }, "删除"));
   const pending = { running: "启动中（等待回执）", stopped: "停止中（等待回执）", restart: "重启中（等待回执）" }[client.target_daemon_state];
-  const statuses = el("div", { style: { display: "flex", gap: "4px", alignItems: "center", flexWrap: "nowrap", whiteSpace: "nowrap", width: "max-content" } },
+  const statuses = el("div", { style: { display: "flex", flexDirection: "column", gap: "4px", alignItems: "flex-start" } },
     status, ...Object.entries(client.workload_controls || {}).map(([name, command]) =>
       el("span", {class: "chip info"}, `${name === "fuzz" ? "Fuzz" : "复测"}${command.state === "running" ? "启动" : "停止"}中（等待回执）`)), pending ? el("span", { class: "chip info" }, pending) : null,
     client.target_afx_version && client.update_status?.phase === "stop_timeout" ? el("span", { class: "chip danger" }, "停止失败") : null,
     client.target_afx_version && client.update_status?.phase === "upgrade_timeout" ? el("span", { class: "chip danger" }, "升级失败") : null);
-  return el("div", {}, statuses, actions);
+  return part === "status" ? statuses : part === "actions" ? actions : el("div", {}, statuses, actions);
 }
 // One bar per hour for the last 48 hours, counted by unique case IDs when they ran.
 function hourly(series) {
@@ -168,7 +191,10 @@ function hourly(series) {
 async function settingsPanel(mode = "platform", selectTab = (tab,job) => go("ops", {tab,job})) {
   const [settings, pins, ruleData] = await Promise.all([api("/api/settings"), api("/api/regression/pins"), api("/api/admin/classification/rules")]);
   const fields = [["perf.tie_threshold", "Kernel 持平阈值", "number", "0.01", "判定性能差异接近持平的比例阈值。"], ["regression.budget", "回归默认预算", "number", "1", "每个问题默认抽取的回归用例总数。"], ["regression.max_budget", "单问题回归上限", "number", "1", "单个问题允许的最大回归用例数。"],
-    ["issue.perf_anchor", "性能对比基准后端", "select", null, "自定义性能对比的基准后端，不是测试任务的执行后端。", ["cpu", "af-legacy", "af-mlir", "triton-npu", "eager-npu"]], ["issue.perf_slowdown", "性能问题阈值（倍）", "number", "0.1", "被测后端慢于基准达到该倍数时生成性能问题。"], ["issue.lease_days", "问题租约（天）", "number", "1", "Agent 领取问题后的最长占用时间。"], ["verify.max_cases", "单轮验证用例上限", "number", "1", "一次验证最多执行多少个用例。"]];
+    ["issue.perf_anchor", "性能对比基准后端", "select", null, "自定义性能对比的基准后端，不是测试任务的执行后端。", ["cpu", "af-legacy", "af-mlir", "triton-npu", "eager-npu"]], ["issue.perf_slowdown", "性能问题阈值（倍）", "number", "0.1", "被测后端慢于基准达到该倍数时生成性能问题。"], ["issue.lease_days", "问题租约（天）", "number", "1", "Agent 领取问题后的最长占用时间。"]];
+  for (const [kind, label] of [['verify', '验证'], ['regress', '回归'], ['retest', '复测'], ['fuzz', '普通 Fuzz']]) {
+    fields.push(['scheduling.priority.' + kind, label + '优先级', 'number', '1', '0–1000，数值越大越优先；不强行抢占正在执行的阶段。']);
+  }
   const inputs = {};
   const grid = el("div", { class: "config-grid" });
   for (const [key, text, type, step, desc, options] of fields) {
@@ -317,7 +343,6 @@ async function taskConfigurationPanel() {
       const generationTimeout=field(advanced,"生成超时（秒）",gen,"timeout",null,60); generationTimeout.value=parseInt(gen.timeout||60,10)||60; controls.push(()=>gen.timeout=Math.max(1,Number(generationTimeout.value))+"s");
       help["执行环境"] = "客户端已安装的执行环境；local 表示客户端本地默认环境。"; field(advanced,"执行环境",config,"environment",["local"],"local");
       help["执行超时（秒）"] = "单个用例从执行开始到结束的最长时间。"; const executionTimeout=field(advanced,"执行超时（秒）",config.execution,"timeout",null,120); executionTimeout.value=parseInt(config.execution.timeout||120,10)||120; controls.push(()=>config.execution.timeout=Math.max(1,Number(executionTimeout.value))+"s");
-      help["Worker 回收阶段数"] = "每个 Worker 最多连续处理多少个任务，达到后回收重启，用于控制内存增长。"; field(advanced,"Worker 回收阶段数",config.execution.resources,"worker_max_tasks",null,100);
       const save=el("select",{},[["true","保存"],["false","不保存"]].map(([v,t])=>el("option",{value:v},t))); save.value=String(config.results.save);
       advanced.append(el("label",{class:"config-field"},el("span",{class:"config-label"},"保存本地结果"),el("span",{class:"config-help"},help["保存本地结果"]),save)); controls.push(()=>config.results.save=save.value==="true");
       help["预热次数"] = "每个 Shape 先执行的预热次数，结果不计入性能统计。"; field(advanced,"预热次数",config.evaluation.performance,"warmup_steps",null,3);

@@ -55,7 +55,19 @@ export const fmt = n => n == null ? "—" : Number(n).toLocaleString("zh-CN");
 export const pct = (a, b) => b ? (100 * a / b).toFixed(1) + "%" : "—";
 export const label = b => BACKEND_LABEL[b] || b;
 export const archLabel = a => { if (!a) return a || "—"; const s = String(a).toLowerCase(); return s.includes("910") ? "A2A3" : s.includes("950") ? "A5" : a; };
+export function comparisonMeaning(value) {
+  if (value === "Unknown") return "缺少同一构图版本、同一芯片的 Legacy 或 MLIR 执行记录";
+  const dimension = { F: "功能", A: "精度", P: "性能" }[value[0]];
+  const outcome = {
+    LegacyPassMlirFail: "Legacy 通过，MLIR 未通过",
+    LegacyFailMlirPass: "Legacy 未通过，MLIR 通过",
+    BothFail: "Legacy 和 MLIR 均未通过",
+    BothPass: "Legacy 和 MLIR 均通过"
+  }[value.slice(1)];
+  return dimension && outcome ? dimension + "：" + outcome : value;
+}
 export const SEARCH_FIELDS = [
+  { name: "tag", label: "后端对比标记", example: "tag:ALegacyPassMlirFail", enum: () => ["Unknown", ...["F", "A", "P"].flatMap(p => ["LegacyPassMlirFail", "LegacyFailMlirPass", "BothFail", "BothPass"].map(s => p + s))], text: comparisonMeaning },
   { name: "user", label: "用户", example: "user:alice", enum: () => (searchFieldValues.user || []).map(v => v.id), text: v => ((searchFieldValues.user || []).find(u => u.id === v) || {}).name || v },
   { name: "op", label: "算子", example: "op:aten.add.Tensor", enum: () => searchFieldValues.op || [] },
   { name: "dtype", label: "数据类型", example: "dtype:bfloat16", enum: () => searchFieldValues.dtype || [] },

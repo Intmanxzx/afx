@@ -99,7 +99,7 @@ def synchronize(manager, client):
     # Use the same deterministic identity as the standalone platform client.
     # The old daemon path generated a random UUID, so `afx start` and
     # `afx sync run` on the same host appeared as two clients.
-    from autofusex.execution.environment import collect
+    from autofusex.execution.environment import collect, backend_versions
     env = collect(store.home)
     home = str(store.home.resolve())
     identity = env.get('installation_id')
@@ -142,8 +142,7 @@ def synchronize(manager, client):
         machine_id=identity[:128], client_home=home[:512],
         hostname=socket.gethostname(), npu_arch=env.get('device_model') or inventory['model'],
         afx_version=version, update_ack=update_ack, update_status=progress(store),
-        backend_versions={'af-mlir': env.get('cann'), 'triton-npu': env.get('triton'),
-                          'cpu': env.get('torch')},
+        backend_versions=backend_versions(env),
         devices=inventory['devices'], counters={}, daemon_state=current_state if current_state in {'running','stopped'} else None,
         daemon_request_id=session.get('request_id') if session.get('status') == 'succeeded' else None,
         # `busy` is reserved for a client that is actively executing a
@@ -176,6 +175,10 @@ def synchronize(manager, client):
             workload_control.receive(store, dict(retest=dict(state='stopped', request_id=beat.get('daemon_request_id'))))
     else:
         workload_control.receive(store, beat.get('workload_controls', {}))
+    if 'scheduling_priorities' in beat:
+        from autofusex.contracts.priorities import DEFAULT_PRIORITIES, validate_priority
+        values = beat['scheduling_priorities']
+        store.put('scheduling_priorities', {kind: validate_priority(values[kind]) for kind in DEFAULT_PRIORITIES})
     from autofusex.client.source_jobs import synchronize as source_jobs
     source_jobs(manager, api, identity[:128])
     with store.connect() as db:

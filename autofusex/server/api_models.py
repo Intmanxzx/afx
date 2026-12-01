@@ -27,6 +27,16 @@ class Verify(RequestKey):
     fix_version: str = Field(min_length=1, max_length=64)
     fix_sha256: str = Field(pattern='^[0-9a-f]{64}$')
     fix_ref: Optional[str] = Field(default=None, max_length=512)
+    round_no: None = None
+    task_ids: None = None
+
+
+class VerifyRetry(RequestKey):
+    lease_id: Optional[str] = None
+    round_no: int = Field(ge=1)
+    task_ids: list[int] = Field(min_length=1, max_length=1000)
+    fix_version: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    fix_sha256: Optional[str] = Field(default=None, pattern='^[0-9a-f]{64}$')
 
 
 class IssuePins(RequestKey):
@@ -103,6 +113,10 @@ class ManualRetest(RequestKey):
     npu_arch: Optional[str] = None
     user_ids: Optional[list[str]] = None
     repetitions: int = Field(default=1, ge=1, le=5)
+
+
+class RetestParticipants(RequestKey):
+    user_ids: list[str] = Field(min_length=1)
 
 
 class Pins(RequestKey):

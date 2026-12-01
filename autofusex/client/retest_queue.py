@@ -57,7 +57,7 @@ def _submit(home, task, *, independent=False):
         tasks.append((seed, execution, evaluation, identity))
     if not tasks:
         raise ValueError('retest has no executable backend')
-    saved = dict(lease_id=task['lease_id'], queue=str(ledger.path), database=binding['database'], evidence_version=1,
+    saved = dict(task_class=task.get('run_kind') or 'retest', priority=task.get('priority', {'verify':100,'regress':80}.get(task.get('run_kind'),50)), lease_id=task['lease_id'], queue=str(ledger.path), database=binding['database'], evidence_version=1,
                  task_ids=[t[3] for t in tasks], devices=ex['devices'],
                  specifications=[(str(t[0]), asdict(t[1]), asdict(t[2]), t[3]) for t in tasks])
     atomic(record, saved)
@@ -71,14 +71,9 @@ def standalone(store, task, record):
     ex = spec['execution']; perf = spec['evaluation']['performance']
     devices = execution_devices(ex['devices'])
     group = task.get('execution_group')
-    if group:
-        import hashlib
-        group_key = hashlib.sha256(json.dumps(group[0], sort_keys=True).encode()).hexdigest()[:24]
-        # New admissions use the shared policy; old receipts keep their exact
-        # queue paths so in-flight work is never rewritten during an upgrade.
-        directory = record.parent / ('shared-group-' + group_key)
-    else:
-        directory = record.parent / ('queue-' + str(task['task_id']) + '-' + task['lease_id'])
+    # Verification, regression and manual replay share one durable admission
+    # queue. Batch/issue/round remain in task context and completion receipts.
+    directory = record.parent / 'shared'
     directory.mkdir(exist_ok=True)
     ledger = TaskLedger(directory / 'tasks.sqlite')
     from autofusex.execution.task_policy import resolve_resources, budget_for, evaluation_for, execution_for
@@ -100,7 +95,7 @@ def standalone(store, task, record):
         tasks.append((seed, execution, evaluation, identity))
     if not tasks:
         raise ValueError('retest has no executable backend')
-    saved = dict(lease_id=task['lease_id'], queue=str(ledger.path), database=str(directory/'results.sqlite'),
+    saved = dict(task_class=task.get('run_kind') or 'retest', priority=task.get('priority', {'verify':100,'regress':80}.get(task.get('run_kind'),50)), lease_id=task['lease_id'], queue=str(ledger.path), database=str(directory/'results.sqlite'),
                  evidence_version=1, standalone=True, task_ids=[t[3] for t in tasks], devices=devices, timeout=ex.get('timeout', '120s'),
                  specifications=[(str(t[0]), asdict(t[1]), asdict(t[2]), t[3]) for t in tasks])
     atomic(record, saved)
@@ -137,7 +132,9 @@ def admit(record, saved):
     tasks = [(seed, ExecutionConfig(**ex), EvaluationConfig(**ev), identity)
              for seed, ex, ev, identity in saved['specifications'] if identity not in existing]
     if tasks:
-        ledger.enqueue_many(tasks, priority=100, devices=saved['devices'])
+        ledger.enqueue_many(tasks, priority=saved.get('priority', 50), devices=saved['devices'])
+    from autofusex.contracts.priorities import task_class
+    ledger.set_class(saved['task_ids'], task_class(saved.get('task_class', 'retest')))
     return saved
 
 
@@ -166,7 +163,11 @@ def _synchronize(client, home, *, executor=None, tasks=None):
     with Store(home).connect() as db:
         if db.execute("SELECT 1 FROM runs WHERE state IN ('preparing','draining','cancelling','needs_attention') LIMIT 1").fetchone():
             return 0
-    if not installed or not client.devices:
+    if not installed:
+        for task in tasks or []:
+            reject_changed_task(client, task, installed)
+        return 0
+    if not client.devices:
         return 0
     env = client.identity()
     if tasks is None:
@@ -186,6 +187,10 @@ def _synchronize(client, home, *, executor=None, tasks=None):
                 saved = json.loads(record.read_text()) if record.exists() else {}
                 if executor is not None and saved.get('lease_id') == task['lease_id']:
                     prepared[task['task_id']] = saved
+                elif executor is not None:
+                    # Admission runs in the registered execution environment,
+                    # where symbolic device selections can be resolved.
+                    prepared[task['task_id']] = submit(home, task, independent=True)
                 else:
                     prepared[task['task_id']] = request(home, {'action': 'platform_retest', 'task': task})
         if executor is not None:
@@ -252,6 +257,25 @@ def _synchronize(client, home, *, executor=None, tasks=None):
                 run_override={'run_uuid': task['run_uuid'][:64], 'kind': task['run_kind']})
         finally:
             mapper.conn.close()
+        # Permanent upload failures must release the lease instead of filling
+        # the admission window forever. Preserve the reason, not a test result.
+        failed = {i: statuses[i] for i in dict.fromkeys(auxiliary + ids)
+                  if statuses.get(i) in {'environment', 'skipped', 'rejected', 'conflict'}}
+        if failed:
+            details = []
+            for identity, status in failed.items():
+                row = client.state.conn.execute(
+                    'SELECT reason FROM rejected WHERE attempt_id=?', (identity,)).fetchone()
+                details.append(str(row[0]) if row else status)
+            reason = 'upload_failed: ' + '; '.join(sorted(set(details)))
+            client.api.call('POST', f"/api/client/retests/{task['task_id']}/complete", {
+                'request_key': f"upload-failed-{task['task_id']}-{task['lease_id'][:8]}",
+                'lease_id': task['lease_id'], 'exec_uuids': [], 'installed': installed,
+                'terminal_reason': reason[:500], 'coverage_environment': env})
+            saved['delivered'] = True
+            atomic(retest_directory(home) / ('task-' + str(task['task_id']) + '.json'), saved)
+            finished += 1
+            continue
         uploaded = [i for i in ids if statuses.get(i) in {'accepted', 'duplicate'}]
         if len(uploaded) != len(ids) or any(statuses.get(i) not in {'accepted','duplicate'} for i in auxiliary):
             continue
