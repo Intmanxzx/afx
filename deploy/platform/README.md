@@ -10,7 +10,7 @@
 | secret.key | 每次 | token 校验密钥，丢失后所有 token 失效 |
 | stats.db | 不备份 | 启动时自动从 core.db 重建 |
 
-快照使用 SQLite 在线备份接口，服务运行中也能得到一致副本；core 先于 content 快照，保证 core 引用的内容都在。归档完成后直接通过 scp 上传到 oracle4:/opt/afx，不再解压或执行 integrity_check。创建归档时保留流式 SHA-256，供手动恢复时使用。仅备份 core/content 数据库、密钥和配置；不备份 stats.db、缓存、日志目录、安装包与部署环境。默认使用 gzip level 1 的快速压缩，适合 4C4G 服务器；在 `/etc/afx-platform/backup.env` 设置 `BACKUP_COMPRESSION_LEVEL=6` 可换取更小归档，但会增加 CPU 时间。
+快照使用 SQLite 在线备份接口，服务运行中也能得到一致副本；core 先于 content 快照，保证 core 引用的内容都在。归档文件名和 manifest 的 created_at 使用北京时间并带 `+0800`。归档完成后直接通过 scp 上传到 oracle4:/opt/afx，不再解压或执行 integrity_check。创建归档时保留流式 SHA-256，供手动恢复时使用。仅备份 core/content 数据库、密钥和配置；不备份 stats.db、缓存、日志目录、安装包与部署环境。默认使用 gzip level 1 的快速压缩，适合 4C4G 服务器；在 `/etc/afx-platform/backup.env` 设置 `BACKUP_COMPRESSION_LEVEL=6` 可换取更小归档，但会增加 CPU 时间。
 
 ## 安装
 
@@ -41,13 +41,13 @@ sudo systemctl start afx-platform-backup@full.service && journalctl -u afx-platf
 只能恢复到空目录，恢复前先停服务：
 
 ```bash
-afx server --data /data/afx-platform.new restore afx-platform-20261117T033000Z.tar
+afx server --data /data/afx-platform.new restore afx-platform-20261117T113000+0800.tar
 ```
 
 用较新的 core 归档恢复时，用最近一次完整归档补 content：
 
 ```bash
-afx server --data /data/afx-platform.new restore afx-platform-20261117T153000Z-core.tar --content-from afx-platform-20261117T033000Z.tar
+afx server --data /data/afx-platform.new restore afx-platform-20261117T153000+0800-core.tar --content-from afx-platform-20261117T113000+0800.tar
 ```
 
 两次快照之间新增的日志无法找回，执行详情会标记 `log_missing`，不会伪造内容。stats.db 在服务启动时自动重建。

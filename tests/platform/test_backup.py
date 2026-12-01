@@ -1,4 +1,5 @@
 import json
+import re
 import tarfile
 
 def _short(n):
@@ -50,6 +51,8 @@ def store(tmp_path):
 def test_full_backup_restore_roundtrip(store, tmp_path):
     token = auth.issue_token(store, "alice")
     archive = backup.create(store.dir, tmp_path / "out")
+    assert re.fullmatch(r"afx-platform-\d{8}T\d{6}\+0800\.tar", archive.name)
+    assert backup.verify(archive)["created_at"] == archive.name[len("afx-platform-"):-len(".tar")]
     assert backup.verify(archive)["files"] == ["content.db.gz", "core.db.gz", "secret.key"]
     target = tmp_path / "restored"
     backup.restore(archive, target)
@@ -64,6 +67,7 @@ def test_core_only_restore_reports_missing_logs(store, tmp_path):
     full = backup.create(store.dir, tmp_path / "full")
     _upload(store, [_item(100, log="newer log")], "run-00000002")
     core = backup.create(store.dir, tmp_path / "core", include_content=False)
+    assert re.fullmatch(r"afx-platform-\d{8}T\d{6}\+0800-core\.tar", core.name)
     target = tmp_path / "restored"
     backup.restore(core, target, content_archive=full)
     restored = Store(target)
