@@ -62,7 +62,8 @@ def compact_detail_for_storage(detail: bytes | None, *, function_status: str,
         # Legacy uploads may contain the only readable presentation evidence;
         # retain it unless the structured execution payload is present and can
         # be reconstructed by the server.
-        structured_execution = isinstance(value.get("contexts", {}).get("execution", {}), dict)
+        execution_value = value.get("contexts", {}).get("execution")
+        structured_execution = isinstance(execution_value, dict) and "diagnostics" in execution_value
         if structured_execution:
             value.pop("shape_views", None)
             value.pop("diagnostic_view", None)
