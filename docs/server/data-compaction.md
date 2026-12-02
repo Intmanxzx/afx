@@ -196,3 +196,26 @@ version, pipeline first requests were 284-356 ms old and 268-322 ms new; warm
 medians were 203-219 ms old and 211-226 ms new. Background backup I/O was active;
 this demonstrates no sustained large regression in this sample, not an isolated
 filesystem-cold benchmark. Final archive transfer is still in progress.
+
+## Final acceptance checks
+
+The repaired full backup service completed successfully at 2026-12-02 13:06:49
+Beijing time. Staging was empty afterward. Oracle4 archive
+/opt/afx/afx-platform-20261202T125617+0800.tar matched the source SHA-256:
+fed93eb2b7f7bc5124e10305681170d97fcce105a133faef093853a55b32cc66.
+Final archive member/database verification is running separately on Oracle4.
+
+After backup I/O stopped, old/new runtimes were alternated in six fresh processes
+(three each), with eleven reads per endpoint in each process. Response hashes
+matched. Median of the three warm medians, old/new in ms: pipeline 224.21/208.46,
+cases 11.06/10.34, issues 78.60/59.08. Combined with the before/after HTTP checks,
+these tests found no sustained regression in the exercised workloads. OS page
+cache was not flushed on the production host; no claim of isolated disk-cold
+performance or an exhaustive workload guarantee is made.
+
+The cloud ASCIR source panel was removed in 8d4d63f. Case DAG rendering and the
+local ASCIR viewer remain. Existing failure evidence remains in storage.
+Nine focused presentation/static-asset tests passed, JS syntax validation passed,
+and the served page-case.js SHA-256 matched the local source after deployment.
+The installed runtime upload smoke passed against a temporary database: raw
+copy omitted, reproduction data retained, and retry remained idempotent.
