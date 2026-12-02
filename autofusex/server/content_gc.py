@@ -54,3 +54,20 @@ def audit(conn):
     dead = [(cid, size) for cid, size in rows if cid not in live]
     return {'live': len(live), 'unreferenced': len(dead),
             'stored_bytes': sum(size for _, size in dead)}, [cid for cid, _ in dead]
+
+
+def collect(conn, *, batch_size=500):
+    """Collect under a writer transaction; caller also excludes backup jobs.
+
+    The caller owns BEGIN IMMEDIATE/COMMIT so reachability cannot change between
+    audit and deletion. A failure rolls back every deletion in that transaction.
+    """
+    if not conn.in_transaction:
+        raise ValueError('collection requires an exclusive maintenance writer transaction')
+    if not 1 <= batch_size <= 5000:
+        raise ValueError('invalid collection batch size')
+    report, dead = audit(conn)
+    for offset in range(0, len(dead), batch_size):
+        conn.executemany('DELETE FROM content.contents WHERE content_id=?',
+                         ((cid,) for cid in dead[offset:offset + batch_size]))
+    return report

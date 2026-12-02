@@ -157,3 +157,22 @@ def test_gc_traverses_upload_manifest(env):
     assert row[0] not in dead
     assert get_content(store.reader(), row[0])
     assert report['unreferenced'] == 1
+
+
+def test_gc_collection_is_transactional(env):
+    from autofusex.server.content_gc import collect
+    store, ingestor, principal = env
+    upload(ingestor, principal, body([item('gc-collect-001', detail={'text': 'keep'})]))
+    with store.write() as conn:
+        orphan = put_content(conn, b'orphan for rollback')
+    with pytest.raises(ValueError):
+        collect(store.reader())
+    with pytest.raises(RuntimeError):
+        with store.write() as conn:
+            assert collect(conn)['unreferenced'] == 1
+            assert get_content(conn, orphan) is None
+            raise RuntimeError('interrupted maintenance')
+    assert get_content(store.reader(), orphan) == b'orphan for rollback'
+    with store.write() as conn:
+        assert collect(conn)['unreferenced'] == 1
+    assert get_content(store.reader(), orphan) is None
