@@ -6,6 +6,7 @@ are sufficient.
 """
 import json
 import zlib
+from collections import deque
 from .db import fetch_all, fetch_one
 
 
@@ -23,15 +24,16 @@ def reachable(conn):
             rows = fetch_all(conn, 'gc.roots',
                 f'SELECT DISTINCT {field} FROM main.{quoted} WHERE {field} IS NOT NULL', timeout=120)
             roots.update(row[0] for row in rows)
-    pending, seen = list(roots), set()
+    pending, seen = deque(roots), set()
     while pending:
-        batch, pending = pending[:500], pending[500:]
+        batch = [pending.popleft() for _ in range(min(500, len(pending)))]
         unseen = set(batch) - seen
         if not unseen:
             continue
         marks = ','.join('?' for _ in unseen)
         rows = fetch_all(conn, 'gc.children',
-            f'SELECT content_id,codec,data FROM content.contents WHERE content_id IN ({marks})', tuple(unseen), timeout=30)
+            f"SELECT content_id,codec,CASE WHEN codec='upload-refs-v1' THEN data END "
+            f'FROM content.contents WHERE content_id IN ({marks})', tuple(unseen), timeout=30)
         found = {r[0] for r in rows}
         if found != unseen:
             raise ValueError(f'missing referenced content: {sorted(unseen-found)[:10]}')
