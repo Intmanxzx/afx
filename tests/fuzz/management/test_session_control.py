@@ -52,7 +52,47 @@ def test_local_manifest_preserves_registered_interpreter(monkeypatch):
 def test_local_manifest_keeps_registered_compiler_path(monkeypatch):
     monkeypatch.setenv('PATH', '/usr/bin:/bin')
     manifest = local_session._local_manifest({'env': {'PATH': '/opt/cann/bin:/usr/bin'}})
-    assert manifest['env']['PATH'] == '/opt/cann/bin:/usr/bin'
+    # Registered entries keep their order and priority; unseen live entries are
+    # appended instead of replacing or duplicating them.
+    assert manifest['env']['PATH'] == '/opt/cann/bin:/usr/bin:/bin'
+
+
+def test_local_manifest_appends_newly_required_runtime_library(monkeypatch):
+    monkeypatch.setenv('LD_LIBRARY_PATH', '/cann/lib64:/opt/gcc/lib64')
+    manifest = local_session._local_manifest({'env': {'LD_LIBRARY_PATH': '/cann/lib64'}})
+    assert manifest['env']['LD_LIBRARY_PATH'] == '/cann/lib64:/opt/gcc/lib64'
+
+
+def test_local_manifest_does_not_append_control_pythonpath(monkeypatch):
+    monkeypatch.setenv('PYTHONPATH', '/control/python')
+    manifest = local_session._local_manifest({'env': {'PYTHONPATH': '/cann/python'}})
+    assert manifest['env']['PYTHONPATH'] == '/cann/python'
+
+
+def test_refresh_repairs_stale_registered_environment(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    stale = {'id': 'local', 'name': 'local', 'python': '/execution/bin/python',
+             'env': {'LD_LIBRARY_PATH': '/cann/lib64', 'PATH': '/cann/bin'}}
+    with store.connect() as db:
+        db.execute("INSERT INTO environments VALUES ('local','local',?,'ready')", (json.dumps(stale),))
+        db.execute("INSERT INTO metadata VALUES ('execution_facts',?)", (json.dumps({'at': 1, 'value': {}}),))
+    monkeypatch.setenv('LD_LIBRARY_PATH', '/cann/lib64:/opt/gcc/lib64')
+    monkeypatch.setenv('PATH', '/cann/bin')
+    manifest = local_session.refresh(store)
+    assert manifest['env']['LD_LIBRARY_PATH'] == '/cann/lib64:/opt/gcc/lib64'
+    with store.connect() as db:
+        saved = json.loads(db.execute("SELECT manifest FROM environments WHERE id='local'").fetchone()[0])
+        assert db.execute("SELECT value FROM metadata WHERE key='execution_facts'").fetchone() is None
+    assert saved == manifest
+    # Idempotent: a second reconciliation changes nothing.
+    assert local_session.refresh(store) == manifest
+
+
+def test_refresh_registers_nothing_when_environment_absent(tmp_path):
+    store = Store(tmp_path)
+    assert local_session.refresh(store) is None
+    with store.connect() as db:
+        assert db.execute("SELECT count(*) FROM environments").fetchone()[0] == 0
 
 
 def test_session_switches_devices_without_creating_trust(tmp_path, monkeypatch):

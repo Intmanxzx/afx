@@ -50,15 +50,12 @@ def tick(manager):
     if time.monotonic() < getattr(manager, '_retest_next', 0):
         return
     manager._retest_next = time.monotonic() + 30
-    with store.connect() as db:
-        row = db.execute("SELECT manifest FROM environments WHERE id='local' AND state='ready'").fetchone()
-    if row is None:
-        from autofusex.client.local_session import _local_manifest
+    from autofusex.client.local_session import refresh, _local_manifest
+    manifest = refresh(store)
+    if manifest is None:
         manifest = _local_manifest()
         with store.connect() as db:
             db.execute("INSERT OR IGNORE INTO environments VALUES ('local','local',?,'ready')", (json.dumps(manifest),))
-    else:
-        manifest = json.loads(row['manifest'])
     env = os.environ.copy()
     env.pop('PYTHONPATH', None)
     env.update(manifest['env'])
