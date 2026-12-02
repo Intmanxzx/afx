@@ -1,22 +1,11 @@
 "use strict";
-// 用例详情: DAG, Shape, backend comparison, execution environment, timing, stage
-// timeline, failure details, ASCIR, history.
+// 用例详情: DAG, Shape, backend comparison, execution environment, results, history.
 import { el, svg, api, errorBox, fmt, label, archLabel, time, ns } from "./core.js";
 import { statusChip } from "./widgets.js";
 import { PAGES, go } from "./router.js";
 import { isAdmin } from "./auth.js";
 import { retestDrawer, pinGlobal, batchClasses, replayCommand } from "./page-discovery.js";
 
-const STAGE_NAME = { generate: "共享生成", reference: "CPU 期望结果", compare: "CPU 结果校验", record: "持久化",
-  shape_processing: "Shape 处理耗时（墙钟跨度）", generation: "生成用例", capability: "后端能力检查", prepare: "准备执行器（不代表编译完成）",
-  input_binding: "输入绑定", first_call_combined: "首调(惰性编译/执行/同步)", correctness: "精度校验", execution_total: "执行总计",
-  compile: "独立编译", kernel_mean: "Kernel 平均耗时", performance: "性能测量" };
-const stageName = k => STAGE_NAME[k] || k || "Unknown";
-const secs = v => v == null ? null : (v / 1e9).toFixed(3) + " s";
-function stageLabel(f) {
-  if (f.kind === "first_call_combined") return (f.lease && f.lease.device_uuid ? "NPU" : "CPU") + stageName(f.kind);
-  return stageName(f.kind);
-}
 const DTYPE_SHORT = { float16: "fp16", float32: "fp32", float64: "fp64", bfloat16: "bf16" };
 
 PAGES.case = async (root, params) => {
@@ -148,11 +137,12 @@ function renderExecution(d, shape, requestedDimension = null) {
   const evidence = detail.accuracy_evidence || diagnostics.accuracy_evidence || {};
   const comparisons = evidence.comparisons || [];
   const refText = d.accuracy_ref === "eager-npu" ? "EagerNPU" : d.accuracy_ref === "cpu" ? "CPU" : "—";
-  const issueDimension = requestedDimension || d.issue_dimension || d.issue?.dimension ||
-    (d.function_status !== "pass" ? "function" : d.accuracy_status === "fail" ? "accuracy" : null);
+  const issueDimension = d.backend === "cpu" ? "reference" : requestedDimension || d.issue_dimension || d.issue?.dimension ||
+    (d.function_status !== "pass" ? "function" : ["pass", "fail"].includes(d.accuracy_status) ? "accuracy" :
+      (d.kernel_ns != null || (d.shapes || []).some(x => x.kernel_ns != null)) ? "performance" : "function");
   const out = [el("h2", {}, `执行详情 · ${label(d.backend)}`, " ", statusChip(d), el("span", { class: "muted small" }, ` · ${d.user_name || d.user_id} · ${d.client_name || ""} · ${time(d.created_at)}`))];
   const classification = detail.accuracy_classification;
-  if (classification) out.push(el("p", {class:"muted small"},
+  if (issueDimension === "accuracy" && classification) out.push(el("p", {class:"muted small"},
     `精度分类 · 异常性质：${classification.anomaly || "—"} · 超容差强度：${classification.severity} · 错误比例：${classification.ratio} · 错误形态：${patternText(classification.pattern)} · 计算特征：${(classification.features || []).join("、")}`));
   const rows = [];
   for (const comparison of comparisons) {
@@ -171,7 +161,7 @@ function renderExecution(d, shape, requestedDimension = null) {
     relation:refText === "—" ? "未比较" : label(d.backend) + " 与 " + refText,
     index:x.shape_index, output:"汇总", result:x.function_status !== "pass" ? "未比较" : isReference ? "参考" : x.accuracy_status || "—",
     m:{max_abs:x.max_abs_err, max_rel:x.max_rel_err}, run:x});
-  if (rows.length && issueDimension !== "function" && issueDimension !== "performance") {
+  if (rows.length && issueDimension === "accuracy") {
     const finiteHeaders = ["比较双方", "Shape", "输出", "对比结果", "数据类型", "输出形状", "错误元素", "错误比例", "最大绝对误差", "最大相对误差", "平均绝对误差", "RMSE", "绝对容差", "相对容差", "最大超容差倍数", "错误连续段数", "错误形态"];
     const detailHeaders = ["比较双方", "Shape", "输出", "对比结果", "有限值错误元素", "非有限错误元素", "非有限错误原因", "NaN数量（被测/标杆）", "+Inf数量（被测/标杆）", "−Inf数量（被测/标杆）"];
     const finiteValues = m => [m.dtype, m.shape == null ? null : JSON.stringify(m.shape), String(m.mismatches ?? "—") + "/" + String(m.elements ?? "—"), m.mismatch_ratio == null ? null : (m.mismatch_ratio > 0 && m.mismatch_ratio < 0.0001 ? "<0.01%" : Number((100*m.mismatch_ratio).toFixed(2)) + "%"), m.max_abs, m.max_rel, m.mean_abs, m.rmse, m.atol, m.rtol, m.tolerance_unbounded ? "无界" : m.tolerance_ratio_max, m.error_runs, patternText(m.spatial_pattern, m)];
@@ -215,12 +205,9 @@ function renderExecution(d, shape, requestedDimension = null) {
     };
     out.push(el("h3", {}, "精度对比"), makeTable(finiteHeaders, finiteValues, "统计总览"), makeTable(detailHeaders, detailValues, "统计细分", true));
   }
-  if (issueDimension !== "accuracy" && issueDimension !== "performance") out.push(el("h3", {}, "错误日志"), diagnostics.error_log
+  if (!["accuracy", "performance", "reference"].includes(issueDimension)) out.push(el("h3", {}, "错误日志"), diagnostics.error_log
     ? el("pre", { class: "log" }, diagnostics.error_log)
     : el("div", { class: "muted" }, "未保存错误日志"));
-  const graphs = (diagnostics.ascir_graphs || []).filter(g => g.shape_index === shape);
-  if (issueDimension !== "accuracy" && issueDimension !== "performance") out.push(el("h3", {}, "ASCIR 表达的图结构"), el("div", { class: "muted small" }, "编译时实际生成的 ASCIR 构图代码（Schedule 之前）。"),
-    el("pre", { class: "log" }, graphs.map(g => g.source).join("\n\n") || "未采集当前 Shape 的 ASCIR 构图代码（旧客户端、编译缓存命中或未进入 AF 构图）。错误日志不足以还原完整图结构。"));
   // provenance and runtime telemetry are opt-in to keep the default view compact.
   const env = (detail.contexts || {}).environment || {};
   const envRows = [["用户", d.user_name || d.user_id], ["节点", d.client_name], ["芯片", archLabel(d.npu_arch || env.device_model)], ["CANN", d.env.cann || env.cann], ["Torch", d.env.torch || env.torch],
@@ -228,47 +215,17 @@ function renderExecution(d, shape, requestedDimension = null) {
     ["Triton", env.triton], ["Python", d.env.python || env.python], ["AutofuseX", d.env.afx || env.package_version], ["NNSmith", d.env.nnsmith], ["OS", d.env.os],
     ["CPU 架构", d.env.cpu_arch || env.machine], ["GCC", d.env.gcc]].filter(([, v]) => v);
   const detailExtra = el("div", { class: "execution-detail-extra", hidden: true }, el("h3", {}, "运行环境"), el("div", { class: "kv" }, envRows.flat().map(v => el("div", { class: "mono small" }, v))));
-  // Performance measurements are separate from accuracy evidence.
-  if (issueDimension === "performance" && (d.shapes || []).some(x => x.kernel_ns != null || x.e2e_ns != null)) detailExtra.append(
-    el("h3", {}, "性能耗时"), el("table", {class:"grid"},
+  if (issueDimension === "accuracy" && !rows.length) out.push(
+    el("h3", {}, "精度对比"), el("div", { class: "muted" }, "未记录精度对比数据"));
+  if (issueDimension === "performance") {
+    const measurements = (d.shapes || []).length ? d.shapes : [{shape_index: shape, kernel_ns: d.kernel_ns, e2e_ns: d.e2e_ns}];
+    out.push(el("h3", {}, "性能对比"), el("table", {class:"grid"},
       el("thead", {}, el("tr", {}, ["Shape", "Kernel", "E2E"].map(t => el("th", {}, t)))),
-      el("tbody", {}, d.shapes.map(x => el("tr", {}, el("td", {}, "S" + x.shape_index),
+      el("tbody", {}, measurements.map(x => el("tr", {}, el("td", {}, x.shape_index >= 0 ? "S" + x.shape_index : "汇总"),
         el("td", {}, ns(x.kernel_ns)), el("td", {}, ns(x.e2e_ns)))))));
-  // timing
-  let telemetry = {};
-  try { telemetry = JSON.parse(((detail.contexts || {}).execution || {}).telemetry || "{}"); } catch { telemetry = {}; }
-  const timeRows = [...Object.entries(telemetry.stages || {}).map(([k, v]) => [stageName(k), v]),
-    ...Object.entries(telemetry.shapes || {}).flatMap(([i, m]) => Object.entries(m).map(([k, v]) => [`S${i} ${stageName(k)}`, v]))];
-  detailExtra.append(el("h3", {}, "用例执行耗时"), el("div", { class: "muted small" }, `本次运行 ${detail.shape_count ?? d.shapes.length} 个 Shape 的计时。执行总计包含能力检查、准备和这些 Shape；生成耗时单独记录。下列指标不能逐项相加。`),
-    timeRows.length ? el("table", { class: "grid" }, el("tbody", {}, timeRows.map(([k, v]) => el("tr", {}, el("td", {}, k), el("td", {}, (v / 1e9).toFixed(1) + " s"))))) : el("div", { class: "muted" }, "未采集本次运行计时"));
-  const fs = detail.stage_timeline || [];
-  if (fs.length) {
-    detailExtra.append(el("h3", {}, "阶段时间线"), el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-      el("thead", {}, el("tr", {}, ["泳道 / 阶段", "状态", "相对接纳时间", "依赖等待", "资源等待", "运行", "worker / 冷暖"].map(t => el("th", {}, t)))),
-      el("tbody", {}, fs.map(f => { const begin = f.started ?? f.dispatched, end = f.finished; return el("tr", {}, el("td", {}, stageLabel(f)), el("td", {}, f.state),
-        el("td", {}, begin == null ? "未采集" : secs(begin - f.admitted)), el("td", {}, f.ready == null ? "未采集" : secs(f.ready - f.admitted)),
-        el("td", {}, f.ready == null || f.dispatched == null ? "未采集" : secs(f.dispatched - f.ready)), el("td", {}, begin == null || end == null ? "未采集" : secs(end - begin)),
-        el("td", {}, (f.worker_id || "未采集") + " / " + (f.temperature || "未采集"))); })))));
-    const timed = fs.filter(f => f.started != null && f.finished != null);
-    if (timed.length) {
-      const origin = Math.min(...timed.map(f => f.admitted)), extent = Math.max(1, ...timed.map(f => f.finished - origin));
-      const lanes = el("div", { class: "stage-lanes" });
-      for (const f of timed) {
-        const track = el("div", { class: "stage-track" });
-        const add = (a, b, cls) => { if (b <= a) return; const bar = el("span", { class: cls, title: stageName(f.kind) + " " + secs(b - a) }); bar.style.left = (100 * (a - origin) / extent) + "%"; bar.style.width = (100 * (b - a) / extent) + "%"; track.append(bar); };
-        add(f.admitted, f.ready ?? f.started, "stage-dependency"); add(f.ready ?? f.started, f.dispatched ?? f.started, "stage-resource"); add(f.started, f.finished, f.state === "failed" ? "stage-failed" : "stage-running");
-        lanes.append(el("div", { class: "stage-lane" }, el("span", {}, stageLabel(f)), track));
-      }
-      lanes.append(el("div", { class: "muted small" }, "灰：依赖等待 · 黄：资源等待 · 绿：运行 · 红：失败；共享生成/参考不摊分为单 Shape。"));
-      detailExtra.append(lanes);
-    }
   }
   const detailButton = el("button", { type: "button", onclick: () => { detailButton.hidden = true; detailExtra.hidden = false; } }, "查看详细执行信息");
   out.push(el("div", { class: "execution-detail-toggle" }, detailButton), detailExtra);
-  const life = detail.lifecycle || [];
-  out.push(el("div", { class: "muted small", "data-tooltip": life.map(e => e.event + " " + e.wall_time).join(" → ") },
-    "生命周期（UTC）：" + (life.map(e => e.event + " " + String(e.wall_time || "").slice(11, 23)).join(" → ") || "未采集") + "。端到端延迟：" + (secs(detail.end_to_end_ns) || "未采集")));
-  if (!d.detail) out.push(el("div", { class: "muted small" }, "该执行未上传详细诊断（旧客户端或诊断不可用）。"));
   return out;
 }
 

@@ -102,7 +102,7 @@ def test_merged_log_preserves_independent_shapes_with_identical_errors():
     assert presentation({}, None)['error_log'] == ''
 
 
-def test_pages_render_generic_errors_and_only_selected_shape_graph():
+def test_pages_render_generic_errors_without_cloud_ascir_source():
     from pathlib import Path
     import shutil
     import subprocess
@@ -134,7 +134,8 @@ assert.equal(rendered.filter(n=>n.tag==='pre' && text(n).includes('python failur
 const log=text(rendered);
 assert(log.includes('错误日志') && log.includes('ValueError: python failure') && log.includes('MLIRCompilationError: bad dtype'));
 assert(!log.includes('CANN plog 错误') && !log.includes('WRONG ERROR AS GRAPH'));
-assert(log.includes('GRAPH_ONE') && !log.includes('GRAPH_ZERO'));
+assert(!log.includes('GRAPH_ONE') && !log.includes('GRAPH_ZERO'));
+assert(!log.includes('ASCIR 表达的图结构'));
 assert(text(execValue({backend:'cpu',function_status:'gen_fail',log_summary:'ValueError: cpu error'},'log_summary')).includes('cpu error'));
 assert(text(execValue({function_status:'runtime_fail'},'log_summary')).includes('未采集到错误日志'));
 assert.equal(execValue({function_status:'pass',accuracy_status:'fail'},'log_summary'),'');
@@ -151,18 +152,34 @@ assert(!text(accurate).includes('错误日志') && !text(accurate).includes('ASC
 assert(!text(accurate).includes('性能耗时'));
 const extra=accurate.find(n=>n.attrs.class==='execution-detail-extra');
 const toggle=accurate.find(n=>n.attrs.class==='execution-detail-toggle').children[0];
-assert(extra.hidden && text(extra).includes('运行环境') && text(extra).includes('用例执行耗时'));
+assert(extra.hidden && text(extra).includes('运行环境'));
+assert(!text(accurate).includes('用例执行耗时') && !text(accurate).includes('生命周期（UTC）') && !text(accurate).includes('阶段时间线'));
 assert.equal(text(toggle),'查看详细执行信息');
 toggle.attrs.onclick();
 assert(!extra.hidden && toggle.hidden);
 assert(!text(renderExecution({...accuracy,function_status:'compile_fail'},0)).includes('精度对比'));
-for(const record of [{...accuracy,issue_dimension:'performance'},{...accuracy,issue:{dimension:'performance'}}]) {
+for(const record of [{...accuracy,issue_dimension:'performance'},{...accuracy,accuracy_status:'pass',issue_dimension:'performance'},{...accuracy,issue:{dimension:'performance'}},{...accuracy,accuracy_status:null}]) {
  const performance=renderExecution(record,0);
- assert(text(performance).includes('性能耗时'));
+ assert(text(performance).includes('性能对比'));
+ assert(performance.some(n=>n.tag==='h3' && text(n)==='性能对比'));
  assert(!text(performance).includes('精度对比') && !text(performance).includes('错误日志'));
+ assert(!text(performance.find(n=>n.attrs.class==='execution-detail-extra')).includes('性能对比'));
+}
+for (const status of ['pass','fail']) {
+ const result=text(renderExecution({...accuracy,accuracy_status:status},0));
+ assert(result.includes('精度对比') && !result.includes('错误日志') && !result.includes('性能对比'));
+}
+const fallback=text(renderExecution({...d,function_status:'pass',accuracy_status:null},0));
+assert(fallback.includes('错误日志') && !fallback.includes('精度对比'));
+for (const status of ['pass', 'gen_fail']) for (const dimension of [null, 'function', 'accuracy', 'performance']) {
+ const cpu=renderExecution({...accuracy,backend:'cpu',function_status:status,diagnostics:{error_log:'CPU_ERROR'}},0,dimension);
+ const content=text(cpu);
+ assert(content.includes('执行详情') && content.includes('运行环境'));
+ assert(!content.includes('错误日志') && !content.includes('CPU_ERROR'));
+ assert(!content.includes('精度对比') && !content.includes('性能对比'));
 }
 const requested=renderExecution({...accuracy,issue_dimension:'accuracy'},0,'function');
-assert(text(requested).includes('错误日志') && text(requested).includes('GRAPH_ZERO'));
+assert(text(requested).includes('错误日志') && !text(requested).includes('GRAPH_ZERO'));
 assert(!text(requested).includes('精度对比'));
 '''
     subprocess.run([node, '-e', script], check=True, capture_output=True, text=True)

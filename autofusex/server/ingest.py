@@ -42,6 +42,91 @@ class UploadError(ValueError):
         self.code, self.status = code, status
 
 
+def compact_timing_detail(detail: bytes | None) -> bytes | None:
+    """Drop display-only timing while retaining worker attribution evidence."""
+    if not detail:
+        return detail
+    try:
+        value = json.loads(detail)
+    except (TypeError, ValueError, UnicodeError):
+        return detail
+    if not isinstance(value, dict):
+        return detail
+    contexts = value.get("contexts")
+    execution = contexts.get("execution") if isinstance(contexts, dict) else None
+    if isinstance(execution, dict):
+        execution.pop("telemetry", None)
+    value.pop("lifecycle", None)
+    value.pop("end_to_end_ns", None)
+    frames = value.get("stage_timeline")
+    if isinstance(frames, list):
+        # Keep every frame's non-timing evidence, including ambiguity between
+        # multiple failed workers. Never manufacture a unique failed worker.
+        timing = {"admitted", "ready", "dispatched", "started", "finished"}
+        value["stage_timeline"] = [
+            {k: v for k, v in frame.items() if k not in timing}
+            if isinstance(frame, dict) else frame for frame in frames]
+    return canonical_json(value)
+
+
+def compact_detail_for_storage(detail: bytes | None, *, function_status: str,
+                               accuracy_status: str | None) -> bytes | None:
+    """Remove duplicated presentation and success-only evidence before storage.
+
+    Classification runs on the complete upload first. The compacted object is
+    only the immutable detail blob; core columns and the case spec remain the
+    authoritative source for list pages and DAG rendering.
+    """
+    if not detail:
+        return detail
+    try:
+        value = json.loads(detail)
+    except (TypeError, ValueError, UnicodeError):
+        return detail
+    if not isinstance(value, dict):
+        return detail
+    if function_status == "pass" and accuracy_status != "fail":
+        # Legacy uploads may contain the only readable presentation evidence;
+        # retain it unless the structured execution payload is present and can
+        # be reconstructed by the server.
+        contexts = value.get("contexts")
+        contexts = contexts if isinstance(contexts, dict) else {}
+        execution_value = contexts.get("execution")
+        structured_execution = isinstance(execution_value, dict) and "diagnostics" in execution_value
+        if structured_execution:
+            value.pop("shape_views", None)
+            value.pop("diagnostic_view", None)
+        value.pop("stage_timeline", None)
+        value.pop("lifecycle", None)
+        value.pop("plog_errors", None)
+        execution = contexts.get("execution", {})
+        if isinstance(execution, dict):
+            execution.pop("ascir_sources", None)
+            diagnostics = execution.get("diagnostics")
+            if isinstance(diagnostics, str):
+                try:
+                    diagnostics = json.loads(diagnostics)
+                except ValueError:
+                    diagnostics = None
+            if isinstance(diagnostics, dict):
+                diagnostics.pop("error", None)
+                evidence = diagnostics.get("accuracy_evidence")
+                if evidence and not value.get("accuracy_evidence"):
+                    value["accuracy_evidence"] = evidence
+                if evidence == value.get("accuracy_evidence"):
+                    diagnostics.pop("accuracy_evidence", None)
+                shapes = diagnostics.get("shapes")
+                for shape in (shapes if isinstance(shapes, dict) else {}).values():
+                    if isinstance(shape, dict):
+                        shape.pop("error", None)
+                execution["diagnostics"] = json.dumps(diagnostics, sort_keys=True,
+                                                        separators=(",", ":"))
+        # Keep a client-provided top-level evidence object for compatibility
+        # with rechecked executions and issue clustering. A later migration can
+        # remove it only after proving the core fields are sufficient.
+    return compact_timing_detail(canonical_json(value))
+
+
 # -- validation ---------------------------------------------------------------
 def _str(obj, key, *, required=True, limit=128, pattern=None):
     value = obj.get(key)
@@ -441,6 +526,10 @@ class Ingestor:
             return ("duplicate" if existing[0] == item["content_hash"] else "conflict"), False
         reported_status, reported_stage = item['function_status'], item['fail_stage']
         case_id, revision, current = self._case(conn, item["case"], tie)
+        if item['case']['spec'] is not None:
+            spec_id = put_content(conn, item['case']['spec'])
+            conn.execute('INSERT OR IGNORE INTO case_spec_history VALUES(?,?,?)',
+                         (case_id, revision, spec_id))
         # Classification is server authoritative. Detail contains the raw
         # client execution record, including error_stage and diagnostics.
         raw_detail = item.get("detail")
@@ -459,8 +548,27 @@ class Ingestor:
             status, phase, owner, classifier_version = configured[:4]
         item["function_status"], item["fail_stage"], item["failure_owner"] = status, phase, owner
         item["classifier_version"] = classifier_version
-        log_id = put_content(conn, item["log"]) if item["log"] else None
-        detail_id = put_content(conn, item["detail"]) if item["detail"] else None
+        # Keep the log reference for compatibility with restore/detail APIs.
+        # Historical log deletion is handled by the explicit migration after
+        # consumers have been moved to the persisted summary.
+        stored_log = item["log"]
+        log_id = put_content(conn, stored_log) if stored_log else None
+        # Classification above intentionally sees the complete upload. Store a
+        # compact immutable detail afterwards so list/detail reads do less I/O.
+        stored_detail = compact_detail_for_storage(
+            item["detail"], function_status=item["function_status"],
+            accuracy_status=item["accuracy_status"])
+        original_summary = displayed_summary(
+            json.loads(raw_detail) if raw_detail else None,
+            stored_log.decode(errors="replace") if stored_log else None,
+            item.get("log_summary"))
+        compact_summary = displayed_summary(
+            json.loads(stored_detail) if stored_detail else None,
+            stored_log.decode(errors="replace") if stored_log else None,
+            item.get("log_summary"))
+        if compact_summary != original_summary:
+            stored_detail = raw_detail
+        detail_id = put_content(conn, stored_detail) if stored_detail else None
         exec_id = conn.execute(
             "INSERT INTO executions(exec_uuid, content_hash, case_id, case_revision, backend, npu_arch, user_id, "
             "client_id, run_id, run_kind, env_id, function_status, fail_stage, accuracy_status, accuracy_ref, "
@@ -471,16 +579,32 @@ class Ingestor:
              item["accuracy_status"], item["accuracy_ref"], item["max_abs_err"], item["max_rel_err"],
              item["compile_ns"], item["kernel_ns"], item["e2e_ns"], item["log_summary"], log_id,
              item["created_at"], now_ms(), item["classifier_version"], item["failure_owner"])).lastrowid
-        raw_id = put_raw_upload(conn, item['raw_upload'])
+        # Preserve exceptional original inputs, but avoid a second upload copy
+        # when core, log, detail and revision specs already retain everything
+        # consumed by reclassification. The original hash remains unchanged.
+        original = json.loads(item['raw_upload'])
+        compact_success = (reported_status == 'pass' and status == 'pass'
+                           and item['accuracy_status'] != 'fail'
+                           and compact_summary == original_summary)
+        timing_only = (stored_detail == compact_timing_detail(raw_detail)
+                       and compact_summary == original_summary
+                       and classify_failure(backend=item['backend'],
+                           declared_status=reported_status, declared_stage=reported_stage,
+                           summary=item.get('log_summary'), log=stored_log, detail=raw_detail)
+                       == classify_failure(backend=item['backend'],
+                           declared_status=reported_status, declared_stage=reported_stage,
+                           summary=item.get('log_summary'), log=stored_log, detail=stored_detail))
+        redundant = (not (set(original) - set(item))
+                     and (stored_detail == raw_detail or compact_success or timing_only)
+                     and original.get('log_summary') == item.get('log_summary')
+                     and (original.get('log') or '').encode() == (stored_log or b''))
+        raw_id = None if redundant else put_raw_upload(conn, item['raw_upload'])
         conn.execute("UPDATE executions SET upload_protocol_version=?,capture_version=?,reported_status=?,reported_stage=?,raw_upload_content_id=? WHERE exec_id=?",
                      (item['upload_protocol_version'], item['capture_version'], reported_status, reported_stage, raw_id, exec_id))
         if detail_id is not None:
             conn.execute("UPDATE executions SET detail_content_id=? WHERE exec_id=?", (detail_id, exec_id))
         from .plog_summary import persist
-        persist(conn, exec_id, detail_id, log_id, item.get("log_summary"),
-                displayed_summary(json.loads(raw_detail) if raw_detail else None,
-                                  item["log"].decode(errors="replace") if item.get("log") else None,
-                                  item.get("log_summary")))
+        persist(conn, exec_id, detail_id, log_id, item.get("log_summary"), original_summary)
         if item["shapes"]:
             conn.executemany(
                 "INSERT INTO execution_shapes VALUES(?,?,?,?,?,?,?,?)",

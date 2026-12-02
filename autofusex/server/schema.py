@@ -880,6 +880,7 @@ CREATE INDEX executions_result_filter ON executions(({category_sql().replace('e.
 CREATE INDEX execution_heads_exec ON execution_heads(exec_id,case_id,backend,npu_arch);
 """))
 
+
 # Narrow current-head read model, maintained in the same core transaction.
 _head_category = category_sql().replace('e.', 'NEW.')
 CORE.append((50, f"""
@@ -929,6 +930,31 @@ CREATE TRIGGER case_selection_revision_{table}_{event.lower()} AFTER {event} ON 
 END;
 """ for table in ('head_filters','cases','case_features','feature_registry','feature_values')
     for event in ('INSERT','UPDATE','DELETE'))))
+
+
+CORE.append((51, """
+CREATE TABLE case_spec_history(
+  case_id INTEGER NOT NULL REFERENCES cases(case_id),
+  revision INTEGER NOT NULL,
+  spec_content_id INTEGER NOT NULL,
+  PRIMARY KEY(case_id,revision,spec_content_id)
+) WITHOUT ROWID;
+INSERT INTO case_spec_history(case_id,revision,spec_content_id)
+SELECT case_id,case_revision,spec_content_id FROM cases WHERE spec_content_id IS NOT NULL;
+CREATE TRIGGER preserve_case_spec_before_update BEFORE UPDATE OF spec_content_id,case_revision ON cases
+WHEN OLD.spec_content_id IS NOT NULL BEGIN
+ INSERT OR IGNORE INTO case_spec_history VALUES(OLD.case_id,OLD.case_revision,OLD.spec_content_id);
+END;
+"""))
+
+
+CORE.append((52, """
+CREATE INDEX executions_raw_upload_pending ON executions(exec_id)
+WHERE raw_upload_content_id IS NOT NULL;
+CREATE INDEX executions_success_detail_pending ON executions(exec_id)
+WHERE function_status='pass' AND detail_content_id IS NOT NULL;
+"""))
+
 
 CONTENT = [
     (1, """

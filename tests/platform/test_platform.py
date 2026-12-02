@@ -166,8 +166,9 @@ def test_environment_and_content_deduplicated(env):
     upload(ingestor, principal, body(items))
     conn = store.reader()
     assert conn.execute("SELECT COUNT(*) FROM environments").fetchone()[0] == 1
-    # five distinct specs + one shared log + five original upload envelopes
-    assert conn.execute("SELECT COUNT(*) FROM content.contents").fetchone()[0] == 11
+    # Five distinct specs + one shared log; redundant upload envelopes are omitted.
+    assert conn.execute("SELECT COUNT(*) FROM content.contents").fetchone()[0] == 6
+    assert conn.execute("SELECT COUNT(*) FROM executions WHERE raw_upload_content_id IS NOT NULL").fetchone()[0] == 0
     detail = queries.execution_detail(store, "exec-0000")
     assert detail["log"] == log and detail["env"]["cann"] == "8.2"
 
