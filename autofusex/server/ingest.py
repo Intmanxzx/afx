@@ -83,9 +83,11 @@ def compact_detail_for_storage(detail: bytes | None, *, function_status: str,
                     diagnostics = None
             if isinstance(diagnostics, dict):
                 diagnostics.pop("error", None)
-                evidence = diagnostics.pop("accuracy_evidence", None)
+                evidence = diagnostics.get("accuracy_evidence")
                 if evidence and not value.get("accuracy_evidence"):
                     value["accuracy_evidence"] = evidence
+                if evidence == value.get("accuracy_evidence"):
+                    diagnostics.pop("accuracy_evidence", None)
                 shapes = diagnostics.get("shapes")
                 for shape in (shapes if isinstance(shapes, dict) else {}).values():
                     if isinstance(shape, dict):

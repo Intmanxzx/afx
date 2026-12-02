@@ -273,3 +273,12 @@ def test_historical_compaction_rejects_changed_classification(env, monkeypatch):
     monkeypatch.setattr(failure_attribution, 'classify', classify)
     assert compact_success_details(store, apply=True)['changed'] == 0
     assert store.reader().execute('SELECT detail_content_id FROM executions').fetchone()[0] == old_id
+
+
+def test_compaction_keeps_conflicting_accuracy_evidence():
+    from autofusex.server.ingest import compact_detail_for_storage
+    detail = {'accuracy_evidence': {'basis': 'cpu'}, 'contexts': {'execution': {
+        'diagnostics': {'accuracy_evidence': {'basis': 'eager-npu'}}}}}
+    result = json.loads(compact_detail_for_storage(canonical_json(detail), function_status='pass', accuracy_status='pass'))
+    assert result['accuracy_evidence'] == {'basis': 'cpu'}
+    assert json.loads(result['contexts']['execution']['diagnostics'])['accuracy_evidence'] == {'basis': 'eager-npu'}
