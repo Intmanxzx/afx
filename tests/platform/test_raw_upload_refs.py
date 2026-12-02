@@ -201,13 +201,25 @@ def test_compaction_promotes_nested_evidence_and_keeps_comparison_basis():
     original = {'seed': 'reproduction-seed', 'contexts': {'environment': {'autofuse_commit': 'abc'},
         'evaluation': {'correctness': True}, 'execution': {'diagnostics': json.dumps({
             'accuracy_evidence': evidence, 'shapes': {'0': {'basis': 'cpu', 'mismatches': 3}}})}}}
-    out = json.loads(compact_detail_for_storage(canonical_json(original), function_status='pass', accuracy_status='fail'))
+    out = json.loads(compact_detail_for_storage(canonical_json(original), function_status='pass', accuracy_status='pass'))
     assert out['accuracy_evidence'] == evidence
     assert out['seed'] == original['seed']
     assert out['contexts']['environment'] == original['contexts']['environment']
     diag = json.loads(out['contexts']['execution']['diagnostics'])
     assert 'accuracy_evidence' not in diag
     assert diag['shapes']['0']['basis'] == 'cpu'
+
+
+def test_accuracy_failure_keeps_complete_diagnostic_evidence():
+    from autofusex.server.ingest import compact_detail_for_storage
+    original = canonical_json({
+        'stage_timeline': [{'stage': 'compare', 'pid': 123}],
+        'plog_errors': ['comparison failed'],
+        'shape_views': {'0': {'shape_log': 'mismatch'}},
+        'contexts': {'execution': {'ascir_sources': 'source',
+            'diagnostics': {'error': 'mismatch', 'shapes': {'0': {'error': 'evidence'}}}}},
+    })
+    assert compact_detail_for_storage(original, function_status='pass', accuracy_status='fail') == original
 
 
 def test_case_spec_history_survives_current_spec_replacement_and_gc(env):

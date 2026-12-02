@@ -58,7 +58,7 @@ def compact_detail_for_storage(detail: bytes | None, *, function_status: str,
         return detail
     if not isinstance(value, dict):
         return detail
-    if function_status == "pass":
+    if function_status == "pass" and accuracy_status != "fail":
         # Legacy uploads may contain the only readable presentation evidence;
         # retain it unless the structured execution payload is present and can
         # be reconstructed by the server.
