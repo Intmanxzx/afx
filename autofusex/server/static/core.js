@@ -26,7 +26,7 @@ export const SEARCH_DYNAMIC_LABEL = { dynamic: "动态 Shape", static: "静态 S
 export let searchFieldValues = {};  // op/dtype/category/size/dim/arch/user, fetched lazily from /api/search/fields
 let searchFieldValuesPromise = null;
 export function loadSearchFieldValues() {
-  if (!searchFieldValuesPromise) searchFieldValuesPromise = api("/api/search/fields").then(v => { searchFieldValues = v; }).catch(() => {});
+  if (!searchFieldValuesPromise) searchFieldValuesPromise = api("/api/search/fields").then(v => { searchFieldValues = v; }).catch(() => { searchFieldValuesPromise = null; });
   return searchFieldValuesPromise;
 }
 // ---------- DOM helpers ----------
@@ -104,14 +104,33 @@ export class ApiError extends Error {
     this.code = code;
   }
 }
-export async function api(path, { method = "GET", body, raw = false } = {}) {
+const pageReads = new Set();
+export function cancelPageReads() {
+  for (const controller of pageReads) controller.abort();
+  pageReads.clear();
+}
+export async function api(path, { method = "GET", body, raw = false, signal } = {}) {
   const headers = {"X-AFX-Capabilities": "cleanup-v1,dump-v1"};
   if (token()) headers["Authorization"] = "Bearer " + token();
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const res = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
-  if (raw && res.ok) return res.blob();
+  const controller = method === "GET" && !signal ? new AbortController() : null;
+  if (controller) pageReads.add(controller);
+  let res;
+  try {
+    res = await fetch(path, { method, headers, signal:signal || controller?.signal,
+      body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch (err) {
+    if (controller) pageReads.delete(controller);
+    throw err;
+  }
+  if (raw && res.ok) {
+    try { return await res.blob(); }
+    finally { if (controller) pageReads.delete(controller); }
+  }
   let payload = null;
-  try { payload = await res.json(); } catch { /* non JSON */ }
+  try { payload = await res.json(); }
+  catch (err) { if (err.name === 'AbortError') throw err; }
+  finally { if (controller) pageReads.delete(controller); }
   if (res.status === 401) {
     const expired = !!token();
     if (expired) {

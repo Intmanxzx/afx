@@ -3,7 +3,8 @@
 import { el, svg, api, errorBox, fmt, label, archLabel, time, ns } from "./core.js";
 import { statusChip } from "./widgets.js";
 import { PAGES, go } from "./router.js";
-import { isAdmin } from "./auth.js";
+import { isAdmin, me } from "./auth.js";
+import { assignmentEditor } from "./issue-actions.js";
 import { retestDrawer, pinGlobal, batchClasses, replayCommand } from "./page-discovery.js";
 
 const DTYPE_SHORT = { float16: "fp16", float32: "fp32", float64: "fp64", bfloat16: "bf16" };
@@ -12,10 +13,11 @@ PAGES.case = async (root, params) => {
   root.classList.add("case-page");
   const key = params.get("key");
   if (!key) { root.append(el("div", { class: "empty" }, "缺少用例 ID")); return; }
-  const [spec, history] = await Promise.all([api(`/api/cases/${encodeURIComponent(key)}/spec`), api(`/api/cases/${encodeURIComponent(key)}/history?limit=50`)]);
+  let spec = {}, shapes = 0;
+  const history = await api('/api/cases/' + encodeURIComponent(key) + '/history?view=rows&limit=20');
+  if (!root.isConnected) return;
   const c = history.case;
   let executions = history.executions, cursor = history.next_cursor;
-  const shapes = (spec.shape_variants || []).length;
   let shape = Number(params.get("shape") || (shapes ? 0 : -1));
   const issueDimension = params.get("dimension") || null;
   const command = replayCommand(c.case_key, executions);
@@ -30,8 +32,12 @@ PAGES.case = async (root, params) => {
     el("div", { class: "kv" }, [["来源", c.case_source], ["形态", c.is_dynamic ? `动态（${c.shape_count} 个 Shape）` : "静态"], ["节点数", c.node_count ?? "—"],
       ["算子", (c.op_display || c.op_types || "—").split(",").join(" · ")], ["数据类型", (c.dtypes || "—").split(",").join(" · ")], ["最大维度 / 张量元素", `${fmt(c.max_dim)} / ${fmt(c.max_numel)}`],
       ["首次出现", time(c.first_seen_at)], ["执行次数", fmt(history.total)]].flat().map(v => el("div", {}, v)))));
+  if (me) root.append(el("section", {class:"panel"}, assignmentEditor(c.case_id, async issueId => {
+    const { issueDrawer } = await import("./page-repair.js");
+    await issueDrawer(issueId);
+  })));
   // Shape selector + DAG
-  const dagBox = el("section", { class: "panel" });
+  const dagBox = el("section", { class: "panel" }, el("h2", {}, "用例节点 DAG"), el("div", {class:"muted"}, "加载中…"));
   root.append(dagBox);
   const drawDag = () => {
     const tabs = shapes > 1 ? el("div", { class: "tabs" }, (spec.shape_variants || []).map((v, i) => el("button", { class: i === shape ? "active" : "", onclick: () => { shape = i; drawDag(); compare(); selectExec(currentExec); } },
@@ -46,23 +52,36 @@ PAGES.case = async (root, params) => {
   root.append(cmpBox);
   const compare = () => {
     const latest = {};
-    for (const e of executions) if (!latest[e.backend] || (e.is_head && !latest[e.backend].is_head)) latest[e.backend] = latest[e.backend] || e;
-    for (const e of executions) if (e.is_head) latest[e.backend] = e;
+    const identity = e => JSON.stringify([e.backend, e.npu_arch || ""]);
+    for (const e of executions) {
+      const key = identity(e);
+      if (!latest[key] || (e.is_head && !latest[key].is_head)) latest[key] = e;
+    }
     const rows = Object.values(latest).sort((a, b) => a.backend.localeCompare(b.backend));
     cmpBox.replaceChildren(el("h2", {}, "后端对比"),
-      el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["后端", "结果", "编译", "Kernel", "E2E", "节点", "时间"].map(t => el("th", {}, t)))),
-        el("tbody", {}, rows.map(e => el("tr", { style: { cursor: "pointer" }, onclick: () => selectExec(e.exec_uuid) }, el("td", {}, label(e.backend)), el("td", {}, statusChip(e)),
+      el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["后端", "芯片", "结果", "编译", "Kernel", "E2E", "节点", "时间"].map(t => el("th", {}, t)))),
+        el("tbody", {}, rows.map(e => el("tr", { style: { cursor: "pointer" }, onclick: () => selectExec(e.exec_uuid) }, el("td", {}, label(e.backend)), el("td", {}, archLabel(e.npu_arch)), el("td", {}, statusChip(e)),
           el("td", {}, ns(e.compile_ns)), el("td", {}, ns(e.kernel_ns)), el("td", {}, ns(e.e2e_ns)), el("td", {}, e.client_name || "—"), el("td", { class: "small" }, time(e.created_at)))))));
   };
   const execBox = el("section", { class: "panel" });
   root.append(execBox);
   let currentExec = params.get("exec");
+  let executionRequest = 0, executionData = null;
   const selectExec = async uuid => {
+    const ticket = ++executionRequest;
     if (!uuid) { execBox.replaceChildren(el("div", { class: "empty" }, "暂无执行记录")); return; }
     currentExec = uuid;
+    executionData = null;
     execBox.replaceChildren(el("div", { class: "empty" }, "加载中…"));
-    try { execBox.replaceChildren(...renderExecution(await api("/api/executions/" + encodeURIComponent(uuid)), shape, issueDimension)); }
-    catch (err) { execBox.replaceChildren(errorBox(err)); }
+    try {
+      const data = await api("/api/executions/" + encodeURIComponent(uuid) + "?view=summary");
+      if (ticket === executionRequest && root.isConnected) {
+        executionData = data;
+        execBox.replaceChildren(...renderExecution(data, shape, issueDimension));
+      }
+    } catch (err) {
+      if (ticket === executionRequest && root.isConnected) execBox.replaceChildren(errorBox(err), el("button", {onclick:()=>selectExec(uuid)}, "重试"));
+    }
   };
   // history
   const histBody = el("tbody");
@@ -77,11 +96,24 @@ PAGES.case = async (root, params) => {
       el("td", {}, `#${e.run_id}`, e.run_kind !== "fuzz" ? el("span", { class: "chip info", style: { marginLeft: "4px" } }, { retest: "复测", verify: "验证", regress: "回归", import: "导入" }[e.run_kind] || e.run_kind) : null),
       el("td", { class: "small" }, `rev ${e.case_revision}`), el("td", { class: "small" }, time(e.created_at)))));
     more.replaceChildren(cursor ? el("button", { onclick: async () => {
-      const page = await api(`/api/cases/${encodeURIComponent(key)}/history?limit=50&after=${cursor}`);
+      const page = await api(`/api/cases/${encodeURIComponent(key)}/history?view=rows&limit=20&after=${cursor}`);
       executions = executions.concat(page.executions); cursor = page.next_cursor; drawHistory();
     } }, "加载更多") : el("span", { class: "muted small" }, "已显示全部"));
   };
-  drawDag(); compare(); drawHistory();
+  compare(); drawHistory();
+  const loadSpec = async () => {
+    try {
+      spec = await api('/api/cases/' + encodeURIComponent(key) + '/spec');
+      if (!root.isConnected) return;
+      shapes = (spec.shape_variants || []).length;
+      shape = Number(params.get("shape") || (shapes ? 0 : -1));
+      drawDag();
+      if (executionData) execBox.replaceChildren(...renderExecution(executionData, shape, issueDimension));
+    } catch (err) {
+      if (root.isConnected) dagBox.replaceChildren(errorBox(err), el("button", {onclick:loadSpec}, "重试加载构图"));
+    }
+  };
+  void loadSpec();
   const pick = currentExec || (executions.find(e => e.is_head && e.backend !== "cpu" && (e.function_status !== "pass" || e.accuracy_status === "fail"))
     || executions.find(e => e.backend !== "cpu") || executions[0] || {}).exec_uuid;
   selectExec(pick);
@@ -205,9 +237,26 @@ function renderExecution(d, shape, requestedDimension = null) {
     };
     out.push(el("h3", {}, "精度对比"), makeTable(finiteHeaders, finiteValues, "统计总览"), makeTable(detailHeaders, detailValues, "统计细分", true));
   }
-  if (!["accuracy", "performance", "reference"].includes(issueDimension)) out.push(el("h3", {}, "错误日志"), diagnostics.error_log
-    ? el("pre", { class: "log" }, diagnostics.error_log)
-    : el("div", { class: "muted" }, "未保存错误日志"));
+  if (!["accuracy", "performance", "reference"].includes(issueDimension)) {
+    const logBody = el("div"), logSection = el("details", {}, el("summary", {}, "错误日志"), logBody);
+    let loaded = false, loading = false;
+    const loadLog = async () => {
+      if (loading) return;
+      loading = true;
+      logBody.replaceChildren(el("p", {class:"muted"}, "加载中…"));
+      try {
+        const full = d.logs_deferred ? await api("/api/executions/" + encodeURIComponent(d.exec_uuid)) : d;
+        if (!logSection.isConnected) return;
+        const text = full.diagnostics?.error_log;
+        logBody.replaceChildren(text ? el("pre", {class:"log"}, text) : el("p", {}, "未保存错误日志"));
+        loaded = true;
+      } catch (err) {
+        if (logSection.isConnected && err.name !== "AbortError") logBody.replaceChildren(errorBox(err), el("button", {onclick:loadLog}, "重试"));
+      } finally { loading = false; }
+    };
+    logSection.addEventListener("toggle", () => { if (logSection.open && !loaded) loadLog(); });
+    out.push(logSection);
+  }
   // provenance and runtime telemetry are opt-in to keep the default view compact.
   const env = (detail.contexts || {}).environment || {};
   const envRows = [["用户", d.user_name || d.user_id], ["节点", d.client_name], ["芯片", archLabel(d.npu_arch || env.device_model)], ["CANN", d.env.cann || env.cann], ["Torch", d.env.torch || env.torch],

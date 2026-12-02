@@ -1,10 +1,11 @@
 "use strict";
 // 知识库: search/filter list + entry detail drawer + JSONL export.
-import { el, api, qs, rkey, time, label, fmt, BACKEND_LABEL } from "./core.js";
+import { el, api, qs, rkey, time, label, fmt, BACKEND_LABEL, errorBox } from "./core.js";
 import { select } from "./widgets.js";
 import { PAGES, go, openCase } from "./router.js";
 import { isAdmin } from "./auth.js";
 import { openDrawer } from "./ui.js";
+import { loadRegion } from "./async-region.js";
 // Circular with page-repair.js (it imports knowledgeDrawer from here): safe because both
 // sides only call the other's export lazily, from inside a click handler, long after both
 // modules have finished loading — see the issueDrawer/knowledgeDrawer hoisted declarations.
@@ -24,7 +25,7 @@ PAGES.knowledge = async (root, params) => {
     el("div", { class: "toolbar", style: { marginTop: "12px" } }, el("button", { onclick: exportKb }, "导出 JSONL")));
   const list = el("div");
   root.append(el("div", { class: "kb-layout" }, side, el("section", { class: "panel" }, el("h2", {}, "知识条目"), list)));
-  const page = await api("/api/knowledge/search" + qs({ ...filters, limit: 50 }));
+  loadRegion(list, () => api("/api/knowledge/search" + qs({ ...filters, limit: 50 })), page => {
   list.replaceChildren(...(page.items.length ? page.items.map(k => el("div", { class: "kb-card", onclick: () => knowledgeDrawer(k.knowledge_id) },
     el("div", { class: "t" }, k.title), el("div", { class: "tags" }, el("span", { class: "chip info" }, KB_KIND[k.kind] || k.kind),
       el("span", { class: "chip " + (KB_CONF[k.confidence] || ["", "gray"])[1] }, (KB_CONF[k.confidence] || [k.confidence])[0]),
@@ -32,6 +33,7 @@ PAGES.knowledge = async (root, params) => {
       ...k.backends.map(b => el("span", { class: "chip gray" }, label(b))), ...k.ops.slice(0, 4).map(o => el("span", { class: "chip gray mono" }, o)),
       k.evidence ? el("span", { class: "muted small" }, `来自 ${k.evidence.issue_id} · ${fmt(k.evidence.case_count)} 个用例`) : null)))
     : [el("div", { class: "empty" }, "没有匹配的知识。问题回归通过后，Agent 提交的总结会出现在这里。")]));
+  });
 };
 async function exportKb() {
   try {
@@ -41,7 +43,16 @@ async function exportKb() {
   } catch (err) { alert(err.message); }
 }
 export async function knowledgeDrawer(id) {
-  const k = await api("/api/knowledge/" + id);
+  const pending = el("div", {class:"muted"}, "加载中…");
+  openDrawer(pending);
+  const active = () => pending.isConnected && !pending.closest("#drawer").classList.contains("hidden");
+  let k;
+  try { k = await api("/api/knowledge/" + id); }
+  catch (err) {
+    if (active() && err.name !== "AbortError") openDrawer(errorBox(err), el("button", {onclick:() => knowledgeDrawer(id)}, "重试"));
+    return;
+  }
+  if (!active()) return;
   const adminBox = isAdmin() ? el("div", { class: "toolbar" }, ["published", "draft", "deprecated"].filter(s => s !== k.status).map(s =>
     el("button", { onclick: async () => { try { await api(`/api/admin/knowledge/${id}/status`, { method: "POST", body: { request_key: rkey(), status: s } }); knowledgeDrawer(id); } catch (err) { alert(err.message); } } },
       { published: "发布", draft: "退回草稿", deprecated: "标记失效" }[s]))) : null;

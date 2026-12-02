@@ -385,9 +385,10 @@ def test_existing_coverage_marks_heads_and_rebuilds_statistics(tmp_path):
     w.upload([item('historical-invalid-head', 1)])
     with w.store.write() as db:
         db.execute("INSERT INTO case_coverage VALUES(1,1,'af-mlir','910b','no_autofuse_coverage',1,'{}',1)")
+        db.execute('DROP INDEX executions_issue_classification')
         db.execute('ALTER TABLE executions DROP COLUMN invalid_reason')
         db.execute('ALTER TABLE executions DROP COLUMN pre_invalid_status')
-        db.execute('DELETE FROM schema_migrations WHERE version IN (23,24,33)')
+        db.execute('DELETE FROM schema_migrations WHERE version IN (23,24,33,55)')
         db.execute('DROP TABLE coverage_observations')
         db.execute('ALTER TABLE retest_tasks DROP COLUMN force_coverage')
         db.execute('ALTER TABLE retest_tasks DROP COLUMN coverage_environment_key')
@@ -397,6 +398,8 @@ def test_existing_coverage_marks_heads_and_rebuilds_statistics(tmp_path):
     group = queries.backend_stats(w.store, 'af-mlir')['groups'][0]
     assert group['valid_total'] == 1 and group['pass'] == 1
     assert w.store.reader().execute('SELECT pre_invalid_status FROM executions').fetchone()[0] is None
+    assert w.store.reader().execute(
+        "SELECT 1 FROM sqlite_master WHERE type='index' AND name='executions_issue_classification'").fetchone()
 
 
 def test_migrate_deployed_invalid_coverage_to_unsupported(tmp_path):
@@ -420,6 +423,8 @@ def test_migrate_deployed_invalid_coverage_to_unsupported(tmp_path):
     assert group['results'] == {'pass': 1}
     assert group['valid_total'] == 1
     assert w.store.reader().execute('SELECT pre_invalid_status FROM executions').fetchone()[0] is None
+    assert w.store.reader().execute(
+        "SELECT 1 FROM sqlite_master WHERE type='index' AND name='executions_issue_classification'").fetchone()
 
 
 @pytest.mark.parametrize('repetitions', [1, 3])

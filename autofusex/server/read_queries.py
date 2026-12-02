@@ -13,6 +13,10 @@ def response(store, kind, parameters, compute):
         # Restoring previously missing logs must invalidate discovery responses.
         content_version = read_db.fetch_one(conn, 'read_queries.response.2', 'SELECT revision FROM content.read_revision WHERE id=1')[0]
         key = (kind, revision, content_version, tuple(sorted(parameters.items())))
-        return store.response_cache.get(key, lambda: json.dumps(
-            {'schema_version': 1, 'ok': True, 'data': compute()}, ensure_ascii=False,
-            allow_nan=False, separators=(',', ':')).encode())
+        def encode():
+            data = compute()
+            if parameters.get('view') in {'rows', 'count'}:
+                data = dict(data, data_version=[revision, content_version])
+            return json.dumps({'schema_version': 1, 'ok': True, 'data': data},
+                              ensure_ascii=False, allow_nan=False, separators=(',', ':')).encode()
+        return store.response_cache.get(key, encode)

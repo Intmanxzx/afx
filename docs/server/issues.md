@@ -350,3 +350,42 @@ Agent 可以使用用户自己的 Bearer token 直接调用同一 API：
 ```
 
 管理员指定执行用户时，在同一请求中增加 `"user_ids": ["alice", "bob"]`。省略时分配给调用者；普通用户不能指定其他用户。返回值包含 issue_id、round_no、task_ids、user_ids 和 state=pending。同一用户使用相同 request_key 与请求内容重试会返回原响应。客户端仍需运行并连接平台，且包指纹、后端与芯片匹配，API 接受请求不等于任务已开始执行。
+
+## 疑难问题与手动归属
+
+类型字段 issue_type 是唯一类型依据：F/A/P、MF/MA/MP、HF/HA/HP。H 表示疑难，
+没有独立 is_difficult 字段。已有 F/M 配对编号保留；手动创建使用事务内 issue_no 分配编号。
+
+所有登录用户可以使用以下统一 API，页面调用同一接口；旧管理员合并路径兼容转发到相同业务实现。
+
+- POST /api/cases/{case_id}/issue-assignment：request_key、target_issue_id 或新建参数
+  issue_type/title/report，以及可选 reason、expected_issue_ids。疑难新建必须有报告。
+  case_id 是内部整数 ID。移动该 case 当前的全部后端/芯片关联，保留执行证据与历史。
+- POST /api/issues/{id}/merge：request_key、into、可选 reason。仅完整 issue_type 相同可合并。
+- GET /api/issues/{id}/report：当前报告 ID 和报告版本，支持 before/limit。
+- PUT /api/issues/{id}/report：request_key、content、可选 expected_report_id；新增版本。
+- GET /api/cases/{case_id}/issue-history 和 /api/issues/{id}/membership-history：移动记录。
+- GET /api/issues/{id}/operations：合并、移动、报告编辑的操作记录，包括空 issue 的合并。
+
+人工归属对对应执行保持有效，同一执行的比较刷新不撤销人工决定；新执行到来仍按现有规则
+自动归类，并记录 system/automatic 归属变更。操作与逐关联移动记录在同一事务内保存。
+空 issue 保留编号、报告与历史，membership_status=empty；合并源为 merged 并保留 duplicate_of。
+
+合并时无报告则保持空，只有源报告则复制内容为目标新版本，只有目标报告则保留当前版本；
+两份报告按目标、来源顺序保留原文，生成新版本并记录 source_report_ids，历史版本不删除。
+
+列表支持 issue_type（逗号分隔）、membership_status=active|empty|merged。
+view=full 为兼容默认响应；view=rows 返回本页和 has_next，总数为空；view=count 仅计算总数。
+HTTP rows/count 响应携带 data_version，界面只把相同版本的总数绑定到本页。
+
+列表可传 associations=false，先返回主体，再调用
+GET /api/issues/associations?ids=F1,HF2 批量获取分类、涉及后端和当前用例数量。
+默认 associations=true 保持旧调用方结果不变；批量接口最多接收 100 个 issue ID，
+共用同一查询实现、数据版本与有容量上限的响应缓存。
+case history 可传 view=rows 跳过完整环境详情解压，默认 full 保持兼容。
+issue 详情 view=related 返回关联信息但跳过事件历史；默认 full 保持兼容。
+GET /api/issues/{id}/events?limit=20&before={event_id} 用于按需分页查看事件。
+
+人工移动和同类型合并可显式修改封存 issue 的当前关联；封存限制仍用于自动归类。
+合并撤销源 issue 的领取租约、取消其未完成任务，保留历史；目标状态、领取和已有任务不变。
+目标原有验证/回归轮次仍表示当时选定的用例范围，不代表新增用例已通过验证。

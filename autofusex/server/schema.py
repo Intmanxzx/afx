@@ -1000,6 +1000,53 @@ END;
 """))
 
 
+CORE.append((54, """
+ALTER TABLE issues ADD COLUMN issue_type TEXT NOT NULL DEFAULT 'F'
+ CHECK(issue_type IN ('F','A','P','MF','MA','MP','HF','HA','HP'));
+UPDATE issues SET issue_type=(CASE WHEN comparison_scope='mlir' THEN 'M' ELSE '' END) ||
+ CASE dimension WHEN 'function' THEN 'F' WHEN 'accuracy' THEN 'A' ELSE 'P' END;
+ALTER TABLE issues ADD COLUMN current_report_id INTEGER;
+ALTER TABLE issues ADD COLUMN membership_status TEXT NOT NULL DEFAULT 'active'
+ CHECK(membership_status IN ('active','empty','merged'));
+UPDATE issues SET membership_status=CASE WHEN duplicate_of IS NOT NULL THEN 'merged'
+ WHEN EXISTS(SELECT 1 FROM issue_current WHERE issue_current.issue_id=issues.issue_id) THEN 'active' ELSE 'empty' END;
+CREATE INDEX issues_type_membership ON issues(issue_type,membership_status,status);
+CREATE TABLE issue_manual_assignments(
+ case_id INTEGER NOT NULL, backend TEXT NOT NULL, npu_arch TEXT NOT NULL,
+ exec_id INTEGER NOT NULL, issue_id TEXT NOT NULL,
+ PRIMARY KEY(case_id,backend,npu_arch)
+) WITHOUT ROWID;
+CREATE TABLE issue_operations(
+ operation_id TEXT PRIMARY KEY, actor TEXT NOT NULL, kind TEXT NOT NULL,
+ source_issue_id TEXT, target_issue_id TEXT, reason TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL
+);
+CREATE INDEX issue_operations_source ON issue_operations(source_issue_id,at);
+CREATE INDEX issue_operations_target ON issue_operations(target_issue_id,at);
+CREATE TABLE issue_movements(
+ movement_id INTEGER PRIMARY KEY, operation_id TEXT REFERENCES issue_operations(operation_id),
+ case_id INTEGER NOT NULL, backend TEXT NOT NULL, npu_arch TEXT NOT NULL,
+ from_issue_id TEXT, to_issue_id TEXT, exec_id INTEGER,
+ actor TEXT NOT NULL, source TEXT NOT NULL, at INTEGER NOT NULL
+);
+CREATE INDEX issue_movements_case ON issue_movements(case_id,movement_id);
+CREATE INDEX issue_movements_from ON issue_movements(from_issue_id,movement_id);
+CREATE INDEX issue_movements_to ON issue_movements(to_issue_id,movement_id);
+CREATE TABLE issue_report_versions(
+ report_id INTEGER PRIMARY KEY, issue_id TEXT NOT NULL REFERENCES issues(issue_id),
+ version INTEGER NOT NULL, content TEXT NOT NULL, source_report_ids TEXT NOT NULL DEFAULT '[]',
+ operation_id TEXT REFERENCES issue_operations(operation_id), actor TEXT NOT NULL,
+ at INTEGER NOT NULL, UNIQUE(issue_id,version)
+);
+"""))
+
+
+CORE.append((55, """
+CREATE INDEX executions_issue_classification ON executions(
+ exec_id,function_status,fail_stage,accuracy_status,accuracy_ref,invalid_reason
+);
+"""))
+
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

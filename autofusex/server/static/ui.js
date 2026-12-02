@@ -14,7 +14,7 @@ export function openDrawer(...children) {
   if (drawerOutsideHandler) document.removeEventListener("click", drawerOutsideHandler);
   // Registered next tick so the click that opened the drawer doesn't immediately close it.
   setTimeout(() => {
-    drawerOutsideHandler = e => { if (!d.contains(e.target)) closeDrawer(); };
+    drawerOutsideHandler = e => { if (!e.composedPath().includes(d)) closeDrawer(); };
     document.addEventListener("click", drawerOutsideHandler);
   }, 0);
 }

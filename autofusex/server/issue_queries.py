@@ -13,7 +13,7 @@ from autofusex.server.issues import IssueError, _display_issue, REPRO_LIMIT
 _ISSUE_COLUMNS = ("issue_id, dimension, backend, category, title, log_summary, status, priority, case_count, "
                   "owner_user, agent_id, lease_expires_at, fix_version, fix_sha256, fix_ref, knowledge_id, caused_by, "
                   "duplicate_of, close_reason, round_no, first_seen_at, last_seen_at, claimed_at, resolved_at, "
-                  "updated_at, treatment, primary_category, cluster_generation, similar_to, frozen_at, comparison_scope, pair_no")
+                  "updated_at, treatment, primary_category, cluster_generation, similar_to, frozen_at, comparison_scope, pair_no, issue_type, current_report_id, membership_status")
 
 
 _ISSUE_RANK = "CASE WHEN status IN ('claimed','verifying','regressing','summarizing') THEN 0 WHEN status='open' THEN 1 ELSE 2 END"
@@ -33,15 +33,17 @@ def issue_classifications(conn, issue_id):
     # issues may retain a stage-only category, so never parse it as an execution.
     rows = db.fetch_all(conn, 'issues.classifications',
         "SELECT DISTINCT e.function_status,e.fail_stage,e.accuracy_status,e.accuracy_ref,e.invalid_reason "
-        "FROM issue_current ic JOIN executions e ON e.exec_id=ic.exec_id WHERE ic.issue_id=? "
+        "FROM issue_current ic JOIN executions e INDEXED BY executions_issue_classification ON e.exec_id=ic.exec_id WHERE ic.issue_id=? "
         "ORDER BY e.function_status,e.fail_stage", (issue_id,))
     return [dict(row) for row in rows]
 
 
 def list_issues(store, *, dimension=None, backend=None, status=None, q=None, after=None,
                 limit=50, page=None, results=None, selected_backends=None, chips=None,
-                categories=None, treatment=None, scope="all", case_q=None, comparison_scope=None):
+                categories=None, treatment=None, scope="all", case_q=None, comparison_scope=None, issue_type=None, membership_status=None, view="full", associations=True):
     from autofusex.server import search
+    if view not in {"full", "rows", "count"}:
+        raise IssueError("invalid", "invalid list view")
     if not 1 <= limit <= 200 or (page is not None and (isinstance(page, bool) or not isinstance(page, int) or page < 1)):
         raise IssueError("invalid", "invalid page or limit")
     if page is not None and after is not None:
@@ -82,6 +84,18 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
         match = match.replace('ic.', 'e.')
     match_args = [*ha, *ca]
     where, args = [], []
+    if issue_type:
+        from autofusex.server.issue_assignment import TYPES
+        types = issue_type.split(',')
+        if not set(types) <= TYPES:
+            raise IssueError('invalid', 'invalid issue type')
+        where.append('issues.issue_type IN (' + ','.join('?' for _ in types) + ')')
+        args.extend(types)
+    if membership_status:
+        if membership_status not in {'active', 'empty', 'merged'}:
+            raise IssueError('invalid', 'invalid membership status')
+        where.append('issues.membership_status=?')
+        args.append(membership_status)
     if comparison_scope is not None:
         scopes = comparison_scope.split(',')
         if not set(scopes) <= {'general', 'mlir', 'none'}:
@@ -132,10 +146,12 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
     clause = "WHERE " + " AND ".join(where) if where else ""
     conn = store.reader()
     with db.snapshot(conn):
-        total = db.fetch_one(conn, 'issues.count', cohort + f"SELECT COUNT(*) FROM issues {clause}", [*(match_args if filtered_membership else []), *args])[0]
-        pages = (total + limit - 1) // limit
+        total = None if view == 'rows' else db.fetch_one(conn, 'issues.count', cohort + f"SELECT COUNT(*) FROM issues {clause}", [*(match_args if filtered_membership else []), *args])[0]
+        if view == "count":
+            return dict(total=total, total_pages=(total + limit - 1) // limit)
+        pages = (total + limit - 1) // limit if total is not None else None
         if page is not None:
-            page = min(page, max(1, pages)); offset = (page - 1) * limit
+            page = min(page, max(1, pages)) if pages is not None else page; offset = (page - 1) * limit
         # Limit the issue cohort before counting its members. Otherwise SQLite
         # evaluates the correlated count for every issue before the sort/limit.
         matched_count = ("(SELECT matched_case_count FROM matched WHERE matched.issue_id=issues.issue_id)"
@@ -150,23 +166,51 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
             "ORDER BY CASE WHEN owner_user IS NOT NULL AND lease_id IS NOT NULL THEN 0 ELSE 1 END, "
             "CASE treatment WHEN 'high' THEN 0 WHEN 'normal' THEN 1 WHEN 'low' THEN 2 ELSE 3 END, "
             f"{_ISSUE_RANK}, case_count DESC, issue_no DESC",
-            [*match_args, *args, limit, offset])
-        items = [_display_issue(row) for row in rows]
-        for item in items:
-            item["backends"] = affected_backends(conn, item["issue_id"])
-            item["classifications"] = issue_classifications(conn, item["issue_id"])
-            item["current_case_count"] = db.fetch_one(conn, 'issues.current_count',
-                "SELECT COUNT(DISTINCT case_id) FROM issue_current WHERE issue_id=?", (item["issue_id"],))[0]
+            [*match_args, *args, limit + (view == "rows"), offset])
+        has_next = len(rows) > limit if view == "rows" else offset + limit < total
+        items = [_display_issue(row) for row in rows[:limit]]
+        if associations:
+            enrich_issues(conn, items)
     return dict(issues=items, page=page or offset // limit + 1, page_size=limit,
-                total=total, total_pages=pages, next_cursor=str(offset + limit) if offset + limit < total else None)
+                total=total, total_pages=pages, next_cursor=str(offset + limit) if has_next else None, **({"has_next": has_next} if view == "rows" else {}))
 
 
-def detail(conn, issue_id: str, *, repro: bool = False) -> dict:
+def enrich_issues(conn, items):
+    """Read the selected page's associations in three bounded queries."""
+    if not items:
+        return
+    by_id = {item['issue_id']: item for item in items}
+    ids = list(by_id)
+    placeholders = ','.join('?' for _ in ids)
+    for item in items:
+        item.update(backends=[], classifications=[], current_case_count=0)
+    for row in db.fetch_all(conn, 'issues.page_backends',
+            f"SELECT DISTINCT issue_id,backend FROM issue_cases WHERE issue_id IN ({placeholders}) "
+            "AND role='affected' ORDER BY issue_id,backend", ids):
+        by_id[row['issue_id']]['backends'].append(row['backend'])
+    for row in db.fetch_all(conn, 'issues.page_classifications',
+            "SELECT DISTINCT ic.issue_id,e.function_status,e.fail_stage,e.accuracy_status,"
+            "e.accuracy_ref,e.invalid_reason FROM issue_current ic "
+            f"JOIN executions e INDEXED BY executions_issue_classification ON e.exec_id=ic.exec_id WHERE ic.issue_id IN ({placeholders}) "
+            "ORDER BY ic.issue_id,e.function_status,e.fail_stage", ids):
+        value = dict(row)
+        by_id[value.pop('issue_id')]['classifications'].append(value)
+    for row in db.fetch_all(conn, 'issues.page_current_counts',
+            f"SELECT issue_id,COUNT(DISTINCT case_id) AS n FROM issue_current "
+            f"WHERE issue_id IN ({placeholders}) GROUP BY issue_id", ids):
+        by_id[row['issue_id']]['current_case_count'] = row['n']
+
+
+def detail(conn, issue_id: str, *, repro: bool = False, view="full") -> dict:
     with db.snapshot(conn):
         row = db.fetch_one(conn, 'issues.detail', f"SELECT {_ISSUE_COLUMNS} FROM issues WHERE issue_id=?", (issue_id,))
         if row is None:
             raise IssueError("not_found", "issue not found", 404)
         out = _display_issue(row)
+        if view == "basic":
+            return out
+        if view not in {"full", "related"}:
+            raise IssueError("invalid", "invalid detail view")
         pair = db.fetch_one(conn, 'issues.pair',
             'SELECT issue_id FROM issues WHERE dimension=? AND pair_no=? AND issue_id<>?', (out['dimension'], out['pair_no'], issue_id))
         out['paired_issue_id'] = pair[0] if pair else None
@@ -180,7 +224,7 @@ def detail(conn, issue_id: str, *, repro: bool = False) -> dict:
             "AND t.round_no=r.round_no AND t.status='done' AND t.result='skip' "
             "AND t.detail='no_autofuse_coverage') AS no_autofuse_count "
             "FROM issue_rounds r WHERE issue_id=? ORDER BY round_no", (issue_id,))]
-        out["events"] = [dict(r) for r in db.fetch_all(conn, 'issues.events',
+        out["events"] = [] if view == "related" else [dict(r) for r in db.fetch_all(conn, 'issues.events',
             "SELECT at, actor, kind, from_status, to_status, detail FROM issue_events WHERE issue_id=? "
             "ORDER BY event_id DESC LIMIT 50", (issue_id,))]
         out["arches"] = [r[0] for r in db.fetch_all(conn, 'issues.arches',
@@ -206,8 +250,8 @@ def _repro(conn, issue_id, backend):
     return {"cases": cases, "truncated": len(rows) == REPRO_LIMIT}
 
 
-def issue_detail(store: Store, issue_id: str) -> dict:
-    return detail(store.reader(), issue_id)
+def issue_detail(store: Store, issue_id: str, *, view="full") -> dict:
+    return detail(store.reader(), issue_id, view=view)
 
 
 def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='all'):

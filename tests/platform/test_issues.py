@@ -717,8 +717,8 @@ def test_admin_merge_and_close(world):
     ])
     a, b = [i["issue_id"] for i in issues.list_issues(world.store)["issues"]]
     with pytest.raises(auth.AuthError):
-        issues.merge(world.store, world.agent, a, {"request_key": "m0", "into": b})
-    merged = issues.merge(world.store, world.admin, a, {"request_key": "m1", "into": b})
+        issues.merge(world.store, auth.ANONYMOUS, a, {"request_key": "m0", "into": b})
+    merged = issues.merge(world.store, world.agent, a, {"request_key": "m1", "into": b})
     assert merged["moved_cases"] == 1
     assert world.issue(a)["status"] == "closed" and world.issue(b)["case_count"] == 2
     # the merged signature now routes new cases to the target

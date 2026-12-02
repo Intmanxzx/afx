@@ -117,6 +117,8 @@ const assert=require('node:assert/strict');
 class E {
  constructor(tag,attrs,children){this.tag=tag;this.attrs=attrs||{};this.hidden=!!this.attrs.hidden;this.children=children.flat(Infinity).filter(v=>v!=null)}
  append(...children){this.children.push(...children.flat(Infinity).filter(v=>v!=null))}
+ addEventListener(name,fn){this[name]=fn;this.isConnected=true;}
+ replaceChildren(...children){this.children=[];this.append(...children);}
 }
 const el=(tag,attrs,...children)=>new E(tag,attrs,children);
 const text=n=>Array.isArray(n)?n.map(text).join('\n'):n instanceof E?n.children.map(text).join('\n'):String(n);
@@ -129,8 +131,11 @@ const d={backend:'af-mlir',env:{},shapes:[],detail:{diagnostic_view:{shape_log:'
 const rendered=renderExecution(d,1);
 // replaceChildren(...rendered) requires top-level DOM nodes, not a nested array.
 assert(rendered.every(n=>n instanceof E));
-assert.equal(rendered.filter(n=>n.tag==='details').length,0);
-assert.equal(rendered.filter(n=>n.tag==='pre' && text(n).includes('python failure')).length,1);
+assert.equal(rendered.filter(n=>n.tag==='details').length,1);
+const logSection=rendered.find(n=>n.tag==='details');
+assert(!text(rendered).includes('python failure'));
+logSection.open=true; logSection.toggle();
+assert(text(logSection).includes('python failure'));
 const log=text(rendered);
 assert(log.includes('错误日志') && log.includes('ValueError: python failure') && log.includes('MLIRCompilationError: bad dtype'));
 assert(!log.includes('CANN plog 错误') && !log.includes('WRONG ERROR AS GRAPH'));
@@ -142,7 +147,9 @@ assert.equal(execValue({function_status:'pass',accuracy_status:'fail'},'log_summ
 assert.equal(execValue({function_status:'pass',accuracy_status:'fail',log_summary:'accuracy mismatch'},'log_summary'),'');
 d.diagnostics.error_log='';
 assert(renderExecution(d,1).every(n=>n instanceof E));
-assert(text(renderExecution(d,1)).includes('未保存错误日志'));
+const missingLog=renderExecution(d,1).find(n=>n.tag==='details');
+missingLog.open=true;missingLog.toggle();
+assert(text(missingLog).includes('未保存错误日志'));
 // Issue views must retain the compact layout when accuracy tables change.
 const accuracy={...d,function_status:'pass',accuracy_status:'fail',shapes:[{shape_index:0,kernel_ns:123,e2e_ns:456}]};
 const accurate=renderExecution(accuracy,0);
@@ -183,3 +190,23 @@ assert(text(requested).includes('错误日志') && !text(requested).includes('GR
 assert(!text(requested).includes('精度对比'));
 '''
     subprocess.run([node, '-e', script], check=True, capture_output=True, text=True)
+
+
+def test_execution_summary_defers_log_blob(env, monkeypatch):
+    store, ingestor, principal = env
+    upload(ingestor, principal, body([item('deferred-log', status='compile_fail',
+        log='RuntimeError: large log body', detail={'note':'retained detail'})]))
+    conn = store.reader()
+    log_id = conn.execute("SELECT log_content_id FROM executions WHERE exec_uuid='deferred-log'").fetchone()[0]
+    original = queries.get_content
+    reads = []
+    def track(conn, content_id):
+        reads.append(content_id)
+        return original(conn, content_id)
+    monkeypatch.setattr(queries, 'get_content', track)
+    light = queries.execution_detail(store, 'deferred-log', view='summary')
+    assert light['logs_deferred'] and 'log' not in light
+    assert log_id not in reads
+    full = queries.execution_detail(store, 'deferred-log')
+    assert log_id in reads and full['log'] == 'RuntimeError: large log body'
+    assert light['exec_uuid'] == full['exec_uuid'] and light['env'] == full['env']

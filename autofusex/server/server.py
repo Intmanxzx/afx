@@ -345,11 +345,11 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     @route('/api/cases')
     def cases(after: Optional[int] = None, limit: int = 50, page: Optional[int] = None, backend: QueryValue = None,
               status: QueryValue = None, arch: QueryValue = None, case_key: QueryValue = None,
-              case_id: Optional[int] = None, q: QueryText = None, results: QuerySelection = None, selected_backends: QuerySelection = None, chips: QuerySelection = None, principal=Depends(identity)):
+              case_id: Optional[int] = None, q: QueryText = None, results: QuerySelection = None, selected_backends: QuerySelection = None, chips: QuerySelection = None, view: str = "full", principal=Depends(identity)):
         from autofusex.server.read_queries import response
         parameters = dict(after=after, limit=limit, backend=backend, status=status, arch=arch,
                           case_key=case_key, case_id=case_id, q=q, results=results,
-                          selected_backends=selected_backends, chips=chips, page=page)
+                          selected_backends=selected_backends, chips=chips, page=page, view=view)
         return Response(response(store, 'cases', parameters, lambda: queries.case_page(store, **parameters)),
                         media_type='application/json')
 
@@ -361,21 +361,22 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
                          selected_backends=selected_backends, chips=chips, keys_only=True))
 
     @route('/api/cases/{case_key:path}/history')
-    def case_history(case_key: str, after: Optional[int] = None, limit: int = 50, principal=Depends(identity)):
+    def case_history(case_key: str, after: Optional[int] = None, limit: int = 50,
+                     view: Literal["full", "rows"] = "full", principal=Depends(identity)):
         """Execution history with an env summary matching the case detail runtime environment.
 
         Saved environment values take precedence over execution context fallbacks.
         User, client and chip remain in user_name/user_id, client_name and npu_arch.
         """
-        return _success(queries.case_history(store, case_key, after=after, limit=limit))
+        return _success(queries.case_history(store, case_key, after=after, limit=limit, view=view))
 
     @route('/api/cases/{case_key:path}/spec')
     def case_spec(case_key: str, principal=Depends(identity)):
         return _success(queries.case_spec(store, case_key))
 
     @route('/api/executions/{exec_uuid:path}')
-    def execution(exec_uuid: str, principal=Depends(identity)):
-        result = queries.execution_detail(store, exec_uuid)
+    def execution(exec_uuid: str, view: Literal["full", "summary"] = "full", principal=Depends(identity)):
+        result = queries.execution_detail(store, exec_uuid, view=view)
         if result is None:
             raise HTTPError(404, 'not_found', 'execution not found')
         return _success(result)
@@ -397,14 +398,40 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
                    q: QueryText = None, after: QueryValue = None, limit: int = 50, page: int | None = None,
                    results: QuerySelection = None, selected_backends: QuerySelection = None, chips: QuerySelection = None,
                    categories: QueryText = None, treatment: QueryText = None, scope: str = 'all',
-                   case_q: QueryText = None, comparison_scope: QueryValue = None, principal=Depends(identity)):
+                   case_q: QueryText = None, comparison_scope: QueryValue = None, issue_type: QueryText = None,
+                   membership_status: QueryValue = None, view: str = "full", associations: bool = True, principal=Depends(identity)):
         from autofusex.server.read_queries import response
         parameters = dict(dimension=dimension, backend=backend, status=status, q=q, after=after,
                           limit=limit, page=page, results=results, selected_backends=selected_backends,
                           chips=chips, categories=categories, treatment=treatment, scope=scope, case_q=case_q,
-                          comparison_scope=comparison_scope)
+                          comparison_scope=comparison_scope, issue_type=issue_type, membership_status=membership_status, view=view, associations=associations)
         return Response(response(store, 'issues', parameters, lambda: issues.list_issues(store, **parameters)),
                         media_type='application/json')
+
+    @route('/api/issues/associations')
+    def issue_associations(ids: str = Query(max_length=2000), principal=Depends(identity)):
+        from autofusex.server import issue_queries
+        from autofusex.server.read_queries import response
+        identities = list(dict.fromkeys(ids.split(',')))
+        if not 1 <= len(identities) <= 100 or any(not re.fullmatch(r'[MH]?[FAP][0-9]{1,9}', value) for value in identities):
+            raise HTTPError(400, 'invalid', 'specify 1..100 issue IDs')
+        def compute():
+            items = [{'issue_id': identity} for identity in identities]
+            issue_queries.enrich_issues(store.reader(), items)
+            return {'issues': items}
+        return Response(response(store, 'issue_associations', {'ids':ids, 'view':'rows'}, compute),
+                        media_type='application/json')
+
+    @route('/api/issues/{issue_id}/events')
+    def issue_events(issue_id: str, before: Optional[int] = None,
+                     limit: int = Query(default=20, ge=1, le=100), principal=Depends(identity)):
+        from autofusex.server import db
+        rows = db.fetch_all(store.reader(), 'issues.event_page',
+            'SELECT event_id,at,actor,kind,from_status,to_status,detail FROM issue_events '
+            'WHERE issue_id=? AND (? IS NULL OR event_id<?) ORDER BY event_id DESC LIMIT ?',
+            (issue_id, before, before, limit + 1))
+        return _success({'events':[dict(row) for row in rows[:limit]],
+                         'next_cursor':rows[limit - 1]['event_id'] if len(rows) > limit else None})
 
     @route('/api/admin/issues/{issue_id}/status', 'POST')
     def issue_status(issue_id: str, body: m.IssueStatus, principal=Depends(administrator)):
@@ -419,8 +446,49 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(issues.claim(store, principal, data(body)))
 
     @route('/api/issues/{issue_id}')
-    def issue_detail(issue_id: str = PathParam(pattern='^(?:M?[FAP])[0-9]{1,9}$'), principal=Depends(identity)):
-        return _success(issues.issue_detail(store, issue_id))
+    def issue_detail(issue_id: str = PathParam(pattern='^(?:[MH]?[FAP])[0-9]{1,9}$'), view: str = 'full', principal=Depends(identity)):
+        return _success(issues.issue_detail(store, issue_id, view=view))
+
+    @route('/api/cases/{case_id}/issue-history')
+    def case_issue_history(case_id: int, before: int | None = None, limit: int = 20, principal=Depends(identity)):
+        from autofusex.server import issue_assignment
+        return _success(issue_assignment.history(store, case_id=case_id, before=before, limit=limit))
+
+    @route('/api/issues/{issue_id}/operations')
+    def issue_operations(issue_id: str, before: int | None = None, limit: int = 20, principal=Depends(identity)):
+        from autofusex.server import issue_assignment
+        return _success(issue_assignment.operations(store, issue_id, before=before, limit=limit))
+
+    @route('/api/issues/{issue_id}/membership-history')
+    def issue_membership_history(issue_id: str, before: int | None = None, limit: int = 20, principal=Depends(identity)):
+        from autofusex.server import issue_assignment
+        return _success(issue_assignment.history(store, issue_id=issue_id, before=before, limit=limit))
+
+    @route('/api/cases/{case_id}/issue-assignment')
+    def current_issue_assignment(case_id: int, principal=Depends(identity)):
+        from autofusex.server import db
+        rows = db.fetch_all(store.reader(), 'issues.current_assignment',
+            'SELECT DISTINCT issue_id FROM issue_current WHERE case_id=? ORDER BY issue_id', (case_id,))
+        return _success({'case_id':case_id, 'issue_ids':[row['issue_id'] for row in rows]})
+
+    @route('/api/cases/{case_id}/issue-assignment', 'POST')
+    def assign_issue(case_id: int, body: m.IssueAssignment, principal=Depends(identity)):
+        from autofusex.server import issue_assignment
+        if principal.anonymous:
+            raise HTTPError(401, 'unauthorized', 'Bearer token required')
+        return _success(issue_assignment.assign(store, principal, case_id, body.model_dump(exclude_unset=True)))
+
+    @route('/api/issues/{issue_id}/report')
+    def issue_report(issue_id: str, before: int | None = None, limit: int = 20, principal=Depends(identity)):
+        from autofusex.server import issue_reports
+        return _success(issue_reports.read(store, issue_id, before=before, limit=limit))
+
+    @route('/api/issues/{issue_id}/report', 'PUT')
+    def update_issue_report(issue_id: str, body: m.IssueReport, principal=Depends(identity)):
+        from autofusex.server import issue_reports
+        if principal.anonymous:
+            raise HTTPError(401, 'unauthorized', 'Bearer token required')
+        return _success(issue_reports.edit(store, principal, issue_id, body.model_dump(exclude_unset=True)))
 
     @route('/api/issues/{issue_id}/cases')
     def issue_cases(issue_id: str, role: RequiredValue = 'affected', after: Optional[int] = None,
@@ -477,8 +545,11 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def close_issue(issue_id: str, body: m.CloseIssue, principal=Depends(administrator)):
         return _success(issues.close(store, principal, issue_id, data(body)))
 
+    @route('/api/issues/{issue_id}/merge', 'POST')
     @route('/api/admin/issues/{issue_id}/merge', 'POST')
-    def merge_issue(issue_id: str, body: m.MergeIssue, principal=Depends(administrator)):
+    def merge_issue(issue_id: str, body: m.MergeIssue, principal=Depends(identity)):
+        if principal.anonymous:
+            raise HTTPError(401, 'unauthorized', 'Bearer token required')
         return _success(issues.merge(store, principal, issue_id, data(body)))
 
     @route('/api/ops/summary')

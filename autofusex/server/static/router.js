@@ -2,7 +2,7 @@
 // Hash-based routing, the page registry, and the silent auto-refresh loop.
 // Page modules register themselves into PAGES as a side effect of being
 // imported (see app.js), so this module never imports a page module itself.
-import { $, el, errorBox, ApiError, setQuietRefresh } from "./core.js";
+import { $, el, errorBox, ApiError, setQuietRefresh, cancelPageReads } from "./core.js";
 import { resultFilter, cancelFilterChange, isFilterChangePending } from "./result-filter.js";
 import { closeDrawer, hideActionBar, isMenuOpen } from "./ui.js";
 
@@ -32,6 +32,7 @@ let renderToken = 0;
 let overviewRedraw = null;
 let loadingTimer = null, loadingToast = null;
 export async function render() {
+  cancelPageReads();
   cancelFilterChange();
   $("#top").classList.remove("hidden");
   const { page, params } = route();
@@ -81,7 +82,7 @@ export async function render() {
     await (PAGES[page] || PAGES.overview)(content, params);
     if (visualChange && content.settled) await content.settled;
   } catch (err) {
-    if (!(err instanceof ApiError && err.status === 401)) content.append(errorBox(err));
+    if (ticket === renderToken && err.name !== "AbortError" && !(err instanceof ApiError && err.status === 401)) content.append(errorBox(err));
   } finally {
     if (ticket === renderToken) {
       clearTimeout(loadingTimer);
