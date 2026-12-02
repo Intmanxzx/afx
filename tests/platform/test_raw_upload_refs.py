@@ -176,3 +176,17 @@ def test_gc_collection_is_transactional(env):
     with store.write() as conn:
         assert collect(conn)['unreferenced'] == 1
     assert get_content(store.reader(), orphan) is None
+
+
+def test_detach_keeps_only_copy_of_historical_graph(env):
+    from autofusex.server.data_optimization import detach_redundant_uploads
+    store, ingestor, principal = env
+    original = item('historical-spec-001', detail={'text': 'keep'})
+    original['case']['spec'] = {'graph': {'nodes': [{'name': 'old'}]}}
+    upload(ingestor, principal, body([original]))
+    with store.write() as conn:
+        replacement = put_content(conn, canonical_json({'graph': {'nodes': [{'name': 'new'}]}}))
+        conn.execute('UPDATE cases SET spec_content_id=?', (replacement,))
+    assert detach_redundant_uploads(store, apply=True)['changed'] == 0
+    raw_id = store.reader().execute('SELECT raw_upload_content_id FROM executions').fetchone()[0]
+    assert json.loads(get_content(store.reader(), raw_id))['case']['spec'] == original['case']['spec']
