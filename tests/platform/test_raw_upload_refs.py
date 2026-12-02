@@ -143,3 +143,17 @@ def test_chip_count_does_not_read_execution_rows(env):
         assert search.filtered_case_count(conn, search.visual_query(chips='a5')) == 0
     finally:
         conn.set_authorizer(None)
+
+
+def test_gc_traverses_upload_manifest(env):
+    from autofusex.server.content_gc import audit
+    store, ingestor, principal = env
+    upload(ingestor, principal, body([item('gc-manifest-001', detail={'text': 'keep'})]))
+    with store.write() as conn:
+        orphan = put_content(conn, b'unreferenced object')
+    report, dead = audit(store.reader())
+    assert orphan in dead
+    row = store.reader().execute('SELECT raw_upload_content_id FROM executions').fetchone()
+    assert row[0] not in dead
+    assert get_content(store.reader(), row[0])
+    assert report['unreferenced'] == 1

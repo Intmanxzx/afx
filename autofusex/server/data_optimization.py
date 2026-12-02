@@ -33,6 +33,15 @@ def detach_redundant_uploads(store, *, apply=False, after=0, limit=200):
             original = json.loads(get_content(conn, row['raw_upload_content_id']))
             if not original.get('function_status'):
                 continue
+            # A replaced case may still have its historical spec only in raw.
+            # Keep that upload until historical spec storage is migrated too.
+            case = original.get('case') or {}
+            if case.get('spec') is not None:
+                saved = fetch_one(conn, 'data_optimization.case_spec',
+                    'SELECT spec_content_id FROM cases WHERE case_id=?', (row['case_id'],))
+                spec = get_content(conn, saved[0]) if saved and saved[0] else None
+                if canonical_json(case['spec']) != spec:
+                    continue
             if original.get('log_summary') != row['log_summary']:
                 continue
             log = get_content(conn, row['log_content_id']) if row['log_content_id'] else None
