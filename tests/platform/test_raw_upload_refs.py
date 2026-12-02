@@ -64,6 +64,13 @@ def test_historical_compaction_is_dry_run_first_and_updates_summary(env):
     # idempotent and reports no work on a second run.
     result = compact_success_details(store, apply=True)
     assert result['changed'] == 0
+    with store.write() as conn:
+        old = put_content(conn, canonical_json(detail))
+        conn.execute('UPDATE executions SET detail_content_id=?', (old,))
+    assert compact_success_details(store)['candidates'] == 1
+    result = compact_success_details(store, apply=True)
+    assert result['changed'] == 1
+    assert compact_success_details(store)['candidates'] == 0
 
 
 @pytest.mark.parametrize('payload', [{}, {'log': '', 'detail': {}, 'case': {'spec': {}}},
