@@ -219,3 +219,9 @@ Nine focused presentation/static-asset tests passed, JS syntax validation passed
 and the served page-case.js SHA-256 matched the local source after deployment.
 The installed runtime upload smoke passed against a temporary database: raw
 copy omitted, reproduction data retained, and retry remained idempotent.
+
+Final archive verification completed successfully: every member hash and both
+SQLite integrity checks passed, including the service drop-in in the manifest.
+The recovery drill, preservation audits, physical collection and measured
+performance acceptance are complete. Failed records intentionally retain full
+evidence; removing the cloud ASCIR panel does not delete those records' logs.
