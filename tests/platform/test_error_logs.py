@@ -171,6 +171,13 @@ for (const status of ['pass','fail']) {
 }
 const fallback=text(renderExecution({...d,function_status:'pass',accuracy_status:null},0));
 assert(fallback.includes('错误日志') && !fallback.includes('精度对比'));
+for (const status of ['pass', 'gen_fail']) for (const dimension of [null, 'function', 'accuracy', 'performance']) {
+ const cpu=renderExecution({...accuracy,backend:'cpu',function_status:status,diagnostics:{error_log:'CPU_ERROR'}},0,dimension);
+ const content=text(cpu);
+ assert(content.includes('执行详情') && content.includes('运行环境'));
+ assert(!content.includes('错误日志') && !content.includes('CPU_ERROR'));
+ assert(!content.includes('精度对比') && !content.includes('性能对比'));
+}
 const requested=renderExecution({...accuracy,issue_dimension:'accuracy'},0,'function');
 assert(text(requested).includes('错误日志') && !text(requested).includes('GRAPH_ZERO'));
 assert(!text(requested).includes('精度对比'));

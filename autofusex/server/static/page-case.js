@@ -137,7 +137,7 @@ function renderExecution(d, shape, requestedDimension = null) {
   const evidence = detail.accuracy_evidence || diagnostics.accuracy_evidence || {};
   const comparisons = evidence.comparisons || [];
   const refText = d.accuracy_ref === "eager-npu" ? "EagerNPU" : d.accuracy_ref === "cpu" ? "CPU" : "—";
-  const issueDimension = requestedDimension || d.issue_dimension || d.issue?.dimension ||
+  const issueDimension = d.backend === "cpu" ? "reference" : requestedDimension || d.issue_dimension || d.issue?.dimension ||
     (d.function_status !== "pass" ? "function" : ["pass", "fail"].includes(d.accuracy_status) ? "accuracy" :
       (d.kernel_ns != null || (d.shapes || []).some(x => x.kernel_ns != null)) ? "performance" : "function");
   const out = [el("h2", {}, `执行详情 · ${label(d.backend)}`, " ", statusChip(d), el("span", { class: "muted small" }, ` · ${d.user_name || d.user_id} · ${d.client_name || ""} · ${time(d.created_at)}`))];
@@ -205,7 +205,7 @@ function renderExecution(d, shape, requestedDimension = null) {
     };
     out.push(el("h3", {}, "精度对比"), makeTable(finiteHeaders, finiteValues, "统计总览"), makeTable(detailHeaders, detailValues, "统计细分", true));
   }
-  if (issueDimension !== "accuracy" && issueDimension !== "performance") out.push(el("h3", {}, "错误日志"), diagnostics.error_log
+  if (!["accuracy", "performance", "reference"].includes(issueDimension)) out.push(el("h3", {}, "错误日志"), diagnostics.error_log
     ? el("pre", { class: "log" }, diagnostics.error_log)
     : el("div", { class: "muted" }, "未保存错误日志"));
   // provenance and runtime telemetry are opt-in to keep the default view compact.
