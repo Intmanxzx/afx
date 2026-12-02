@@ -181,7 +181,7 @@ _EXEC_COLUMNS = ("e.exec_id, e.exec_uuid, e.case_revision, e.backend, e.npu_arch
 def case_page(store: Store, *, after: int | None = None, limit: int = 50, backend: str | None = None,
               status: str | None = None, arch: str | None = None, case_key: str | None = None,
               case_id: int | None = None, q: str | None = None, results=None, selected_backends=None, chips=None,
-              page: int | None = None, keys_only: bool = False) -> dict:
+              page: int | None = None, keys_only: bool = False, view="full") -> dict:
     """Case groups newest first, each with its latest executions (design 6.3)."""
     if not 1 <= limit <= MAX_PAGE:
         raise QueryError(f"limit must be 1..{MAX_PAGE}")
@@ -205,36 +205,60 @@ def case_page(store: Store, *, after: int | None = None, limit: int = 50, backen
                 query.head.append(("e.npu_arch=?", [arch]))
             if status is not None:
                 query.head.append((search.STATUS[status], []))
+    if view not in {'full', 'rows', 'count'}:
+        raise QueryError('invalid list view')
     cohort = selection(query, case_id=case_id, case_key=case_key)
+    if view == 'count':
+        total = cohort.count(conn)
+        return dict(total=total, total_pages=(total + limit - 1) // limit)
     if keys_only:
         return {"case_keys": cohort.keys(conn)}
-    if page is None:
+    has_next = None
+    if page is not None and view == 'rows':
+        ids = [r[0] for r in db.fetch_all(conn, 'cases.rows',
+            f'{cohort.sql} ORDER BY 1 DESC LIMIT ? OFFSET ?',
+            (*cohort.args, limit + 1, (page - 1) * limit))]
+        has_next = len(ids) > limit
+        ids = ids[:limit]
+        total = total_pages = None
+    elif page is None:
         ids = cohort.after(conn, cursor, limit)
     else:
         ids, total, page, total_pages = cohort.page(conn, page, limit, count_cache=store.case_count_cache,
                                                      selection_cache=store.case_selection_cache)
     groups = []
-    for cid in ids:
-        case = dict(db.fetch_one(conn, 'cases.detail', f"SELECT {_CASE_COLUMNS} FROM cases WHERE case_id=?", (cid,)))
-        executions = [dict(row) for row in db.fetch_all(conn, 'cases.executions',
-            f"SELECT {_EXEC_COLUMNS} FROM executions e WHERE e.case_id=? ORDER BY e.created_at DESC, e.exec_id DESC "
-            "LIMIT ?", (cid, MAX_EXECUTIONS_PER_CASE + 1))]
+    if ids:
+        placeholders = ','.join('?' for _ in ids)
+        cases = {row['case_id']: dict(row) for row in db.fetch_all(conn, 'cases.details',
+            f"SELECT {_CASE_COLUMNS} FROM cases WHERE case_id IN ({placeholders})", ids)}
         heads = {row[0] for row in db.fetch_all(conn, 'cases.heads',
-            "SELECT exec_id FROM execution_heads WHERE case_id=?", (cid,))}
-        for execution in executions:
-            from autofusex.server.plog_summary import attach
-            attach(conn, execution, store.summary_cache)
-            execution["is_head"] = execution["exec_id"] in heads
-            execution["stale_graph"] = execution["case_revision"] != case["case_revision"]
-        comparisons = [dict(row) for row in db.fetch_all(conn, 'cases.comparisons',
-            'SELECT * FROM case_comparisons WHERE case_id=?', (cid,))]
-        groups.append({"case": case, "executions": executions[:MAX_EXECUTIONS_PER_CASE],
-                       "comparisons": comparisons,
-                       "more_executions": len(executions) > MAX_EXECUTIONS_PER_CASE})
+            f"SELECT exec_id FROM execution_heads WHERE case_id IN ({placeholders})", ids)}
+        comparisons = {}
+        for row in db.fetch_all(conn, 'cases.comparisons',
+                f"SELECT * FROM case_comparisons WHERE case_id IN ({placeholders})", ids):
+            comparisons.setdefault(row['case_id'], []).append(dict(row))
+        # Bounded index seeks per case avoid ranking its entire execution history.
+        branch = (f"SELECT * FROM (SELECT {_EXEC_COLUMNS}, e.case_id FROM executions e "
+                  "WHERE e.case_id=? ORDER BY e.created_at DESC, e.exec_id DESC LIMIT ?)")
+        executions = {}
+        for row in db.fetch_all(conn, 'cases.executions', ' UNION ALL '.join(branch for _ in ids),
+                tuple(value for cid in ids for value in (cid, MAX_EXECUTIONS_PER_CASE + 1))):
+            execution = dict(row)
+            cid = execution.pop('case_id')
+            execution['is_head'] = execution['exec_id'] in heads
+            execution['stale_graph'] = execution['case_revision'] != cases[cid]['case_revision']
+            executions.setdefault(cid, []).append(execution)
+        from autofusex.server.plog_summary import attach_many
+        attach_many(conn, [row for records in executions.values() for row in records], store.summary_cache)
+        for cid in ids:
+            records = executions.get(cid, [])
+            groups.append({"case": cases[cid], "executions": records[:MAX_EXECUTIONS_PER_CASE],
+                           "comparisons": comparisons.get(cid, []),
+                           "more_executions": len(records) > MAX_EXECUTIONS_PER_CASE})
     next_cursor = ids[-1] if len(ids) == limit and case_key is None and case_id is None else None
     if page is not None:
         return {"groups": groups, "page": page, "page_size": limit,
-                "total": total, "total_pages": total_pages}
+                "total": total, "total_pages": total_pages, **({"has_next": has_next} if view == "rows" else {})}
     return {"groups": groups, "next_cursor": next_cursor}
 
 
@@ -252,7 +276,9 @@ def _environment_summary(env, detail):
     return out
 
 
-def execution_detail(store: Store, exec_uuid: str, *, log_limit: int = 64 * 1024) -> dict | None:
+def execution_detail(store: Store, exec_uuid: str, *, log_limit: int = 64 * 1024, view="full") -> dict | None:
+    if view not in {"full", "summary"}:
+        raise QueryError("invalid execution view")
     conn = store.reader()
     row = db.fetch_one(conn, 'executions.detail',
         f"SELECT {_EXEC_COLUMNS}, e.case_id, e.env_id, e.log_content_id FROM executions e "
@@ -276,7 +302,9 @@ def execution_detail(store: Store, exec_uuid: str, *, log_limit: int = 64 * 1024
         out["detail"] = json.loads(data) if data is not None else None
     out["env"] = _environment_summary(env, out.get("detail"))
     log_id = out.pop("log_content_id")
-    if log_id is not None:
+    if view == "summary":
+        out["logs_deferred"] = True
+    if log_id is not None and view == "full":
         data = get_content(conn, log_id)
         if data is None:  # restored from a core snapshot newer than its content snapshot
             out["log_missing"] = True
@@ -289,10 +317,12 @@ def execution_detail(store: Store, exec_uuid: str, *, log_limit: int = 64 * 1024
     return out
 
 
-def case_history(store: Store, case_key: str, *, after=None, limit: int = 50) -> dict:
+def case_history(store: Store, case_key: str, *, after=None, limit: int = 50, view="full") -> dict:
     """Every execution of one case, newest first, cursor = exec_id of the last row."""
     if not 1 <= limit <= 200:
         raise QueryError("limit must be 1..200")
+    if view not in {"full", "rows"}:
+        raise QueryError("invalid history view")
     conn = store.reader()
     case = db.fetch_one(conn, 'cases.history_detail',
         f"SELECT {_CASE_COLUMNS} FROM cases WHERE case_key=?", (case_key,))
@@ -312,7 +342,7 @@ def case_history(store: Store, case_key: str, *, after=None, limit: int = 50) ->
         f"SELECT {_EXEC_COLUMNS}, e.env_id, e.detail_content_id FROM executions e "
         "WHERE e.case_id=? AND e.exec_id<? ORDER BY e.exec_id DESC LIMIT ?", (case["case_id"], after if after is not None else 1 << 62, limit))]
     environments = {}
-    if rows:
+    if rows and view == "full":
         env_ids = tuple(dict.fromkeys(row["env_id"] for row in rows))
         marks = ",".join("?" for _ in env_ids)
         environments = {env["env_id"]: env for env in db.fetch_all(conn, 'cases.history_environments',
@@ -321,12 +351,14 @@ def case_history(store: Store, case_key: str, *, after=None, limit: int = 50) ->
         "SELECT exec_id FROM execution_heads WHERE case_id=?", (case["case_id"],))}
     for row in rows:
         detail_id = row.pop("detail_content_id")
-        data = get_content(conn, detail_id) if detail_id is not None else None
-        row["env"] = _environment_summary(environments[row.pop("env_id")], json.loads(data) if data else None)
-        from autofusex.server.plog_summary import attach
-        attach(conn, row, store.summary_cache)
+        env_id = row.pop("env_id")
+        if view == "full":
+            data = get_content(conn, detail_id) if detail_id is not None else None
+            row["env"] = _environment_summary(environments[env_id], json.loads(data) if data else None)
         row["is_head"] = row["exec_id"] in heads
         row["stale_graph"] = row["case_revision"] != case["case_revision"]
+    from autofusex.server.plog_summary import attach_many
+    attach_many(conn, rows, store.summary_cache)
     total = db.fetch_one(conn, 'cases.history_count',
         "SELECT COUNT(*) FROM executions WHERE case_id=?", (case["case_id"],))[0]
     return {"case": case, "executions": rows, "total": total,

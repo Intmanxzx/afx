@@ -20,7 +20,7 @@ Fuzz 是 AFX 的自动泛化工作负载，生成逻辑和阶段队列位于 `au
 
 当前使用 E 加 26 位 base36 的静态 seed、F 加 26 位 base36 的动态 seed，统一走 NNSmith + ATen 生成流程。seed 编码采样规格、构图 method、动态样本数及随机熵；固定代码、源码指纹和依赖下重建图与输入，不承诺任意平台/版本逐字节一致。历史记录可读不等于历史 seed 可执行。
 
-- 目录共 368 个 overload，涵盖逐元素/比较、归约和 view/shape，见[清单](aten_op_list.md)。矩阵乘、卷积、原地及 out 变体未纳入。
+- 生成器目录共 368 个 overload，涵盖逐元素/比较、归约和 view/shape；[清单](aten_op_list.md) 同时列出完整 ATen schema 快照及逐项支持状态。矩阵乘、卷积、原地及 out 变体尚未纳入生成器。
 - CaseSpec 保存实际 ATen 目标、算子状态、属性、输入及全部输出。CPU 与目标后端使用同图、同输入字节。
 - 动态样本 2–8 组，默认 3；同图固定权重，按模型约束变化尺寸。共享 CPU 阶段验证全部样本，不偷偷回退静态图。
 - --ops / --exclude-op 在生成后过滤，不改变同一 seed 的图或输入。生成失败、CPU 无法执行、确认无 Autofuse 候选的用例跳过，不进入有效 attempts。

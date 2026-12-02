@@ -35,7 +35,7 @@
 | [模型使用](usage.md) | 模型命令、执行阶段和产物 |
 | [脚本归一化](agent_normalization.md) | Agent 配置和失败诊断 |
 | [功能展示](feature_gallery.md) | 精度、图和生命周期报告示例 |
-| [ATen 算子目录](fuzz/aten_op_list.md) | 当前生成器 overload 清单 |
+| [ATen 算子目录](fuzz/aten_op_list.md) | 全量 ATen overload、生成器支持状态及 dtype 参考 |
 | [精度映射](accuracy_mapping.md) | CPU、NPU eager 与融合输出的对应规则 |
 | [Manifest](manifest_schema.md) | 采集字段与状态 |
 | [Inductor / AscendC](inductor_ascendc_pipeline.md) | 编译和执行链路 |

@@ -4,10 +4,9 @@
 import { el, svg, api, rkey, time, fmt, label, archLabel, BACKEND_LABEL } from "./core.js";
 import { PAGES, render, openCase, go } from "./router.js";
 import { me, isAdmin } from "./auth.js";
+import { loadRegion } from "./async-region.js";
 
 PAGES.ops = async (root, params) => {
-  const efficiencyRequest = api("/api/ops/efficiency").then(
-    data => ({ data }), error => ({ error }));
   const data = await api("/api/ops/summary?scope=all");
   const mb = Object.values(data.db_bytes).reduce((a, b) => a + b, 0) / 1048576;
   root.append(el("div", { class: "tiles" }, [["在线客户端", fmt(data.online_clients)], ["近 24 小时执行", fmt(data.executions_24h), "按执行发生时间统计，不含 CPU 基线；含复测"], ["待上传", fmt(data.pending_uploads)],
@@ -50,9 +49,9 @@ PAGES.ops = async (root, params) => {
     el("div", { class: "table-wrap" }, clientsTable)
   );
   root.append(clientsPanel);
-  const efficiencyResult = await efficiencyRequest;
-  if (efficiencyResult.error) throw efficiencyResult.error;
-  const efficiencyData = efficiencyResult.data;
+  const efficiencyRegion = el("div");
+  root.append(efficiencyRegion);
+  loadRegion(efficiencyRegion, () => api("/api/ops/efficiency"), efficiencyData => {
   const efficiencyUsers = new Map((efficiencyData.users || []).map(u => [u.user_id, u]));
   const overviewRows = (data.users || []).map(u => {
     const e = efficiencyUsers.get(u.user_id) || {};
@@ -71,7 +70,8 @@ PAGES.ops = async (root, params) => {
     el("div", { class: "table-wrap" }, el("table", { class: "grid" },
       el("thead", {}, el("tr", {}, ["用户", "客户端（在线/总数）", "NPU 使用/总数", "近 10 分钟用例", "用例/分钟", "24 小时执行/上传", "待上传", "成功 Shape", "完成 Shape", "失败 Shape", "错误用例", "成功 Shape/min"].map(t => el("th", {}, t)))),
       el("tbody", {}, overviewRows.length ? overviewRows : [el("tr", {}, el("td", { colspan: 12, class: "empty" }, "暂无用户运行数据"))]))));
-  root.append(overviewPanel);
+  efficiencyRegion.replaceChildren(overviewPanel);
+  });
   root.append(el("section", { class: "panel" }, el("h2", {}, "近 48 小时吞吐（用例/小时）"), hourly(data.hourly)));
   if (!me) return;
   const tabs = [["tasks","任务配置"], ...(isAdmin() ? [["platform","平台配置"],["rules","分类规则"],["jobs","刷新记录"]] : [])];

@@ -5,14 +5,15 @@ import { select } from "./widgets.js";
 import { PAGES, go, caseDrawer } from "./router.js";
 import { isAdmin } from "./auth.js";
 
+import { loadRegion } from "./async-region.js";
+
 PAGES.profile = async (root, params) => {
-  const arches = await archOptions();
+  const [arches, axes] = await Promise.all([archOptions(), api("/api/profile/axes")]);
   const arch = params.get("arch") || arches[0] || "";
   const pipeline = await api("/api/overview/pipeline" + qs({ arch }));
   const backends = pipeline.lanes.map(l => l.backend).filter(b => b !== "cpu");
   const x = params.get("x") || (backends.includes("af-mlir") ? "af-mlir" : backends[0]);
   const y = params.get("y") || (backends.includes("triton-npu") ? "triton-npu" : backends.find(b => b !== x));
-  const axes = await api("/api/profile/axes");
   const fx = params.get("fx") || (axes.includes("node_count") ? "node_count" : axes[0]);
   const fy = params.get("fy") || (axes.includes("max_numel") ? "max_numel" : axes[1] || axes[0]);
   const set = patch => go("profile", { arch, x, y, fx, fy, ...patch });
@@ -27,16 +28,15 @@ PAGES.profile = async (root, params) => {
       el("span", { style: { width: "160px" } }, el("div", { class: "gradient" }), el("div", { class: "legend" }, `${label(x)} 更快`, el("span", { class: "spacer", style: { flex: 1 } }), `更慢`))),
     el("div", { class: "profile-layout" }, el("div", {}, canvas, info), side)));
   if (!x || !y || x === y) { info.textContent = "至少需要两个后端都有 kernel 耗时的用例。"; return; }
-  try {
-    const [pts, pat] = await Promise.all([api("/api/profile/points" + qs({ x, y, fx, fy, arch })), api("/api/profile/patterns" + qs({ x, y, arch }))]);
-    drawScatter(canvas, pts, info);
-    side.append(el("div", { class: "panel" }, el("h2", {}, "区分度最高的维度"), pat.importance.length ? pat.importance.map(d => el("div", { class: "hbar" }, el("div", {}, DIM_LABEL[d.dim] || d.dim),
+  loadRegion(info, () => api("/api/profile/points" + qs({x,y,fx,fy,arch})), pts => drawScatter(canvas, pts, info));
+  loadRegion(side, () => api("/api/profile/patterns" + qs({x,y,arch})), pat => {
+    side.replaceChildren(el("div", { class: "panel" }, el("h2", {}, "区分度最高的维度"), pat.importance.length ? pat.importance.map(d => el("div", { class: "hbar" }, el("div", {}, DIM_LABEL[d.dim] || d.dim),
       el("div", { class: "track" }, el("i", { class: "c-pass", style: { width: Math.min(100, d.spread_log2 * 100) + "%" } })), el("div", { class: "muted" }, d.spread_log2.toFixed(2)))) : el("div", { class: "muted" }, "数据不足")),
       opPanel(`${label(x)} 优势算子`, pat.best_ops.filter(o => o.log2 < 0)), opPanel(`${label(x)} 劣势算子`, pat.worst_ops.filter(o => o.log2 > 0)));
     if (isAdmin()) side.append(el("div", { class: "toolbar" }, el("button", { onclick: async () => {
         try { const r = await api("/api/admin/profile/drafts", { method: "POST", body: { request_key: rkey(), x, y, npu_arch: arch || null } }); alert(`生成 ${r.created.length} 条知识草稿（候选 ${r.candidates}），请到知识库审核发布`); }
         catch (err) { alert(err.message); } } }, "生成画像知识草稿")));
-  } catch (err) { info.replaceChildren(el("div", { class: "error-box" }, String(err.message || err))); }
+  });
 };
 function opPanel(title, ops) {
   return el("div", { class: "panel" }, el("h2", {}, title), ops.length ? el("table", { class: "grid" }, el("tbody", {}, ops.slice(0, 10).map(o =>

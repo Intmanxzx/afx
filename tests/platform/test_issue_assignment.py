@@ -1,0 +1,224 @@
+import pytest
+
+from autofusex.server import issue_assignment, issue_reports, issues, db
+from tests.platform.test_issues import World, item
+
+
+def test_difficult_assignment_all_memberships_and_cross_type(tmp_path):
+    w = World(tmp_path)
+    w.upload([item('fail-mlir', 1, status='compile_fail', fail_stage='mlir', summary='error'),
+              item('fail-legacy', 1, backend='af-legacy', status='compile_fail', fail_stage='schedule', summary='error')])
+    conn = w.store.reader()
+    case_id = db.scalar(conn, 'test.case', 'SELECT case_id FROM cases')
+    previous = [r[0] for r in db.fetch_all(conn, 'test.members', 'SELECT DISTINCT issue_id FROM issue_current')]
+    body = dict(request_key=w.key(), issue_type='HA', title='difficult precision', report='Analysis', expected_issue_ids=previous)
+    result = issue_assignment.assign(w.store, w.client, case_id, body)
+    assert result['issue_id'].startswith('HA')
+    assert issue_assignment.assign(w.store, w.client, case_id, body) == result
+    assert db.scalar(conn, 'test.current', 'SELECT COUNT(DISTINCT issue_id) FROM issue_current') == 1
+    assert db.scalar(conn, 'test.moves', "SELECT COUNT(*) FROM issue_movements WHERE source='manual'") == 2
+    assert issue_reports.read(w.store, result['issue_id'])['reports'][0]['content'] == 'Analysis'
+    with pytest.raises(issues.IssueError, match='membership changed'):
+        issue_assignment.assign(w.store, w.client, case_id, dict(body, request_key=w.key()))
+    moved = issue_assignment.assign(w.store, w.client, case_id,
+        dict(request_key=w.key(), target_issue_id=previous[0], expected_issue_ids=[result['issue_id']]))
+    assert moved['moved_memberships'] == 2
+    assert issues.issue_detail(w.store, result['issue_id'])['membership_status'] == 'empty'
+    assert db.scalar(conn, 'test.moves', "SELECT COUNT(*) FROM issue_movements WHERE source='manual'") == 4
+
+
+def test_merge_reports_keeps_originals_and_audits(tmp_path):
+    w = World(tmp_path)
+    w.upload([item('merge-one', 1, status='compile_fail', fail_stage='mlir', summary='one'),
+              item('merge-two', 2, status='compile_fail', fail_stage='mlir', summary='two')])
+    ids = [i['issue_id'] for i in issues.list_issues(w.store)['issues']]
+    original = []
+    for identity, content in zip(ids, ['first analysis', 'second analysis']):
+        original.append(issue_reports.edit(w.store, w.client, identity,
+            dict(request_key=w.key(), content=content)))
+    body = dict(request_key=w.key(), into=ids[1])
+    merged = issues.merge(w.store, w.client, ids[0], body)
+    assert issues.merge(w.store, w.client, ids[0], body) == merged
+    report = issue_reports.read(w.store, ids[1])['reports'][0]
+    assert 'first analysis' in report['content'] and 'second analysis' in report['content']
+    assert set(report['source_report_ids']) == {r['report_id'] for r in original}
+    assert issue_reports.read(w.store, ids[0])['reports'][0]['content'] == 'first analysis'
+    assert issues.issue_detail(w.store, ids[0])['membership_status'] == 'merged'
+    assert db.scalar(w.store.reader(), 'test.audit', 'SELECT COUNT(*) FROM issue_movements WHERE operation_id=?',
+                     (merged['operation_id'],)) == 1
+
+
+def test_manual_assignment_survives_same_execution_refresh_but_new_results_recluster(tmp_path):
+    w = World(tmp_path)
+    w.upload([item('manual-first', 1, status='compile_fail', fail_stage='mlir', summary='one')])
+    conn = w.store.reader()
+    case_id = db.scalar(conn, 'test.case', 'SELECT case_id FROM cases')
+    moved = issue_assignment.assign(w.store, w.client, case_id,
+        dict(request_key=w.key(), issue_type='HF', title='hard', report='analysis'))
+    with w.store.write() as write:
+        execution = db.fetch_one(write, 'test.execution', 'SELECT * FROM executions LIMIT 1')
+        issues.reconcile(write, execution)
+    assert db.scalar(conn, 'test.current', 'SELECT issue_id FROM issue_current') == moved['issue_id']
+    w.upload([item('manual-second', 1, status='compile_fail', fail_stage='mlir', summary='two', created=2000)])
+    assert db.scalar(conn, 'test.current', 'SELECT issue_id FROM issue_current') != moved['issue_id']
+    history = issue_assignment.history(w.store, case_id=case_id)
+    assert history['movements'][0]['from_issue_id'] == moved['issue_id']
+    assert history['movements'][0]['source'] == 'automatic'
+
+
+def test_issue_actions_share_http_api_and_enforce_login(tmp_path):
+    from fastapi.testclient import TestClient
+    from autofusex.server.server import create_app
+    from autofusex.server import auth
+    w = World(tmp_path)
+    w.upload([item('http-hard-case', 1, status='compile_fail', fail_stage='mlir', summary='one')])
+    cid = db.scalar(w.store.reader(), 'test.case', 'SELECT case_id FROM cases')
+    token = auth.issue_token(w.store, 'dev')
+    headers = {'Authorization': 'Bearer ' + token}
+    with TestClient(create_app(w.store)) as client:
+        body = dict(request_key='http-new', issue_type='HF', title='Hard issue', report='Full analysis')
+        path = f'/api/cases/{cid}/issue-assignment'
+        assert client.post(path, json=body).status_code == 401
+        response = client.post(path, json=body, headers=headers)
+        assert response.status_code == 200, response.text
+        issue_id = response.json()['data']['issue_id']
+        assert client.get('/api/issues/' + issue_id).status_code == 200
+        assert client.post(path, json=body, headers=headers).json() == response.json()
+        report = client.get('/api/issues/' + issue_id + '/report').json()['data']
+        edit = dict(request_key='http-report', content='Revised', expected_report_id=report['current_report_id'])
+        assert client.put('/api/issues/' + issue_id + '/report', json=edit).status_code == 401
+        assert client.put('/api/issues/' + issue_id + '/report', json=edit, headers=headers).status_code == 200
+        ops = client.get('/api/issues/' + issue_id + '/operations').json()['data']['operations']
+        assert [op['kind'] for op in ops] == ['report_edit', 'case_move']
+        assert all(op['actor'] == 'dev' for op in ops)
+        for endpoint in ['/api/issues', '/api/cases']:
+            rows = client.get(endpoint, params={'page':1, 'limit':20, 'view':'rows'}).json()['data']
+            count = client.get(endpoint, params={'page':1, 'limit':20, 'view':'count'}).json()['data']
+            assert rows['data_version'] == count['data_version']
+
+
+def test_graph_replacement_clears_manual_assignment_and_records_history(tmp_path):
+    w = World(tmp_path)
+    w.upload([item('replace-original', 1, status='compile_fail', fail_stage='mlir', summary='one')])
+    conn = w.store.reader()
+    cid = db.scalar(conn, 'test.id', 'SELECT case_id FROM cases')
+    moved = issue_assignment.assign(w.store, w.client, cid,
+        dict(request_key=w.key(), issue_type='HF', title='hard', report='analysis'))
+    with w.store.write() as write:
+        issues.mark_stale(write, cid, 2)
+    assert db.scalar(conn, 'test.manual', 'SELECT COUNT(*) FROM issue_manual_assignments') == 0
+    assert issues.issue_detail(w.store, moved['issue_id'])['membership_status'] == 'empty'
+    movement = issue_assignment.history(w.store, case_id=cid)['movements'][0]
+    assert movement['source'] == 'graph_replaced' and movement['to_issue_id'] is None
+
+
+def test_move_back_refreshes_existing_historical_evidence(tmp_path):
+    w = World(tmp_path)
+    w.upload([item('old-evidence', 1, status='compile_fail', fail_stage='mlir', summary='one')])
+    conn = w.store.reader()
+    cid = db.scalar(conn, 'test.case', 'SELECT case_id FROM cases')
+    original = db.scalar(conn, 'test.issue', 'SELECT issue_id FROM issue_current')
+    issue_assignment.assign(w.store, w.client, cid,
+        dict(request_key=w.key(), issue_type='HF', title='hard', report='analysis'))
+    w.upload([item('new-evidence', 1, status='compile_fail', fail_stage='mlir', summary='two', created=2000)])
+    current_exec = db.scalar(conn, 'test.exec', 'SELECT exec_id FROM issue_current')
+    with w.store.write() as write:
+        write.execute('UPDATE issue_cases SET stale=1 WHERE issue_id=?', (original,))
+    issue_assignment.assign(w.store, w.client, cid, dict(request_key=w.key(), target_issue_id=original))
+    evidence = db.fetch_one(conn, 'test.evidence',
+        "SELECT last_exec_id,stale FROM issue_cases WHERE issue_id=? AND role='affected'", (original,))
+    assert tuple(evidence) == (current_exec, 0)
+
+
+@pytest.mark.parametrize('target_status', ['open', 'claimed', 'resolved', 'closed'])
+def test_same_type_merge_releases_source_lease_and_preserves_target_state(tmp_path, target_status):
+    w = World(tmp_path)
+    w.upload([item('active-source', 1, status='compile_fail', fail_stage='mlir', summary='one'),
+              item('frozen-target', 2, status='compile_fail', fail_stage='mlir', summary='two')])
+    source, target = [row['issue_id'] for row in issues.list_issues(w.store)['issues']]
+    lease = issues.claim(w.store, w.client,
+        dict(request_key=w.key(), issue_id=source, agent_id='merge-test'))
+    with w.store.write() as conn:
+        conn.execute('UPDATE issues SET status=?,frozen_at=? WHERE issue_id=?', (target_status, 123, target))
+        conn.execute('UPDATE issues SET frozen_at=123 WHERE issue_id=?', (source,))
+    result = issues.merge(w.store, w.client, source, dict(request_key=w.key(), into=target))
+    assert result['merged_into'] == target
+    conn = w.store.reader()
+    row = db.fetch_one(conn, 'test.source', 'SELECT status,lease_id,lease_expires_at FROM issues WHERE issue_id=?', (source,))
+    assert tuple(row) == ('closed', None, None)
+    target_row = db.fetch_one(conn, 'test.target', 'SELECT status,frozen_at FROM issues WHERE issue_id=?', (target,))
+    assert tuple(target_row) == (target_status, 123)
+    with pytest.raises(issues.IssueError, match='lease'):
+        issues.renew(w.store, w.client, source, dict(request_key=w.key(), lease_id=lease['lease_id']))
+
+
+def test_merge_cancels_source_verification_without_cancelling_target(tmp_path):
+    from tests.platform.test_issues import FIX
+    w = World(tmp_path)
+    w.upload([item('verify-source', 1, status='compile_fail', fail_stage='mlir', summary='one'),
+              item('verify-target', 2, status='compile_fail', fail_stage='mlir', summary='two')])
+    source, target = [row['issue_id'] for row in issues.list_issues(w.store)['issues']]
+    claim = issues.claim(w.store, w.client, dict(request_key=w.key(), issue_id=source, agent_id='source-agent'))
+    issues.verify(w.store, w.client, source, dict(FIX, request_key=w.key(), lease_id=claim['lease_id']))
+    claim_target = issues.claim(w.store, w.client, dict(request_key=w.key(), issue_id=target, agent_id='target-agent'))
+    issues.verify(w.store, w.client, target, dict(FIX, request_key=w.key(), lease_id=claim_target['lease_id']))
+    conn = w.store.reader()
+    assert db.scalar(conn, 'test.pending', "SELECT COUNT(*) FROM retest_tasks WHERE issue_id=? AND status='pending'", (source,)) > 0
+    issues.merge(w.store, w.client, source, dict(request_key=w.key(), into=target))
+    assert db.scalar(conn, 'test.source_tasks', "SELECT COUNT(*) FROM retest_tasks WHERE issue_id=? AND status<>'cancelled'", (source,)) == 0
+    assert db.scalar(conn, 'test.target_tasks', "SELECT COUNT(*) FROM retest_tasks WHERE issue_id=? AND status='pending'", (target,)) > 0
+    assert issues.issue_detail(w.store, target)['status'] == 'verifying'
+
+
+def test_concurrent_case_moves_reject_stale_membership(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    w = World(tmp_path)
+    w.upload([item('concurrent-move', 1, status='compile_fail', fail_stage='mlir', summary='one')])
+    conn = w.store.reader()
+    cid = db.scalar(conn, 'test.case', 'SELECT case_id FROM cases')
+    source = db.scalar(conn, 'test.source', 'SELECT issue_id FROM issue_current')
+    barrier = Barrier(2)
+    def move(n):
+        barrier.wait()
+        try:
+            return issue_assignment.assign(w.store, w.client, cid, dict(request_key='race-'+str(n),
+                issue_type='HF', title='Race '+str(n), report='analysis', expected_issue_ids=[source]))
+        except issues.IssueError as error:
+            return error
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(move, [1,2]))
+    winners = [result for result in results if isinstance(result, dict)]
+    assert len(winners) == 1
+    assert sum(isinstance(result, issues.IssueError) and result.status == 409 for result in results) == 1
+    assert db.scalar(conn, 'test.hard_count', "SELECT COUNT(*) FROM issues WHERE issue_type='HF'") == 1
+    assert db.scalar(conn, 'test.current', 'SELECT issue_id FROM issue_current') == winners[0]['issue_id']
+    assert len(issue_assignment.history(w.store, case_id=cid)['movements']) == 2  # initial attach + manual move
+
+
+def test_all_types_can_move_but_only_exact_types_merge(tmp_path):
+    w = World(tmp_path)
+    w.upload([item('type-matrix', 1, status='compile_fail', fail_stage='mlir', summary='one')])
+    conn = w.store.reader()
+    cid = db.scalar(conn, 'test.case', 'SELECT case_id FROM cases')
+    ids = {}
+    for kind in sorted(issue_assignment.TYPES):
+        moved = issue_assignment.assign(w.store, w.client, cid,
+            dict(request_key=w.key(), issue_type=kind, title=kind, report='analysis '+kind))
+        identity = moved['issue_id']
+        ids[kind] = identity
+        assert identity.startswith(kind)
+        assert issues.issue_detail(w.store, identity)['issue_type'] == kind
+        assert db.scalar(conn, 'test.current', 'SELECT COUNT(DISTINCT issue_id) FROM issue_current WHERE case_id=?', (cid,)) == 1
+    for source_kind, source in ids.items():
+        for target_kind, target in ids.items():
+            if source_kind == target_kind:
+                continue
+            with pytest.raises(issues.IssueError, match='identical issue types'):
+                issues.merge(w.store, w.client, source, dict(request_key=w.key(), into=target))
+    for kind, target in ids.items():
+        source = issue_assignment.assign(w.store, w.client, cid,
+            dict(request_key=w.key(), issue_type=kind, title=kind+' duplicate', report='duplicate analysis'))['issue_id']
+        result = issues.merge(w.store, w.client, source, dict(request_key=w.key(), into=target))
+        assert result['merged_into'] == target
+        assert db.scalar(conn, 'test.target', 'SELECT issue_id FROM issue_current WHERE case_id=? LIMIT 1', (cid,)) == target

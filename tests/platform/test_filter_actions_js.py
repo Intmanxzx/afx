@@ -52,6 +52,7 @@ const nodes = (root, predicate) => root instanceof E ?
   [...(predicate(root) ? [root] : []), ...root.children.flatMap(c => nodes(c, predicate))] : [];
 const text = n => n instanceof E ? n.children.map(text).join('') : String(n);
 let pagers = [];
+const select = () => el('select', {});
 const PAGES = {}, go = () => {}, pagination = (...args) => { pagers.push(args); return el('nav', {}); };
 const qs = values => '?' + new URLSearchParams(Object.entries(values).filter(([,v]) => v != null));
 let requested;
@@ -203,7 +204,7 @@ const api = async path => { requested = new URL(path, 'http://localhost').search
     await Promise.resolve();
   }
   await PAGES.repair(el('main', {}), new URLSearchParams());
-  assert.equal(pagers.length, 2);
+  assert.equal(pagers.length, 4);
   assert.deepEqual(pagers[0].slice(0, 3), pagers[1].slice(0, 3));
   assert.equal(requested.get('results'), 'mlir,fused_kernel');
   assert.equal(requested.get('selected_backends'), 'af-legacy,af-mlir,triton-npu');

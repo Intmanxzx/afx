@@ -321,3 +321,17 @@ class IssueStatus(RequestKey):
     status: Literal['open', 'claimed', 'verifying', 'regressing', 'summarizing', 'closed']
     expected_status: Literal['open', 'claimed', 'verifying', 'regressing', 'summarizing', 'resolved', 'closed']
     reason: str = Field(min_length=1, max_length=500)
+
+
+class IssueReport(RequestKey):
+    content: str = Field(min_length=1, max_length=1000000)
+    expected_report_id: int | None = None
+
+
+class IssueAssignment(RequestKey):
+    target_issue_id: str | None = None
+    issue_type: Literal['F', 'A', 'P', 'MF', 'MA', 'MP', 'HF', 'HA', 'HP'] | None = None
+    title: str | None = Field(default=None, max_length=300)
+    report: str | None = Field(default=None, max_length=1000000)
+    expected_issue_ids: list[str] | None = None
+    reason: str = Field(default='', max_length=500)

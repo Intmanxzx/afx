@@ -54,3 +54,24 @@ def attach(conn, row, cache=None, *, evidence=None):
 def persist(conn, exec_id, detail_id, log_id, fallback, value):
     conn.execute('INSERT OR REPLACE INTO execution_error_summaries VALUES(?,?,?,?,?,?)',
                  (exec_id, detail_id, log_id, fallback, EXTRACTOR_VERSION, value))
+
+
+def attach_many(conn, rows, cache=None):
+    """Read persisted summaries for a bounded page in batches; repair legacy misses."""
+    by_id = {row['exec_id']: row for row in rows}
+    ids = list(by_id)
+    for offset in range(0, len(ids), 400):
+        batch = ids[offset:offset + 400]
+        marks = ','.join('?' for _ in batch)
+        evidence = read_db.fetch_all(conn, 'plog_summary.page',
+            'SELECT e.exec_id,e.detail_content_id,e.log_content_id,e.log_summary,s.exec_id,s.summary '
+            'FROM executions e LEFT JOIN execution_error_summaries s ON s.exec_id=e.exec_id '
+            'AND s.detail_content_id IS e.detail_content_id AND s.log_content_id IS e.log_content_id '
+            'AND s.fallback IS e.log_summary AND s.extractor_version=? '
+            f'WHERE e.exec_id IN ({marks})', (EXTRACTOR_VERSION, *batch))
+        for item in evidence:
+            row = by_id[item[0]]
+            if item[4] is not None:
+                row['log_summary'] = item[5]
+            else:
+                attach(conn, row, cache, evidence=tuple(item[1:4]))

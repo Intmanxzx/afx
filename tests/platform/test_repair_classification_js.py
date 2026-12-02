@@ -17,7 +17,11 @@ def test_repair_issue_and_case_classification_widgets():
     script = r'''
 const assert = require('node:assert/strict');
 class E {
+  closest() { return {classList:{contains:()=>false}}; }
+  addEventListener() {}
+  replaceChildren(...children) { this.children = children; }
   constructor(tag, attrs, children) {
+    this.isConnected = true; this.open = !!attrs?.open;
     this.tag = tag; this.attrs = attrs; this.children = children.flat(Infinity).filter(v => v != null);
   }
 }
@@ -27,11 +31,13 @@ const label = String, archLabel = String;
 const TREATMENTS = [['ignore','忽略'],['low','低级'],['normal','中等'],['high','高级']];
 let drawerNodes = [];
 const openDrawer = (...nodes) => { drawerNodes = nodes; };
+const retryableMutation=()=>()=>{}, eventHistory=()=>el('details',{});
+const me = null, reportPanel=()=>el('section',{}), membershipHistory=()=>el('details',{}), operationHistory=()=>el('details',{});
 const isAdmin = () => false, STATUS_LABEL = {open:'未领取'}, time = String, fmt = String;
 const fixture = {issue_id:'F1', title:'DUPLICATE TITLE', dimension:'function', category:'af_fronted',
   treatment:'normal', status:'open', rounds:[], events:[], arches:[], backend:'af-mlir',
   classifications:[{function_status:'ascgraph_fail',fail_stage:'af_fronted'}], log_summary:'retained error'};
-const api = async path => path.endsWith('/F1') ? fixture : {cases:[]};
+const api = async path => path.includes('/F1') && !path.includes('/cases') ? {...fixture, backends:['af-mlir']}  : {cases:[]};
 const subway = () => el('div', {});
 ''' + core[core.index('export const STAGE_LABEL'):core.index('// Offer current')].replace('export ', '')
     script += widgets[widgets.index('export function statusChip'):].replace('export ', '')

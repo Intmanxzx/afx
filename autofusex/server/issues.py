@@ -258,6 +258,15 @@ def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserv
             dimension = "performance"
             signature = performance_signature(execution["backend"], cfg["anchor"], ratio, traits)
             summary = f"kernel {ratio:.2f}x slower than {cfg['anchor']}"
+    manual = None
+    if source_id is None:
+        manual = read_db.fetch_one(conn, 'issues.manual_assignment',
+            'SELECT issue_id FROM issue_manual_assignments WHERE case_id=? AND backend=? AND npu_arch=? AND exec_id=?',
+            (execution['case_id'], execution['backend'], execution['npu_arch'], execution['exec_id']))
+        if manual:
+            return manual['issue_id']
+        conn.execute('DELETE FROM issue_manual_assignments WHERE case_id=? AND backend=? AND npu_arch=?',
+                     (execution['case_id'], execution['backend'], execution['npu_arch']))
     target_id = None
     if signature:
         from autofusex.server.issue_pairs import scope_for, scoped_signature
@@ -285,6 +294,19 @@ def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserv
         elif execution['function_status'] != 'pass' or measured or not previous or read_db.fetch_one(conn, 'issues.reconcile.4', "SELECT dimension FROM issues WHERE issue_id=?", (previous[0],))[0] != 'performance':
             conn.execute("DELETE FROM issue_current WHERE case_id=? AND backend=? AND npu_arch=?",
                          (execution['case_id'],execution['backend'],execution['npu_arch']))
+        actual = read_db.fetch_one(conn, 'issues.reconcile.actual_membership',
+            'SELECT issue_id FROM issue_current WHERE case_id=? AND backend=? AND npu_arch=?',
+            (execution['case_id'], execution['backend'], execution['npu_arch']))
+        before_id, after_id = previous[0] if previous else None, actual[0] if actual else None
+        if before_id != after_id:
+            conn.execute("INSERT INTO issue_movements(case_id,backend,npu_arch,from_issue_id,to_issue_id,exec_id,actor,source,at) "
+                         "VALUES(?,?,?,?,?,?,'system','automatic',?)", (execution['case_id'], execution['backend'],
+                         execution['npu_arch'], before_id, after_id, execution['exec_id'], now_ms()))
+            for changed_id in (before_id, after_id):
+                if changed_id:
+                    conn.execute("UPDATE issues SET membership_status=CASE WHEN duplicate_of IS NOT NULL THEN 'merged' "
+                                 "WHEN EXISTS(SELECT 1 FROM issue_current WHERE issue_id=?) THEN 'active' ELSE 'empty' END "
+                                 "WHERE issue_id=?", (changed_id, changed_id))
         if previous and previous[0] != target_id:
             event(conn,previous[0],'system','current_membership_changed',None,None,
                   f"case {execution['case_id']} {execution['backend']} → {target_id or 'none'}")
@@ -390,9 +412,10 @@ def _attach(conn, dimension, backend, sig, category, title, summary, execution, 
         number = cur.lastrowid if similar else pair_number(conn, dimension, raw_sig, scope, cur.lastrowid)
         issue_id = f"{'M' if scope == 'mlir' else ''}{DIMENSION_PREFIX[dimension]}{number}"
         conn.execute("UPDATE issues SET issue_id=?, primary_category=?, cluster_generation=2, "
-                     "comparison_scope=?,pair_no=?,treatment=? WHERE issue_no=?",
+                     "comparison_scope=?,pair_no=?,treatment=?,issue_type=? WHERE issue_no=?",
                      (issue_id, traits['primary'], scope, number,
-                      'normal' if scope == 'mlir' else 'low', cur.lastrowid))
+                      'normal' if scope == 'mlir' else 'low',
+                      ('M' if scope == 'mlir' else '') + DIMENSION_PREFIX[dimension], cur.lastrowid))
         if similar:
             conn.execute("UPDATE issues SET similar_to=?, canonical_signature=?, treatment='high', "
                          "fix_version=?,fix_sha256=?,fix_ref=? WHERE issue_id=?",
@@ -421,7 +444,17 @@ def _attach(conn, dimension, backend, sig, category, title, summary, execution, 
 
 def mark_stale(conn, case_id: int, revision: int) -> None:
     """Imported case graph replaced: its old issue memberships no longer describe the case."""
+    old_ids = [row[0] for row in read_db.fetch_all(conn, 'issues.stale_members',
+        'SELECT DISTINCT issue_id FROM issue_current WHERE case_id=?', (case_id,))]
+    conn.execute("INSERT INTO issue_movements(case_id,backend,npu_arch,from_issue_id,exec_id,actor,source,at) "
+                 "SELECT case_id,backend,npu_arch,issue_id,exec_id,'system','graph_replaced',? FROM issue_current WHERE case_id=?",
+                 (now_ms(), case_id))
+    conn.execute('DELETE FROM issue_manual_assignments WHERE case_id=?', (case_id,))
     conn.execute("DELETE FROM issue_current WHERE case_id=?", (case_id,))
+    for identity in old_ids:
+        conn.execute("UPDATE issues SET membership_status=CASE WHEN duplicate_of IS NOT NULL THEN 'merged' "
+                     "WHEN EXISTS(SELECT 1 FROM issue_current WHERE issue_id=?) THEN 'active' ELSE 'empty' END WHERE issue_id=?",
+                     (identity, identity))
     conn.execute("DELETE FROM case_comparisons WHERE case_id=?", (case_id,))
     rows = read_db.fetch_all(conn, 'issues.mark_stale.1', "SELECT DISTINCT issue_id FROM issue_cases WHERE case_id=? AND case_revision<? AND stale=0 AND issue_id IN (SELECT issue_id FROM issues WHERE frozen_at IS NULL)", (case_id, revision))
     conn.execute("UPDATE issue_cases SET stale=1 WHERE case_id=? AND case_revision<? AND issue_id IN (SELECT issue_id FROM issues WHERE frozen_at IS NULL)", (case_id, revision))
@@ -709,7 +742,10 @@ def close(store: Store, principal: Principal, issue_id: str, body: dict):
 
 def merge(store: Store, principal: Principal, issue_id: str, body: dict):
     """Fold a too-fine cluster into another; its signature keeps routing to the target."""
-    principal.require_admin()
+    from autofusex.server import issue_reports
+    import uuid
+    issue_reports.require_login(principal)
+    body = dict(body)
     target_id = body.get("into")
 
     def action(conn):
@@ -717,12 +753,27 @@ def merge(store: Store, principal: Principal, issue_id: str, body: dict):
         target = read_db.fetch_one(conn, 'issues.action.5', "SELECT * FROM issues WHERE issue_id=?", (target_id,))
         if source is None or target is None or source["issue_id"] == target["issue_id"]:
             raise IssueError("invalid", "source and target must be two existing issues", 400)
-        if source["dimension"] != target["dimension"]:
-            raise IssueError("invalid", "only issues of the same dimension can merge", 400)
-        if source['comparison_scope'] != target['comparison_scope']:
-            raise IssueError('invalid', 'general and MLIR-scoped issues cannot merge', 400)
-        if source["status"] in ACTIVE or source["frozen_at"] is not None or target["frozen_at"] is not None:
-            raise IssueError("wrong_state", "source must not be in progress and target must be open", 409)
+        if source['issue_type'] != target['issue_type']:
+            raise IssueError('invalid', 'only identical issue types can merge', 400)
+        if source['duplicate_of'] or target['duplicate_of']:
+            raise IssueError('conflict', 'issue has already been merged', 409)
+        operation_id = uuid.uuid4().hex
+        stamp = now_ms()
+        conn.execute('INSERT INTO issue_operations(operation_id,actor,kind,source_issue_id,target_issue_id,reason,at) '
+                     'VALUES(?,?,?,?,?,?,?)', (operation_id, principal.user_id, 'issue_merge', issue_id,
+                                               target_id, body.get('reason', ''), stamp))
+        conn.execute("INSERT INTO issue_movements(operation_id,case_id,backend,npu_arch,from_issue_id,to_issue_id,exec_id,actor,source,at) "
+                     "SELECT ?,case_id,backend,npu_arch,issue_id,?,exec_id,?,'issue_merge',? FROM issue_current WHERE issue_id=?",
+                     (operation_id, target_id, principal.user_id, stamp, issue_id))
+        reports = read_db.fetch_all(conn, 'issues.merge_reports',
+            'SELECT report_id,issue_id,content FROM issue_report_versions WHERE report_id IN (?,?) '
+            'ORDER BY CASE WHEN issue_id=? THEN 0 ELSE 1 END',
+            (target['current_report_id'], source['current_report_id'], target_id))
+        if source['current_report_id']:
+            content = reports[0]['content'] if len(reports) == 1 else '\n\n'.join(
+                '## ' + report['issue_id'] + '\n\n' + report['content'] for report in reports)
+            issue_reports.append_report(conn, target_id, content, principal.user_id, operation_id,
+                                        [report['report_id'] for report in reports])
         moved = conn.execute(
             "INSERT OR IGNORE INTO issue_cases(issue_id, case_id, role, npu_arch, case_revision, stale, first_exec_id, "
             "last_exec_id, added_at, backend) SELECT ?, case_id, role, npu_arch, case_revision, stale, first_exec_id, "
@@ -732,13 +783,17 @@ def merge(store: Store, principal: Principal, issue_id: str, body: dict):
                      (source["dimension"], "", source["signature"], target_id))
         conn.execute("UPDATE issue_signature_alias SET issue_id=? WHERE issue_id=?", (target_id, issue_id))
         conn.execute("UPDATE issue_current SET issue_id=? WHERE issue_id=?", (target_id,issue_id))
+        conn.execute("UPDATE issue_manual_assignments SET issue_id=? WHERE issue_id=?", (target_id,issue_id))
         conn.execute("UPDATE issues SET case_count=(SELECT COUNT(DISTINCT case_id) FROM issue_cases WHERE issue_id=? "
                      "AND role='affected'), updated_at=? WHERE issue_id=?", (target_id,now_ms(),target_id))
         _cancel_tasks(conn, issue_id)
         _set_status(conn, source, "closed", principal.user_id, "merged", target_id, duplicate_of=target_id,
-                    close_reason=f"merged into {target_id}")
+                    close_reason=f"merged into {target_id}", lease_id=None, lease_expires_at=None)
+        conn.execute("UPDATE issues SET membership_status='merged' WHERE issue_id=?", (issue_id,))
+        conn.execute("UPDATE issues SET membership_status=CASE WHEN EXISTS(SELECT 1 FROM issue_current WHERE issue_id=?) "
+                     "THEN 'active' ELSE 'empty' END WHERE issue_id=?", (target_id, target_id))
         event(conn, target_id, principal.user_id, "merged_from", None, None, f"{issue_id} (+{moved} cases)")
-        return {"issue_id": issue_id, "merged_into": target_id, "moved_cases": moved}
+        return {"issue_id": issue_id, "merged_into": target_id, "moved_cases": moved, "operation_id": operation_id}
     return idempotent(store, principal, f"merge:{issue_id}", body.pop("request_key", None), body, action)
 
 
@@ -787,12 +842,12 @@ def set_treatment(store, principal, issue_id, body):
 
 def list_issues(store, *, dimension=None, backend=None, status=None, q=None, after=None,
                 limit=50, page=None, results=None, selected_backends=None, chips=None,
-                categories=None, treatment=None, scope="all", case_q=None, comparison_scope=None):
+                categories=None, treatment=None, scope="all", case_q=None, comparison_scope=None, issue_type=None, membership_status=None, view="full", associations=True):
     from autofusex.server import issue_queries
     return issue_queries.list_issues(store, dimension=dimension, backend=backend, status=status,
         q=q, after=after, limit=limit, page=page, results=results, selected_backends=selected_backends,
         chips=chips, categories=categories, treatment=treatment, scope=scope, case_q=case_q,
-        comparison_scope=comparison_scope)
+        comparison_scope=comparison_scope, issue_type=issue_type, membership_status=membership_status, view=view, associations=associations)
 
 
 def detail(conn, issue_id: str, *, repro: bool = False) -> dict:
@@ -805,9 +860,9 @@ def _repro(conn, issue_id, backend):
     return issue_queries._repro(conn, issue_id, backend)
 
 
-def issue_detail(store: Store, issue_id: str) -> dict:
+def issue_detail(store: Store, issue_id: str, *, view="full") -> dict:
     from autofusex.server import issue_queries
-    return issue_queries.issue_detail(store, issue_id)
+    return issue_queries.issue_detail(store, issue_id, view=view)
 
 
 def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='all'):

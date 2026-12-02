@@ -52,11 +52,33 @@ PAGES.discovery = async (root, params) => {
     selection.status, selection.toolbar, colpick, list.element);
   const requestedPage = Number(params.get("page") || 1);
   const pageNumber = Number.isSafeInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  const requestedLimit = Number(params.get("limit") || 20);
+  const pageSize = [20, 50, 100].includes(requestedLimit) ? requestedLimit : 20;
+  panel.append(el("div", {class:"toolbar"}, "每页", select([[20,"20"],[50,"50"],[100,"100"]], pageSize,
+    limit => go("discovery", {...Object.fromEntries(params), limit, page:null}))));
+
   const load = async () => {
-    const page = await api("/api/cases" + qs({ ...filters, page: pageNumber, limit: 30 }));
+    const query = { ...filters, page: pageNumber, limit: pageSize };
+    const page = await api("/api/cases" + qs({...query, view:"rows"}));
     groups = page.groups;
     redraw();
-    list.update(page.page, page.total_pages, page.total);
+    list.update(page.page, page.total_pages, page.total, page.has_next);
+    const countStatus = el("div");
+    panel.append(countStatus);
+    const loadCount = async () => {
+      try {
+        const count = await api("/api/cases" + qs({...query, view:"count"}));
+        if (!panel.isConnected) return;
+        countStatus.replaceChildren();
+        if (JSON.stringify(page.data_version) === JSON.stringify(count.data_version))
+          list.update(page.page, count.total_pages, count.total);
+        else list.update(page.page, null, null, page.has_next, "数据已更新，刷新后查看总数");
+      } catch (err) {
+        if (panel.isConnected && err.name !== "AbortError") countStatus.replaceChildren(errorBox(err),
+          el("button", {onclick:loadCount}, "重试总数"));
+      }
+    };
+    void loadCount();
   };
   const updateBar = () => {
     if (selected.size || selection.busy) panel.dataset.custom = "1"; else delete panel.dataset.custom;  // keep the selection through auto refresh
