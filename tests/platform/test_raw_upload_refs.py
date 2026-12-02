@@ -73,6 +73,21 @@ def test_historical_compaction_is_dry_run_first_and_updates_summary(env):
     assert compact_success_details(store)['candidates'] == 0
 
 
+def test_detach_upload_preserves_refresh_inputs(env):
+    from autofusex.server.data_optimization import detach_redundant_uploads
+    from autofusex.server.reclassification import refresh
+    store, ingestor, principal = env
+    upload(ingestor, principal, body([item('detach-original-001', status='runtime_fail',
+        fail_stage='first_call_combined', log_summary='aclnnSign failed')]))
+    with store.write() as conn:
+        conn.execute('UPDATE executions SET classifier_version=1')
+    before = refresh(store, 'before')
+    assert detach_redundant_uploads(store)['eligible'] == 1
+    assert detach_redundant_uploads(store, apply=True)['changed'] == 1
+    assert refresh(store, 'after') == before
+    assert detach_redundant_uploads(store)['scanned'] == 0
+
+
 @pytest.mark.parametrize('payload', [{}, {'log': '', 'detail': {}, 'case': {'spec': {}}},
                                      {'log': None, 'detail': None, 'case': {'spec': None}},
                                      {'detail': {'refs': [], 'payload': 'literal'}}])

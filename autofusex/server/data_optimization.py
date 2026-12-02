@@ -12,7 +12,53 @@ from .db import fetch_all, fetch_one
 from .ingest import compact_detail_for_storage
 from .plog_summary import persist
 from .store import get_content, put_content
+from .store import canonical_json
 from .error_logs import summary
+
+
+def detach_redundant_uploads(store, *, apply=False, after=0, limit=200):
+    """Detach only uploads whose classification inputs survive verbatim.
+
+    A missing original field stays missing; never manufacture reported labels
+    from a later classifier result. Content deletion is deliberately separate.
+    """
+    if not 1 <= limit <= 5000 or after < 0:
+        raise ValueError('invalid page')
+    planned = []
+    with store.connect(readonly=True) as conn:
+        rows = fetch_all(conn, 'data_optimization.upload_page',
+            'SELECT * FROM executions WHERE exec_id>? AND raw_upload_content_id IS NOT NULL '
+            'ORDER BY exec_id LIMIT ?', (after, limit), timeout=30)
+        for row in rows:
+            original = json.loads(get_content(conn, row['raw_upload_content_id']))
+            if not original.get('function_status'):
+                continue
+            if original.get('log_summary') != row['log_summary']:
+                continue
+            log = get_content(conn, row['log_content_id']) if row['log_content_id'] else None
+            original_log = original.get('log')
+            if (original_log.encode() if original_log else None) != log:
+                continue
+            detail = get_content(conn, row['detail_content_id']) if row['detail_content_id'] else None
+            original_detail = original.get('detail')
+            if (canonical_json(original_detail) if original_detail is not None else None) != detail:
+                continue
+            # Preserve explicit null stages, and reject contradictory saved declarations.
+            status, stage = original['function_status'], original.get('fail_stage')
+            if row['reported_status'] is not None and (row['reported_status'], row['reported_stage']) != (status, stage):
+                continue
+            planned.append((row, status, stage))
+    if apply:
+        for row, status, stage in planned:
+            with store.write() as conn:
+                current = fetch_one(conn, 'data_optimization.upload_current',
+                    'SELECT * FROM executions WHERE exec_id=?', (row['exec_id'],))
+                if dict(current) != dict(row):
+                    raise ValueError('execution changed during upload migration')
+                conn.execute('UPDATE executions SET reported_status=?,reported_stage=?,raw_upload_content_id=NULL WHERE exec_id=?',
+                             (status, stage, row['exec_id']))
+    return {'scanned': len(rows), 'next_after': rows[-1]['exec_id'] if rows else after,
+            'eligible': len(planned), 'changed': len(planned) if apply else 0}
 
 
 def compact_success_details(store, *, apply: bool = False, batch_size: int = 200, after: int = 0, limit: int = 200) -> dict:

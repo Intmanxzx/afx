@@ -62,7 +62,9 @@ def compact_detail_for_storage(detail: bytes | None, *, function_status: str,
         # Legacy uploads may contain the only readable presentation evidence;
         # retain it unless the structured execution payload is present and can
         # be reconstructed by the server.
-        execution_value = value.get("contexts", {}).get("execution")
+        contexts = value.get("contexts")
+        contexts = contexts if isinstance(contexts, dict) else {}
+        execution_value = contexts.get("execution")
         structured_execution = isinstance(execution_value, dict) and "diagnostics" in execution_value
         if structured_execution:
             value.pop("shape_views", None)
@@ -70,7 +72,7 @@ def compact_detail_for_storage(detail: bytes | None, *, function_status: str,
         value.pop("stage_timeline", None)
         value.pop("lifecycle", None)
         value.pop("plog_errors", None)
-        execution = value.get("contexts", {}).get("execution", {})
+        execution = contexts.get("execution", {})
         if isinstance(execution, dict):
             execution.pop("ascir_sources", None)
             diagnostics = execution.get("diagnostics")
@@ -81,11 +83,13 @@ def compact_detail_for_storage(detail: bytes | None, *, function_status: str,
                     diagnostics = None
             if isinstance(diagnostics, dict):
                 diagnostics.pop("error", None)
-                diagnostics.pop("accuracy_evidence", None)
-                for shape in (diagnostics.get("shapes", {}) or {}).values():
+                evidence = diagnostics.pop("accuracy_evidence", None)
+                if evidence and not value.get("accuracy_evidence"):
+                    value["accuracy_evidence"] = evidence
+                shapes = diagnostics.get("shapes")
+                for shape in (shapes if isinstance(shapes, dict) else {}).values():
                     if isinstance(shape, dict):
                         shape.pop("error", None)
-                        shape.pop("basis", None)
                 execution["diagnostics"] = json.dumps(diagnostics, sort_keys=True,
                                                         separators=(",", ":"))
         # Keep a client-provided top-level evidence object for compatibility
