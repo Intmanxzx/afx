@@ -159,3 +159,22 @@ columns other than detail_content_id, complete failure detail bytes, and all
 details normalized under the retention policy. Execution count was 615,251.
 Physical garbage collection and VACUUM were then started under the backup lock;
 its final report and post-maintenance performance acceptance remain pending.
+
+## Final physical collection
+
+Final collection removed 361,667 unreachable blobs (1,146,622,455 stored bytes).
+VACUUM completed; both database integrity checks passed and the fresh audit
+reported zero unreachable blobs. Execution/case counts and task hashes matched
+across maintenance. content.db is now 2,519,265,280 bytes versus the original
+4,025,323,520 bytes (37.4% smaller). Filesystem usage after cleanup was 17 GB
+used / 24 GB available, rounded. Platform and backup timer recovered normally.
+The final runtime uses the wheel built from 0c6a274, including the evidence
+conflict fix and migration indexes.
+
+Thirty HTTP rounds after maintenance returned success for all eight endpoints.
+Warm medians (previous / final, ms): cases 17.73 / 19.23, issues 16.09 / 17.86,
+retests 578.33 / 550.09, health 14.93 / 14.21. The overview pipeline had one
+1,099.54 ms first/cold sample; isolated cold-cache comparison remains pending.
+Direct read medians for the sampled case: detail 11.49 / 0.54 ms, history
+5.43 / 3.84 ms, spec 0.255 / 0.192 ms. These are samples, not a universal bound.
+The repaired full backup workflow was restarted after these measurements.
