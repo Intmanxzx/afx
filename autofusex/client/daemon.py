@@ -210,6 +210,14 @@ class Manager:
         with (store.home/'manager.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             store.recover()
+            # Reconcile the registered local environment with the one this
+            # daemon actually runs in, so a manifest frozen by an earlier,
+            # incomplete registration cannot keep masking required libraries.
+            from autofusex.client.local_session import refresh as refresh_environment
+            try:
+                refresh_environment(store)
+            except (OSError, ValueError, sqlite3.Error):
+                pass
             with store.connect() as db:
                 db.execute("UPDATE runs SET state='needs_attention' WHERE state IN ('preparing','running','pausing','paused','draining','cancelling')")
             sockpath=_socket_path(store.home);sockpath.unlink(missing_ok=True)

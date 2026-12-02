@@ -43,3 +43,9 @@ MLIR 客户端的 staged executor 在窗口收尾时调用 `statistics(conn)`，
 验证：回归测试在旧实现上失败、修复后通过；本地窗口/增量统计测试 12 passed；MLIR 相关测试 43 passed；两张 NPU 的独立任务排空与恢复测试 2 passed。部署前暂停准入并排空已接纳用例，保存代码、队列、结果库、回执一致性备份，再替换单个文件并重启已排空的 runner。恢复后保留的 11 个 task 均完成交付（含正常无覆盖终结），平台随后返回 no_matching_tasks，因此尚未测得修复后的持续满载吞吐。
 
 MLIR 私有备份及非空窗口性能对比报告：`/home/developer/.local/share/autofusex/private/window-statistics-20261202`。本次为已安装 0.11.1 的单文件热修复，尚未发布新包；后续重装包须包含此修复。
+
+### 2026-12-02 窗口聚合补传
+
+托管 daemon heartbeat 现在按旧到新补传 retest/shared 的有限窗口聚合，不再遗漏复测窗口。确认以独立 window_aggregate_ack_v1 记录精确 payload，只有本批发送且服务端明确接受的窗口才清除 window outbox；部分接受、重试和内容变化均保留待传状态。不推进原始 fact_ack_v1；retain 遇到未确认原始事实时继续保护明细。
+
+MLIR 实际补传 103 个窗口，服务端全部接受，window outbox 清零；原始 attempt/lifecycle/stage 共 122078 条仍保留，其上传协议尚未接通，不能视作数据库整体清理已完成。daemon 已加载新模块。回归测试本地 9 passed，MLIR 确认边界测试 5 passed。私有备份位于 /home/developer/.local/share/autofusex/private/window-ack-20261202。

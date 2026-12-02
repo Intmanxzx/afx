@@ -5,11 +5,17 @@ import subprocess
 
 
 def facts(store, environment='local'):
-    with store.connect() as db:
-        row=db.execute("SELECT manifest FROM environments WHERE id=? AND state='ready'", (environment,)).fetchone()
-    if not row:
-        return None
-    manifest=json.loads(row['manifest'])
+    from autofusex.client.local_session import refresh
+    # The registered environment is reconciled with the live one first: a
+    # manifest frozen by an earlier, incomplete registration would otherwise
+    # keep probing with a broken library path and report no devices.
+    manifest=refresh(store) if environment=='local' else None
+    if manifest is None:
+        with store.connect() as db:
+            row=db.execute("SELECT manifest FROM environments WHERE id=? AND state='ready'", (environment,)).fetchone()
+        if not row:
+            return None
+        manifest=json.loads(row['manifest'])
     env=os.environ.copy();env.pop('PYTHONPATH',None);env.update(manifest['env'])
     from autofusex.client.installation import execution_env
     env = execution_env(env)

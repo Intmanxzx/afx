@@ -12,6 +12,24 @@ _EXECUTION_ENV_KEYS = (
     'LD_LIBRARY_PATH', 'PYTHONPATH', 'PATH',
 )
 
+# Colon-separated search paths. A stale registration must keep its priority
+# (it owns the compiler/toolkit selection) but must not mask entries the live
+# environment requires, e.g. a CANN upgrade needing a newer libstdc++.
+# PYTHONPATH is deliberately excluded: appending a live control-venv path could
+# shadow the registered execution packages, so imports keep "registered wins".
+_PATH_ENV_KEYS = ('LD_LIBRARY_PATH', 'PATH')
+
+
+def _merge_path(registered, live):
+    """Keep registered entries first, then append unseen live entries."""
+    entries = [item for item in (registered or '').split(os.pathsep) if item]
+    seen = set(entries)
+    for item in (live or '').split(os.pathsep):
+        if item and item not in seen:
+            entries.append(item)
+            seen.add(item)
+    return os.pathsep.join(entries)
+
 
 def _local_manifest(existing=None):
     """Register the environment needed by isolated execution runners."""
@@ -23,11 +41,41 @@ def _local_manifest(existing=None):
     manifest.setdefault('python', sys.executable)
     manifest.update(id='local', name='local')
     env = dict(manifest.get('env') or {})
-    # A daemon's login PATH must not replace the registered compiler paths.
+    # A daemon's login PATH must not replace the registered compiler paths, so
+    # registered entries keep their order and only missing entries are added.
     for key in _EXECUTION_ENV_KEYS:
-        if os.environ.get(key):
-            env.setdefault(key, os.environ[key])
+        live = os.environ.get(key)
+        if not live:
+            continue
+        if key in _PATH_ENV_KEYS:
+            merged = _merge_path(env.get(key), live)
+            if merged:
+                env[key] = merged
+        else:
+            env.setdefault(key, live)
     manifest['env'] = env
+    return manifest
+
+
+def refresh(store):
+    """Reconcile the registered local environment with the live one.
+
+    The manifest used to be written once and never revisited, so an incomplete
+    first registration (for example a daemon started from a shell without the
+    toolchain runtime library path) survived every later restart. Merging the
+    live environment repairs it without demoting registered entries.
+    """
+    with store.connect() as db:
+        row = db.execute("SELECT manifest FROM environments WHERE id='local' AND state='ready'").fetchone()
+    if row is None:
+        return None
+    registered = json.loads(row['manifest'])
+    manifest = _local_manifest(registered)
+    if manifest != registered:
+        with store.connect() as db:
+            db.execute("UPDATE environments SET manifest=? WHERE id='local'", (canonical(manifest),))
+            # Cached facts were probed with the stale environment.
+            db.execute("DELETE FROM metadata WHERE key='execution_facts'")
     return manifest
 
 

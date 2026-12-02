@@ -142,5 +142,7 @@ def retain(conn, max_windows=256):
     for (identity,) in rows:
         if conn.execute("SELECT 1 FROM fact_outbox_v1 WHERE kind='window' AND identity=?",(identity,)).fetchone():continue
         if not conn.execute('SELECT 1 FROM stage_window_aggregates_v1 WHERE window_id=?',(identity,)).fetchone():continue
+        # An aggregate ACK does not acknowledge raw stage/lifecycle delivery.
+        if conn.execute("SELECT 1 FROM fact_outbox_v1 WHERE kind IN ('stage','lifecycle','attempt') LIMIT 1").fetchone():continue
         conn.execute('DELETE FROM stage_facts_v1 WHERE window_id=?',(identity,))
         conn.execute("DELETE FROM lifecycle_v1 WHERE attempt_id IN (SELECT attempt_id FROM stage_attempts_v1 WHERE window_id=?)",(identity,))

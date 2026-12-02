@@ -157,7 +157,15 @@ def synchronize(manager, client):
     retest_child = getattr(manager, '_retest_process', None)
     if retest_child is not None and retest_child.poll() is None:
         heartbeat['daemon_request_id'] = None
-    beat=api.call('POST','/api/client/heartbeat',heartbeat, attempts=1)
+    from autofusex.client.window_sync import pending, acknowledge
+    window_database = retest_directory(store.home) / 'shared' / 'results.sqlite'
+    from autofusex.client.cleanup import retest_access
+    with retest_access(store.home):
+        windows = pending(window_database)
+        heartbeat['windows'] = windows
+        beat=api.call('POST','/api/client/heartbeat',heartbeat, attempts=1)
+        if windows:
+            acknowledge(window_database, windows, beat.get('windows_accepted', []))
     effective=api.call('GET','/api/config/me',attempts=1)
     config = effective['config']
     atomic(store.home/'task.json',config)
