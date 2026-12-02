@@ -37,6 +37,9 @@ def build_parser() -> argparse.ArgumentParser:
     optimize = sub.add_parser("compact-data", help="dry-run or apply historical success-detail compaction")
     optimize.add_argument("--apply", action="store_true", help="write compact blobs and update references")
     optimize.add_argument("--batch-size", type=int, default=200)
+    optimize.add_argument("--after", type=int, default=0, help="resume after this execution ID")
+    optimize.add_argument("--limit", type=int, default=200, help="maximum records scanned per invocation")
+    optimize.add_argument("--detach-uploads", action="store_true", help="detach provably redundant raw uploads")
 
     backup = sub.add_parser("backup", help="consistent online backup to one .tar archive")
     backup.add_argument("--out", required=True, help="directory for the archive")
@@ -132,8 +135,12 @@ def main(argv=None) -> int:
             print(json.dumps({"ok": True}))
             return 0
         if args.command == "compact-data":
-            from autofusex.server.data_optimization import compact_success_details
-            result = compact_success_details(store, apply=args.apply, batch_size=args.batch_size)
+            from autofusex.server.data_optimization import compact_success_details, detach_redundant_uploads
+            if args.detach_uploads:
+                result = detach_redundant_uploads(store, apply=args.apply, after=args.after, limit=args.limit)
+            else:
+                result = compact_success_details(store, apply=args.apply, batch_size=args.batch_size,
+                                                 after=args.after, limit=args.limit)
             print(json.dumps({"ok": True, **result}))
             return 0
     except ValueError as exc:
