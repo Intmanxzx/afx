@@ -236,3 +236,12 @@ def test_case_spec_history_survives_current_spec_replacement_and_gc(env):
         collect(conn)
         assert json.loads(get_content(conn, old)) == original['case']['spec']
         assert conn.execute('SELECT revision FROM case_spec_history WHERE spec_content_id=?', (old,)).fetchone()[0] == 1
+
+
+def test_historical_detach_preserves_unknown_extension_fields(env):
+    from autofusex.server.data_optimization import detach_redundant_uploads
+    store, ingestor, principal = env
+    upload(ingestor, principal, body([item('unknown-history-001', extra_unknown={'replay': 42})]))
+    assert detach_redundant_uploads(store, apply=True)['changed'] == 0
+    row = store.reader().execute('SELECT raw_upload_content_id FROM executions').fetchone()
+    assert json.loads(get_content(store.reader(), row[0]))['extra_unknown'] == {'replay': 42}

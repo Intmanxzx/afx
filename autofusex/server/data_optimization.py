@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 
 from .db import fetch_all, fetch_one
-from .ingest import compact_detail_for_storage
+from .ingest import compact_detail_for_storage, validate_item, UploadError
 from .plog_summary import persist
 from .store import get_content, put_content
 from .store import canonical_json
@@ -31,6 +31,13 @@ def detach_redundant_uploads(store, *, apply=False, after=0, limit=200):
             'ORDER BY exec_id LIMIT ?', (after, limit), timeout=30)
         for row in rows:
             original = json.loads(get_content(conn, row['raw_upload_content_id']))
+            try:
+                normalized = validate_item(original)
+            except (UploadError, TypeError, ValueError):
+                continue
+            if set(original) - (set(normalized) | {'capture_version'}):
+                # Unknown extension data has no proven durable replacement.
+                continue
             if not original.get('function_status'):
                 continue
             # A replaced case may still have its historical spec only in raw.
