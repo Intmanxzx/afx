@@ -91,3 +91,24 @@ These are bounded live checks during backup, not isolated load-test results.
 Cache state and background I/O were not controlled. They establish response
 parity and a useful latency sample, not a universal no-regression guarantee.
 The daily backup retry and broader cold/warm performance checks remain pending.
+
+## Retention decisions
+
+- Preserve seed and reproduction parameters. The original proposal incorrectly
+  grouped seed with local row IDs; no blanket ID-removal rule is implemented.
+- Preserve environment, evaluation configuration, execution configuration,
+  comparison state, per-shape correctness and performance measurements.
+- Preserve case specs and revision specs used by graph visualization. ASCIR
+  source text is a separate artifact; successful records can omit that text.
+- Preserve full function-failure and accuracy-failure diagnostics. In successful
+  records, nested accuracy evidence is promoted only when top-level evidence is
+  absent. Failure records may still contain both copies; deduplication must not
+  discard conflicting evidence merely because field names match.
+- Native worker error attribution is not a timestamp-only match. The client
+  selects plog files by worker PID and filters timestamps to the attempt window
+  with a one-second margin. The server requires one failed device stage and
+  matches its worker PID again. PID reuse or adjacent attempts within that margin
+  can remain ambiguous; the retained evidence supports investigation and is not
+  a proof of unique execution ownership.
+- Unknown upload extension fields have no proven replacement. Historical
+  detachment now rejects them just like the new-upload path.
