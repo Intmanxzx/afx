@@ -77,9 +77,12 @@ def test_detach_upload_preserves_refresh_inputs(env):
     from autofusex.server.data_optimization import detach_redundant_uploads
     from autofusex.server.reclassification import refresh
     store, ingestor, principal = env
-    upload(ingestor, principal, body([item('detach-original-001', status='runtime_fail',
-        fail_stage='first_call_combined', log_summary='aclnnSign failed')]))
+    original = item('detach-original-001', status='runtime_fail',
+        fail_stage='first_call_combined', log_summary='aclnnSign failed')
+    upload(ingestor, principal, body([original]))
     with store.write() as conn:
+        raw_id = put_raw_upload(conn, canonical_json(original))
+        conn.execute('UPDATE executions SET raw_upload_content_id=?', (raw_id,))
         conn.execute('UPDATE executions SET classifier_version=1')
     before = refresh(store, 'before')
     assert detach_redundant_uploads(store)['eligible'] == 1
@@ -148,7 +151,7 @@ def test_chip_count_does_not_read_execution_rows(env):
 def test_gc_traverses_upload_manifest(env):
     from autofusex.server.content_gc import audit
     store, ingestor, principal = env
-    upload(ingestor, principal, body([item('gc-manifest-001', detail={'text': 'keep'})]))
+    upload(ingestor, principal, body([item('gc-manifest-001', detail={'text': 'keep'}, extra_unknown=True)]))
     with store.write() as conn:
         orphan = put_content(conn, b'unreferenced object')
     report, dead = audit(store.reader())
@@ -181,7 +184,7 @@ def test_gc_collection_is_transactional(env):
 def test_detach_keeps_only_copy_of_historical_graph(env):
     from autofusex.server.data_optimization import detach_redundant_uploads
     store, ingestor, principal = env
-    original = item('historical-spec-001', detail={'text': 'keep'})
+    original = item('historical-spec-001', detail={'text': 'keep'}, extra_unknown=True)
     original['case']['spec'] = {'graph': {'nodes': [{'name': 'old'}]}}
     upload(ingestor, principal, body([original]))
     with store.write() as conn:

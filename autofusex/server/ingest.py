@@ -550,9 +550,14 @@ class Ingestor:
              item["accuracy_status"], item["accuracy_ref"], item["max_abs_err"], item["max_rel_err"],
              item["compile_ns"], item["kernel_ns"], item["e2e_ns"], item["log_summary"], log_id,
              item["created_at"], now_ms(), item["classifier_version"], item["failure_owner"])).lastrowid
-        # Preserve the original upload until historical case revisions have
-        # their own durable spec references (current cases may be replaced).
-        raw_id = put_raw_upload(conn, item['raw_upload'])
+        # Preserve exceptional original inputs, but avoid a second upload copy
+        # when core, log, detail and revision specs already retain everything
+        # consumed by reclassification. The original hash remains unchanged.
+        original = json.loads(item['raw_upload'])
+        redundant = (not (set(original) - set(item)) and stored_detail == raw_detail
+                     and original.get('log_summary') == item.get('log_summary')
+                     and (original.get('log') or '').encode() == (stored_log or b''))
+        raw_id = None if redundant else put_raw_upload(conn, item['raw_upload'])
         conn.execute("UPDATE executions SET upload_protocol_version=?,capture_version=?,reported_status=?,reported_stage=?,raw_upload_content_id=? WHERE exec_id=?",
                      (item['upload_protocol_version'], item['capture_version'], reported_status, reported_stage, raw_id, exec_id))
         if detail_id is not None:

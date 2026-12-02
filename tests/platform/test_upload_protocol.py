@@ -12,7 +12,8 @@ def test_old_and_new_capture_are_independent_of_transport(env):
     assert upload(ingestor,principal,payload)['accepted']==2
     rows=store.reader().execute('SELECT * FROM executions ORDER BY exec_id').fetchall()
     assert [(r['upload_protocol_version'],r['capture_version']) for r in rows]==[(2,1),(2,2)]
-    assert json.loads(get_content(store.reader(),rows[1]['raw_upload_content_id']))['capture_version']==2
+    assert rows[1]['raw_upload_content_id'] is None
+    assert rows[1]['capture_version'] == 2
     assert upload(ingestor,principal,payload)['accepted']==2
 
 def test_future_protocol_does_not_write(env):
