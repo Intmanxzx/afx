@@ -51,3 +51,43 @@ Use bounded pages, a single SQLite writer and short transactions. On a 4-core,
 list/detail/issue responses during migration and after maintenance, including
 cold and warm requests. A handful of fast HTTP responses is not a regression
 benchmark. Persist matching execution_error_summaries when changing detail IDs.
+
+## Production validation, 2026-12-02
+
+Deployment: branch codex/data-optimization, runtime commit 341f486. The deployment
+retains the previously installed environment-history and retest execution-link
+API changes. It uses three read processes on the 4-core / 4-GB server.
+Function-pass / accuracy-fail details are retained in full. Local platform
+validation passed 703 tests after combining these changes.
+
+The maintenance report recorded 427,593 unreachable blobs collected. content.db
+shrunk from 4,025,323,520 to 3,012,550,656 bytes after VACUUM. Both database
+integrity checks passed, and a fresh reference audit found zero unreachable
+blobs. The 615,105 executions, 147,389 cases and retest-task table hash were
+unchanged across maintenance. Disk usage afterward was 18 GB of 40 GB, with
+23 GB available (rounded filesystem figures).
+
+The verified pre-migration archive is retained on Oracle4 at
+/opt/afx/data-optimization-recovery/afx-platform-20261202T093045+0800.tar.
+This hard link isolates the recovery point from routine backup retention without
+copying its payload. Archive SHA-256:
+e1249fc0397e9579024699a04506374b61b50c24b685ea2ad71a0b98f3e4dd58.
+
+After deployment, retest API responses matched byte-for-byte. Environment
+history/detail parity and retest round execution links passed live checks.
+Read-only old/new-runtime comparisons against the same live database produced
+identical response hashes for cases, issues, history, spec and execution detail.
+Across 25 reads per operation, warm median times in milliseconds were:
+
+| Operation | Previous runtime | New runtime |
+| --- | ---: | ---: |
+| Cases | 10.64 | 10.12 |
+| Issues | 56.93 | 61.61 |
+| History | 5.43 | 4.06 |
+| Spec | 0.255 | 0.245 |
+| Detail | 11.49 | 11.56 |
+
+These are bounded live checks during backup, not isolated load-test results.
+Cache state and background I/O were not controlled. They establish response
+parity and a useful latency sample, not a universal no-regression guarantee.
+The daily backup retry and broader cold/warm performance checks remain pending.
