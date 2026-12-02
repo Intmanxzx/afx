@@ -103,7 +103,10 @@ export function assignmentEditor(caseId, done) {
       else Object.assign(body, {issue_type:type.value, title:title.value, report:report.value || null});
       const result = await mutate('/api/cases/' + caseId + '/issue-assignment', 'POST', body);
       await done(result.issue_id);
-    } catch (err) { error.replaceChildren(errorBox(err)); }
+    } catch (err) {
+      error.replaceChildren(errorBox(err), ...(err.status === 409
+        ? [el("button", {onclick:loadMembership}, "重新加载归属")] : []));
+    }
     finally { submit.disabled = false; }
   }}, '移动 case');
   submit.disabled = true;
