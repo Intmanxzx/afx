@@ -586,8 +586,16 @@ class Ingestor:
         compact_success = (reported_status == 'pass' and status == 'pass'
                            and item['accuracy_status'] != 'fail'
                            and compact_summary == original_summary)
+        timing_only = (stored_detail == compact_timing_detail(raw_detail)
+                       and compact_summary == original_summary
+                       and classify_failure(backend=item['backend'],
+                           declared_status=reported_status, declared_stage=reported_stage,
+                           summary=item.get('log_summary'), log=stored_log, detail=raw_detail)
+                       == classify_failure(backend=item['backend'],
+                           declared_status=reported_status, declared_stage=reported_stage,
+                           summary=item.get('log_summary'), log=stored_log, detail=stored_detail))
         redundant = (not (set(original) - set(item))
-                     and (stored_detail == raw_detail or compact_success)
+                     and (stored_detail == raw_detail or compact_success or timing_only)
                      and original.get('log_summary') == item.get('log_summary')
                      and (original.get('log') or '').encode() == (stored_log or b''))
         raw_id = None if redundant else put_raw_upload(conn, item['raw_upload'])

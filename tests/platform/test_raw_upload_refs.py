@@ -320,3 +320,17 @@ def test_timing_cleanup_keeps_worker_attribution_and_performance_metrics():
     assert 'lifecycle' not in saved and 'end_to_end_ns' not in saved
     assert 'started' not in saved['stage_timeline'][0]
     assert compact_timing_detail(canonical_json(saved)) == canonical_json(saved)
+
+
+def test_failed_upload_does_not_retain_display_timing_in_raw(env):
+    store, ingestor, principal = env
+    upload(ingestor, principal, body([item('failed-timing-001', status='runtime_fail',
+        detail={'contexts': {'execution': {'telemetry': '{"stages":{"run":10}}'}},
+                'stage_timeline': [{'state': 'failed', 'worker_pid': 7, 'started': 1,
+                                    'lease': {'device_uuid': 'npu'}}]}, log='failure evidence')]))
+    row = store.reader().execute('SELECT * FROM executions').fetchone()
+    assert row['raw_upload_content_id'] is None
+    saved = json.loads(get_content(store.reader(), row['detail_content_id']))
+    assert saved['stage_timeline'][0]['worker_pid'] == 7
+    assert 'started' not in saved['stage_timeline'][0]
+    assert get_content(store.reader(), row['log_content_id']) == b'failure evidence'
