@@ -147,3 +147,15 @@ scan of the restored pre-detail-migration database found zero conflicting
 non-failure records. Full platform regression after this change passed 707
 tests. Backup configuration now also includes the service deployment drop-in,
 so future recovery archives preserve the effective runtime path.
+
+## Historical detail migration completed
+
+The migration finished successfully: 473,005 records scanned, 361,783 changed.
+JSON bytes were 4,438,704,006 before and 1,665,176,602 afterward. Failure detail
+and log reference hashes matched before/after. A separate full-data comparison
+against the restored backup matched all rows and hashes for retest_tasks,
+cases, case_spec_history, environments, execution_shapes, issue_cases, execution
+columns other than detail_content_id, complete failure detail bytes, and all
+details normalized under the retention policy. Execution count was 615,251.
+Physical garbage collection and VACUUM were then started under the backup lock;
+its final report and post-maintenance performance acceptance remain pending.
