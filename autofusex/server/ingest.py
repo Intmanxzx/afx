@@ -612,6 +612,8 @@ class Ingestor:
                   s["max_rel_err"], s["kernel_ns"], s["e2e_ns"]) for s in item["shapes"]])
         if current and run_kind in HEAD_RUN_KINDS and self._advance_head(conn, case_id, exec_id, item, tie):
             issues.on_head(conn, case_id, exec_id, self._issue_cfg)
+            if run_kind == "retest":
+                issues.close_unclaimed_retested(conn, case_id, item["backend"], item["npu_arch"])
             return "accepted", True
         if issues.failure_dimension(item) is not None:
             if item["backend"] in self._issue_cfg["backends"]:

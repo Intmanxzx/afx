@@ -56,24 +56,30 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
         case_q, q = q.strip(), None
     query = search.visual_query(case_q, results, selected_backends or backend, chips)
     if query and results and results != 'none':
-        from autofusex.server.result_categories import category_sql
+        from autofusex.server.result_categories import filter_sql
         values = [v for v in results.split(',') if v != 'none']
-        query.head[-1] = (f"({category_sql()}) IN ({','.join('?' for _ in values)})", values)
+        query.head[-1] = filter_sql(values)
     hs, ha = query.head_sql() if query else ("1", [])
     cs, ca = query.case_sql() if query else ("1", [])
     membership = ("FROM issue_cases ic JOIN cases c ON c.case_id=ic.case_id "
-                  "JOIN executions e ON e.exec_id=ic.last_exec_id ")
+                  "CROSS JOIN executions e ON e.exec_id=COALESCE(ic.first_exec_id,ic.last_exec_id) ")
     match = "ic.issue_id=issues.issue_id AND ic.role='affected'"
     if scope == "current":
         membership = ("FROM issue_current ic JOIN cases c ON c.case_id=ic.case_id "
                       "JOIN executions e ON e.exec_id=ic.exec_id ")
         match = "ic.issue_id=issues.issue_id"
     match += f" AND ({hs}) AND ({cs})"
-    membership = membership.replace('executions e',
+    membership = membership.replace('executions e', 'executions e INDEXED BY executions_filter') if scope == 'all' else membership.replace('executions e',
         'executions e INDEXED BY executions_result_filter'
         if '(CASE' in hs and 'case_comparisons' not in hs else search.execution_source(hs))
     if not query or not query.case:
         membership = membership.replace('JOIN cases c ON c.case_id=ic.case_id ', '')
+    if scope == 'all' and 'case_comparisons' not in hs:
+        # The trigger-maintained projection contains first-failure filter fields.
+        # Avoid random lookups into the full execution history on every page.
+        membership = ('FROM issue_case_evidence e ' +
+                      ('JOIN cases c ON c.case_id=e.case_id ' if query and query.case else ''))
+        match = match.replace('ic.', 'e.')
     match_args = [*ha, *ca]
     where, args = [], []
     if comparison_scope is not None:
@@ -98,16 +104,22 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
     # A plain current-scope page only needs to test issue_current and count
     # the issues on the selected page. Materializing every current member
     # before pagination makes the default page scan the whole execution set.
-    filtered_membership = bool(query)
+    filtered_membership = bool(query) and scope == 'current'
     cohort = ""
     if filtered_membership:
         # Build matching issue membership once, rather than probing executions
         # separately for every issue in both count and page queries.
         member_predicate = match.replace("ic.issue_id=issues.issue_id", "1")
+        if where:
+            member_predicate += " AND ic.issue_id IN (SELECT issue_id FROM issues WHERE " + " AND ".join(where) + ")"
+            match_args.extend(args)
         cohort = (f"WITH matched AS MATERIALIZED (SELECT ic.issue_id, "
                   f"COUNT(DISTINCT ic.case_id) AS matched_case_count {membership} "
                   f"WHERE {member_predicate} GROUP BY ic.issue_id) ")
         where.append("issues.issue_id IN (SELECT issue_id FROM matched)")
+    elif query:
+        where.append(f"EXISTS (SELECT 1 {membership} WHERE {match})")
+        args.extend(match_args)
     elif scope == "current":
         where.append("EXISTS (SELECT 1 FROM issue_current ic WHERE ic.issue_id=issues.issue_id)")
     offset = 0
@@ -128,7 +140,7 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
         # evaluates the correlated count for every issue before the sort/limit.
         matched_count = ("(SELECT matched_case_count FROM matched WHERE matched.issue_id=issues.issue_id)"
                          if filtered_membership else
-                         f"(SELECT COUNT(DISTINCT ic.case_id) {membership} WHERE {match})")
+                         f"(SELECT COUNT(DISTINCT {'e' if 'FROM issue_case_evidence' in membership else 'ic'}.case_id) {membership} WHERE {match})")
         rows = db.fetch_all(conn, 'issues.page', cohort + f"SELECT {_ISSUE_COLUMNS}, "
             f"{matched_count} AS matched_case_count "
             f"FROM (SELECT * FROM issues {clause} ORDER BY "

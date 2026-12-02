@@ -99,6 +99,60 @@ def world(tmp_path):
     return World(tmp_path)
 
 
+def test_unclaimed_issue_closes_only_after_all_targets_pass_retest(world):
+    world.upload([item('auto-fail-1', 901, status='compile_fail', fail_stage='schedule', summary='Schedule failed'),
+                  item('auto-fail-2', 902, status='compile_fail', fail_stage='schedule', summary='Schedule failed')])
+    issue_id = issues.list_issues(world.store)['issues'][0]['issue_id']
+    world.upload([item('auto-pass-1', 901, created=2000)], kind='retest')
+    assert world.issue(issue_id)['status'] == 'open'
+    world.upload([item('auto-fuzz-2', 902, created=2000)])
+    assert world.issue(issue_id)['status'] == 'open'
+    world.upload([item('auto-pass-2', 902, created=3000)], kind='retest')
+    issue = world.issue(issue_id)
+    assert issue['status'] == 'closed'
+    assert issue['close_reason'] and issue['frozen_at'] and issue['resolved_at']
+    assert issue['current_case_count'] == 0
+    assert sum(e['kind'] == 'auto_closed_retest_passed' for e in issue['events']) == 1
+    assert len(issues.list_issues(world.store, scope='all', results='schedule', status='closed')['issues']) == 1
+    assert not issues.list_issues(world.store, scope='all', status='open')['issues']
+
+
+def test_issue_evidence_projection_tracks_reclassification_and_membership(world):
+    world.upload([item('projection-fail', 950, status='compile_fail', fail_stage='schedule', summary='Schedule failed')])
+    issue_id = issues.list_issues(world.store)['issues'][0]['issue_id']
+    with world.store.write() as conn:
+        conn.execute("UPDATE executions SET fail_stage='mlir' WHERE exec_uuid='projection-fail'")
+    assert issues.list_issues(world.store, results='mlir')['total'] == 1
+    assert issues.list_issues(world.store, results='schedule')['total'] == 0
+    world.upload([item('projection-pass', 950, created=2000)], kind='retest')
+    assert issues.list_issues(world.store, results='mlir')['total'] == 1
+    with world.store.write() as conn:
+        conn.execute("DELETE FROM issue_cases WHERE issue_id=?", (issue_id,))
+    assert not world.store.reader().execute('SELECT 1 FROM issue_case_evidence').fetchone()
+
+
+@pytest.mark.parametrize('state', ['claimed', 'released', 'summarizing', 'transferred', 'unchecked', 'unsupported'])
+def test_auto_close_preserves_workflow_and_requires_real_pass(world, state):
+    world.upload([item('guard-fail', 903, status='compile_fail', fail_stage='schedule', summary='Schedule failed')])
+    issue_id = issues.list_issues(world.store)['issues'][0]['issue_id']
+    if state in {'claimed', 'released', 'summarizing'}:
+        lease = issues.claim(world.store, world.agent, dict(request_key=world.key(), issue_id=issue_id, agent_id='guard'))
+        if state == 'released':
+            issues.release(world.store, world.agent, issue_id, dict(request_key=world.key(), lease_id=lease['lease_id']))
+        elif state == 'summarizing':
+            with world.store.write() as conn:
+                conn.execute("UPDATE issues SET status='summarizing' WHERE issue_id=?", (issue_id,))
+    extra = dict(status='compile_fail', fail_stage='mlir', summary='different failure') if state == 'transferred' else {}
+    if state == 'unchecked':
+        extra['accuracy'] = None
+    if state == 'unsupported':
+        extra['status'] = 'unsupported'
+    world.upload([item('guard-retest', 903, created=2000, **extra)], kind='retest')
+    assert world.issue(issue_id)['status'] != 'closed'
+    rows = issues.list_issues(world.store, scope='all', results='schedule', q=issue_id)['issues']
+    assert len(rows) == 1
+
+
 def test_verify_covers_all_members_before_regression(world):
     world.upload([item(f'full-{n:04d}', n, status='compile_fail', fail_stage='schedule',
                        summary='Schedule failed at 0x1f tile 32') for n in range(1, 107)])

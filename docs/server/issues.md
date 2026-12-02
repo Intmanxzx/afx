@@ -90,12 +90,21 @@ matched_case_count（筛选命中的唯一 case 数）、current_case_count（�
 case_count 保留累计唯一 case 数；列表展示匹配数 / 累计数。旧 backend 字段仅为兼容的
 首次后端，不能用于判断完整影响范围。
 
-修复页默认 scope=current、treatment=low,normal,high；不继承总览隐藏错误的默认值。
+修复页默认 scope=all、treatment=low,normal,high；不继承总览隐藏错误的默认值。
+结果与阶段按首次失败证据筛选，避免通过后的 issue 被原失败阶段筛选排除。
+首次失败的筛选字段保存在 issue_case_evidence 派生表，由关联和执行分类触发器同步，
+列表计数与分页不再逐条回查执行历史大表。查询沿用 2 秒时限。
+默认状态仍排除 resolved/closed，需查看时手动勾选“已关闭”。
 “全部 issue”清除条件，使用 scope=all，可找到已解决、忽略和已无当前失败的 issue。
 侧边面板复用总览组件；后端、芯片、结果与阶段顺序一致，随后为主算子类别、处理标签、
 修复状态。不展示具体 Op、dtype、独立精度结果。
 
 GET /api/issues/{id}/cases 支持 scope=current|history|all，默认 all 保持兼容。
+未领取（open）且从未领取、无修复或验证历史的 issue，在全部涉及目标（case、后端、芯片）
+的当前执行头均为当前 case 版本的复测、功能与精度通过，且原问题结果均为 pass 时自动关闭。
+缺失、失效、skip、转移到其他问题和普通 fuzz 通过不算全部复测通过。
+自动关闭保留 issue、关联和事件，并写入 close_reason；已领取过的 issue 继续原流程。
+
 current 只返回 issue_current 指向的普通执行头；history 返回已不属于本 issue 的历史关联；
 all 返回累计关联证据。历史行的 function_status 等字段属于 last_exec_id 证据，
 run_kind 标明是否来自候选包验证；head_* 字段和 current_issue_id 表示当前执行结果和归属。
