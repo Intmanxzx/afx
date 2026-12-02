@@ -140,3 +140,10 @@ Frequent content revision changes invalidate list response caches during the
 migration. Live requests remained successful, but issue page samples rose to
 roughly 150 ms. Final performance acceptance must be measured after migration
 and physical collection finish; these in-progress samples are not acceptance.
+
+The success-detail compactor now removes nested comparison evidence only when
+it equals the top-level copy; distinct evidence is retained. An independent
+scan of the restored pre-detail-migration database found zero conflicting
+non-failure records. Full platform regression after this change passed 707
+tests. Backup configuration now also includes the service deployment drop-in,
+so future recovery archives preserve the effective runtime path.
