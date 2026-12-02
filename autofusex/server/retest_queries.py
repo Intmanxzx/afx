@@ -14,7 +14,7 @@ from autofusex.server.issues import IssueError
 def round_tasks(store: Store, issue_id: str, round_no: int) -> list:
     return [dict(row) for row in db.fetch_all(store.reader(), 'retests.round_tasks',
         "SELECT t.task_id, c.case_key, t.npu_arch, t.required_backend AS backend, t.status, t.result, t.detail, t.attempts, t.finished_at, "
-        "e.function_status, e.fail_stage, e.accuracy_status, e.accuracy_ref, e.invalid_reason "
+        "e.exec_uuid, e.function_status, e.fail_stage, e.accuracy_status, e.accuracy_ref, e.invalid_reason "
         "FROM retest_tasks t JOIN cases c ON c.case_id=t.case_id "
         "LEFT JOIN executions e ON e.exec_id=(SELECT x.exec_id FROM retest_task_execs x "
         "JOIN executions result ON result.exec_id=x.exec_id "

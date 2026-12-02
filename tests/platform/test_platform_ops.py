@@ -614,6 +614,8 @@ def test_environment_errors_are_not_uploaded(tmp_path):
     conn.execute("CREATE TABLE contexts(id TEXT PRIMARY KEY, kind TEXT, payload TEXT)")
     conn.execute("INSERT INTO attempts(id, backend, status, error_summary) VALUES('a1','af-mlir','error',"
                  "'AttributeError: module ''triton'' has no attribute ''language''')")
+    from datetime import datetime, timezone
+    conn.execute('UPDATE attempts SET created_at=?', (datetime.now(timezone.utc).isoformat(),))
     conn.commit()
 
     class NoAPI:

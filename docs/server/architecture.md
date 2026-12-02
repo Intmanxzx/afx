@@ -4,6 +4,8 @@
 
 ## 数据与模块
 
+GET /api/cases/{case_key}/history 的 executions[] 每条记录包含 env 对象，与执行详情接口的 env 共用运行环境摘要。字段包括 cann、python、torch、torch_npu、backend_version、afx、nnsmith、os、cpu_arch、gcc、autofuse_commit、autofuse_binary、triton、device_model；未采集的值为 null。保存的环境版本优先，缺失时使用该次执行上下文中的值。用户、节点和芯片仍通过同条记录的 user_name/user_id、client_name、npu_arch 返回，对应 case 详情页中的“运行环境”。历史记录始终使用各次执行保存的环境，不会替换为客户端当前环境。
+
 | 数据库 | 内容 |
 |---|---|
 | `core.db` | 用户与 token 摘要、配置、用例与执行头、客户端、问题、复测、知识及固定源码任务 |

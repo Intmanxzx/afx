@@ -327,7 +327,7 @@ fix_version 与 fix_sha256 每次必须显式提供，补验相同候选包也�
 Agent 可以使用用户自己的 Bearer token 直接调用同一 API：
 
 - GET /api/issues/{issue_id}：读取当前 round_no 和状态。
-- GET /api/issues/{issue_id}/rounds/{round_no}/tasks：读取 task_id、status、result。
+- GET /api/issues/{issue_id}/rounds/{round_no}/tasks：读取 task_id、status、result、exec_uuid。exec_uuid 为任务关联的目标后端最新执行 UUID，与同条记录的 function_status、fail_stage 等执行状态对应；尚无关联执行时为 null。
 - POST /api/issues/{issue_id}/verify：提交选中的异常终态任务 task_ids。
 
 普通用户请求示例（task_ids 是任务 ID，不是 case ID）：
