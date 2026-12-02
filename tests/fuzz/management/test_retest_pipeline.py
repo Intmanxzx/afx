@@ -23,7 +23,7 @@ def test_refill_recovers_lost_response_without_losing_receipts(tmp_path):
     restarted = JournalAPI(api, path)
     restarted.claim_more(dict(request_key='third'))
     assert api.call.call_args.args[2]['request_key'] == 'second'
-    assert restarted.pending() == [dict(task_id=2)]
+    assert [t['task_id'] for t in restarted.pending()] == [2]
     assert 'request' not in json.loads(path.read_text())
 
 
@@ -96,6 +96,7 @@ def test_coordinator_claims_ahead_while_receipts_are_pending(tmp_path, monkeypat
             raise RuntimeError('end probe')
         return 0
     monkeypatch.setattr(retest_queue, 'synchronize', sync)
+    monkeypatch.setattr(retest_queue, 'admit_pending', lambda *args: {})
     with pytest.raises(RuntimeError, match='end probe'):
         pipeline.run(client, tmp_path)
     assert rounds == [20, 40, 40]
@@ -132,7 +133,7 @@ def test_refill_preserves_existing_tasks(tmp_path):
     journal = JournalAPI(api,tmp_path/'claims.json')
     journal.claim_more(dict(request_key='one'))
     journal.claim_more(dict(request_key='two'))
-    assert journal.pending()==[dict(task_id=1),dict(task_id=2)]
+    assert [t['task_id'] for t in journal.pending()] == [1,2]
 
 
 def test_executor_passes_client_home_to_nested_queue(tmp_path, monkeypatch):

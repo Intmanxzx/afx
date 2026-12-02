@@ -49,3 +49,13 @@ MLIR 私有备份及非空窗口性能对比报告：`/home/developer/.local/sha
 托管 daemon heartbeat 现在按旧到新补传 retest/shared 的有限窗口聚合，不再遗漏复测窗口。确认以独立 window_aggregate_ack_v1 记录精确 payload，只有本批发送且服务端明确接受的窗口才清除 window outbox；部分接受、重试和内容变化均保留待传状态。不推进原始 fact_ack_v1；retain 遇到未确认原始事实时继续保护明细。
 
 MLIR 实际补传 103 个窗口，服务端全部接受，window outbox 清零；原始 attempt/lifecycle/stage 共 122078 条仍保留，其上传协议尚未接通，不能视作数据库整体清理已完成。daemon 已加载新模块。回归测试本地 9 passed，MLIR 确认边界测试 5 passed。私有备份位于 /home/developer/.local/share/autofusex/private/window-ack-20261202。
+
+### 七天本地过期上限
+
+正常保留期内，删除必须有完整执行上传证明及对应聚合确认；生成超过七天的本地结果允许未上传即过期丢弃。七天策略独立于 cleanup.runs_days，设为 0 不关闭硬过期。结果按 attempt.created_at 判断，不使用上传重试或 receipt 最近修改时间续期。新领取任务固定首次领取请求时间。
+
+过期结果不再上传；未结束的平台复测通过 local_retention_expired 原因终结，保留少量任务/lease 标识重试回执，不伪造成功结果或 ACK。清理不修改服务端已经保存的数据、客户端身份或凭据。丢弃未上传数据意味着服务器以后无法补回该份本地明细。
+
+清理按有限批次进行，遇到执行/上传占用锁先延迟；后台未运行时不会清理，因此七天是过期资格，不是保证在第七天精确时刻物理删除。长跑 Fuzz 不因任务年龄超过七天被停止，新生成的数据不随旧结果删除。SQLite 删除释放的页可复用，不执行在线 VACUUM，也不保证数据库文件立即缩小。
+
+上传游标依赖 rowid；清理前保存高水位并安装写入触发器，防止删空数据库后新结果复用旧 rowid 而被上传游标跳过。

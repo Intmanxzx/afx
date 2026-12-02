@@ -6,6 +6,7 @@ owns one queue at a time, so separate retest batches cannot multiply workers.
 import json
 import logging
 from pathlib import Path
+import shutil
 import signal
 import threading
 import time
@@ -17,6 +18,8 @@ from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
 
 MAX_OUTSTANDING = 60
 REFILL_BELOW = 40
+MIN_FREE_BYTES = 2 * 1024**3
+RETRY_MAX = 30.0
 TERMINAL = {'completed', 'cancelled', 'interrupted'}
 
 
@@ -102,8 +105,11 @@ def enabled(home):
 
 
 def unfinished(home, tasks):
+    from autofusex.client.retest_queue import expired as expired_task
     count = 0
     for task in tasks:
+        if expired_task(task):
+            continue
         path = retest_directory(home) / ('task-' + str(task['task_id']) + '.json')
         if not path.exists():
             count += 1
@@ -117,10 +123,31 @@ def unfinished(home, tasks):
     return count
 
 
+def transient(exc):
+    import urllib.error
+    import http.client
+    from autofusex.client.platform_transport import APIError
+    if isinstance(exc, APIError):
+        return exc.status in {408, 425, 429} or 500 <= exc.status < 600
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in {408, 425, 429} or 500 <= exc.code < 600
+    return isinstance(exc, (urllib.error.URLError, ConnectionError, TimeoutError,
+                            http.client.RemoteDisconnected, http.client.IncompleteRead))
+
+
+class SingleAttempt:
+    """Bound transport retries while retaining the enclosing durable journal."""
+    def __init__(self, api):
+        self.api = api
+
+    def call(self, method, route, body=None, **kwargs):
+        return self.api.call(method, route, body, **dict(kwargs, attempts=1))
+
+
 def run(client, home):
     from autofusex.client.cleanup import retest_access
     from autofusex.client.platform_transport import fresh_installed
-    from autofusex.client.retest_queue import synchronize
+    from autofusex.client.retest_queue import synchronize, admit_pending, expire_pending, expired
     home = Path(home)
     # Admission/upload holds the retention reader lock in synchronize().
     # The executor owns its queue inode; retaining a global reader for this
@@ -134,7 +161,12 @@ def run(client, home):
         resolve_resources(home, spec)
         runtime = dict(budget=budget_for(spec), devices=list(client.devices), timeout=spec['execution']['timeout'])
     executor = Executor(runtime, home=home)
-    next_claim = 0.0
+    from autofusex.client.platform_retests import JournalAPI
+    transport = client.api.api if isinstance(client.api, JournalAPI) else None
+    if transport is not None:
+        client.api.api = SingleAttempt(transport)
+    next_claim = next_delivery = 0.0
+    claim_delay = delivery_delay = 1.0
     previous = signal.getsignal(signal.SIGTERM)
     def terminate(signum, frame):
         raise KeyboardInterrupt
@@ -143,37 +175,59 @@ def run(client, home):
         while True:
             with retest_access(home):
                 executor.check()
-                tasks = client.api.pending()
+                tasks = expire_pending(client, home, client.api.pending())
                 accepting = enabled(home)
-                if accepting and time.monotonic() >= next_claim and len(tasks) <= MAX_OUTSTANDING - 20 and unfinished(home, tasks) < REFILL_BELOW:
-                    env = client.identity()
-                    installed = fresh_installed()
-                    Store(home).put('retest_activity', dict(
-                        phase='claiming' if installed else 'unavailable', at=time.time(),
-                        supported=list(installed),
-                        unavailable=[b for b in ('eager-npu', 'triton-npu', 'af-mlir', 'af-legacy') if b not in installed]))
-                    if not installed:
-                        from autofusex.client.retest_queue import reject_changed_task
-                        for task in tasks:
-                            reject_changed_task(client, task, installed)
-                        return
-                    result = client.api.claim_more(dict(request_key='claim-' + str(uuid.uuid4()),
-                        machine_id=env.get('installation_id') or __import__('socket').gethostname(),
-                        npu_arch=env.get('device_model') or 'unknown', installed=installed,
-                        case_sources=['nnsmith', 'baize_torch'], coverage_environment=env, limit=20, group_case=True))
-                    next_claim = time.monotonic() + (5 if not result['tasks'] else 0)
-                    tasks = client.api.pending()
-                    activity = Store(home).get('retest_activity')
-                    activity.update(phase='executing' if tasks else 'no_matching_tasks', at=time.time())
-                    Store(home).put('retest_activity', activity)
+                if accepting:
+                    admit_pending(client, home, executor, tasks)
+                try:
+                    if accepting and shutil.disk_usage(home).free >= MIN_FREE_BYTES and time.monotonic() >= next_claim and len(tasks) <= MAX_OUTSTANDING - 20 and unfinished(home, tasks) < REFILL_BELOW:
+                        env = client.identity()
+                        installed = fresh_installed()
+                        Store(home).put('retest_activity', dict(
+                            phase='claiming' if installed else 'unavailable', at=time.time(),
+                            supported=list(installed),
+                            unavailable=[b for b in ('eager-npu', 'triton-npu', 'af-mlir', 'af-legacy') if b not in installed]))
+                        if not installed:
+                            from autofusex.client.retest_queue import reject_changed_task
+                            for task in tasks:
+                                reject_changed_task(client, task, installed)
+                            return
+                        result = client.api.claim_more(dict(request_key='claim-' + str(uuid.uuid4()),
+                            machine_id=env.get('installation_id') or __import__('socket').gethostname(),
+                            npu_arch=env.get('device_model') or 'unknown', installed=installed,
+                            case_sources=['nnsmith', 'baize_torch'], coverage_environment=env, limit=20, group_case=True))
+                        claim_delay = 1.0
+                        next_claim = time.monotonic() + (5 if not result['tasks'] else 0)
+                        tasks = client.api.pending()
+                        admit_pending(client, home, executor, tasks)
+                        activity = Store(home).get('retest_activity')
+                        activity.update(phase='executing' if tasks else 'no_matching_tasks', at=time.time())
+                        Store(home).put('retest_activity', activity)
+                except Exception as exc:
+                    if not transient(exc):
+                        raise
+                    next_claim = time.monotonic() + claim_delay
+                    claim_delay = min(RETRY_MAX, claim_delay * 2)
+                    logging.warning('retest claim deferred: %s', exc)
                 if not tasks or not any(t.get('case_source', 'nnsmith') in {'nnsmith', 'baize_torch'} for t in tasks):
-                    return
+                    if time.monotonic() >= next_claim:
+                        return
                 if not accepting:
                     executor.cancel()
                     executor.close()
-                finished = synchronize(client, home, executor=executor, tasks=tasks)
-                if finished:
-                    logging.info('retest receipts completed: %s; outstanding: %s', finished, len(client.api.pending()))
+                if time.monotonic() >= next_delivery:
+                    try:
+                        finished = synchronize(client, home, executor=executor, tasks=tasks)
+                    except Exception as exc:
+                        if not transient(exc):
+                            raise
+                        next_delivery = time.monotonic() + delivery_delay
+                        delivery_delay = min(RETRY_MAX, delivery_delay * 2)
+                        logging.warning('retest delivery deferred: %s', exc)
+                    else:
+                        delivery_delay = 1.0
+                        if finished:
+                            logging.info('retest receipts completed: %s; outstanding: %s', finished, len(client.api.pending()))
                 if not accepting:
                     return
             # Short wake-up while execution proceeds; no per-batch restart.
@@ -182,5 +236,9 @@ def run(client, home):
         executor.cancel()
         raise
     finally:
-        executor.close()
-        signal.signal(signal.SIGTERM, previous)
+        try:
+            executor.close()
+        finally:
+            if transport is not None:
+                client.api.api = transport
+            signal.signal(signal.SIGTERM, previous)

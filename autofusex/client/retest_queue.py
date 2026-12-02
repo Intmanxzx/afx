@@ -1,6 +1,7 @@
 """Submit platform retests to the active run; never launch another executor."""
 import json
 import uuid
+import time
 from dataclasses import asdict
 from pathlib import Path
 
@@ -11,6 +12,53 @@ from autofusex.workloads.fuzz.contracts import Seed
 from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
 from autofusex.execution.scheduling.budgets import read_policy
 from autofusex.client.paths import retest_directory
+
+
+MAX_LOCAL_AGE = 7 * 86400
+
+
+def expired(task, now=None):
+    return bool(task.get('expired')) or (task.get('claimed_at') is not None and
+        (time.time() if now is None else now) - task['claimed_at'] >= MAX_LOCAL_AGE)
+
+
+def expire_pending(client, home, tasks):
+    """Fence execution before shrinking claims; retention owns payload deletion."""
+    result = []
+    for task in tasks:
+        record = retest_directory(home) / ('task-' + str(task['task_id']) + '.json')
+        saved = json.loads(record.read_text()) if record.exists() else {}
+        if saved and saved.get('lease_id') == task.get('lease_id'):
+            origin = saved.get('created_at', task.get('claimed_at', record.stat().st_mtime))
+            if 'created_at' not in saved:
+                saved['created_at'] = origin
+                atomic(record, saved)
+            task = dict(task, claimed_at=min(origin, task.get('claimed_at', origin)))
+        if expired(task):
+            if saved and saved.get('lease_id') == task.get('lease_id') and Path(saved['queue']).exists():
+                ledger = TaskLedger(saved['queue'])
+                with ledger._connection() as db:
+                    ids = [r[0] for r in db.execute("SELECT id FROM tasks WHERE state IN ('pending','running')")
+                           if r[0] in saved.get('task_ids', [])]
+                for identity in ids:
+                    ledger.stop(identity)
+            from autofusex.client.platform_retests import JournalAPI
+            if isinstance(client.api, JournalAPI):
+                client.api.expire(task['task_id'], task['lease_id'], task.get('claimed_at', 0))
+            task = dict(task_id=task['task_id'], lease_id=task['lease_id'],
+                case_source=task.get('case_source', 'nnsmith'), claimed_at=task.get('claimed_at', 0),
+                expired=True, terminal_reason='local_retention_expired')
+        result.append(task)
+    return result
+
+
+def finish_expired(client, tasks):
+    for task in tasks:
+        if expired(task):
+            client.api.call('POST', f"/api/client/retests/{task['task_id']}/complete", {
+                'request_key': f"expired-{task['task_id']}-{task['lease_id']}",
+                'lease_id': task['lease_id'], 'exec_uuids': [], 'installed': {},
+                'terminal_reason': 'local_retention_expired'})
 
 
 def submit(home, task, *, independent=False):
@@ -60,6 +108,7 @@ def _submit(home, task, *, independent=False):
     saved = dict(task_class=task.get('run_kind') or 'retest', priority=task.get('priority', {'verify':100,'regress':80}.get(task.get('run_kind'),50)), lease_id=task['lease_id'], queue=str(ledger.path), database=binding['database'], evidence_version=1,
                  task_ids=[t[3] for t in tasks], devices=ex['devices'],
                  specifications=[(str(t[0]), asdict(t[1]), asdict(t[2]), t[3]) for t in tasks])
+    saved['created_at'] = task.get('claimed_at', time.time())
     atomic(record, saved)
     return admit(record, saved)
 
@@ -98,6 +147,7 @@ def standalone(store, task, record):
     saved = dict(task_class=task.get('run_kind') or 'retest', priority=task.get('priority', {'verify':100,'regress':80}.get(task.get('run_kind'),50)), lease_id=task['lease_id'], queue=str(ledger.path), database=str(directory/'results.sqlite'),
                  evidence_version=1, standalone=True, task_ids=[t[3] for t in tasks], devices=devices, timeout=ex.get('timeout', '120s'),
                  specifications=[(str(t[0]), asdict(t[1]), asdict(t[2]), t[3]) for t in tasks])
+    saved['created_at'] = task.get('claimed_at', time.time())
     atomic(record, saved)
     return admit(record, saved)
 
@@ -146,6 +196,44 @@ def completed(saved):
     return [row['attempt_id'] for row in rows]
 
 
+def admit_pending(client, home, executor, tasks):
+    """Resume durable claims without network work or holding the pool lock."""
+    from autofusex.client.cleanup import retest_access
+    from autofusex.client.platform_transport import fresh_installed, task_package_changed
+    prepared = {}
+    fresh = []
+    installed = None
+    recovered = getattr(executor, '_admitted_receipts', None)
+    if not isinstance(recovered, set):
+        recovered = executor._admitted_receipts = set()
+    recovered.intersection_update((t['task_id'], t.get('lease_id')) for t in tasks)
+    with retest_access(home):
+        for task in tasks:
+            if expired(task) or task.get('case_source', 'nnsmith') != 'nnsmith':
+                continue
+            record = retest_directory(home) / ('task-' + str(task['task_id']) + '.json')
+            saved = json.loads(record.read_text()) if record.exists() else {}
+            if saved and saved.get('lease_id') == task.get('lease_id'):
+                if not saved.get('delivered') and (task['task_id'], task['lease_id']) not in recovered:
+                    saved = admit(record, saved)
+            else:
+                if installed is None:
+                    installed = fresh_installed()
+                backend = task.get('required', {}).get('backend')
+                if not installed or (backend and backend not in installed) or task_package_changed(task, installed):
+                    continue
+                saved = submit(home, task, independent=True)
+            if (task['task_id'], task['lease_id']) not in recovered:
+                fresh.append(saved)
+            recovered.add((task['task_id'], task['lease_id']))
+            prepared[task['task_id']] = saved
+        # If the executor discarded an empty queue during enqueue, registration
+        # below wakes it again. Probes and disk preparation need no pool mutex.
+        if fresh:
+            executor.submit_all(fresh)
+    return prepared
+
+
 def synchronize(client, home, *, executor=None, tasks=None):
     """Coordinate remote leases and receipts without starting execution processes."""
     from autofusex.client.upgrade_drain import BUSY
@@ -159,6 +247,12 @@ def synchronize(client, home, *, executor=None, tasks=None):
 def _synchronize(client, home, *, executor=None, tasks=None):
     from autofusex.client.platform_transport import Mapper, upload_new, fresh_installed
     from autofusex.client.daemon import request
+    if tasks is not None:
+        tasks = expire_pending(client, home, tasks)
+        finish_expired(client, tasks)
+        tasks = [task for task in tasks if not expired(task)]
+        if not tasks:
+            return 0
     installed = fresh_installed()
     with Store(home).connect() as db:
         if db.execute("SELECT 1 FROM runs WHERE state IN ('preparing','draining','cancelling','needs_attention') LIMIT 1").fetchone():
@@ -176,25 +270,12 @@ def _synchronize(client, home, *, executor=None, tasks=None):
             'machine_id': env.get('installation_id') or __import__('socket').gethostname(),
             'npu_arch': env.get('device_model') or 'unknown',
             'installed': installed, 'case_sources': ['nnsmith', 'baize_torch'], 'coverage_environment': env, 'limit': 20, 'group_case': True})['tasks']
-    prepared = {}
-    from contextlib import nullcontext
-    with executor.condition if executor is not None else nullcontext():
+    prepared = admit_pending(client, home, executor, tasks) if executor is not None else {}
+    if executor is None:
         for task in tasks:
-            if (executor is not None or task.get('execution_group')) and task['case_source'] == 'nnsmith':
-                if reject_changed_task(client, task, installed):
-                    continue
-                record = retest_directory(home) / ('task-' + str(task['task_id']) + '.json')
-                saved = json.loads(record.read_text()) if record.exists() else {}
-                if executor is not None and saved.get('lease_id') == task['lease_id']:
-                    prepared[task['task_id']] = saved
-                elif executor is not None:
-                    # Admission runs in the registered execution environment,
-                    # where symbolic device selections can be resolved.
-                    prepared[task['task_id']] = submit(home, task, independent=True)
-                else:
+            if task.get('execution_group') and task['case_source'] == 'nnsmith':
+                if not reject_changed_task(client, task, installed):
                     prepared[task['task_id']] = request(home, {'action': 'platform_retest', 'task': task})
-        if executor is not None:
-            executor.submit_all(prepared.values())
     finished = 0
     for task in tasks:
         if task['case_source'] == 'baize_torch':
@@ -208,6 +289,8 @@ def _synchronize(client, home, *, executor=None, tasks=None):
             finished += 1
             continue
         if executor is not None and task['task_id'] not in prepared:
+            if reject_changed_task(client, task, installed):
+                finished += 1
             continue
         saved = prepared.get(task['task_id']) or request(home, {'action': 'platform_retest', 'task': task})
         if saved.get('delivered'):
@@ -225,11 +308,12 @@ def _synchronize(client, home, *, executor=None, tasks=None):
             if reason == 'no_autofuse_coverage' and saved.get('evidence_version') == 1 and not evidence:
                 continue
             observed_environment = next((e['environment'] for e in evidence if e.get('environment')), env)
-            client.api.call('POST', f"/api/client/retests/{task['task_id']}/complete", {
+            completion = client.api.call('POST', f"/api/client/retests/{task['task_id']}/complete", {
                 'request_key': f"terminal-{task['task_id']}-{task['lease_id'][:8]}",
                 'lease_id': task['lease_id'], 'exec_uuids': [], 'installed': installed,
                 'terminal_reason': reason[:500], 'coverage_environment': observed_environment,
                 'coverage_evidence': evidence})
+            saved['completion_state'] = completion.get('state', completion.get('result'))
             saved['delivered'] = True
             atomic(retest_directory(home) / ('task-' + str(task['task_id']) + '.json'), saved)
             finished += 1
@@ -257,6 +341,13 @@ def _synchronize(client, home, *, executor=None, tasks=None):
                 run_override={'run_uuid': task['run_uuid'][:64], 'kind': task['run_kind']})
         finally:
             mapper.conn.close()
+        if any(statuses.get(i) == 'expired' for i in auxiliary + ids):
+            # Persist the terminal retry before attempting its HTTP completion.
+            task = dict(task, expired=True)
+            expired_tasks = expire_pending(client, home, [task])
+            finish_expired(client, expired_tasks)
+            finished += 1
+            continue
         # Permanent upload failures must release the lease instead of filling
         # the admission window forever. Preserve the reason, not a test result.
         failed = {i: statuses[i] for i in dict.fromkeys(auxiliary + ids)
@@ -268,10 +359,11 @@ def _synchronize(client, home, *, executor=None, tasks=None):
                     'SELECT reason FROM rejected WHERE attempt_id=?', (identity,)).fetchone()
                 details.append(str(row[0]) if row else status)
             reason = 'upload_failed: ' + '; '.join(sorted(set(details)))
-            client.api.call('POST', f"/api/client/retests/{task['task_id']}/complete", {
+            completion = client.api.call('POST', f"/api/client/retests/{task['task_id']}/complete", {
                 'request_key': f"upload-failed-{task['task_id']}-{task['lease_id'][:8]}",
                 'lease_id': task['lease_id'], 'exec_uuids': [], 'installed': installed,
                 'terminal_reason': reason[:500], 'coverage_environment': env})
+            saved['completion_state'] = completion.get('state', completion.get('result'))
             saved['delivered'] = True
             atomic(retest_directory(home) / ('task-' + str(task['task_id']) + '.json'), saved)
             finished += 1
@@ -279,13 +371,23 @@ def _synchronize(client, home, *, executor=None, tasks=None):
         uploaded = [i for i in ids if statuses.get(i) in {'accepted', 'duplicate'}]
         if len(uploaded) != len(ids) or any(statuses.get(i) not in {'accepted','duplicate'} for i in auxiliary):
             continue
+        # Receipt-local proof includes reference/baseline attempts. Commit before
+        # completion: a lost response or lease_lost must not erase upload proof.
+        saved['uploaded_exec_uuids'] = list(dict.fromkeys(auxiliary + ids))
+        atomic(retest_directory(home) / ('task-' + str(task['task_id']) + '.json'), saved)
         if reject_changed_task(client, task, installed):
             finished += 1
             continue
-        client.api.call('POST', f"/api/client/retests/{task['task_id']}/complete", {
+        completion = client.api.call('POST', f"/api/client/retests/{task['task_id']}/complete", {
             'request_key': f"complete-{task['task_id']}-{task['lease_id'][:8]}",
             'lease_id': task['lease_id'], 'exec_uuids': uploaded, 'installed': installed,
             'coverage_environment': env})
+        saved['completion_state'] = completion.get('state', completion.get('result'))
+        # A normal completion reply acknowledges the task's executions. The
+        # journal synthesizes lease_lost; that is final, but is NOT delivery proof.
+        if (completion.get('state') in {'completed', 'done'} or
+                (completion.get('task_id') == task['task_id'] and 'result' in completion)) and completion.get('state') != 'lease_lost':
+            saved['delivered_exec_uuids'] = list(saved['uploaded_exec_uuids'])
         saved['delivered'] = True
         atomic(Path(home) / 'retest' / ('task-' + str(task['task_id']) + '.json'), saved)
         finished += 1
