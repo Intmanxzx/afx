@@ -880,6 +880,21 @@ CREATE INDEX executions_result_filter ON executions(({category_sql().replace('e.
 CREATE INDEX execution_heads_exec ON execution_heads(exec_id,case_id,backend,npu_arch);
 """))
 
+CORE.append((50, """
+CREATE TABLE case_spec_history(
+  case_id INTEGER NOT NULL REFERENCES cases(case_id),
+  revision INTEGER NOT NULL,
+  spec_content_id INTEGER NOT NULL,
+  PRIMARY KEY(case_id,revision,spec_content_id)
+) WITHOUT ROWID;
+INSERT INTO case_spec_history(case_id,revision,spec_content_id)
+SELECT case_id,case_revision,spec_content_id FROM cases WHERE spec_content_id IS NOT NULL;
+CREATE TRIGGER preserve_case_spec_before_update BEFORE UPDATE OF spec_content_id,case_revision ON cases
+WHEN OLD.spec_content_id IS NOT NULL BEGIN
+ INSERT OR IGNORE INTO case_spec_history VALUES(OLD.case_id,OLD.case_revision,OLD.spec_content_id);
+END;
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

@@ -497,6 +497,10 @@ class Ingestor:
             return ("duplicate" if existing[0] == item["content_hash"] else "conflict"), False
         reported_status, reported_stage = item['function_status'], item['fail_stage']
         case_id, revision, current = self._case(conn, item["case"], tie)
+        if item['case']['spec'] is not None:
+            spec_id = put_content(conn, item['case']['spec'])
+            conn.execute('INSERT OR IGNORE INTO case_spec_history VALUES(?,?,?)',
+                         (case_id, revision, spec_id))
         # Classification is server authoritative. Detail contains the raw
         # client execution record, including error_stage and diagnostics.
         raw_detail = item.get("detail")

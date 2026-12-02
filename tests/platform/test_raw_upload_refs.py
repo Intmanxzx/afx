@@ -205,3 +205,19 @@ def test_compaction_promotes_nested_evidence_and_keeps_comparison_basis():
     diag = json.loads(out['contexts']['execution']['diagnostics'])
     assert 'accuracy_evidence' not in diag
     assert diag['shapes']['0']['basis'] == 'cpu'
+
+
+def test_case_spec_history_survives_current_spec_replacement_and_gc(env):
+    from autofusex.server.content_gc import collect
+    store, ingestor, principal = env
+    original = item('durable-spec-001')
+    original['case']['spec'] = {'graph': {'nodes': [{'name': 'historic'}]}}
+    upload(ingestor, principal, body([original]))
+    with store.write() as conn:
+        old = conn.execute('SELECT spec_content_id FROM cases').fetchone()[0]
+        new = put_content(conn, canonical_json({'graph': {'nodes': [{'name': 'replacement'}]}}))
+        conn.execute('UPDATE executions SET raw_upload_content_id=NULL')
+        conn.execute('UPDATE cases SET spec_content_id=?,case_revision=case_revision+1', (new,))
+        collect(conn)
+        assert json.loads(get_content(conn, old)) == original['case']['spec']
+        assert conn.execute('SELECT revision FROM case_spec_history WHERE spec_content_id=?', (old,)).fetchone()[0] == 1
