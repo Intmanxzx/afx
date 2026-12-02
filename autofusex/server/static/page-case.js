@@ -95,10 +95,22 @@ PAGES.case = async (root, params) => {
       el("td", {}, statusChip(e)), el("td", {}, e.user_name || e.user_id), el("td", {}, e.client_name || "—"),
       el("td", {}, `#${e.run_id}`, e.run_kind !== "fuzz" ? el("span", { class: "chip info", style: { marginLeft: "4px" } }, { retest: "复测", verify: "验证", regress: "回归", import: "导入" }[e.run_kind] || e.run_kind) : null),
       el("td", { class: "small" }, `rev ${e.case_revision}`), el("td", { class: "small" }, time(e.created_at)))));
-    more.replaceChildren(cursor ? el("button", { onclick: async () => {
-      const page = await api(`/api/cases/${encodeURIComponent(key)}/history?view=rows&limit=20&after=${cursor}`);
-      executions = executions.concat(page.executions); cursor = page.next_cursor; drawHistory();
-    } }, "加载更多") : el("span", { class: "muted small" }, "已显示全部"));
+    const loadMore = el("button", { onclick: async () => {
+      if (loadMore.disabled) return;
+      loadMore.disabled = true;
+      more.replaceChildren(loadMore);
+      try {
+        const page = await api(`/api/cases/${encodeURIComponent(key)}/history?view=rows&limit=20&after=${cursor}`);
+        if (!root.isConnected) return;
+        executions = executions.concat(page.executions); cursor = page.next_cursor; drawHistory();
+      } catch (err) {
+        if (root.isConnected && err.name !== "AbortError") {
+          loadMore.textContent = "重试加载更多";
+          more.replaceChildren(errorBox(err), loadMore);
+        }
+      } finally { loadMore.disabled = false; }
+    } }, "加载更多");
+    more.replaceChildren(cursor ? loadMore : el("span", { class: "muted small" }, "已显示全部"));
   };
   compare(); drawHistory();
   const loadSpec = async () => {
