@@ -257,3 +257,19 @@ def test_migration_pages_use_sparse_execution_indexes(env):
         plan = conn.execute('EXPLAIN QUERY PLAN SELECT * FROM executions WHERE exec_id>? AND '
                             + predicate + ' ORDER BY exec_id LIMIT ?', (0, 200)).fetchall()
         assert any(index in row[3] for row in plan), plan
+
+
+def test_historical_compaction_rejects_changed_classification(env, monkeypatch):
+    from autofusex.server.data_optimization import compact_success_details
+    from autofusex.server import failure_attribution
+    store, ingestor, principal = env
+    upload(ingestor, principal, body([item('classification-parity-001')]))
+    original = canonical_json({'stage_timeline': [{'state': 'finished'}]})
+    with store.write() as conn:
+        old_id = put_content(conn, original)
+        conn.execute('UPDATE executions SET detail_content_id=?', (old_id,))
+    def classify(**inputs):
+        return ('runtime_fail' if 'stage_timeline' in json.loads(inputs['detail']) else 'pass', None, None, 13)
+    monkeypatch.setattr(failure_attribution, 'classify', classify)
+    assert compact_success_details(store, apply=True)['changed'] == 0
+    assert store.reader().execute('SELECT detail_content_id FROM executions').fetchone()[0] == old_id
