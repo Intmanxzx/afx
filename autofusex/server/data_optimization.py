@@ -86,7 +86,7 @@ def compact_success_details(store, *, apply: bool = False, batch_size: int = 200
         raise ValueError('limit must be 1..5000 and after nonnegative')
     with store.connect(readonly=True) as conn:
         rows = fetch_all(conn, 'data_optimization.compact_success_details',
-            "SELECT exec_id,detail_content_id,log_content_id,log_summary,accuracy_status "
+            "SELECT exec_id,detail_content_id,log_content_id,log_summary,accuracy_status,backend,reported_status,reported_stage,fail_stage "
             "FROM executions WHERE function_status='pass' AND detail_content_id IS NOT NULL "
             "AND exec_id>? ORDER BY exec_id LIMIT ?", (after, limit))
         for row in rows:
@@ -98,6 +98,13 @@ def compact_success_details(store, *, apply: bool = False, batch_size: int = 200
             if compact == raw:
                 continue
             log = get_content(conn, row['log_content_id']) if row['log_content_id'] else None
+            from .failure_attribution import classify
+            inputs = dict(backend=row['backend'],
+                          declared_status=row['reported_status'] or 'pass',
+                          declared_stage=row['reported_stage'] if row['reported_status'] else row['fail_stage'],
+                          summary=row['log_summary'], log=log)
+            if classify(**inputs, detail=raw) != classify(**inputs, detail=compact):
+                continue
             log_text = log.decode(errors='replace') if log else None
             old_summary = summary(json.loads(raw), log_text, row['log_summary'])
             new_summary = summary(json.loads(compact), log_text, row['log_summary'])
