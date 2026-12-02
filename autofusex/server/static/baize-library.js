@@ -49,13 +49,16 @@ export function baizeLibrary(params) {
       for(const key of ['q','user','op','category','dtype'])if(params.has(key))query.set(key,params.get(key));
       return (await api('/api/baize/selection?'+query)).case_keys;
     },onchange:updateSelection});
+  let loadVersion = 0;
   async function load() {
+    const ticket = ++loadVersion;
     summary.hidden=false;
     summary.textContent='正在加载…';
     try {
       const query=new URLSearchParams({limit:'50'});
       for(const key of ['q','user','op','category','dtype','page']) if(params.has(key))query.set(key,params.get(key));
       const result=await api('/api/baize/imports?'+query);
+      if (ticket !== loadVersion || !panel.isConnected) return;
       const reset = () => change({state:null,user:null,op:null,category:null,dtype:null});
       const selectAll = () => change(Object.fromEntries(['user','category','dtype'].map(key=>[key,result.facets[key].join(',')||'none'])));
       rows.replaceChildren();body.replaceChildren(filterActions('全部', selectAll,
@@ -80,7 +83,11 @@ export function baizeLibrary(params) {
       if(!result.total)rows.append(el('tr',{},el('td',{colSpan:6,class:'empty'},'暂无匹配用例')));
       list.update(result.page,result.total_pages,result.total);
       updateSelection();
-    } catch(error) {summary.hidden=false;summary.textContent=error.message;}
+    } catch(error) {
+      if (ticket !== loadVersion || !panel.isConnected || error.name === "AbortError") return;
+      summary.hidden=false;
+      summary.replaceChildren(error.message, el("button", {onclick:load}, "重试"));
+    }
   }
   panel.append(el('h2',{},'Baize 用例库'),filters,selection.toolbar,selection.status,summary,list.element);
   return {panel,refresh:load};
