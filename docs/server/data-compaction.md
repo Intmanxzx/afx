@@ -112,3 +112,31 @@ The daily backup retry and broader cold/warm performance checks remain pending.
   a proof of unique execution ownership.
 - Unknown upload extension fields have no proven replacement. Historical
   detachment now rejects them just like the new-upload path.
+
+## Follow-up migration validation
+
+A complete dry-run of the remaining success details examined 473,005 executions
+and found 361,783 candidates. Their serialized JSON totaled 4,438,704,006 bytes
+before and 1,665,176,602 after compaction; this is not a physical disk estimate.
+The historical detail migration is running in resumable 200-row pages with
+25-row writer transactions. It skips changes to displayed summaries or current
+classifier results, and excludes accuracy failures. Full platform validation
+with the classification guard passed 706 tests.
+
+The post-raw-cleanup archive afx-platform-20261202T114912+0800.tar arrived on
+Oracle4 with matching SHA-256:
+efcd10fd9bcbb0e7afa3084720b3eafe146933dab1a07c58efef03d02a985f9f.
+Restoring into an empty directory passed member hashes, both database integrity
+checks and complete content reachability (898,973 live blobs, none missing or
+unreferenced). An explicit rebuild-stats succeeded; the rebuilt database passed
+integrity_check and its applied sequence matched core. Head count was 465,445.
+
+The backup process returned 127 after successful transfer because its first
+remote retention find command lacked a line continuation. The shell command was
+fixed, tested against a temporary directory and deployed. A subsequent complete
+backup run is still needed to verify the repaired production workflow.
+
+Frequent content revision changes invalidate list response caches during the
+migration. Live requests remained successful, but issue page samples rose to
+roughly 150 ms. Final performance acceptance must be measured after migration
+and physical collection finish; these in-progress samples are not acceptance.
