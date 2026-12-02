@@ -209,6 +209,7 @@ const api = async path => { requested = new URL(path, 'http://localhost').search
   assert.equal(requested.get('selected_backends'), 'af-legacy,af-mlir,triton-npu');
   assert.equal(requested.get('status'), 'open,claimed,verifying,regressing,summarizing');
   assert.equal(requested.get('categories'), null);
+  assert.equal(requested.get('scope'), 'all');
   assert.equal(requested.get('treatment'), 'low,normal,high');
   for (const selection of ['none', 'mlir,schedule']) {
     await PAGES.repair(el('main', {}), new URLSearchParams({results:selection,status:'closed'}));

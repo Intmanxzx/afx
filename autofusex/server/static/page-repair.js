@@ -81,7 +81,7 @@ PAGES.repair = async (root, params) => {
   const list = paginatedList(el("div", { class: "table-wrap" }, table), page => navigate({ page }), "问题");
   panel.append(list.element);
   const load = async () => {
-    const page = await api("/api/issues" + qs({ dimension, status, q, case_q:caseQuery, page: pageNumber, limit: 50, selected_backends:params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips:params.get("chips"), results:dimension === "function" ? params.get("results") || REPAIR_DEFAULT_RESULTS.join(",") : null, categories:params.get("categories"), treatment:params.get("treatment") || "low,normal,high", scope:params.get("scope") || "current" }));
+    const page = await api("/api/issues" + qs({ dimension, status, q, case_q:caseQuery, page: pageNumber, limit: 50, selected_backends:params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips:params.get("chips"), results:dimension === "function" ? params.get("results") || REPAIR_DEFAULT_RESULTS.join(",") : null, categories:params.get("categories"), treatment:params.get("treatment") || "low,normal,high", scope:params.get("scope") || "all" }));
     for (const issue of page.issues) body.append(el("tr", {},
       issueCell(issue),
       el("td", {}, (issue.backends || [issue.backend]).map(label).join(" · ")), el("td", {}, fmt(issue.matched_case_count) + " / " + fmt(issue.case_count)), el("td", {}, subway(issue)),

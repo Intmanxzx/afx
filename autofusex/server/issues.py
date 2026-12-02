@@ -314,6 +314,37 @@ def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserv
     return target_id
 
 
+def close_unclaimed_retested(conn, case_id, backend, arch):
+    """Close untouched issues only when every affected target has a passing retest head."""
+    candidates = read_db.fetch_all(conn, 'issues.auto_close_candidates',
+        "SELECT i.* FROM issues i JOIN issue_cases ic USING(issue_id) "
+        "WHERE ic.case_id=? AND ic.backend=? AND ic.npu_arch=? AND ic.role='affected' "
+        "AND i.status='open' AND i.claimed_at IS NULL AND i.owner_user IS NULL "
+        "AND i.lease_id IS NULL AND i.agent_id IS NULL AND i.round_no=0 "
+        "AND i.fix_version IS NULL AND i.fix_sha256 IS NULL AND i.fix_ref IS NULL "
+        "AND i.knowledge_id IS NULL AND i.frozen_at IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM issue_events ev WHERE ev.issue_id=i.issue_id AND ev.kind='claimed') "
+        "AND NOT EXISTS (SELECT 1 FROM issue_rounds r WHERE r.issue_id=i.issue_id)",
+        (case_id, backend, arch))
+    for issue in candidates:
+        blocked = read_db.fetch_one(conn, 'issues.auto_close_incomplete',
+            "SELECT 1 FROM issue_cases ic JOIN cases c USING(case_id) "
+            "LEFT JOIN execution_heads h ON h.case_id=ic.case_id AND h.backend=ic.backend AND h.npu_arch=ic.npu_arch "
+            "LEFT JOIN executions e ON e.exec_id=h.exec_id "
+            "WHERE ic.issue_id=? AND ic.role='affected' AND (ic.stale<>0 "
+            "OR ic.case_revision<>c.case_revision OR COALESCE(ic.result,'')<>'pass' "
+            "OR e.exec_id IS NULL OR e.case_revision<>c.case_revision OR e.run_kind<>'retest' "
+            "OR e.function_status<>'pass' OR COALESCE(e.accuracy_status,'')<>'pass') LIMIT 1",
+            (issue['issue_id'],))
+        current = read_db.fetch_one(conn, 'issues.auto_close_current',
+            "SELECT 1 FROM issue_current WHERE issue_id=? LIMIT 1", (issue['issue_id'],))
+        if blocked or current:
+            continue
+        reason = '全部涉及用例在当前 case 版本复测通过，且问题从未领取，自动关闭'
+        _set_status(conn, issue, 'closed', 'system', 'auto_closed_retest_passed', reason,
+                    close_reason=reason, resolved_at=now_ms())
+
+
 def _timed(row) -> bool:
     return (row["function_status"] == "pass" and row["accuracy_status"] == "pass"
             and row["kernel_ns"] is not None and row["kernel_ns"] > 0)

@@ -956,6 +956,50 @@ WHERE function_status='pass' AND detail_content_id IS NOT NULL;
 """))
 
 
+CORE.append((53, """
+CREATE TABLE issue_case_evidence(
+ issue_id TEXT NOT NULL, role TEXT NOT NULL, case_id INTEGER NOT NULL,
+ backend TEXT NOT NULL, npu_arch TEXT NOT NULL, exec_id INTEGER NOT NULL,
+ function_status TEXT, fail_stage TEXT, accuracy_status TEXT, user_id TEXT,
+ PRIMARY KEY(issue_id,role,case_id,backend,npu_arch)
+) WITHOUT ROWID;
+CREATE INDEX issue_case_evidence_exec ON issue_case_evidence(exec_id);
+INSERT INTO issue_case_evidence
+SELECT ic.issue_id,ic.role,ic.case_id,ic.backend,ic.npu_arch,e.exec_id,
+ e.function_status,e.fail_stage,e.accuracy_status,e.user_id
+FROM issue_cases ic JOIN executions e ON e.exec_id=COALESCE(ic.first_exec_id,ic.last_exec_id);
+CREATE TRIGGER issue_evidence_insert AFTER INSERT ON issue_cases BEGIN
+ INSERT OR REPLACE INTO issue_case_evidence
+ SELECT NEW.issue_id,NEW.role,NEW.case_id,NEW.backend,NEW.npu_arch,e.exec_id,
+ e.function_status,e.fail_stage,e.accuracy_status,e.user_id FROM executions e
+ WHERE e.exec_id=COALESCE(NEW.first_exec_id,NEW.last_exec_id);
+END;
+CREATE TRIGGER issue_evidence_delete AFTER DELETE ON issue_cases BEGIN
+ DELETE FROM issue_case_evidence WHERE issue_id=OLD.issue_id AND role=OLD.role
+ AND case_id=OLD.case_id AND backend=OLD.backend AND npu_arch=OLD.npu_arch;
+END;
+CREATE TRIGGER issue_evidence_update AFTER UPDATE ON issue_cases
+WHEN OLD.issue_id<>NEW.issue_id OR OLD.role<>NEW.role OR OLD.case_id<>NEW.case_id
+ OR OLD.backend<>NEW.backend OR OLD.npu_arch<>NEW.npu_arch
+ OR COALESCE(OLD.first_exec_id,OLD.last_exec_id,-1)<>COALESCE(NEW.first_exec_id,NEW.last_exec_id,-1)
+BEGIN
+ DELETE FROM issue_case_evidence WHERE issue_id=OLD.issue_id AND role=OLD.role
+ AND case_id=OLD.case_id AND backend=OLD.backend AND npu_arch=OLD.npu_arch;
+ INSERT OR REPLACE INTO issue_case_evidence
+ SELECT NEW.issue_id,NEW.role,NEW.case_id,NEW.backend,NEW.npu_arch,e.exec_id,
+ e.function_status,e.fail_stage,e.accuracy_status,e.user_id FROM executions e
+ WHERE e.exec_id=COALESCE(NEW.first_exec_id,NEW.last_exec_id);
+END;
+CREATE TRIGGER issue_evidence_classification AFTER UPDATE OF function_status,fail_stage,accuracy_status,user_id ON executions BEGIN
+ UPDATE issue_case_evidence SET function_status=NEW.function_status,fail_stage=NEW.fail_stage,
+ accuracy_status=NEW.accuracy_status,user_id=NEW.user_id WHERE exec_id=NEW.exec_id;
+END;
+CREATE TRIGGER issue_evidence_execution_delete AFTER DELETE ON executions BEGIN
+ DELETE FROM issue_case_evidence WHERE exec_id=OLD.exec_id;
+END;
+"""))
+
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(
