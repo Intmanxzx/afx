@@ -225,3 +225,22 @@ SQLite integrity checks passed, including the service drop-in in the manifest.
 The recovery drill, preservation audits, physical collection and measured
 performance acceptance are complete. Failed records intentionally retain full
 evidence; removing the cloud ASCIR panel does not delete those records' logs.
+
+## Removal of execution timing UI data
+
+User-requested follow-up removes contexts.execution.telemetry, lifecycle,
+end_to_end_ns and the admitted/ready/dispatched/started/finished timestamps in
+stage_timeline. Non-timing worker/device/state evidence and kernel/e2e core
+performance metrics remain. This is separate from hiding the frontend blocks.
+The timing-only migration scans every execution status, compares classifier
+results and displayed summaries, then updates detail references in short
+transactions. It is resumable through compact-data --timing-only --after N.
+Runtime e8fe571 applies the same policy to new uploads and omits raw copies when
+only display timing changed and classification/summary parity is proven.
+Full platform regression: 710 passed. The runtime was deployed and live
+history/detail/retest-link checks passed. Historical migration is running as
+systemd unit afx-timing-compaction with progress recorded in
+/srv/afx-platform/private/timing-progress.json. Physical collection must wait
+for migration completion and a fresh reference audit; no space recovery is
+claimed yet for this follow-up. Exceptional raw uploads can retain timing until
+their unique fields are proven safe to preserve independently.
