@@ -152,16 +152,25 @@ assert(!text(accurate).includes('错误日志') && !text(accurate).includes('ASC
 assert(!text(accurate).includes('性能耗时'));
 const extra=accurate.find(n=>n.attrs.class==='execution-detail-extra');
 const toggle=accurate.find(n=>n.attrs.class==='execution-detail-toggle').children[0];
-assert(extra.hidden && text(extra).includes('运行环境') && text(extra).includes('用例执行耗时'));
+assert(extra.hidden && text(extra).includes('运行环境'));
+assert(!text(accurate).includes('用例执行耗时') && !text(accurate).includes('生命周期（UTC）') && !text(accurate).includes('阶段时间线'));
 assert.equal(text(toggle),'查看详细执行信息');
 toggle.attrs.onclick();
 assert(!extra.hidden && toggle.hidden);
 assert(!text(renderExecution({...accuracy,function_status:'compile_fail'},0)).includes('精度对比'));
-for(const record of [{...accuracy,issue_dimension:'performance'},{...accuracy,issue:{dimension:'performance'}}]) {
+for(const record of [{...accuracy,issue_dimension:'performance'},{...accuracy,accuracy_status:'pass',issue_dimension:'performance'},{...accuracy,issue:{dimension:'performance'}},{...accuracy,accuracy_status:null}]) {
  const performance=renderExecution(record,0);
- assert(text(performance).includes('性能耗时'));
+ assert(text(performance).includes('性能对比'));
+ assert(performance.some(n=>n.tag==='h3' && text(n)==='性能对比'));
  assert(!text(performance).includes('精度对比') && !text(performance).includes('错误日志'));
+ assert(!text(performance.find(n=>n.attrs.class==='execution-detail-extra')).includes('性能对比'));
 }
+for (const status of ['pass','fail']) {
+ const result=text(renderExecution({...accuracy,accuracy_status:status},0));
+ assert(result.includes('精度对比') && !result.includes('错误日志') && !result.includes('性能对比'));
+}
+const fallback=text(renderExecution({...d,function_status:'pass',accuracy_status:null},0));
+assert(fallback.includes('错误日志') && !fallback.includes('精度对比'));
 const requested=renderExecution({...accuracy,issue_dimension:'accuracy'},0,'function');
 assert(text(requested).includes('错误日志') && !text(requested).includes('GRAPH_ZERO'));
 assert(!text(requested).includes('精度对比'));
