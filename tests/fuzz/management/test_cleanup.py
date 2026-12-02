@@ -223,8 +223,13 @@ def test_retest_retention_requires_all_receipts_and_idle_queue(tmp_path):
     ledger = TaskLedger(directory/'tasks.sqlite')
     identity = ledger.enqueue('F0SQR0WLFHGE5JG59LC7NA60RQ1', ExecutionConfig('cpu','cpu'), EvaluationConfig())
     task = ledger.claim(identity);ledger.complete(identity, task['claim'])
+    with sqlite3.connect(directory/'results.sqlite') as db:
+        db.execute('CREATE TABLE attempts(id TEXT, execution_id TEXT)')
+        db.execute('CREATE TABLE contexts(id TEXT, payload TEXT)')
+        db.execute('INSERT INTO attempts VALUES (?,?)', (task['attempt_id'], 'context'))
+        db.execute("INSERT INTO contexts VALUES ('context','{}')")
     for i, delivered in [(1, True), (2, False)]:
-        (root/f'task-{i}.json').write_text(json.dumps(dict(delivered=delivered, queue=str(ledger.path), database=str(directory/'results.sqlite'))))
+        (root/f'task-{i}.json').write_text(json.dumps(dict(delivered=delivered, delivered_exec_uuids=[task['attempt_id']], task_ids=[identity], queue=str(ledger.path), database=str(directory/'results.sqlite'))))
     age(root)
     sweep(store, NOW)
     assert directory.exists() and (root/'task-1.json').exists()
@@ -254,8 +259,8 @@ def test_global_reader_does_not_block_unrelated_artifacts(tmp_path):
     with access(tmp_path):
         report=sweep(store,NOW)
     assert report['update_artifacts_removed']==1
-    assert report['retest_receipts_removed']==1
-    assert not old.exists() and not receipt.exists()
+    assert report['retest_receipts_removed']==0
+    assert not old.exists() and receipt.exists()
 
 
 def test_retest_contention_retries_without_blocking_upgrade_cleanup(tmp_path):
@@ -310,3 +315,34 @@ def test_case_log_cleanup_disabled_and_symlinks_preserved(tmp_path):
     result = sweep(store, NOW)
     assert directory.exists() and target.read_text() == 'keep'
     assert result['case_logs_skipped'] == 1
+
+
+@pytest.mark.parametrize('prefix', ['queue-', 'group-', 'shared-group-'])
+@pytest.mark.parametrize('proof', ['legacy', 'upload_failed', 'lease_lost', 'empty', 'partial', 'complete'])
+def test_independent_retention_requires_all_result_upload_proof(tmp_path, prefix, proof):
+    from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
+    from autofusex.contracts.execution import ExecutionConfig, EvaluationConfig
+    store = Store(tmp_path)
+    root = tmp_path/'retest'
+    directory = root/(prefix+'old')
+    ledger = TaskLedger(directory/'tasks.sqlite')
+    identity = ledger.enqueue('F0SQR0WLFHGE5JG59LC7NA60RQ1', ExecutionConfig('cpu','cpu'), EvaluationConfig())
+    task = ledger.claim(identity); ledger.complete(identity, task['claim'])
+    with sqlite3.connect(directory/'results.sqlite') as db:
+        db.execute('CREATE TABLE attempts(id TEXT, execution_id TEXT)')
+        db.execute('CREATE TABLE contexts(id TEXT, payload TEXT)')
+        db.executemany('INSERT INTO attempts VALUES (?,?)', [(task['attempt_id'],'target'),('aux','aux')])
+        db.execute('INSERT INTO contexts VALUES (?,?)', ('target',json.dumps(dict(diagnostics=json.dumps(dict(baseline_exec_uuid='aux'))))))
+        db.execute("INSERT INTO contexts VALUES ('aux','{}')")
+    receipt = root/'task-1.json'
+    saved = dict(delivered=True,task_ids=[identity],queue=str(ledger.path),database=str(directory/'results.sqlite'))
+    if proof in ('upload_failed','lease_lost'): saved['completion_state'] = proof
+    if proof == 'empty': saved['delivered_exec_uuids'] = []
+    if proof == 'partial': saved['delivered_exec_uuids'] = [task['attempt_id']]
+    if proof == 'complete': saved['delivered_exec_uuids'] = [task['attempt_id'],'aux']
+    receipt.write_text(json.dumps(saved)); age(root)
+    report = sweep(store,NOW)
+    assert report['state'] == 'ok'
+    assert directory.exists() == (proof != 'complete')
+    assert receipt.exists() == (proof != 'complete')
+    assert report['retest_queues_removed'] == (proof == 'complete')
