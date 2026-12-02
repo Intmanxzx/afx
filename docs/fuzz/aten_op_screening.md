@@ -10,41 +10,48 @@
 
 | 初筛结论 | overload 数 | 含义 |
 |---|---:|---|
-| 不独立泛化 | 658 | 建议从普通随机 Tensor 构图候选中排除；必要时通过前端或集成专项覆盖 |
-| 暂缓 | 160 | 目标主干优先级低；有具体模型证据后复评 |
 | 保留（已支持） | 368 | 保留现有规则，本轮不撤销覆盖 |
-| 保留候选 | 464 | 建议后续补充构图建模，不代表已实现 |
-| 专项覆盖 | 1862 | 相关但需要 out 缓冲、shape、别名、稀疏、量化或训练等额外模型 |
-| 待确认 | 317 | 缺少目标模型或后端证据，不直接排除 |
+| 保留候选 | 1885 | 建议新增构图能力，不代表已实现或 NPU 已支持 |
+| 待确认 | 467 | 缺少目标模型或后端证据，不能直接排除 |
+| 暂缓 | 358 | 目标主干优先级低；有具体模型证据后复评 |
+| 不纳入候选 | 751 | 本轮范围外的入口，建议不作为随机计算图的生成节点 |
 | 合计 | 3829 | 全部记录均保留 |
 
-优先筛选 `初筛结论=不独立泛化`。可填写“无需独立泛化”；若项目不准备做对应专项，也可按自身范围填写“不计划支持”。不要将“暂缓”“专项覆盖”“待确认”合并为“不支持”。
+可以先筛选 `初筛结论=不纳入候选`，人工决定“不计划支持”；再审核“暂缓”和“待确认”。这只是范围建议，不能把候选数量当成已支持数量。
 
-**out 重载保留为“专项覆盖”**。此前因 out 输出缓冲形式归入“不独立泛化”的 1077 条已统一调整。它们复用对应 functional 的数值规则，但仍需要验证 out 的 shape/dtype、内存重叠、输出别名、写回及后续读写。无需重复建立普通数值规则不等于无需产品支持。例如 div.out、div.Scalar_out、div.out_mode、div.Scalar_mode_out 均保留为专项覆盖；其他因非 NPU 后端或测试入口而排除的条目仍按其具体理由处理。
+## 本轮修正的判定口径
 
-## 不独立泛化的范围
+**是否需要构图，与如何复用实现分开判断。** 取消“专项覆盖”结论，将相关条目按目标模型相关性归入候选或待确认；原“不独立泛化”改为明确的“不纳入候选”，只用于范围判断，不表示“共享实现即可免去建模”。
+
+- **out 重载**：先判断对应计算是否属于目标范围，再在“建议覆盖方式”注明需要新增输出缓冲选择/分配、shape/dtype、内存重叠、返回别名、写回和后续读写约束。复用 functional 数值规则不等于已经支持 out。`div.out`、`div.Scalar_out`、`div.out_mode`、`div.Scalar_mode_out` 均为“保留候选”。
+- **不因 out 形式一律保留**：FFT、矩阵分解等低优先级计算的 out 版本也暂缓；Named Tensor、特定非 NPU 后端等入口的 out 版本按其具体范围理由处理。
+- **原地更新、稀疏、量化、foreach、shape 和反向**：额外的布局、状态、别名或图生成因子都是实质建模工作，不再用“专项覆盖”掩盖这部分工作。与目标模型相关的入口保留候选。
+- **存储重绑定/容量调整**：set/set_、resize/resize_ 等改为“待确认”，需要实际模型图证据；不能仅因生命周期/别名建模复杂而排除。
+- **同名标量 overload**：按精确 schema 判断。可用于形状表达式的整数/通用数值标量入口保留；字符串、列表比较及不涉及形状的纯宿主标量入口不因与 Tensor 算子同名而一并保留。
+
+## 不纳入候选的范围
 
 以下数量按每条记录首先匹配的理由统计，互不重复。已有 RULES 始终优先保留。
 
 | 理由 | overload 数 | 处理 |
 |---|---:|---|
-| 无 Tensor 的宿主计算、字符串、查询等 | 279 | 不当作普通 Tensor 融合节点；符号形状标量另行保留 |
+| 无 Tensor 的非形状宿主计算、字符串、查询等 | 355 | 不作为目标 Tensor 计算节点；数值形状依赖另外保留 |
 | 非 NPU 后端、设备迁移或打包入口 | 131 | 如 cudnn/miopen/mkldnn/MPS/FBGEMM；通用计算及 NPU 对应入口仍保留 |
 | 容器、成员判断和 TorchScript 循环辅助 | 123 | 如 __contains__、__getitem__、__derive_index；前端行为由 Dynamo 集成用例覆盖 |
-| Named Tensor 维度名接口 | 62 | 优先整数维度 overload；出现目标模型需求后复评 |
-| 存储重绑定和内存管理 | 28 | 如 set_/resize_/pin_memory；使用生命周期/别名测试，不能推导 copy_/KV 更新也不需要 |
+| Named Tensor 维度名接口 | 95 | 优先整数维度 overload；包括相应的 named out 版本，出现需求后复评 |
 | PyTorch 测试专用入口 | 24 | 如 _test_*、_foobar |
+| 内存固定、流记录和存储属性查询 | 12 | 属于宿主运行管理；存储重绑定和 Tensor 更新另外判断 |
 | Autograd 引擎控制接口 | 11 | 如 backward/grad/requires_grad_；数值 backward 节点和训练优化器仍保留 |
 
 ## 保留的关键范围
 
-- **Concat/Split/索引/Scatter**：cat、stack、split、gather、index_select、scatter、index_add、index_put、slice_scatter 等是重点候选。原地 index_put_/copy_ 可能承载 KV cache 写回，采用带别名和 mutation 的专项覆盖。
-- **Embedding 和稀疏**：embedding、embedding_bag、_embedding_bag 及对应反向保留。推荐模型的稀疏梯度、稀疏交互和 LLM 稀疏权重需要布局/索引约束，不能因 Sparse 类别而整体排除。
-- **Shape 和 guard**：size/sym_size、stride、numel、部分标量算术、断言和范围约束，作为动态序列长度、batch、变长特征的依赖来测试。
+- **Concat/Split/索引/Scatter**：cat、stack、split、gather、index_select、scatter、index_add、index_put、slice_scatter 等保留。原地 index_put_/copy_ 可能承载 KV cache 写回，需要新增别名和 mutation 构图能力。
+- **Embedding 和稀疏**：embedding、embedding_bag、_embedding_bag 及对应反向保留。稀疏梯度、稀疏交互和稀疏权重需要新增布局/索引约束，不能因 Sparse 类别而整体排除。
+- **Shape 和 guard**：size/sym_size、stride、numel、部分数值标量算术、断言和范围约束，需要生成动态序列长度、batch、变长特征的依赖。Tensor 到标量/列表边界另需同步、数据依赖及捕图配置约束；不保证全部能在 fullgraph 下捕获。
 - **Matmul/Norm/Attention**：保留通用矩阵乘、linear、layer_norm/RMSNorm、softmax、attention 及低层非特定后端入口。是否走分解、外部库或融合不等于是否需要构图覆盖。
-- **量化**：_scaled_mm、_weight_int4pack_mm、_weight_int8pack_mm、quantize/dequantize 等按低比特/scale/zero-point/布局协议专项建模。FBGEMM 特定实现不作为 NPU 随机构图入口。
-- **训练**：未假设仅推理。相关 backward、foreach、优化器、dropout 保留专项或待确认；推荐模型训练尤其不能整体排除。
-- **卷积、池化、多模态、RNN**：一维时序/混合模型入口保留候选，其余待确认。FFT、矩阵分解、分布采样和新增特殊函数先暂缓，非永久排除。
+- **量化**：_scaled_mm、_weight_int4pack_mm、_weight_int8pack_mm、quantize/dequantize 等需要低比特/scale/zero-point/布局协议建模。FBGEMM 特定实现不作为 NPU 随机构图入口。
+- **训练**：未假设仅推理。相关 backward、foreach、优化器状态更新和混合精度保留候选；与目标模型关系不明的反向/自动微分入口待确认。反向图生成因子本身也属于新增构图能力。
+- **卷积、池化、多模态、RNN**：一维时序/混合模型入口保留候选，其余待确认。FFT、矩阵分解、分布采样和新增特殊函数先暂缓，非永久排除；out 形式不改变这个优先级判断。
 
 ## 依据与验证边界
 
@@ -58,4 +65,4 @@ CSV 中的 S1–S5 对应以下证据。引用源码判断编译阶段和入口�
 | S4 | [Inductor decomposition.py](https://github.com/pytorch/pytorch/blob/v2.9.1/torch/_inductor/decomposition.py#L111)、[lowering.py](https://github.com/pytorch/pytorch/blob/v2.9.1/torch/_inductor/lowering.py#L3725) | select_scatter/slice_scatter/split 保留为 lowering 入口；index_put_ 有直接 lowering，不能整体排除原地更新 |
 | S5 | 本地 torch.export 样例：字典取 x、固定循环相加、clone 后切片赋值 | 原图含 add/clone/slice/copy_，功能化后含 copy/slice_scatter；没有这组容器/循环辅助 ATen 节点。仅为样例证据 |
 
-本次确认 3829 个精确 target 无增删、无重复，原有字段和人工计划列保持一致，现有 368 条支持记录全部保留。建议后续从目标 LLM/推荐模型的 Dynamo/AOT 导出图采样，再依据 **NPU 对应版本**的 decomposition、lowering 和 Autofuse 覆盖探针，收敛“待确认”与“专项覆盖”。已知本清单只包含 ATen；NPU 自定义、TorchRec/FBGEMM 自定义命名空间和分布式通信算子需要另列，不能由 ATen 清单证明完整模型覆盖。
+本次确认 3829 个精确 target 无增删、无重复，原有字段和人工计划列保持一致，现有 368 条支持记录全部保留。建议后续从目标 LLM/推荐模型的 Dynamo/AOT 导出图采样，再依据 **NPU 对应版本**的 decomposition、lowering 和 Autofuse 覆盖探针，收敛“待确认”并验证候选的实际可捕图性。已知本清单只包含 ATen；NPU 自定义、TorchRec/FBGEMM 自定义命名空间和分布式通信算子需要另列，不能由 ATen 清单证明完整模型覆盖。
