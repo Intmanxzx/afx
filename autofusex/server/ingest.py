@@ -556,7 +556,11 @@ class Ingestor:
         # when core, log, detail and revision specs already retain everything
         # consumed by reclassification. The original hash remains unchanged.
         original = json.loads(item['raw_upload'])
-        redundant = (not (set(original) - set(item)) and stored_detail == raw_detail
+        compact_success = (reported_status == 'pass' and status == 'pass'
+                           and item['accuracy_status'] != 'fail'
+                           and compact_summary == original_summary)
+        redundant = (not (set(original) - set(item))
+                     and (stored_detail == raw_detail or compact_success)
                      and original.get('log_summary') == item.get('log_summary')
                      and (original.get('log') or '').encode() == (stored_log or b''))
         raw_id = None if redundant else put_raw_upload(conn, item['raw_upload'])

@@ -282,3 +282,21 @@ def test_compaction_keeps_conflicting_accuracy_evidence():
     result = json.loads(compact_detail_for_storage(canonical_json(detail), function_status='pass', accuracy_status='pass'))
     assert result['accuracy_evidence'] == {'basis': 'cpu'}
     assert json.loads(result['contexts']['execution']['diagnostics'])['accuracy_evidence'] == {'basis': 'eager-npu'}
+
+
+def test_compacted_success_does_not_retain_original_payload(env):
+    store, ingestor, principal = env
+    original = item('compact-no-raw-001', detail={
+        'seed': 'replay', 'contexts': {'environment': {'cann': 'saved'},
+        'execution': {'ascir_sources': 'large source', 'diagnostics': {'shapes': {}}}},
+        'stage_timeline': [{'state': 'finished'}]})
+    request = body([original])
+    assert upload(ingestor, principal, request)['accepted'] == 1
+    row = store.reader().execute('SELECT * FROM executions').fetchone()
+    assert row['raw_upload_content_id'] is None
+    saved = json.loads(get_content(store.reader(), row['detail_content_id']))
+    assert saved['seed'] == 'replay'
+    assert saved['contexts']['environment']['cann'] == 'saved'
+    assert 'stage_timeline' not in saved
+    upload(ingestor, principal, request)
+    assert store.reader().execute('SELECT count(*) FROM executions').fetchone()[0] == 1
