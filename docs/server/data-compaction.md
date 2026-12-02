@@ -178,3 +178,21 @@ retests 578.33 / 550.09, health 14.93 / 14.21. The overview pipeline had one
 Direct read medians for the sampled case: detail 11.49 / 0.54 ms, history
 5.43 / 3.84 ms, spec 0.255 / 0.192 ms. These are samples, not a universal bound.
 The repaired full backup workflow was restarted after these measurements.
+
+## New upload growth control
+
+Runtime 3863efc fixes the remaining raw-copy retention for compacted successful
+uploads. Explicitly reported passes that remain passes, have no accuracy
+failure, preserve the displayed summary and have no unknown top-level extension
+fields no longer store the untrimmed raw copy. Exceptional uploads still retain
+raw evidence. The original content hash and retry deduplication are unchanged.
+A regression test confirms retained reproduction/environment fields and one
+execution after retry. Full platform suite: 708 passed. The runtime was deployed
+and live history/detail and retest-link checks passed.
+
+Alternating old/new fresh processes against the same production database gave
+identical pipeline/case/issue response hashes. Across three processes per
+version, pipeline first requests were 284-356 ms old and 268-322 ms new; warm
+medians were 203-219 ms old and 211-226 ms new. Background backup I/O was active;
+this demonstrates no sustained large regression in this sample, not an isolated
+filesystem-cold benchmark. Final archive transfer is still in progress.
