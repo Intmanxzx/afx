@@ -9,10 +9,24 @@ from autofusex.workloads.fuzz.nnsmith.aten_catalog import RULES
 
 def test_documented_aten_list_matches_catalog():
     rows = []
+    supported = set()
     for line in (Path(__file__).parents[2] / 'docs/fuzz/aten_op_list.md').read_text().splitlines():
-        if line.startswith('| ') and line.count('|') >= 8 and line.split('|')[2].strip().startswith('`aten.'):
-            rows.append(line.split('|')[2].strip().strip('`'))
-    assert rows == [rule.target for rule in RULES]
+        if not line.startswith('| '):
+            continue
+        cells = [cell.strip().strip('`') for cell in line.split('|')[1:-1]]
+        if len(cells) < 2 or not cells[1].startswith('aten.'):
+            continue
+        assert len(cells) == 11
+        assert cells[-1] in {'是', '否'}
+        assert cells[5]  # A dtype group, a sourced reference, unknown, or not applicable.
+        rows.append(cells[1])
+        if cells[-1] == '是':
+            supported.add(cells[1])
+    assert len(rows) == len(set(rows))
+    assert supported == {rule.target for rule in RULES}
+    # Tensor-list and indexed operators must remain visible even before modeling.
+    assert {'aten.cat.default', 'aten.stack.default', 'aten.split.Tensor',
+            'aten.gather.default', 'aten.scatter.src', 'aten.slice.Tensor'} <= set(rows)
 
 
 @pytest.fixture(scope='module')

@@ -52,11 +52,15 @@ def test_ops_display_groups_and_categories_select_all_overloads():
 def test_documented_operator_metadata_matches_catalog():
     from autofusex.workloads.fuzz.nnsmith.aten_catalog import RULES
     path = Path(__file__).parents[2] / 'docs/fuzz/aten_op_list.md'
-    rows = [line.split('|') for line in path.read_text().splitlines() if line.startswith('| ') and 'aten.' in line]
+    rows = [line.split('|') for line in path.read_text().splitlines()
+            if line.startswith('| ') and 'aten.' in line and line.split('|')[-2].strip() == '是']
     assert len(rows) == len(RULES)
-    for row, rule in zip(rows, RULES):
-        assert [value.strip().strip(chr(96)) for value in row[2:6]] == [
-            rule.target, rule.display_name, rule.category, rule.family]
+    by_target = {rule.target: rule for rule in RULES}
+    for row in rows:
+        values = [value.strip().strip(chr(96)) for value in row[2:-2]]
+        rule = by_target[values[0]]
+        assert values == [rule.target, rule.display_name, rule.category, rule.family,
+                          rule.types, rule.result, str(rule.arity), str(rule.outputs), rule.mode]
 
 
 def test_renamed_display_labels_keep_stored_cases_readable():
