@@ -190,3 +190,18 @@ def test_detach_keeps_only_copy_of_historical_graph(env):
     assert detach_redundant_uploads(store, apply=True)['changed'] == 0
     raw_id = store.reader().execute('SELECT raw_upload_content_id FROM executions').fetchone()[0]
     assert json.loads(get_content(store.reader(), raw_id))['case']['spec'] == original['case']['spec']
+
+
+def test_compaction_promotes_nested_evidence_and_keeps_comparison_basis():
+    from autofusex.server.ingest import compact_detail_for_storage
+    evidence = {'version': 1, 'final_basis': 'cpu', 'comparisons': [{'passed': False}]}
+    original = {'seed': 'reproduction-seed', 'contexts': {'environment': {'autofuse_commit': 'abc'},
+        'evaluation': {'correctness': True}, 'execution': {'diagnostics': json.dumps({
+            'accuracy_evidence': evidence, 'shapes': {'0': {'basis': 'cpu', 'mismatches': 3}}})}}}
+    out = json.loads(compact_detail_for_storage(canonical_json(original), function_status='pass', accuracy_status='fail'))
+    assert out['accuracy_evidence'] == evidence
+    assert out['seed'] == original['seed']
+    assert out['contexts']['environment'] == original['contexts']['environment']
+    diag = json.loads(out['contexts']['execution']['diagnostics'])
+    assert 'accuracy_evidence' not in diag
+    assert diag['shapes']['0']['basis'] == 'cpu'
