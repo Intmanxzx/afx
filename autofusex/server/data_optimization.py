@@ -90,10 +90,19 @@ def compact_success_details(store, *, apply: bool = False, batch_size: int = 200
                                                  accuracy_status=row['accuracy_status'])
             if compact == raw:
                 continue
+            log = get_content(conn, row['log_content_id']) if row['log_content_id'] else None
+            log_text = log.decode(errors='replace') if log else None
+            old_summary = summary(json.loads(raw), log_text, row['log_summary'])
+            new_summary = summary(json.loads(compact), log_text, row['log_summary'])
+            if new_summary != old_summary:
+                # A success record can still carry a diagnostic used by custom
+                # rules. Do not silently change its public error evidence.
+                continue
             planned.append({'exec_id': row['exec_id'], 'old_id': row['detail_content_id'],
                             'old_size': len(raw), 'new_size': len(compact),
                             'log_id': row['log_content_id'], 'fallback': row['log_summary'],
-                            'compact': compact})
+                            'compact': compact, 'summary': new_summary,
+                            'accuracy_status': row['accuracy_status']})
     if not apply:
         return {'apply': False, 'scanned': len(rows), 'next_after': rows[-1]['exec_id'] if rows else after, 'candidates': len(planned),
                 'raw_bytes': sum(x['old_size'] for x in planned),
@@ -103,18 +112,14 @@ def compact_success_details(store, *, apply: bool = False, batch_size: int = 200
     for start in range(0, len(planned), batch_size):
         with store.write() as conn:
             for item in planned[start:start + batch_size]:
-                current = fetch_one(conn, 'data_optimization.current', 'SELECT detail_content_id,log_content_id,log_summary FROM executions WHERE exec_id=?',
+                current = fetch_one(conn, 'data_optimization.current', 'SELECT detail_content_id,log_content_id,log_summary,function_status,accuracy_status FROM executions WHERE exec_id=?',
                                     (item['exec_id'],))
-                if current is None or tuple(current) != (item['old_id'], item['log_id'], item['fallback']):
+                if current is None or tuple(current) != (item['old_id'], item['log_id'], item['fallback'], 'pass', item['accuracy_status']):
                     raise ValueError(f'execution changed during migration: {item["exec_id"]}')
                 new_id = put_content(conn, item['compact'])
                 conn.execute('UPDATE executions SET detail_content_id=? WHERE exec_id=?',
                              (new_id, item['exec_id']))
-                detail = json.loads(item['compact'])
-                log = get_content(conn, item['log_id']) if item['log_id'] else None
-                value = summary(detail, log.decode(errors='replace') if log else None,
-                                item['fallback'])
-                persist(conn, item['exec_id'], new_id, item['log_id'], item['fallback'], value)
+                persist(conn, item['exec_id'], new_id, item['log_id'], item['fallback'], item['summary'])
                 changed += 1
     return {'apply': True, 'scanned': len(rows), 'next_after': rows[-1]['exec_id'] if rows else after, 'candidates': len(planned), 'changed': changed,
             'raw_bytes': sum(x['old_size'] for x in planned),
