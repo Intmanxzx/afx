@@ -102,7 +102,7 @@ def test_merged_log_preserves_independent_shapes_with_identical_errors():
     assert presentation({}, None)['error_log'] == ''
 
 
-def test_pages_render_generic_errors_and_only_selected_shape_graph():
+def test_pages_render_generic_errors_without_cloud_ascir_source():
     from pathlib import Path
     import shutil
     import subprocess
@@ -134,7 +134,8 @@ assert.equal(rendered.filter(n=>n.tag==='pre' && text(n).includes('python failur
 const log=text(rendered);
 assert(log.includes('错误日志') && log.includes('ValueError: python failure') && log.includes('MLIRCompilationError: bad dtype'));
 assert(!log.includes('CANN plog 错误') && !log.includes('WRONG ERROR AS GRAPH'));
-assert(log.includes('GRAPH_ONE') && !log.includes('GRAPH_ZERO'));
+assert(!log.includes('GRAPH_ONE') && !log.includes('GRAPH_ZERO'));
+assert(!log.includes('ASCIR 表达的图结构'));
 assert(text(execValue({backend:'cpu',function_status:'gen_fail',log_summary:'ValueError: cpu error'},'log_summary')).includes('cpu error'));
 assert(text(execValue({function_status:'runtime_fail'},'log_summary')).includes('未采集到错误日志'));
 assert.equal(execValue({function_status:'pass',accuracy_status:'fail'},'log_summary'),'');
@@ -162,7 +163,7 @@ for(const record of [{...accuracy,issue_dimension:'performance'},{...accuracy,is
  assert(!text(performance).includes('精度对比') && !text(performance).includes('错误日志'));
 }
 const requested=renderExecution({...accuracy,issue_dimension:'accuracy'},0,'function');
-assert(text(requested).includes('错误日志') && text(requested).includes('GRAPH_ZERO'));
+assert(text(requested).includes('错误日志') && !text(requested).includes('GRAPH_ZERO'));
 assert(!text(requested).includes('精度对比'));
 '''
     subprocess.run([node, '-e', script], check=True, capture_output=True, text=True)

@@ -1,6 +1,6 @@
 "use strict";
 // 用例详情: DAG, Shape, backend comparison, execution environment, timing, stage
-// timeline, failure details, ASCIR, history.
+// timeline, failure details, history.
 import { el, svg, api, errorBox, fmt, label, archLabel, time, ns } from "./core.js";
 import { statusChip } from "./widgets.js";
 import { PAGES, go } from "./router.js";
@@ -218,9 +218,6 @@ function renderExecution(d, shape, requestedDimension = null) {
   if (issueDimension !== "accuracy" && issueDimension !== "performance") out.push(el("h3", {}, "错误日志"), diagnostics.error_log
     ? el("pre", { class: "log" }, diagnostics.error_log)
     : el("div", { class: "muted" }, "未保存错误日志"));
-  const graphs = (diagnostics.ascir_graphs || []).filter(g => g.shape_index === shape);
-  if (issueDimension !== "accuracy" && issueDimension !== "performance") out.push(el("h3", {}, "ASCIR 表达的图结构"), el("div", { class: "muted small" }, "编译时实际生成的 ASCIR 构图代码（Schedule 之前）。"),
-    el("pre", { class: "log" }, graphs.map(g => g.source).join("\n\n") || "未采集当前 Shape 的 ASCIR 构图代码（旧客户端、编译缓存命中或未进入 AF 构图）。错误日志不足以还原完整图结构。"));
   // provenance and runtime telemetry are opt-in to keep the default view compact.
   const env = (detail.contexts || {}).environment || {};
   const envRows = [["用户", d.user_name || d.user_id], ["节点", d.client_name], ["芯片", archLabel(d.npu_arch || env.device_model)], ["CANN", d.env.cann || env.cann], ["Torch", d.env.torch || env.torch],
