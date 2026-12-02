@@ -157,8 +157,10 @@ export async function issueDrawer(issueId) {
     return;
   }
   if (!active()) return;
-  const rounds = el("div");
-  const related = el("div", {class:"muted"}, "关联信息加载中…");
+  const rounds = el("div", {class:"muted"}, "验证进度加载中…");
+  const pastRounds = el("div");
+  const roundHistory = el("details", {}, el("summary", {}, "历史验证与回归"), pastRounds);
+  const related = el("div", {class:"issue-summary-meta muted"}, "关联信息加载中…");
   const loadRelated = async () => {
     try {
       const full = await api("/api/issues/" + issueId + "?view=related");
@@ -167,36 +169,51 @@ export async function issueDrawer(issueId) {
         issueClassification(full), el("p", {}, "涉及后端：" + full.backends.map(label).join(" · ")),
         el("p", {}, "芯片：" + full.arches.map(archLabel).join(", ")),
         full.paired_issue_id ? el("a", {href:"#", onclick:e => {e.preventDefault(); issueDrawer(full.paired_issue_id);}}, "配对问题 " + full.paired_issue_id) : "");
-      rounds.replaceChildren(...(full.rounds.length ? full.rounds.map(r => roundPanel(issueId, r, full)) : [el("p", {}, "尚未提交验证")]));
+      const ordered = [...full.rounds].sort((a,b) => b.round_no - a.round_no);
+      rounds.replaceChildren(...(ordered.length ? [roundPanel(issueId, ordered[0], full)] : [el("p", {}, "尚未提交验证")]));
+      let historyBuilt = false;
+      roundHistory.addEventListener("toggle", () => {
+        if (!roundHistory.open || historyBuilt) return;
+        historyBuilt = true;
+        pastRounds.replaceChildren(...(ordered.length > 1 ? ordered.slice(1).map(r => roundPanel(issueId, r, full)) : [el("p", {}, "暂无更早轮次")]));
+      });
     } catch (err) {
-      if (related.isConnected && err.name !== "AbortError") related.replaceChildren(errorBox(err), el("button", {onclick:loadRelated}, "重试"));
+      if (related.isConnected && err.name !== "AbortError") {
+        related.replaceChildren(errorBox(err), el("button", {onclick:loadRelated}, "重试"));
+        rounds.replaceChildren(el("p", {}, "验证进度加载失败，请重试关联信息"));
+      }
     }
   };
   const adminBox = isAdmin() && !["resolved", "closed"].includes(issue.status) ? el("div", { class: "toolbar" },
     el("button", { class: "danger", onclick: async () => { const reason = prompt("关闭原因（不修复/误报/重复）："); if (!reason) return; try { await api(`/api/admin/issues/${issueId}/close`, { method: "POST", body: { request_key: rkey(), reason } }); issueDrawer(issueId); } catch (err) { alert(err.message); } } }, "关闭问题")) : null;
-  openDrawer(el("h2", {}, issue.issue_id, " ", el("span", { class: "chip info" }, STATUS_LABEL[issue.status]), " ", similarLink(issue)), subway(issue),
-    el("div", { class: "kv", style: { marginTop: "12px" } }, [["维度", { function: "功能", accuracy: "精度", performance: "性能" }[issue.dimension]], ["首次后端", label(issue.backend)], ["主算子类别", issue.primary_category], ["处理标签", treatmentChip(issue)],
+  openDrawer(el("h2", {class:"issue-detail-heading"}, issue.issue_id, " ", el("span", { class: "chip info" }, STATUS_LABEL[issue.status]), " ", similarLink(issue)), subway(issue),
+    el("div", {class:"issue-summary-meta"},
+      el("span", {}, "类型 · " + issue.issue_type),
+      el("span", {}, "领取人 · " + (issue.owner_user || "未领取")),
+      el("span", {}, "候选版本 · " + (issue.fix_version || "—"))),
+    issue.duplicate_of ? el("p", {}, "已合并至 ", el("a", {href:"#", onclick:e => { e.preventDefault(); issueDrawer(issue.duplicate_of); }}, issue.duplicate_of)) : null,
+    issue.dimension === "accuracy" ? el("p", {class:"small"}, accuracyReason(issue)) : null,
+    issue.log_summary ? el("pre", { class: "log issue-error-summary" }, issue.log_summary) : null,
+    isAdmin() ? el("div", {class:"toolbar"}, "处理标签", select(TREATMENTS, issue.treatment, async treatment => {
+      try { await api('/api/admin/issues/' + issueId + '/treatment', {method:"POST",body:{request_key:rkey(),treatment}}); await issueDrawer(issueId); }
+      catch(err) { alert(err.message); }
+    })) : null, adminBox, isAdmin() ? el("details", {}, el("summary", {}, "修改问题状态"), adminStatusEditor(issue)) : null,
+    related, el("h3", {}, "当前验证与回归"), rounds,
+    lazyCaseSection(issueId, "current", "当前关联用例", true),
+    el("p", {class:"muted small"}, "最新执行结果包含普通执行、复测、验证和回归，按同一构图版本、后端与芯片的执行时间排序。历史记录保留当时的结果。"),
+    reportPanel(issueId),
+    el("h3", {}, "历史与更多信息"), roundHistory,
+    membershipHistory(issueId), operationHistory(issueId),
+    me ? mergeEditor(issueId, issueDrawer) : null,
+    lazyCaseSection(issueId, "history", "历史关联用例"),
+    lazyCaseSection(issueId, "regression", "回归证据"),
+    eventHistory(issueId), el("details", {}, el("summary", {}, "问题元信息"), el("div", { class: "kv", style: { marginTop: "12px" } }, [["维度", { function: "功能", accuracy: "精度", performance: "性能" }[issue.dimension]], ["首次后端", label(issue.backend)], ["主算子类别", issue.primary_category], ["处理标签", treatmentChip(issue)],
       ["累计用例", fmt(issue.case_count)], ["领取", issue.owner_user ? `${issue.owner_user} / ${issue.agent_id}` : "—"],
       ["修复版本", issue.fix_version || "—"], ["代码链接", issue.fix_ref ? el("a", { href: issue.fix_ref, target: "_blank", rel: "noopener noreferrer" }, issue.fix_ref) : "—"],
       ["知识", issue.knowledge_id ? el("a", { href: "#", onclick: e => { e.preventDefault(); knowledgeDrawer(issue.knowledge_id); } }, issue.knowledge_id) : "—"],
       ["范围", issue.comparison_scope === "mlir" ? "Legacy 精度通过的 MLIR 问题" : "其他失败"],
 
-      ["首次出现", time(issue.first_seen_at)]].flat().map(v => el("div", {}, v))),
-    issue.duplicate_of ? el("p", {}, "已合并至 ", el("a", {href:"#", onclick:e => { e.preventDefault(); issueDrawer(issue.duplicate_of); }}, issue.duplicate_of)) : null,
-    issue.dimension === "accuracy" ? el("p", {class:"small"}, accuracyReason(issue)) : null,
-    issue.log_summary ? el("pre", { class: "log" }, issue.log_summary) : null,
-    isAdmin() ? el("div", {class:"toolbar"}, "处理标签", select(TREATMENTS, issue.treatment, async treatment => {
-      try { await api('/api/admin/issues/' + issueId + '/treatment', {method:"POST",body:{request_key:rkey(),treatment}}); await issueDrawer(issueId); }
-      catch(err) { alert(err.message); }
-    })) : null, adminBox, isAdmin() ? adminStatusEditor(issue) : null,
-    reportPanel(issueId), membershipHistory(issueId), operationHistory(issueId),
-    me ? mergeEditor(issueId, issueDrawer) : null,
-    related, el("h3", {}, "验证与回归"), rounds,
-    lazyCaseSection(issueId, "current", "当前关联用例", true),
-    el("p", {class:"muted small"}, "最新执行结果包含普通执行、复测、验证和回归，按同一构图版本、后端与芯片的执行时间排序。历史记录保留当时的结果。"),
-    lazyCaseSection(issueId, "history", "历史关联用例"),
-    lazyCaseSection(issueId, "regression", "回归证据"),
-    eventHistory(issueId));
+      ["首次出现", time(issue.first_seen_at)]].flat().map(v => el("div", {}, v)))));
   void loadRelated();
 }
 function roundTaskStatus(task) {
@@ -310,10 +327,11 @@ function caseList(cases, mode = "evidence") {
 }
 function lazyCaseSection(issueId, scope, title, immediate = false) {
   const content = el("div");
-  const section = el("details", {open:immediate}, el("summary", {}, title), content);
+  const section = immediate ? el("section", {class:"issue-current-cases"}, content)
+    : el("details", {}, el("summary", {}, title), content);
   let loading = false, loaded = false;
   const load = async () => {
-    if (loading || loaded || !section.open) return;
+    if (loading || loaded || (!immediate && !section.open)) return;
     loading = true;
     content.replaceChildren(el("div", {class:"muted", role:"status"}, "加载中…"));
     try {

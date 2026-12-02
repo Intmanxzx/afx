@@ -250,8 +250,8 @@ function renderExecution(d, shape, requestedDimension = null) {
     out.push(el("h3", {}, "精度对比"), makeTable(finiteHeaders, finiteValues, "统计总览"), makeTable(detailHeaders, detailValues, "统计细分", true));
   }
   if (!["accuracy", "performance", "reference"].includes(issueDimension)) {
-    const logBody = el("div"), logSection = el("details", {}, el("summary", {}, "错误日志"), logBody);
-    let loaded = false, loading = false;
+    const logBody = el("div"), logSection = el("section", {class:"execution-error-log"}, el("h3", {}, "错误日志"), logBody);
+    let loading = false;
     const loadLog = async () => {
       if (loading) return;
       loading = true;
@@ -261,12 +261,11 @@ function renderExecution(d, shape, requestedDimension = null) {
         if (!logSection.isConnected) return;
         const text = full.diagnostics?.error_log;
         logBody.replaceChildren(text ? el("pre", {class:"log"}, text) : el("p", {}, "未保存错误日志"));
-        loaded = true;
       } catch (err) {
         if (logSection.isConnected && err.name !== "AbortError") logBody.replaceChildren(errorBox(err), el("button", {onclick:loadLog}, "重试"));
       } finally { loading = false; }
     };
-    logSection.addEventListener("toggle", () => { if (logSection.open && !loaded) loadLog(); });
+    queueMicrotask(loadLog);
     out.push(logSection);
   }
   // provenance and runtime telemetry are opt-in to keep the default view compact.

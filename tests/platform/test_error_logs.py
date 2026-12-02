@@ -115,11 +115,12 @@ def test_pages_render_generic_errors_without_cloud_ascir_source():
     script = r'''
 const assert=require('node:assert/strict');
 class E {
- constructor(tag,attrs,children){this.tag=tag;this.attrs=attrs||{};this.hidden=!!this.attrs.hidden;this.children=children.flat(Infinity).filter(v=>v!=null)}
+ constructor(tag,attrs,children){this.isConnected=true;this.tag=tag;this.attrs=attrs||{};this.hidden=!!this.attrs.hidden;this.children=children.flat(Infinity).filter(v=>v!=null)}
  append(...children){this.children.push(...children.flat(Infinity).filter(v=>v!=null))}
  addEventListener(name,fn){this[name]=fn;this.isConnected=true;}
  replaceChildren(...children){this.children=[];this.append(...children);}
 }
+const queued=[];const queueMicrotask=fn=>queued.push(fn);
 const el=(tag,attrs,...children)=>new E(tag,attrs,children);
 const text=n=>Array.isArray(n)?n.map(text).join('\n'):n instanceof E?n.children.map(text).join('\n'):String(n);
 const statusChip=()=>'',label=String,archLabel=String,time=String,ns=String,secs=String,stageName=String;
@@ -131,10 +132,10 @@ const d={backend:'af-mlir',env:{},shapes:[],detail:{diagnostic_view:{shape_log:'
 const rendered=renderExecution(d,1);
 // replaceChildren(...rendered) requires top-level DOM nodes, not a nested array.
 assert(rendered.every(n=>n instanceof E));
-assert.equal(rendered.filter(n=>n.tag==='details').length,1);
-const logSection=rendered.find(n=>n.tag==='details');
+assert.equal(rendered.filter(n=>n.tag==='details').length,0);
+const logSection=rendered.find(n=>n.attrs.class==='execution-error-log');
 assert(!text(rendered).includes('python failure'));
-logSection.open=true; logSection.toggle();
+queued.splice(0).forEach(fn=>fn());
 assert(text(logSection).includes('python failure'));
 const log=text(rendered);
 assert(log.includes('错误日志') && log.includes('ValueError: python failure') && log.includes('MLIRCompilationError: bad dtype'));
@@ -147,8 +148,8 @@ assert.equal(execValue({function_status:'pass',accuracy_status:'fail'},'log_summ
 assert.equal(execValue({function_status:'pass',accuracy_status:'fail',log_summary:'accuracy mismatch'},'log_summary'),'');
 d.diagnostics.error_log='';
 assert(renderExecution(d,1).every(n=>n instanceof E));
-const missingLog=renderExecution(d,1).find(n=>n.tag==='details');
-missingLog.open=true;missingLog.toggle();
+const missingLog=renderExecution(d,1).find(n=>n.attrs.class==='execution-error-log');
+queued.splice(0).forEach(fn=>fn());
 assert(text(missingLog).includes('未保存错误日志'));
 // Issue views must retain the compact layout when accuracy tables change.
 const accuracy={...d,function_status:'pass',accuracy_status:'fail',shapes:[{shape_index:0,kernel_ns:123,e2e_ns:456}]};
