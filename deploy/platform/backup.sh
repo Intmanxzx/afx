@@ -60,7 +60,7 @@ scp $SSH_OPTS "$ARCHIVE" "$BACKUP_REMOTE_HOST:$REMOTE_PART"
 # shellcheck disable=SC2086
 ssh $SSH_OPTS "$BACKUP_REMOTE_HOST" \
   "mv '$REMOTE_PART' '$BACKUP_REMOTE_DIR/$NAME' &&
-   find '$BACKUP_REMOTE_DIR' -maxdepth 1 -type f \(
+   find '$BACKUP_REMOTE_DIR' -maxdepth 1 -type f \( \
      -name 'afx-platform-*-core.tar' -o -name 'afx-platform-*-core+0800.tar' \) -mtime +$KEEP_CORE_DAYS -delete &&
    find '$BACKUP_REMOTE_DIR' -maxdepth 1 -type f \
      \( -name 'afx-platform-*Z.tar' -o -name 'afx-platform-*+0800.tar' \) \

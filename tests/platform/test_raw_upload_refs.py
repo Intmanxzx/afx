@@ -245,3 +245,15 @@ def test_historical_detach_preserves_unknown_extension_fields(env):
     assert detach_redundant_uploads(store, apply=True)['changed'] == 0
     row = store.reader().execute('SELECT raw_upload_content_id FROM executions').fetchone()
     assert json.loads(get_content(store.reader(), row[0]))['extra_unknown'] == {'replay': 42}
+
+
+def test_migration_pages_use_sparse_execution_indexes(env):
+    store, _, _ = env
+    conn = store.reader()
+    for predicate, index in [
+        ('raw_upload_content_id IS NOT NULL', 'executions_raw_upload_pending'),
+        ("function_status='pass' AND detail_content_id IS NOT NULL", 'executions_success_detail_pending'),
+    ]:
+        plan = conn.execute('EXPLAIN QUERY PLAN SELECT * FROM executions WHERE exec_id>? AND '
+                            + predicate + ' ORDER BY exec_id LIMIT ?', (0, 200)).fetchall()
+        assert any(index in row[3] for row in plan), plan

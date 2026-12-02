@@ -948,6 +948,14 @@ END;
 """))
 
 
+CORE.append((52, """
+CREATE INDEX executions_raw_upload_pending ON executions(exec_id)
+WHERE raw_upload_content_id IS NOT NULL;
+CREATE INDEX executions_success_detail_pending ON executions(exec_id)
+WHERE function_status='pass' AND detail_content_id IS NOT NULL;
+"""))
+
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(
