@@ -300,3 +300,23 @@ def test_compacted_success_does_not_retain_original_payload(env):
     assert 'stage_timeline' not in saved
     upload(ingestor, principal, request)
     assert store.reader().execute('SELECT count(*) FROM executions').fetchone()[0] == 1
+
+
+def test_timing_cleanup_keeps_worker_attribution_and_performance_metrics():
+    from autofusex.server.ingest import compact_timing_detail
+    from autofusex.server.native_runtime_attribution import native_runtime_failure
+    d = {'error_stage': 'worker', 'shape_results': [], 'kernel_ns': 123,
+         'contexts': {'execution': {'telemetry': '{"stages":{"compile":42}}'}},
+         'lifecycle': [{'event': 'finished'}], 'end_to_end_ns': 456,
+         'stage_timeline': [{'state': 'failed', 'worker_pid': 123,
+                             'lease': {'device_uuid': 'npu-0'}, 'started': 1, 'finished': 2}],
+         'plog_errors': ['[ERROR] RUNTIME(123,worker): aicpu execute failed']}
+    before = native_runtime_failure(d, 'af-mlir')
+    assert before == ('runtime_fail', 'aicpu', 'npu_runtime')
+    saved = json.loads(compact_timing_detail(canonical_json(d)))
+    assert native_runtime_failure(saved, 'af-mlir') == before
+    assert saved['kernel_ns'] == 123 and saved['plog_errors'] == d['plog_errors']
+    assert 'telemetry' not in saved['contexts']['execution']
+    assert 'lifecycle' not in saved and 'end_to_end_ns' not in saved
+    assert 'started' not in saved['stage_timeline'][0]
+    assert compact_timing_detail(canonical_json(saved)) == canonical_json(saved)

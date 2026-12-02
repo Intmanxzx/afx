@@ -39,6 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
     optimize.add_argument("--batch-size", type=int, default=200)
     optimize.add_argument("--after", type=int, default=0, help="resume after this execution ID")
     optimize.add_argument("--limit", type=int, default=200, help="maximum records scanned per invocation")
+    optimize.add_argument("--timing-only", action="store_true", help="remove display timing from all execution statuses")
     optimize.add_argument("--detach-uploads", action="store_true", help="detach provably redundant raw uploads")
 
     backup = sub.add_parser("backup", help="consistent online backup to one .tar archive")
@@ -140,7 +141,7 @@ def main(argv=None) -> int:
                 result = detach_redundant_uploads(store, apply=args.apply, after=args.after, limit=args.limit)
             else:
                 result = compact_success_details(store, apply=args.apply, batch_size=args.batch_size,
-                                                 after=args.after, limit=args.limit)
+                                                 after=args.after, limit=args.limit, timing_only=args.timing_only)
             print(json.dumps({"ok": True, **result}))
             return 0
     except ValueError as exc:

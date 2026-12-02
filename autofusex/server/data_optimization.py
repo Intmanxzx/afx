@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 
 from .db import fetch_all, fetch_one
-from .ingest import compact_detail_for_storage, validate_item, UploadError
+from .ingest import compact_detail_for_storage, compact_timing_detail, validate_item, UploadError
 from .plog_summary import persist
 from .store import get_content, put_content
 from .store import canonical_json
@@ -77,30 +77,31 @@ def detach_redundant_uploads(store, *, apply=False, after=0, limit=200):
             'eligible': len(planned), 'changed': len(planned) if apply else 0}
 
 
-def compact_success_details(store, *, apply: bool = False, batch_size: int = 200, after: int = 0, limit: int = 200) -> dict:
+def compact_success_details(store, *, apply: bool = False, batch_size: int = 200, after: int = 0, limit: int = 200, timing_only: bool = False) -> dict:
     """Compact successful execution details and return an auditable report."""
     if batch_size < 1 or batch_size > 5000:
         raise ValueError('batch_size must be between 1 and 5000')
     planned = []
     if not 1 <= limit <= 5000 or after < 0:
         raise ValueError('limit must be 1..5000 and after nonnegative')
+    predicate = "1=1" if timing_only else "function_status='pass'"
     with store.connect(readonly=True) as conn:
         rows = fetch_all(conn, 'data_optimization.compact_success_details',
-            "SELECT exec_id,detail_content_id,log_content_id,log_summary,accuracy_status,backend,reported_status,reported_stage,fail_stage "
-            "FROM executions WHERE function_status='pass' AND detail_content_id IS NOT NULL "
+            "SELECT exec_id,detail_content_id,log_content_id,log_summary,accuracy_status,function_status,backend,reported_status,reported_stage,fail_stage "
+            f"FROM executions WHERE {predicate} AND detail_content_id IS NOT NULL "
             "AND exec_id>? ORDER BY exec_id LIMIT ?", (after, limit))
         for row in rows:
             raw = get_content(conn, row['detail_content_id'])
             if not raw:
                 continue
-            compact = compact_detail_for_storage(raw, function_status='pass',
+            compact = compact_timing_detail(raw) if timing_only else compact_detail_for_storage(raw, function_status='pass',
                                                  accuracy_status=row['accuracy_status'])
             if compact == raw:
                 continue
             log = get_content(conn, row['log_content_id']) if row['log_content_id'] else None
             from .failure_attribution import classify
             inputs = dict(backend=row['backend'],
-                          declared_status=row['reported_status'] or 'pass',
+                          declared_status=row['reported_status'] or row['function_status'],
                           declared_stage=row['reported_stage'] if row['reported_status'] else row['fail_stage'],
                           summary=row['log_summary'], log=log)
             if classify(**inputs, detail=raw) != classify(**inputs, detail=compact):
@@ -116,7 +117,7 @@ def compact_success_details(store, *, apply: bool = False, batch_size: int = 200
                             'old_size': len(raw), 'new_size': len(compact),
                             'log_id': row['log_content_id'], 'fallback': row['log_summary'],
                             'compact': compact, 'summary': new_summary,
-                            'accuracy_status': row['accuracy_status']})
+                            'accuracy_status': row['accuracy_status'], 'function_status': row['function_status']})
     if not apply:
         return {'apply': False, 'scanned': len(rows), 'next_after': rows[-1]['exec_id'] if rows else after, 'candidates': len(planned),
                 'raw_bytes': sum(x['old_size'] for x in planned),
@@ -128,7 +129,7 @@ def compact_success_details(store, *, apply: bool = False, batch_size: int = 200
             for item in planned[start:start + batch_size]:
                 current = fetch_one(conn, 'data_optimization.current', 'SELECT detail_content_id,log_content_id,log_summary,function_status,accuracy_status FROM executions WHERE exec_id=?',
                                     (item['exec_id'],))
-                if current is None or tuple(current) != (item['old_id'], item['log_id'], item['fallback'], 'pass', item['accuracy_status']):
+                if current is None or tuple(current) != (item['old_id'], item['log_id'], item['fallback'], item['function_status'], item['accuracy_status']):
                     raise ValueError(f'execution changed during migration: {item["exec_id"]}')
                 new_id = put_content(conn, item['compact'])
                 conn.execute('UPDATE executions SET detail_content_id=? WHERE exec_id=?',

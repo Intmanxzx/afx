@@ -42,6 +42,33 @@ class UploadError(ValueError):
         self.code, self.status = code, status
 
 
+def compact_timing_detail(detail: bytes | None) -> bytes | None:
+    """Drop display-only timing while retaining worker attribution evidence."""
+    if not detail:
+        return detail
+    try:
+        value = json.loads(detail)
+    except (TypeError, ValueError, UnicodeError):
+        return detail
+    if not isinstance(value, dict):
+        return detail
+    contexts = value.get("contexts")
+    execution = contexts.get("execution") if isinstance(contexts, dict) else None
+    if isinstance(execution, dict):
+        execution.pop("telemetry", None)
+    value.pop("lifecycle", None)
+    value.pop("end_to_end_ns", None)
+    frames = value.get("stage_timeline")
+    if isinstance(frames, list):
+        # Keep every frame's non-timing evidence, including ambiguity between
+        # multiple failed workers. Never manufacture a unique failed worker.
+        timing = {"admitted", "ready", "dispatched", "started", "finished"}
+        value["stage_timeline"] = [
+            {k: v for k, v in frame.items() if k not in timing}
+            if isinstance(frame, dict) else frame for frame in frames]
+    return canonical_json(value)
+
+
 def compact_detail_for_storage(detail: bytes | None, *, function_status: str,
                                accuracy_status: str | None) -> bytes | None:
     """Remove duplicated presentation and success-only evidence before storage.
@@ -97,7 +124,7 @@ def compact_detail_for_storage(detail: bytes | None, *, function_status: str,
         # Keep a client-provided top-level evidence object for compatibility
         # with rechecked executions and issue clustering. A later migration can
         # remove it only after proving the core fields are sufficient.
-    return canonical_json(value)
+    return compact_timing_detail(canonical_json(value))
 
 
 # -- validation ---------------------------------------------------------------
