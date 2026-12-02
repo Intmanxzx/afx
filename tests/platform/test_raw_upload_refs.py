@@ -43,7 +43,7 @@ def test_success_upload_stores_compact_detail_without_log(env):
         'plog_errors': ['[ERROR] verbose'],
     }
     upload(ingestor, principal, body([item('compact-success-001', detail=detail,
-                                            log='verbose log')]))
+                                            log='verbose log', log_summary='[ERROR] verbose')]))
     row = store.reader().execute('SELECT detail_content_id,log_content_id FROM executions').fetchone()
     saved = json.loads(get_content(store.reader(), row['detail_content_id']))
     assert 'shape_views' not in saved and 'diagnostic_view' not in saved

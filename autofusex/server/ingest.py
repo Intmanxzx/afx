@@ -525,6 +525,16 @@ class Ingestor:
         stored_detail = compact_detail_for_storage(
             item["detail"], function_status=item["function_status"],
             accuracy_status=item["accuracy_status"])
+        original_summary = displayed_summary(
+            json.loads(raw_detail) if raw_detail else None,
+            stored_log.decode(errors="replace") if stored_log else None,
+            item.get("log_summary"))
+        compact_summary = displayed_summary(
+            json.loads(stored_detail) if stored_detail else None,
+            stored_log.decode(errors="replace") if stored_log else None,
+            item.get("log_summary"))
+        if compact_summary != original_summary:
+            stored_detail = raw_detail
         detail_id = put_content(conn, stored_detail) if stored_detail else None
         exec_id = conn.execute(
             "INSERT INTO executions(exec_uuid, content_hash, case_id, case_revision, backend, npu_arch, user_id, "
@@ -536,19 +546,15 @@ class Ingestor:
              item["accuracy_status"], item["accuracy_ref"], item["max_abs_err"], item["max_rel_err"],
              item["compile_ns"], item["kernel_ns"], item["e2e_ns"], item["log_summary"], log_id,
              item["created_at"], now_ms(), item["classifier_version"], item["failure_owner"])).lastrowid
-        # Keep the immutable upload manifest unchanged for reclassification and
-        # rollback compatibility. Historical raw uploads are migrated only by
-        # the explicit, reference-checked cleanup job.
+        # Preserve the original upload until historical case revisions have
+        # their own durable spec references (current cases may be replaced).
         raw_id = put_raw_upload(conn, item['raw_upload'])
         conn.execute("UPDATE executions SET upload_protocol_version=?,capture_version=?,reported_status=?,reported_stage=?,raw_upload_content_id=? WHERE exec_id=?",
                      (item['upload_protocol_version'], item['capture_version'], reported_status, reported_stage, raw_id, exec_id))
         if detail_id is not None:
             conn.execute("UPDATE executions SET detail_content_id=? WHERE exec_id=?", (detail_id, exec_id))
         from .plog_summary import persist
-        persist(conn, exec_id, detail_id, log_id, item.get("log_summary"),
-                displayed_summary(json.loads(raw_detail) if raw_detail else None,
-                                  stored_log.decode(errors="replace") if stored_log else None,
-                                  item.get("log_summary")))
+        persist(conn, exec_id, detail_id, log_id, item.get("log_summary"), original_summary)
         if item["shapes"]:
             conn.executemany(
                 "INSERT INTO execution_shapes VALUES(?,?,?,?,?,?,?,?)",
