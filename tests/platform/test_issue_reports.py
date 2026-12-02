@@ -5,6 +5,30 @@ from autofusex.server.auth import ANONYMOUS, AuthError
 from tests.platform.test_issues import World, item
 
 
+@pytest.mark.parametrize("source_text,target_text", [(None,None), ("source",None), (None,"target")])
+def test_merge_report_defaults_preserve_available_analysis(tmp_path, source_text, target_text):
+    w = World(tmp_path)
+    w.upload([item("report-source", 1, status="compile_fail", fail_stage="mlir", summary="source"),
+              item("report-target", 2, status="compile_fail", fail_stage="mlir", summary="target")])
+    source, target = [row["issue_id"] for row in issues.list_issues(w.store)["issues"]]
+    original = {}
+    for identity, text in [(source, source_text), (target, target_text)]:
+        if text:
+            original[identity] = issue_reports.edit(w.store, w.client, identity,
+                dict(request_key=w.key(), content=text))["report_id"]
+    issues.merge(w.store, w.client, source, dict(request_key=w.key(), into=target))
+    result = issue_reports.read(w.store, target)
+    if source_text is None and target_text is None:
+        assert result["current_report_id"] is None and result["reports"] == []
+    else:
+        assert result["reports"][0]["content"] == (target_text or source_text)
+        if target_text:
+            assert result["current_report_id"] == original[target]
+        else:
+            assert result["reports"][0]["source_report_ids"] == [original[source]]
+            assert issue_reports.read(w.store, source)["reports"][0]["content"] == source_text
+
+
 def test_report_versions_conflicts_and_retry(tmp_path):
     w = World(tmp_path)
     w.upload([item('report-failure', 1, status='compile_fail', summary='report failure', fail_stage='mlir')])

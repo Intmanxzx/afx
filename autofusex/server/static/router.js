@@ -82,7 +82,10 @@ export async function render() {
     await (PAGES[page] || PAGES.overview)(content, params);
     if (visualChange && content.settled) await content.settled;
   } catch (err) {
-    if (ticket === renderToken && err.name !== "AbortError" && !(err instanceof ApiError && err.status === 401)) content.append(errorBox(err));
+    if (ticket === renderToken && err.name !== "AbortError" && !(err instanceof ApiError && err.status === 401))
+      content.append(errorBox(err), el("button", { onclick: () => {
+        if (ticket === renderToken) void render();
+      } }, "重试页面"));
   } finally {
     if (ticket === renderToken) {
       clearTimeout(loadingTimer);
