@@ -27,12 +27,44 @@ def initialize(conn):
     for sql in DDL.split(';'):
         if sql.strip():conn.execute(sql)
     conn.execute('INSERT OR IGNORE INTO fact_ack_v1 VALUES (1,0)')
+    _retire_raw_fact_outbox(conn, 256)
+
+
+def _retire_raw_fact_outbox(conn, batch_size):
+    """Remove at most batch_size legacy rows, within the caller's transaction."""
+    remaining = batch_size
+    for table in ('fact_outbox_v1', 'fact_published_v1'):
+        if not remaining:
+            break
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone():
+            continue
+        removed = conn.execute(
+            f'DELETE FROM {table} WHERE rowid IN '
+            f'(SELECT rowid FROM {table} ORDER BY rowid LIMIT ?)', (remaining,)).rowcount
+        remaining -= removed
+    return batch_size - remaining
+
+
+def retire_raw_fact_outbox(database, batch_size=256):
+    """Remove up to batch_size obsolete outbox/published rows, returning a count.
+
+    Call periodically even on idle clients; repeat until zero for a full sweep.
+    No canonical observations, results, aggregates or ACKs are changed. Empty
+    legacy tables remain for compatibility with older cleanup callers. Missing
+    databases are not created. The helper commits only its own bounded batch.
+    """
+    from pathlib import Path
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError('batch_size must be a positive integer')
+    path = Path(database)
+    if not path.exists():
+        return 0
+    with closing(_connect(path, writable=True)) as conn, conn:
+        return _retire_raw_fact_outbox(conn, batch_size)
 
 
 def publish(conn,kind,identity,payload):
-    inserted=conn.execute('INSERT OR IGNORE INTO fact_published_v1 VALUES (?,?)',(kind,identity)).rowcount
-    if inserted:
-        conn.execute('INSERT INTO fact_outbox_v1(kind,identity,payload) VALUES (?,?,?)',(kind,identity,json.dumps(payload,sort_keys=True,separators=(',',':'))))
+    """Compatibility no-op: canonical observations no longer need raw delivery."""
 
 
 def skip_evidence(stage, sessions):
@@ -73,14 +105,12 @@ def save_case(database,case,sessions,window_id,start,pool):
             # Record failures without a committed result cannot be exported yet.
             if not conn.execute('SELECT 1 FROM attempts WHERE id=?',(t['attempt_id'],)).fetchone():continue
             conn.execute('INSERT OR IGNORE INTO stage_attempts_v1 VALUES (?,?,?)',(t['attempt_id'],case.identity,window_id))
-            publish(conn,'attempt',t['attempt_id'],{'case_id':case.identity,'window_id':window_id})
         for s in case.stages.values():
             if s.attempt_id and s.attempt_id not in committed:continue
             payload={'version':1,'kind':s.kind.value,'state':s.state,'dependencies':list(s.dependencies),
                      'admitted':case.admitted['monotonic_ns'],'domain':case.admitted['domain'],**s.facts}
             row=(s.identity,window_id,case.identity,s.session_id,s.attempt_id,json.dumps(payload))
             conn.execute('INSERT OR IGNORE INTO stage_facts_v1 VALUES (?,?,?,?,?,?)',row)
-            publish(conn,'stage',s.identity,{'window_id':window_id,'case_id':case.identity,'session_id':s.session_id,'attempt_id':s.attempt_id,'facts':payload})
         # Provisional windows expose progress but are not finite throughput.
         value={'version':1,'start':start,'finished':None,'cpu_tokens':pool.cpu_capacity,'devices':[d.uuid for d in pool.devices]}
         conn.execute('INSERT OR IGNORE INTO stage_windows_v1 VALUES (?,?)',(window_id,json.dumps(value)))
@@ -96,8 +126,6 @@ def finish_window(database,identity,start,pool,summary=None):
             row=conn.execute("SELECT l.domain,l.monotonic_ns,l.wall_time FROM lifecycle_v1 l JOIN stage_attempts_v1 a ON a.attempt_id=l.attempt_id WHERE a.window_id=? AND l.event='persisted' AND l.domain=? ORDER BY l.monotonic_ns DESC LIMIT 1",(identity,start['domain'])).fetchone()
             if row:value['finished']={'domain':row[0],'monotonic_ns':row[1],'wall_time':row[2]}
         conn.execute('INSERT OR REPLACE INTO stage_windows_v1 VALUES (?,?)',(identity,json.dumps(value)))
-        if conn.execute('SELECT 1 FROM stage_attempts_v1 WHERE window_id=?',(identity,)).fetchone():
-            publish(conn,'window',identity,value)
         from autofusex.execution.reporting.efficiency import statistics
         # Window finalization runs on the executor thread; do not recompute history.
         aggregates=statistics(conn,window_id=identity)
@@ -132,17 +160,11 @@ def copy_public(source,target):
 
 
 def retain(conn, max_windows=256):
-    """Bound raw events by completed windows; preserve long-term aggregates.
+    """Retire delivery copies only; defer canonical pruning to shared cleanup.
 
-    Only ACKed local windows (or central received windows) are compacted. Offline
-    outbox remains durable; user disk reserve/backpressure prevents silent loss.
+    Window age and aggregate acceptance do not prove execution.detail delivery.
+    Without that proof, preserve raw observations and aggregates, including on
+    legacy central copies. Keep max_windows for compatibility with old callers;
+    it no longer authorizes deletion of canonical data.
     """
     initialize(conn)
-    rows=conn.execute('SELECT window_id FROM stage_windows_v1 ORDER BY rowid DESC LIMIT -1 OFFSET ?',(max_windows,)).fetchall()
-    for (identity,) in rows:
-        if conn.execute("SELECT 1 FROM fact_outbox_v1 WHERE kind='window' AND identity=?",(identity,)).fetchone():continue
-        if not conn.execute('SELECT 1 FROM stage_window_aggregates_v1 WHERE window_id=?',(identity,)).fetchone():continue
-        # An aggregate ACK does not acknowledge raw stage/lifecycle delivery.
-        if conn.execute("SELECT 1 FROM fact_outbox_v1 WHERE kind IN ('stage','lifecycle','attempt') LIMIT 1").fetchone():continue
-        conn.execute('DELETE FROM stage_facts_v1 WHERE window_id=?',(identity,))
-        conn.execute("DELETE FROM lifecycle_v1 WHERE attempt_id IN (SELECT attempt_id FROM stage_attempts_v1 WHERE window_id=?)",(identity,))

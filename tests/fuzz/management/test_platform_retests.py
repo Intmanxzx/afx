@@ -148,7 +148,7 @@ def test_claim_journal_resumes_without_claiming_again(tmp_path):
     assert len(restarted.call('POST','/api/client/retests/claim',{'request_key':'two'})['tasks'])==2
     assert underlying.call.call_count==1
     restarted.call('POST','/api/client/retests/7/complete',{})
-    assert json.loads(path.read_text())['tasks']==[{'task_id':8}]
+    assert [t['task_id'] for t in json.loads(path.read_text())['tasks']]==[8]
 
 
 def test_standalone_replay_reaches_scheduler(tmp_path, monkeypatch):

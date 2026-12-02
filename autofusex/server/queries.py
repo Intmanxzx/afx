@@ -238,6 +238,20 @@ def case_page(store: Store, *, after: int | None = None, limit: int = 50, backen
     return {"groups": groups, "next_cursor": next_cursor}
 
 
+def _environment_summary(env, detail):
+    """Use the same saved values and context fallbacks as the case detail view."""
+    out = {k: env[k] for k in env.keys() if k not in ("env_id", "env_hash")}
+    contexts = (detail or {}).get("contexts")
+    context = contexts.get("environment") if isinstance(contexts, dict) else None
+    context = context if isinstance(context, dict) else {}
+    for name, source in (("cann", "cann"), ("torch", "torch"), ("torch_npu", "torch_npu"),
+                         ("python", "python"), ("afx", "package_version"), ("cpu_arch", "machine")):
+        out[name] = out[name] or context.get(source)
+    for name in ("autofuse_commit", "autofuse_binary", "triton", "device_model"):
+        out[name] = context.get(name)
+    return out
+
+
 def execution_detail(store: Store, exec_uuid: str, *, log_limit: int = 64 * 1024) -> dict | None:
     conn = store.reader()
     row = db.fetch_one(conn, 'executions.detail',
@@ -250,7 +264,6 @@ def execution_detail(store: Store, exec_uuid: str, *, log_limit: int = 64 * 1024
         'SELECT log_summary FROM executions WHERE exec_id=?', (out['exec_id'],))[0]
     env = db.fetch_one(conn, 'executions.environment',
         "SELECT * FROM environments WHERE env_id=?", (out.pop("env_id"),))
-    out["env"] = {k: env[k] for k in env.keys() if k not in ("env_id", "env_hash")}
     out["case_key"] = db.fetch_one(conn, 'executions.case_key',
         "SELECT case_key FROM cases WHERE case_id=?", (out["case_id"],))[0]
     out["shapes"] = [dict(r) for r in db.fetch_all(conn, 'executions.shapes',
@@ -261,6 +274,7 @@ def execution_detail(store: Store, exec_uuid: str, *, log_limit: int = 64 * 1024
     if detail_id is not None:
         data = get_content(conn, detail_id)
         out["detail"] = json.loads(data) if data is not None else None
+    out["env"] = _environment_summary(env, out.get("detail"))
     log_id = out.pop("log_content_id")
     if log_id is not None:
         data = get_content(conn, log_id)
@@ -295,10 +309,20 @@ def case_history(store: Store, case_key: str, *, after=None, limit: int = 50) ->
         observation['environment'] = json.loads(observation['environment'])
         observation['evidence'] = json.loads(observation['evidence'])
     rows = [dict(r) for r in db.fetch_all(conn, 'cases.history',
-        f"SELECT {_EXEC_COLUMNS} FROM executions e WHERE e.case_id=? AND e.exec_id<? ORDER BY e.exec_id DESC LIMIT ?", (case["case_id"], after if after is not None else 1 << 62, limit))]
+        f"SELECT {_EXEC_COLUMNS}, e.env_id, e.detail_content_id FROM executions e "
+        "WHERE e.case_id=? AND e.exec_id<? ORDER BY e.exec_id DESC LIMIT ?", (case["case_id"], after if after is not None else 1 << 62, limit))]
+    environments = {}
+    if rows:
+        env_ids = tuple(dict.fromkeys(row["env_id"] for row in rows))
+        marks = ",".join("?" for _ in env_ids)
+        environments = {env["env_id"]: env for env in db.fetch_all(conn, 'cases.history_environments',
+            f"SELECT * FROM environments WHERE env_id IN ({marks})", env_ids)}
     heads = {r[0] for r in db.fetch_all(conn, 'cases.history_heads',
         "SELECT exec_id FROM execution_heads WHERE case_id=?", (case["case_id"],))}
     for row in rows:
+        detail_id = row.pop("detail_content_id")
+        data = get_content(conn, detail_id) if detail_id is not None else None
+        row["env"] = _environment_summary(environments[row.pop("env_id")], json.loads(data) if data else None)
         from autofusex.server.plog_summary import attach
         attach(conn, row, store.summary_cache)
         row["is_head"] = row["exec_id"] in heads

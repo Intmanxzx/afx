@@ -77,17 +77,52 @@ class JournalAPI:
         self.api, self.path = api, path
 
     def pending(self):
-        return json.loads(self.path.read_text()).get('tasks', []) if self.path.exists() else []
+        if not self.path.exists():
+            return []
+        saved = json.loads(self.path.read_text())
+        tasks = saved.get('tasks', [])
+        if any('claimed_at' not in t for t in tasks):
+            from autofusex.client.artifacts import atomic
+            # Legacy journals have no original clock; freeze the existing file
+            # timestamp once, rather than renewing age on every retry.
+            tasks = self._dated(tasks, self.path.stat().st_mtime)
+            atomic(self.path, dict(saved, tasks=tasks))
+        return tasks
+
+    def expire(self, task_id, lease_id, claimed_at):
+        """Replace payload with a durable terminal retry, never a success receipt."""
+        from autofusex.client.artifacts import atomic
+        saved = json.loads(self.path.read_text()) if self.path.exists() else {}
+        tasks = saved.get('tasks', [])
+        for index, task in enumerate(tasks):
+            if task['task_id'] == task_id and task.get('lease_id') == lease_id:
+                if task.get('expired'):
+                    return
+                tasks[index] = dict(task_id=task_id, lease_id=lease_id,
+                    case_source=task.get('case_source', 'nnsmith'), claimed_at=claimed_at,
+                    expired=True, terminal_reason='local_retention_expired')
+        atomic(self.path, dict(saved, tasks=tasks))
+
+    @staticmethod
+    def _dated(tasks, claimed_at):
+        return [dict(t, claimed_at=t.get('claimed_at', claimed_at)) for t in tasks]
 
     def claim_more(self, body):
         """Persist additional claims without losing outstanding receipts."""
         from autofusex.client.artifacts import atomic
         saved = json.loads(self.path.read_text()) if self.path.exists() else {}
         request = saved.get('request') or body
-        atomic(self.path, dict(saved, request=request))
+        claimed_at = saved.get('request_created_at', time.time())
+        atomic(self.path, dict(saved, request=request, request_created_at=claimed_at))
         result = self.api.call('POST', '/api/client/retests/claim', request)
         tasks = {t['task_id']: t for t in saved.get('tasks', [])}
-        tasks.update((t['task_id'], t) for t in result['tasks'])
+        for task in self._dated(result['tasks'], claimed_at):
+            previous = tasks.get(task['task_id'], {})
+            if previous.get('lease_id') == task.get('lease_id'):
+                if previous.get('expired'):
+                    continue
+                task['claimed_at'] = previous.get('claimed_at', task['claimed_at'])
+            tasks[task['task_id']] = task
         atomic(self.path, {'tasks': list(tasks.values())})
         return result
 
@@ -99,8 +134,10 @@ class JournalAPI:
             if saved.get('tasks'):
                 return {'tasks': saved['tasks']}
             request = saved.get('request') or body
-            atomic(self.path, {'request': request})
+            claimed_at = saved.get('request_created_at', time.time())
+            atomic(self.path, {'request': request, 'request_created_at': claimed_at})
             result = self.api.call(method, route, request, **kwargs)
+            result = dict(result, tasks=self._dated(result['tasks'], claimed_at))
             atomic(self.path, {'tasks': result['tasks']})
             return result
         if route.startswith('/api/client/retests/') and route.endswith('/complete'):

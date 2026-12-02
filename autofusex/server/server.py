@@ -362,6 +362,11 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
 
     @route('/api/cases/{case_key:path}/history')
     def case_history(case_key: str, after: Optional[int] = None, limit: int = 50, principal=Depends(identity)):
+        """Execution history with an env summary matching the case detail runtime environment.
+
+        Saved environment values take precedence over execution context fallbacks.
+        User, client and chip remain in user_name/user_id, client_name and npu_arch.
+        """
         return _success(queries.case_history(store, case_key, after=after, limit=limit))
 
     @route('/api/cases/{case_key:path}/spec')
@@ -424,6 +429,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
 
     @route('/api/issues/{issue_id}/rounds/{round_no}/tasks')
     def round_tasks(issue_id: str, round_no: int, principal=Depends(identity)):
+        """Round tasks with exec_uuid of the latest linked target-backend execution, or null."""
         return _success(retests.round_tasks(store, issue_id, round_no))
 
     @route('/api/issues/{issue_id}/renew', 'POST')

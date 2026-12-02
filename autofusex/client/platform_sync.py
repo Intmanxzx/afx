@@ -160,12 +160,27 @@ def synchronize(manager, client):
     from autofusex.client.window_sync import pending, acknowledge
     window_database = retest_directory(store.home) / 'shared' / 'results.sqlite'
     from autofusex.client.cleanup import retest_access
-    with retest_access(store.home):
-        windows = pending(window_database)
+    from autofusex.client.cleanup import access
+    with access(store.home), retest_access(store.home):
+        with store.connect() as db:
+            result_databases = [window_database] + [store.home / 'runs' / row[0] / 'results.sqlite'
+                                                   for row in db.execute('SELECT id FROM runs')]
+        windows, window_sources = [], []
+        for database in result_databases:
+            if len(windows) >= 10:
+                break
+            selected = []
+            for window in pending(database, limit=10-len(windows)):
+                if len(json.dumps(windows + [window]).encode()) > 400 * 1024:
+                    break
+                selected.append(window)
+                windows.append(window)
+            if selected:
+                window_sources.append((database, selected))
         heartbeat['windows'] = windows
         beat=api.call('POST','/api/client/heartbeat',heartbeat, attempts=1)
-        if windows:
-            acknowledge(window_database, windows, beat.get('windows_accepted', []))
+        for database, selected in window_sources:
+            acknowledge(database, selected, beat.get('windows_accepted', []))
     effective=api.call('GET','/api/config/me',attempts=1)
     config = effective['config']
     atomic(store.home/'task.json',config)

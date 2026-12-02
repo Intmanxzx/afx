@@ -586,6 +586,12 @@ def upload_new(api: API, mapper: Mapper, state: State, counters: Counters, *, ke
             return statuses
         groups: dict = {}
         for row in rows:
+            # Hard local retention applies even before the cleanup sweep runs.
+            # Expiry is neither server acceptance nor permanent upload rejection.
+            if _ms(row['created_at']) <= (time.time() - 7 * 86400) * 1000:
+                statuses[row['id']] = 'expired'
+                continue
+
             if run_override is None:
                 context = mapper.conn.execute("SELECT payload FROM contexts WHERE id=?", (row["execution_id"],)).fetchone()
                 if context and str(json.loads(context[0]).get('batch_id', '')).startswith('platform-retest:'):
@@ -761,6 +767,9 @@ class Client:
         except Exception:
             self.counters.restore(counters)
             raise
+        if windows:
+            from autofusex.client.window_sync import acknowledge
+            acknowledge(self.results_db, windows, reply.get("windows_accepted", []))
         now = int(time.time())
         self.state.conn.executemany("INSERT OR IGNORE INTO sent_windows VALUES(?,?)",
                                     [(w, now) for w in reply.get("windows_accepted", [])])
@@ -793,25 +802,8 @@ class Client:
 
     def unsent_windows(self, limit: int = 10) -> list:
         """Finished stage-window aggregates (tool efficiency) not yet acknowledged by the server."""
-        if not Path(self.results_db).exists():
-            return []
-        mapper = Mapper(self.results_db)
-        if not mapper.conn.execute("SELECT 1 FROM sqlite_master WHERE name='stage_window_aggregates_v1'").fetchone():
-            return []
-        sent = {r[0] for r in self.state.conn.execute("SELECT window_id FROM sent_windows")}
-        out = []
-        for window_id, payload in mapper.conn.execute(
-                "SELECT window_id, payload FROM stage_window_aggregates_v1 ORDER BY rowid DESC LIMIT 200"):
-            if window_id in sent:
-                continue
-            try:
-                rows = json.loads(payload)
-            except ValueError:
-                continue
-            out.append({"window_id": window_id[:64], "rows": rows if isinstance(rows, list) else [rows]})
-            if len(out) >= limit or len(json.dumps(out)) > 400 * 1024:
-                break
-        return out
+        from autofusex.client.window_sync import pending
+        return pending(self.results_db, limit=limit)
 
     def retest_once(self) -> int:
         """Claim and run retest tasks this client can serve. Returns the number of tasks finished."""

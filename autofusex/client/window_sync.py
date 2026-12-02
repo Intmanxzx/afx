@@ -1,4 +1,4 @@
-"""Upload completed window aggregates; raw fact delivery has a separate contract."""
+"""Durable aggregate delivery without a duplicate event outbox."""
 import json
 import sqlite3
 import time

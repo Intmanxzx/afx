@@ -39,7 +39,7 @@ def retest_access(home, *, exclusive=False):
 
 def retry_delay(report):
     """Retry contention promptly; successful sweeps retain the hourly cadence."""
-    return 30 if report.get('lock_busy') else 3600
+    return 30 if report.get('lock_busy') or report.get('migration_pending') else 3600
 
 
 def reader(function):
@@ -376,6 +376,10 @@ def sweep(store, now=None):
                   case_logs_removed=0, case_logs_active=0, case_logs_skipped=0)
     try:
         configured = settings(store)
+        from autofusex.client.local_hard_retention import sweep as expire_local_data
+        expire_local_data(store, now, report)
+        from autofusex.client.legacy_fact_cleanup import sweep as retire_fact_copies
+        retire_fact_copies(store, report)
         report['policy'] = configured
         _debug(store, configured['debug_days'], now, report)
         _case_logs(store, configured['debug_days'], now, report)
