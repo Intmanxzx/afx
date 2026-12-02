@@ -99,7 +99,8 @@ def finish_window(database,identity,start,pool,summary=None):
         if conn.execute('SELECT 1 FROM stage_attempts_v1 WHERE window_id=?',(identity,)).fetchone():
             publish(conn,'window',identity,value)
         from autofusex.execution.reporting.efficiency import statistics
-        aggregates=[r for r in statistics(conn) if r['window_id']==identity]
+        # Window finalization runs on the executor thread; do not recompute history.
+        aggregates=statistics(conn,window_id=identity)
         conn.execute('INSERT OR REPLACE INTO stage_window_aggregates_v1 VALUES (?,?)',(identity,json.dumps(aggregates)))
         retain(conn)
 
