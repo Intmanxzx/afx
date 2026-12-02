@@ -194,3 +194,31 @@ def test_concurrent_case_moves_reject_stale_membership(tmp_path):
     assert db.scalar(conn, 'test.hard_count', "SELECT COUNT(*) FROM issues WHERE issue_type='HF'") == 1
     assert db.scalar(conn, 'test.current', 'SELECT issue_id FROM issue_current') == winners[0]['issue_id']
     assert len(issue_assignment.history(w.store, case_id=cid)['movements']) == 2  # initial attach + manual move
+
+
+def test_all_types_can_move_but_only_exact_types_merge(tmp_path):
+    w = World(tmp_path)
+    w.upload([item('type-matrix', 1, status='compile_fail', fail_stage='mlir', summary='one')])
+    conn = w.store.reader()
+    cid = db.scalar(conn, 'test.case', 'SELECT case_id FROM cases')
+    ids = {}
+    for kind in sorted(issue_assignment.TYPES):
+        moved = issue_assignment.assign(w.store, w.client, cid,
+            dict(request_key=w.key(), issue_type=kind, title=kind, report='analysis '+kind))
+        identity = moved['issue_id']
+        ids[kind] = identity
+        assert identity.startswith(kind)
+        assert issues.issue_detail(w.store, identity)['issue_type'] == kind
+        assert db.scalar(conn, 'test.current', 'SELECT COUNT(DISTINCT issue_id) FROM issue_current WHERE case_id=?', (cid,)) == 1
+    for source_kind, source in ids.items():
+        for target_kind, target in ids.items():
+            if source_kind == target_kind:
+                continue
+            with pytest.raises(issues.IssueError, match='identical issue types'):
+                issues.merge(w.store, w.client, source, dict(request_key=w.key(), into=target))
+    for kind, target in ids.items():
+        source = issue_assignment.assign(w.store, w.client, cid,
+            dict(request_key=w.key(), issue_type=kind, title=kind+' duplicate', report='duplicate analysis'))['issue_id']
+        result = issues.merge(w.store, w.client, source, dict(request_key=w.key(), into=target))
+        assert result['merged_into'] == target
+        assert db.scalar(conn, 'test.target', 'SELECT issue_id FROM issue_current WHERE case_id=? LIMIT 1', (cid,)) == target
