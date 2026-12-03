@@ -74,17 +74,20 @@ export function reportPanel(issueId) {
 
 export function assignmentEditor(caseId, done) {
   const target = el('input', {placeholder:'目标 issue ID；留空则新建', 'aria-label':'目标 issue ID'});
-  const type = el('select', {}, ['HF','HA','HP','F','A','P','MF','MA','MP'].map(value => el('option', {value}, value)));
+  const type = el('select', {}, [
+    ['HF', '疑难功能问题'], ['HA', '疑难精度问题'], ['HP', '疑难性能问题'],
+    ['F', '功能问题'], ['A', '精度问题'], ['P', '性能问题'],
+    ['MF', '纯MLIR功能问题'], ['MA', '纯MLIR精度问题'], ['MP', '纯MLIR性能问题'],
+  ].map(([value, description]) => el('option', {value}, value + ' - ' + description)));
   const title = el('input', {placeholder:'新 issue 标题', maxlength:300});
   const report = el('textarea', {rows:5, placeholder:'填写问题现象、分析过程和已有结论；疑难问题必填'});
   const reason = el('input', {placeholder:'移动原因', maxlength:500});
-  const field = (label, input, hint = null) => el('label', {class:'assignment-field'},
-    el('span', {class:'assignment-label'}, label), input,
-    hint ? el('span', {class:'muted small'}, hint) : null);
+  const field = (label, input) => el('label', {class:'assignment-field'},
+    el('span', {class:'assignment-label'}, label), input);
   const newIssue = el('div', {class:'issue-new-fields'},
     el('div', {class:'assignment-heading'}, '新建 issue'),
     el('div', {class:'assignment-new-row'}, field('问题类型', type), field('问题标题', title)),
-    field('分析报告', report, '疑难问题需要填写分析报告，其余类型可选。'));
+    field('分析报告', report));
   target.addEventListener('input', () => { newIssue.hidden = !!target.value.trim(); });
   const error = el('div', {class:'assignment-error', 'aria-live':'polite'});
   const mutate = retryableMutation();
@@ -109,6 +112,7 @@ export function assignmentEditor(caseId, done) {
       else Object.assign(body, {issue_type:type.value, title:title.value, report:report.value || null});
       const result = await mutate('/api/cases/' + caseId + '/issue-assignment', 'POST', body);
       await done(result.issue_id);
+      dialog.close();
     } catch (err) {
       error.replaceChildren(errorBox(err), ...(err.status === 409
         ? [el("button", {onclick:loadMembership}, "重新加载归属")] : []));
@@ -116,14 +120,47 @@ export function assignmentEditor(caseId, done) {
     finally { submit.disabled = false; }
   }}, '移动 case');
   submit.disabled = true;
-  const panel = el('details', {class:'assignment-editor'},
-    el('summary', {}, '移动 / 标记疑难问题'),
+  const escape = event => { if (event.key === 'Escape') dialog.close(); };
+  const close = el('button', {onclick:() => dialog.close(), 'aria-label':'关闭标记问题窗口'}, '关闭');
+  const dialog = el('dialog', {class:'assignment-dialog', 'aria-label':'标记问题',
+    onclick:event => event.stopPropagation(), onclose:() => {
+      document.removeEventListener('keydown', escape);
+      dialog.remove();
+    }},
+    el('div', {class:'assignment-dialog-header'}, el('h2', {}, '标记问题'), close),
     el('div', {class:'assignment-body'},
-      field('目标 issue ID', target, '填写已有 issue ID；留空时使用下方信息新建 issue。'),
+      field('目标 issue ID', target),
       newIssue,
       el('div', {class:'assignment-footer'}, field('移动原因（可选）', reason), submit), error));
-  panel.addEventListener('toggle', () => { if (panel.open && expected === null) loadMembership(); });
-  return panel;
+  const header = dialog.querySelector('.assignment-dialog-header');
+  let drag = null;
+  header.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || event.target.closest('button')) return;
+    const rect = dialog.getBoundingClientRect();
+    drag = {x:event.clientX - rect.left, y:event.clientY - rect.top};
+    header.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  header.addEventListener('pointermove', event => {
+    if (!drag) return;
+    dialog.style.left = Math.max(0, Math.min(innerWidth - dialog.offsetWidth, event.clientX - drag.x)) + 'px';
+    dialog.style.top = Math.max(0, Math.min(innerHeight - dialog.offsetHeight, event.clientY - drag.y)) + 'px';
+    dialog.style.margin = '0';
+  });
+  header.addEventListener('lostpointercapture', () => { drag = null; });
+  const trigger = el('button', {class:'assignment-trigger', 'aria-haspopup':'dialog', onclick:() => {
+    const active = document.querySelector('.assignment-dialog[open]');
+    if (active === dialog) { target.focus(); return; }
+    active?.close();
+    const container = trigger.closest('table') || trigger.parentElement;
+    dialog.style.left = ''; dialog.style.top = ''; dialog.style.margin = '';
+    dialog.style.width = Math.max(320, container.getBoundingClientRect().width) + 'px';
+    document.body.append(dialog);
+    dialog.show();
+    document.addEventListener('keydown', escape);
+    loadMembership();
+  }}, '标记问题');
+  return trigger;
 }
 
 export function membershipHistory(issueId) {
