@@ -12,16 +12,25 @@ _EXECUTION_ENV_KEYS = (
     'LD_LIBRARY_PATH', 'PYTHONPATH', 'PATH',
 )
 
-# Colon-separated search paths. A stale registration must keep its priority
-# (it owns the compiler/toolkit selection) but must not mask entries the live
-# environment requires, e.g. a CANN upgrade needing a newer libstdc++.
+# Colon-separated search paths are reconciled with the live environment.
 # PYTHONPATH is deliberately excluded: appending a live control-venv path could
 # shadow the registered execution packages, so imports keep "registered wins".
 _PATH_ENV_KEYS = ('LD_LIBRARY_PATH', 'PATH')
+# PATH keeps the registered compiler selection first: a daemon's login PATH
+# must not redirect the toolchain. The runtime loader path follows the live
+# environment instead, because the daemon itself resolves libraries with it: a
+# registered entry left behind by an older toolchain (for example a gcc-13
+# libstdc++ without CXXABI_1.3.15) must not sit in front of the live gcc-15
+# one and make the newly installed AF backend fail to import.
+_LIVE_FIRST_PATH_KEYS = ('LD_LIBRARY_PATH',)
 
 
-def _merge_path(registered, live):
-    """Keep registered entries first, then append unseen live entries."""
+def _merge_path(registered, live, live_first=False):
+    """Join both sides without duplicates. The winning side keeps its order
+    (registered by default, live when live_first) and the other side's unseen
+    entries are appended."""
+    if live_first:
+        registered, live = live, registered
     entries = [item for item in (registered or '').split(os.pathsep) if item]
     seen = set(entries)
     for item in (live or '').split(os.pathsep):
@@ -43,12 +52,13 @@ def _local_manifest(existing=None):
     env = dict(manifest.get('env') or {})
     # A daemon's login PATH must not replace the registered compiler paths, so
     # registered entries keep their order and only missing entries are added.
+    # The loader path follows the live environment, see _LIVE_FIRST_PATH_KEYS.
     for key in _EXECUTION_ENV_KEYS:
         live = os.environ.get(key)
         if not live:
             continue
         if key in _PATH_ENV_KEYS:
-            merged = _merge_path(env.get(key), live)
+            merged = _merge_path(env.get(key), live, live_first=key in _LIVE_FIRST_PATH_KEYS)
             if merged:
                 env[key] = merged
         else:

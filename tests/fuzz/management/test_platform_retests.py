@@ -25,6 +25,28 @@ def test_retests_use_task_devices_without_trust(tmp_path, monkeypatch, selection
     client.state.conn.close.assert_called_once()
 
 
+def test_runner_reprobes_card_model_for_claims(tmp_path, monkeypatch):
+    # A probe that failed at startup must not pin npu_arch to unknown forever.
+    from autofusex.client import platform_transport, retest_pipeline
+    from autofusex.execution import environment
+    from autofusex.execution.scheduling import devices
+    (tmp_path/'client.json').write_text(json.dumps(dict(endpoint='https://fixture.invalid', token='fixture')))
+    (tmp_path/'task.json').write_text(json.dumps(dict(execution=dict(devices=['all']))))
+    client = Mock(); create = Mock(return_value=client)
+    monkeypatch.setattr(platform_transport, 'Client', create)
+    monkeypatch.setattr(environment, 'collect', lambda *args: dict(installation_id='fixture'))
+    state = dict(model=None)
+    monkeypatch.setattr(devices, 'device_inventory_info',
+                        lambda: dict(devices=['npu:0','npu:1'], model=state['model']))
+    monkeypatch.setattr(retest_pipeline, 'run', lambda *args: 0)
+    retests.run(tmp_path)
+    assert create.call_args.kwargs['devices'] == ['npu:0','npu:1']
+    assert 'device_model' not in client.identity()
+    state['model'] = 'Ascend910_9362'
+    assert client.identity()['device_model'] == 'Ascend910_9362'
+    assert client.identity()['installation_id'] == 'fixture'
+
+
 def test_runner_uses_execution_environment_and_does_not_duplicate(tmp_path, monkeypatch):
     store = Store(tmp_path)
     (tmp_path/'client.json').write_text(json.dumps({'mode':'managed','platform':{'retest':True}}))
