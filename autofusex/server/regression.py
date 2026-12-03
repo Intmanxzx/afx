@@ -4,8 +4,9 @@ regression set = pinned cases (not counted in the budget) + four layers filled
 in order with leftover quota rolling forward:
 neighbor (shares features with the affected cases), sentinel (one per op
 category x dtype), history (cases of resolved issues), stratified random.
-Only cases whose current head on the issue backend and arch passes are taken
-(pinned cases excepted). The random seed is derived from issue and round so a
+Only cases whose current heads on both AF backends and the issue backends pass
+on the same arch and current case revision are taken, including pinned cases.
+The random seed is derived from issue and round so a
 preview and the frozen selection agree.
 """
 from __future__ import annotations
@@ -40,16 +41,19 @@ def select(conn, issue, round_no: int, budget: int | None = None):
     def passing_arch(case_id):
         for arch in arches:
             row = read_db.fetch_one(conn, 'regression.passing_arch.1', "SELECT e.function_status, e.accuracy_status FROM execution_heads h JOIN executions e "
-                "ON e.exec_id=h.exec_id WHERE h.case_id=? AND h.npu_arch=? AND h.backend IN "
-                "(SELECT backend FROM issue_cases WHERE issue_id=? AND role='affected' AND npu_arch=?) "
+                "ON e.exec_id=h.exec_id JOIN cases c ON c.case_id=h.case_id AND c.case_revision=e.case_revision "
+                "WHERE h.case_id=? AND h.npu_arch=? AND h.backend IN "
+                "(SELECT backend FROM issue_cases WHERE issue_id=? AND role='affected' AND npu_arch=? "
+                "UNION SELECT 'af-legacy' UNION SELECT 'af-mlir') "
                 "GROUP BY h.case_id HAVING MIN(e.function_status='pass' AND COALESCE(e.accuracy_status,'')='pass')=1 "
-                "AND COUNT(DISTINCT h.backend)=(SELECT COUNT(DISTINCT backend) FROM issue_cases WHERE issue_id=? "
-                "AND role='affected' AND npu_arch=?)", (case_id, arch, issue["issue_id"], arch, issue["issue_id"], arch))
+                "AND COUNT(DISTINCT h.backend)=(SELECT COUNT(*) FROM (SELECT backend FROM issue_cases WHERE issue_id=? "
+                "AND role='affected' AND npu_arch=? UNION SELECT 'af-legacy' UNION SELECT 'af-mlir'))",
+                (case_id, arch, issue["issue_id"], arch, issue["issue_id"], arch))
             if row is not None and row[0] == "pass" and row[1] == "pass":
                 return arch
         return None
 
-    def take(case_ids, reason, quota, require_pass=True):
+    def take(case_ids, reason, quota):
         taken = 0
         for case_id in case_ids:
             if taken >= quota:
@@ -58,15 +62,13 @@ def select(conn, issue, round_no: int, budget: int | None = None):
                 continue
             arch = passing_arch(case_id)
             if arch is None:
-                if require_pass:
-                    continue
-                arch = arches[0]
+                continue
             picked[case_id] = (arch, reason)
             taken += 1
         return taken
 
     for case_id in _pins(conn, issue["issue_id"], affected):
-        take([case_id], "pinned", 1, require_pass=False)
+        take([case_id], "pinned", 1)
 
     leftover = 0
     for layer in LAYERS:
