@@ -211,12 +211,23 @@ const api = async path => { requested = new URL(path, 'http://localhost').search
   assert.equal(requested.get('status'), 'open,claimed,verifying,regressing,summarizing');
   assert.equal(requested.get('categories'), null);
   assert.equal(requested.get('scope'), 'all');
+  assert.equal(requested.get('membership_status'), null);
   assert.equal(requested.get('treatment'), 'low,normal,high');
   for (const selection of ['none', 'mlir,schedule']) {
     await PAGES.repair(el('main', {}), new URLSearchParams({results:selection,status:'closed'}));
     assert.equal(requested.get('results'), selection);
     assert.equal(requested.get('status'), 'closed');
   }
+  // Search and terminal-state filters must not silently require current failures.
+  for (const status of ['summarizing', 'resolved,closed']) {
+    await PAGES.repair(el('main', {}), new URLSearchParams({q:'MF2806', status}));
+    assert.equal(requested.get('q'), 'MF2806');
+    assert.equal(requested.get('status'), status);
+    assert.equal(requested.get('scope'), 'all');
+    assert.equal(requested.get('membership_status'), null);
+  }
+  await PAGES.repair(el('main', {}), new URLSearchParams({membership_status:'active'}));
+  assert.equal(requested.get('membership_status'), 'active');
   await PAGES.repair(el('main', {}), new URLSearchParams({dimension:'accuracy'}));
   assert.equal(requested.get('results'), null);
   assert.equal(requested.get('status'), 'open,claimed,verifying,regressing,summarizing');

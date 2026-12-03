@@ -117,6 +117,32 @@ def test_unclaimed_issue_closes_only_after_all_targets_pass_retest(world):
     assert not issues.list_issues(world.store, scope='all', status='open')['issues']
 
 
+@pytest.mark.parametrize('status', ['claimed', 'verifying', 'regressing', 'summarizing', 'resolved', 'closed'])
+def test_empty_workflow_issue_remains_searchable_in_rows_and_count(world, status):
+    world.upload([item('visible-fail', 951, status='compile_fail', fail_stage='mlir', summary='error: index cast')])
+    with world.store.write() as conn:
+        conn.execute("UPDATE executions SET fail_stage='mlir' WHERE exec_uuid='visible-fail'")
+    issue_id = issues.list_issues(world.store)['issues'][0]['issue_id']
+    issues.claim(world.store, world.agent, dict(request_key=world.key(), issue_id=issue_id, agent_id='visibility'))
+    with world.store.write() as conn:
+        conn.execute('UPDATE issues SET status=? WHERE issue_id=?', (status, issue_id))
+    world.upload([item('visible-pass', 951, created=2000)], kind='retest')
+    detail = world.issue(issue_id)
+    assert detail['membership_status'] == 'empty'
+    assert detail['current_case_count'] == 0
+    assert detail['case_count'] == 1
+    query = dict(scope='all', results='mlir,fused_kernel', selected_backends='af-legacy,af-mlir',
+                 treatment='low,normal,high', status='resolved,closed' if status in {'resolved', 'closed'} else status)
+    for search in [None, issue_id]:
+        for view in ['full', 'rows', 'count']:
+            page = issues.list_issues(world.store, **query, q=search, view=view)
+            if view != 'rows':
+                assert page['total'] == 1
+            if view != 'count':
+                assert [row['issue_id'] for row in page['issues']] == [issue_id]
+    assert issues.list_issues(world.store, **query, membership_status='active')['total'] == 0
+
+
 def test_issue_evidence_projection_tracks_reclassification_and_membership(world):
     world.upload([item('projection-fail', 950, status='compile_fail', fail_stage='schedule', summary='Schedule failed')])
     issue_id = issues.list_issues(world.store)['issues'][0]['issue_id']
