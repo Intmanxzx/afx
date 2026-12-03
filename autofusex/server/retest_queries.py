@@ -13,7 +13,7 @@ from autofusex.server.issues import IssueError
 
 def round_tasks(store: Store, issue_id: str, round_no: int) -> list:
     return [dict(row) for row in db.fetch_all(store.reader(), 'retests.round_tasks',
-        "SELECT t.task_id, c.case_key, t.npu_arch, t.required_backend AS backend, t.status, t.result, t.detail, t.attempts, t.finished_at, "
+        "SELECT t.task_id, c.case_key, c.case_source, c.external_ref, t.npu_arch, t.required_backend AS backend, t.status, t.result, t.detail, t.attempts, t.finished_at, "
         "e.exec_uuid, e.function_status, e.fail_stage, e.accuracy_status, e.accuracy_ref, e.invalid_reason "
         "FROM retest_tasks t JOIN cases c ON c.case_id=t.case_id "
         "LEFT JOIN executions e ON e.exec_id=(SELECT x.exec_id FROM retest_task_execs x "
@@ -138,7 +138,7 @@ def list_manual_batch(store: Store, principal: Principal, batch: str, page: int 
         pages = max(1, (result["tasks"] + limit - 1) // limit)
         page = min(page, pages)
         items = [dict(task) for task in db.fetch_all(conn, 'retests.batch_tasks',
-            "SELECT t.task_id, c.case_key, t.backends, t.npu_arch, t.status, t.result, t.detail, t.assigned_user "
+            "SELECT t.task_id, c.case_key, c.case_source, c.external_ref, t.backends, t.npu_arch, t.status, t.result, t.detail, t.assigned_user "
             "FROM retest_tasks t JOIN cases c ON c.case_id=t.case_id "
             "WHERE t.requested_by=? AND t.batch=? ORDER BY t.task_id LIMIT ? OFFSET ?", (requested_by, batch, limit, (page - 1) * limit))]
         _retest_executions(conn, items)

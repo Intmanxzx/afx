@@ -1,7 +1,7 @@
 "use strict";
 // 用例详情: DAG, Shape, backend comparison, execution environment, results, history.
 import { el, svg, api, errorBox, fmt, label, archLabel, time, ns } from "./core.js";
-import { statusChip } from "./widgets.js";
+import { statusChip, caseLabel } from "./widgets.js";
 import { PAGES, go } from "./router.js";
 import { isAdmin, me } from "./auth.js";
 import { assignmentEditor } from "./issue-actions.js";
@@ -25,7 +25,7 @@ PAGES.case = async (root, params) => {
   root.append(el("button", { class: "back-btn", "aria-label": "返回上一页",
     onclick: () => { if (window.history.length > 1) window.history.back(); else go("discovery"); } }, "← 返回"));
   root.append(el("section", { class: "panel" },
-    el("h2", {}, "用例详情 · ", el("span", { class: "mono" }, c.case_key + (shape >= 0 && c.is_dynamic ? String(shape) : "")), el("span", { class: "spacer" }),
+    el("h2", {}, "用例详情 · ", el("span", { class: "mono", title: c.external_ref || c.case_key }, caseLabel(c) + (shape >= 0 && c.is_dynamic ? String(shape) : "")), el("span", { class: "spacer" }),
       el("button", { onclick: () => retestDrawer([c.case_key], [{ case: c, executions }]) }, "⟳ 复测"),
       isAdmin() ? el("button", { onclick: () => pinGlobal([c.case_key]) }, "加入回归集") : null),
     el("div", { class: "toolbar" }, el("input", { class: "mono", value: command, readonly: true, style: { flex: 1 } }), copy),

@@ -2,7 +2,7 @@
 // 问题发现: execution records grouped by case (expanded/pivot views) + manual retests.
 import { el, store, BACKEND_LABEL, VIEW_KEY, COLS_KEY, api, qs, rkey, errorBox, label, archLabel, time, ns } from "./core.js";
 import { resultFilterParams, RESULT_ITEMS } from "./result-filter.js";
-import { select, stackBar, statusChip, pagination, paginatedList, operatorSummary } from "./widgets.js";
+import { select, stackBar, statusChip, pagination, paginatedList, operatorSummary, caseLabel } from "./widgets.js";
 import { PAGES, go, render, caseDrawer, openCase } from "./router.js";
 import { isAdmin, me } from "./auth.js";
 import { showActionBar, hideActionBar, popMenu, openDrawer } from "./ui.js";
@@ -106,7 +106,7 @@ function caseCell(group, selected, updateBar, rowSpan) {
     ["加入回归集", () => pinGlobal([c.case_key])],
   ]) }, "⋯") : null;
   return el("td", { class: "case-cell", rowspan: rowSpan },
-    el("div", {}, box, " ", el("a", { href: "#", class: "mono", title: c.case_key, onclick: e => { e.preventDefault(); caseDrawer(group); } }, c.case_key), menuBtn),
+    el("div", {}, box, " ", el("a", { href: "#", class: "mono", title: c.external_ref || c.case_key, onclick: e => { e.preventDefault(); caseDrawer(group); } }, caseLabel(c)), menuBtn),
     el("div", { class: "muted small" }, `${c.case_source} · ${c.is_dynamic ? "动态" : "静态"} · ${c.node_count ?? "?"} 节点 · ${c.dtypes || ""}`),
     operatorSummary(c.op_display, c.op_types),
     el("div", { class: "mini-actions" },
@@ -248,9 +248,9 @@ const RETEST_PAGE_SIZE = 20;
 
 function retestTaskTable(items) {
   return el("table", { class: "grid" },
-    el("thead", {}, el("tr", {}, ["Seed", "平台", "芯片", "执行用户", "状态", "结果详情"].map(t => el("th", {}, t)))),
+    el("thead", {}, el("tr", {}, ["用例名称 / Seed", "平台", "芯片", "执行用户", "状态", "结果详情"].map(t => el("th", {}, t)))),
     el("tbody", {}, (items || []).map(t => el("tr", {},
-      el("td", {}, el("a", { class: "mono small", href: "#case?key=" + encodeURIComponent(t.case_key), onclick: e => { e.preventDefault(); openCase(t.case_key); } }, t.case_key)),
+      el("td", {}, el("a", { class: "mono small", title: t.external_ref || t.case_key, href: "#case?key=" + encodeURIComponent(t.case_key), onclick: e => { e.preventDefault(); openCase(t.case_key); } }, caseLabel(t))),
       el("td", {}, t.backends.split(",").map(label).join(" / ")),
       el("td", {}, archLabel(t.npu_arch)),
       el("td", {}, t.assigned_user || "—"),
