@@ -91,3 +91,27 @@ def test_real_retest_batch_upload_and_complete_keep_task_run_matching(env):
     results=execute(store,ingestor,principal,completes)
     assert all(r['data']['result']=='pass' for r in results['results'])
     assert execute(store,ingestor,principal,completes)==results
+
+
+def test_batch_source_result_and_artifact_are_one_delivery_protocol(http, env, tmp_path):
+    store, _, _ = env
+    from autofusex.server import source_jobs
+    from autofusex.workloads.imported.registry import register, export
+    source = tmp_path / 'case.py'; source.write_text('print(1)')
+    case = register(tmp_path / 'client', source, workload='model')
+    _, _, principal = env
+    source_jobs.register(store, principal, export(tmp_path / 'client', case['case_key']))
+    spec = dict(schema_version=1, kind='model_task', environment='local',
+                workload=dict(case_key=case['case_key'], revision=case['revision']))
+    job = http('POST', '/api/source-jobs', dict(request_key='batch-source', spec=spec))[1]['data']
+    lease = http('POST', '/api/source-jobs/claim', dict(machine_id='m1'))[1]['data']['job']
+    import hashlib, base64
+    raw = b'report'; item = dict(path='report.txt', size=len(raw), sha256=hashlib.sha256(raw).hexdigest())
+    result = dict(case=case, status='passed', artifacts=[item])
+    response = http('POST', '/api/client/batch', dict(operations=[
+        dict(kind='source_result', body=dict(job_id=job['job_id'], lease_id=lease['lease_id'], result=result)),
+        dict(kind='source_artifact', body=dict(job_id=job['job_id'], lease_id=lease['lease_id'],
+                                               path=item['path'], data=base64.b64encode(raw).decode()))]))
+    assert [row['data']['state'] if i == 0 else row['data']['path']
+            for i, row in enumerate(response[1]['data']['results'])] == ['completed', 'report.txt']
+    assert http('POST', '/api/source-results', dict(spec=spec, result=result))[0] == 404

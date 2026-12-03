@@ -51,11 +51,17 @@ def test_source_http_roundtrip(tmp_path):
         raw=b'<html>HTTP report</html>'
         item=dict(path='artifacts/report.html',size=len(raw),sha256=hashlib.sha256(raw).hexdigest())
         result=dict(case=case,status='passed',artifacts=[item])
-        assert client.post('/api/source-jobs/'+job['job_id']+'/complete',json=dict(lease_id=lease['lease_id'],result=result),headers=headers).status_code==200
+        response=client.post('/api/client/batch',json=dict(operations=[dict(
+            kind='source_result',body=dict(job_id=job['job_id'],lease_id=lease['lease_id'],result=result))]),headers=headers)
+        assert response.status_code==200
+        assert response.json()['data']['results'][0]['data']['state']=='completed'
         assert client.get('/api/source-jobs',headers=headers).json()['data']['items'][0]['result']==result
         endpoint='/api/source-jobs/'+job['job_id']
         body=dict(lease_id=lease['lease_id'],path=item['path'],data=base64.b64encode(raw).decode())
-        assert client.post(endpoint+'/artifacts',json=body,headers=headers).status_code==200
+        response=client.post('/api/client/batch',json=dict(operations=[dict(
+            kind='source_artifact',body=dict(job_id=job['job_id'],**body))]),headers=headers)
+        assert response.status_code==200
+        assert response.json()['data']['results'][0]['data']['path']==item['path']
         response=client.get(endpoint+'/artifact',params={'path':item['path']},headers=headers)
         assert response.status_code==200
         assert response.content==raw

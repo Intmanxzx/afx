@@ -300,22 +300,6 @@ class SourceClaim(Payload):
     machine_id: str = Field(min_length=1, max_length=128)
 
 
-class SourceReceipt(Payload):
-    lease_id: str
-    result: dict[str, Any]
-
-
-class SourceResult(Payload):
-    spec: dict[str, Any]
-    result: dict[str, Any]
-
-
-class SourceArtifact(Payload):
-    lease_id: str
-    path: str
-    data: str
-
-
 class IssueTreatment(RequestKey):
     treatment: Literal['ignore', 'low', 'normal', 'high']
     reason: str = Field(default='', max_length=500)

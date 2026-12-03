@@ -47,7 +47,8 @@ def write(home, value):
 
 def protected(path, method):
     return path.startswith('/api/client/') or (
-        method == 'POST' and (path in {'/api/source-cases', '/api/source-results'} or path.startswith('/api/source-jobs/') ))
+        method == 'POST' and (path in {'/api/source-cases', '/api/source-results'} or
+                              path.startswith('/api/source-jobs/') ))
 
 
 def allowed(store, principal, path, method, body, policy=None):
@@ -68,6 +69,13 @@ def allowed(store, principal, path, method, body, policy=None):
                 target = '/api/client/executions'
             elif op.get('kind') == 'complete' and type(op.get('task_id')) is int:
                 target = f"/api/client/retests/{op['task_id']}/complete"
+            elif op.get('kind') == 'source_case':
+                target = '/api/source-cases'
+            elif op.get('kind') == 'source_result':
+                target = ('/api/source-jobs/' + op['body']['job_id'] + '/complete'
+                          if op['body'].get('job_id') else '/api/source-results')
+            elif op.get('kind') == 'source_artifact' and isinstance(op['body'].get('job_id'), str):
+                target = '/api/source-jobs/' + op['body']['job_id'] + '/artifacts'
             else:
                 return False
             if not allowed(store, principal, target, method, op['body'], policy):
@@ -75,6 +83,11 @@ def allowed(store, principal, path, method, body, policy=None):
         return True
     if path == '/api/client/executions':
         machine = (body.get('client') or {}).get('machine_id')
+    elif path == '/api/source-cases':
+        # Case registration is not execution and has no lease-bound machine.
+        return any(entry['user_id'] == principal.user_id for entry in policy['clients'])
+    elif path == '/api/source-results':
+        machine = body.get('machine_id')
     elif path.startswith('/api/client/retests/') and path.endswith('/complete'):
         task = path.split('/')[-2]
         row = read_db.fetch_one(store.reader(), 'client_access.allowed.1', 'SELECT c.machine_id FROM retest_tasks r JOIN clients c ON c.client_id=r.client_id WHERE r.task_id=? AND c.user_id=? AND r.lease_id=?', (task, principal.user_id, body.get('lease_id')))

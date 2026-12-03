@@ -19,19 +19,44 @@ class BatchTransport:
         self._protocol_capabilities = vars(api).get('_protocol_capabilities')
 
     def call(self, method, route, body=None, **kwargs):
-        if method != 'POST' or not (route == '/api/client/executions' or
-                route.startswith('/api/client/retests/') and route.endswith('/complete')):
+        if method != 'POST' or not self._batchable(route):
             return self.api.call(method, route, body, **kwargs)
-        key = (route, body['request_key'])
+        key = (route, self._key(route, body))
         if key in self.responses:
             result = self.responses[key]
             if isinstance(result, Exception):
                 raise result
             return result
-        op = (dict(kind='upload', body=body) if route == '/api/client/executions' else
-              dict(kind='complete', task_id=int(route.split('/')[-2]), body=body))
+        if route == '/api/client/executions':
+            op = dict(kind='upload', body=body)
+        elif route.startswith('/api/client/retests/'):
+            op = dict(kind='complete', task_id=int(route.split('/')[-2]), body=body)
+        elif route == '/api/source-cases':
+            op = dict(kind='source_case', body=body)
+        elif route == '/api/source-results':
+            op = dict(kind='source_result', body=body)
+        elif route.endswith('/complete'):
+            op = dict(kind='source_result', body=dict(job_id=route.split('/')[3], **body))
+        else:
+            op = dict(kind='source_artifact', body=dict(job_id=route.split('/')[3], **body))
         self.pending[key] = self.requests.setdefault(key, op)
         raise Deferred()
+
+    @staticmethod
+    def _batchable(route):
+        return (route == '/api/client/executions' or
+                route == '/api/source-cases' or route == '/api/source-results' or
+                (route.startswith('/api/client/retests/') and route.endswith('/complete')) or
+                (route.startswith('/api/source-jobs/') and
+                 (route.endswith('/complete') or route.endswith('/artifacts'))))
+
+    @staticmethod
+    def _key(route, body):
+        if route == '/api/client/executions' or route in {'/api/source-cases', '/api/source-results'}:
+            return body.get('request_key') or body.get('case', {}).get('case_key') or body.get('result', {}).get('execution_id')
+        if route.startswith('/api/client/retests/'):
+            return ('retest:' + route.split('/')[-2] + ':' + str(body.get('request_key', 'complete')))
+        return (route + ':' + str(body.get('lease_id', '')) + ':' + str(body.get('path', 'result')))
 
     def flush(self):
         chunk = []
@@ -65,9 +90,43 @@ class BatchTransport:
             else:
                 value = row['data']
             self.responses[chunk[row['index']][0]] = value
-        logging.info('retest batch delivered: uploads=%s completions=%s elapsed=%.3fs',
+        logging.info('client batch delivered: uploads=%s completions=%s source_results=%s artifacts=%s elapsed=%.3fs',
                      sum(o['kind'] == 'upload' for _, o in chunk),
-                     sum(o['kind'] == 'complete' for _, o in chunk), time.monotonic() - started)
+                     sum(o['kind'] == 'complete' for _, o in chunk),
+                     sum(o['kind'] == 'source_result' for _, o in chunk),
+                     sum(o['kind'] == 'source_artifact' for _, o in chunk),
+                     time.monotonic() - started)
+
+
+def deliver_calls(api, calls):
+    """Deliver heterogeneous POST calls through the shared batch endpoint.
+
+    ``calls`` contains ``(method, route, body)`` tuples. The order is retained
+    inside each batch, so a source case/result/artifact sequence remains valid.
+    Every response is replayable by its original idempotency or identity key.
+    """
+    if not calls:
+        return []
+    # The old source upload routes were removed. Do not fall back to them:
+    # retain the local journal when the server needs an upgrade.
+    capabilities = protocol_capabilities(api)
+    if not isinstance(capabilities.get('client_batch'), dict):
+        raise APIError(426, 'client_batch_required', 'server does not support unified client batch delivery')
+    transport = BatchTransport(api)
+    pending = list(enumerate(calls))
+    values = {}
+    while pending:
+        deferred = []
+        for index, (method, route, body) in pending:
+            try:
+                values[index] = transport.call(method, route, body)
+            except Deferred:
+                deferred.append((index, (method, route, body)))
+        if not deferred:
+            break
+        transport.flush()
+        pending = deferred
+    return [values[index] for index in range(len(calls))]
 
 
 def deliver(client, tasks, action):
