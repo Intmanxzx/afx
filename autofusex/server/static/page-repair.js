@@ -10,44 +10,19 @@ import { knowledgeDrawer } from "./page-knowledge.js";
 
 import { reportPanel, assignmentEditor, membershipHistory, operationHistory, retryableMutation, eventHistory, mergeEditor } from "./issue-actions.js";
 
+import {issueClassification, accuracyReason, treatmentChip, issueSummary} from "./issue-summary.js";
+
 const STATIONS = [["claimed", "领取"], ["verifying", "验证"], ["regressing", "回归"], ["summarizing", "总结"], ["resolved", "关闭"]];
-function issueClassification(issue) {
-  if (issue.dimension === "accuracy") return el("span", { class: "chip warn" }, "精度失败");
-  if (issue.dimension === "performance") return el("span", { class: "chip bad" }, "性能问题");
-  if (issue.classifications === undefined) return el("span", {class:"muted small"}, "分类加载中…");
-  const classifications = issue.classifications || [];
-  return classifications.length ? el("span", {}, classifications.map(statusChip))
-    : el("span", { class: "chip gray" }, issue.current_case_count === 0 ? "无当前关联" : "未知");
-}
-function accuracyReason(issue) {
-  const raw = issue.category || issue.primary_category || "";
-  const parts = raw.split("·").map(value => value.trim());
-  if (parts.length < 5) return raw;
-  const [primary, anomaly, severity, ratio, pattern] = parts;
-  const anomalies = {finite:"有限值", nan:"NaN", inf:"Inf", "nan+inf":"NaN+Inf", unknown:"未知数值"};
-  const patterns = {none:"无", all:"全量", contiguous:"连续", periodic:"周期", scattered:"离散"};
-  const compact = value => ({nonfinite:"非有限值", unknown:"未知"}[value] || value.replaceAll("<=", "≤").replaceAll("-", "–"));
-  return [primary, anomalies[anomaly] || anomaly, `超容差:${compact(severity)}`,
-    `错误比例:${compact(ratio)}`, `错误形态:${patterns[pattern] || pattern}`].filter(Boolean).join("/");
-}
-function treatmentChip(issue) {
-  return el("span", { class: "chip priority-" + issue.treatment }, new Map(TREATMENTS).get(issue.treatment));
-}
 function similarLink(issue) {
   return issue.similar_to ? el("a", { href: "#", class: "chip warn", onclick: e => {
     e.preventDefault(); issueDrawer(issue.similar_to);
   } }, "与问题 " + issue.similar_to + " 相似") : null;
 }
 function issueCell(issue) {
-  const reason = issue.dimension === "function" ? issue.log_summary || "" : issue.dimension === "accuracy" ? accuracyReason(issue) : issue.category || "";
   return el("td", { class: "issue-cell" },
     el("a", { href: "#", class: "issue-summary-link", "aria-label": `查看问题 ${issue.issue_id} 详情`,
       onclick: e => { e.preventDefault(); issueDrawer(issue.issue_id); } },
-      el("span", { class: "issue-summary" },
-        el("span", { class: "issue-number" + (issue.similar_to ? " similar" : "") }, issue.issue_id),
-        treatmentChip(issue),
-        issueClassification(issue),
-        el("span", { class: "issue-reason", title: reason }, reason.slice(0, 110)))));
+      issueSummary(issue)));
 }
 function subway(issue) {
   const index = { open: -1, claimed: 0, verifying: 1, regressing: 2, summarizing: 3, resolved: 4, closed: 4 }[issue.status];
@@ -86,7 +61,7 @@ PAGES.repair = async (root, params) => {
   panel.append(el("div", {class:"toolbar"}, "每页", select([[20,"20"],[50,"50"],[100,"100"]], pageSize,
     limit => go("repair", {...Object.fromEntries(params), limit, page:null}))));
   const body = el("tbody");
-  const table = el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["问题", "涉及后端", "匹配 / 总用例", "状态", "领取人", "更新时间"].map(t => el("th", {}, t)))), body);
+  const table = el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["问题", "涉及后端", "当前 / 累计用例", "状态", "领取人", "更新时间"].map(t => el("th", {}, t)))), body);
   const list = paginatedList(el("div", { class: "table-wrap" }, table), page => navigate({ page }), "问题");
   panel.append(list.element);
   const load = async () => {
@@ -95,9 +70,10 @@ PAGES.repair = async (root, params) => {
     const rowNodes = new Map();
     for (const issue of page.issues) {
       const summary = issueCell(issue), backends = el("td", {}, "加载中…");
-      rowNodes.set(issue.issue_id, {issue, summary, backends});
+      const counts = el("td", {title:"筛选匹配用例：" + fmt(issue.matched_case_count)}, "加载中… / " + fmt(issue.case_count));
+      rowNodes.set(issue.issue_id, {issue, summary, backends, counts});
       body.append(el("tr", {}, summary, backends,
-        el("td", {}, fmt(issue.matched_case_count) + " / " + fmt(issue.case_count)), el("td", {}, subway(issue)),
+        counts, el("td", {}, subway(issue)),
         el("td", {class:"small"}, issue.owner_user ? issue.owner_user + " / " + issue.agent_id : "—"),
         el("td", {class:"small"}, time(issue.updated_at))));
     }
@@ -115,6 +91,7 @@ PAGES.repair = async (root, params) => {
           const fresh = issueCell(row.issue);
           row.summary.replaceWith(fresh); row.summary = fresh;
           row.backends.replaceChildren((item.backends || []).map(label).join(" · ") || "—");
+          row.counts.replaceChildren(fmt(item.current_case_count) + " / " + fmt(row.issue.case_count));
         }
         associationStatus.replaceChildren();
       } catch (err) {

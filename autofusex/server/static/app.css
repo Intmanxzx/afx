@@ -543,15 +543,19 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .assignment-dialog-header h2 { margin: 0; font-size: 16px; }
 .assignment-body { display: grid; gap: 16px; padding: 20px; }
 .assignment-field { display: grid; align-content: start; gap: 6px; min-width: 0; }
-.assignment-label, .assignment-heading { font-size: 12px; font-weight: 600; }
+.assignment-label { font-size: 12px; font-weight: 600; }
 .assignment-label { color: var(--text); }
 .assignment-field input, .assignment-field select, .assignment-field textarea { width: 100%; min-width: 0; padding: 8px 10px; }
 .assignment-field textarea { display: block; resize: vertical; min-height: 112px; }
-.issue-new-fields { display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
-.issue-new-fields[hidden] { display: none; }
-.assignment-heading { color: var(--muted); }
 .assignment-new-row { display: flex; flex-wrap: wrap; gap: 12px; }
-.assignment-new-row > label { flex: 1 1 200px; }
+.assignment-new-row > .assignment-field { flex: 1 1 200px; }
+.assignment-target { position: relative; }
+.assignment-target > label { display: grid; gap: 6px; }
+.assignment-target-list { position: absolute; top: 100%; right: 0; z-index: 1; width: min(620px, calc(100vw - 72px)); max-height: 260px; overflow-y: auto; margin-top: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); }
+.assignment-target-option { display: block; width: 100%; padding: 8px; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--panel); }
+.assignment-target-option:hover, .assignment-target-option[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 4%, var(--panel)); }
+.assignment-target-note, .assignment-target-more { padding: 10px; }
+.assignment-field input:disabled { background: var(--panel-2); color: var(--muted); }
 .assignment-footer { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
 .assignment-footer > label { flex: 1 1 180px; }
 .assignment-footer > button { min-height: 38px; padding: 8px 16px; white-space: nowrap; }
@@ -578,7 +582,7 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .comparison-status { display:inline-block; margin-right:8px; font-size:11px; color:var(--muted); }
 
 /* Issue details: current work first, historical material below. */
-.drawer:has(.issue-detail-heading) { width: min(820px, 100%); padding: 18px 20px; }
+.drawer:has(.issue-detail-heading) { width: min(720px, 100%); padding: 18px 20px; }
 .issue-detail-heading { margin: 0 0 8px; font-size: 20px; letter-spacing: -.4px; }
 .issue-metadata-grid { grid-template-columns: 116px minmax(0, 1fr) 116px minmax(0, 1fr); margin-top: 8px; gap: 5px 12px; }
 @media (max-width: 640px) { .issue-metadata-grid { grid-template-columns: 116px minmax(0, 1fr); } }

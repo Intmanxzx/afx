@@ -87,7 +87,8 @@ GET /api/issues（公开读取，标准 data envelope）：
 返回 issues、page、page_size、total、total_pages、next_cursor。
 每个 issue 增加 backends（完整历史影响后端）、primary_category、treatment、
 matched_case_count（筛选命中的唯一 case 数）、current_case_count（当前关联唯一 case 数）。
-case_count 保留累计唯一 case 数；列表展示匹配数 / 累计数。旧 backend 字段仅为兼容的
+case_count 保留累计唯一 case 数；列表与详情统一展示当前数 / 累计数，均按唯一 case 去重。
+列表单元格悬停提示保留筛选匹配数；关联信息加载完成前当前数显示“加载中…”，不以匹配数代替。旧 backend 字段仅为兼容的
 首次后端，不能用于判断完整影响范围。
 
 修复页默认 scope=all、treatment=low,normal,high；不继承总览隐藏错误的默认值。
