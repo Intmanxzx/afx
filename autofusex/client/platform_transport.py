@@ -434,6 +434,10 @@ class Mapper:
     def max_rowid(self) -> int:
         return self.conn.execute("SELECT COALESCE(MAX(rowid),0) FROM attempts").fetchone()[0]
 
+    def upload_ready(self, attempt):
+        from autofusex.execution.storage.completion import upload_ready
+        return upload_ready(self.conn, attempt)
+
     def item(self, attempt) -> tuple[dict, dict]:
         """Return (upload item, run info) for one attempt."""
         execution = self.context(attempt["execution_id"])
@@ -541,6 +545,7 @@ class State:
         self.conn.execute("CREATE TABLE IF NOT EXISTS progress(key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
         self.conn.execute("CREATE TABLE IF NOT EXISTS rejected(attempt_id TEXT PRIMARY KEY, reason TEXT, at INTEGER)")
         self.conn.execute("CREATE TABLE IF NOT EXISTS sent_windows(window_id TEXT PRIMARY KEY, at INTEGER)")
+        self.conn.execute("CREATE TABLE IF NOT EXISTS deferred_uploads(key TEXT, attempt_id TEXT, at INTEGER, PRIMARY KEY(key,attempt_id))")
 
     def get(self, key, default=0) -> int:
         row = self.conn.execute("SELECT value FROM progress WHERE key=?", (key,)).fetchone()
@@ -597,6 +602,9 @@ def prepare_upload(mapper, state, rows, *, key_prefix, run_override=None):
             context = mapper.conn.execute("SELECT payload FROM contexts WHERE id=?", (row["execution_id"],)).fetchone()
             if context and str(json.loads(context[0]).get('batch_id', '')).startswith('platform-retest:'):
                 continue  # The retest coordinator owns its batch and completion receipt.
+        if not mapper.upload_ready(row):
+            statuses[row['id']] = 'pending'
+            continue
         env_error = environment_error(mapper, row)
         if env_error:
             state.conn.execute("INSERT OR REPLACE INTO rejected VALUES(?,?,?)",
@@ -618,7 +626,7 @@ def prepare_upload(mapper, state, rows, *, key_prefix, run_override=None):
         chunk, size = [], 0
         for entry in items:
             entry_size = len(json.dumps(entry, default=str))
-            if chunk and size + entry_size > UPLOAD_BUDGET:
+            if chunk and (len(chunk) >= BATCH or size + entry_size > UPLOAD_BUDGET):
                 batches.append((key, run, info, chunk))
                 chunk, size = [], 0
             chunk.append(entry)
@@ -640,16 +648,35 @@ def upload_new(api: API, mapper: Mapper, state: State, counters: Counters, *, ke
                run_override: dict | None = None, attempt_ids=None) -> dict:
     """Upload attempts after the saved cursor (or exactly attempt_ids). Returns {attempt_id: status}."""
     statuses = {}
+    deferred = []
+    if attempt_ids is None:
+        deferred = [r[0] for r in state.conn.execute(
+            'SELECT attempt_id FROM deferred_uploads WHERE key=? ORDER BY rowid LIMIT ?', (key_prefix, BATCH))]
     while True:
         if attempt_ids is not None:
             marks = ",".join("?" * len(attempt_ids))
-            rows = mapper.conn.execute(f"SELECT rowid, * FROM attempts WHERE id IN ({marks})",
+            rows = mapper.conn.execute(f"SELECT rowid, * FROM attempts WHERE id IN ({marks}) ORDER BY rowid",
                                        list(attempt_ids)).fetchall()
+            # An explicit retest upload is all-or-nothing at preparation time.
+            # Missing references must never result in a smaller first request.
+            if {r['id'] for r in rows} != set(attempt_ids):
+                return {}
         else:
-            rows = mapper.attempts_after(state.get(key_prefix + ":cursor"))
+            cursor = state.get(key_prefix + ":cursor")
+            rows = mapper.attempts_after(cursor)
+            if deferred:
+                marks = ','.join('?' * len(deferred))
+                pending = mapper.conn.execute(f'SELECT rowid, * FROM attempts WHERE id IN ({marks})', deferred).fetchall()
+                present = {r['id'] for r in rows}
+                rows = sorted([*rows, *(r for r in pending if r['id'] not in present)], key=lambda r: r['rowid'])
+                state.conn.executemany('DELETE FROM deferred_uploads WHERE key=? AND attempt_id=?',
+                                       [(key_prefix, i) for i in set(deferred) - {r['id'] for r in pending}])
+                deferred = []
         if not rows:
             return statuses
         bodies, local = prepare_upload(mapper, state, rows, key_prefix=key_prefix, run_override=run_override)
+        if attempt_ids is not None and 'pending' in local.values():
+            return {identity: 'pending' for identity in attempt_ids}
         statuses.update(local)
         if bodies:
             capability = protocol_capabilities(api)
@@ -677,8 +704,14 @@ def upload_new(api: API, mapper: Mapper, state: State, counters: Counters, *, ke
             counters.add("uploads", result.get("accepted", 0))
         if attempt_ids is not None:
             return statuses
-        state.set(key_prefix + ":cursor", rows[-1]["rowid"])
-        counters.add("executions", len(rows))
+        for row in rows:
+            if local.get(row['id']) == 'pending':
+                state.conn.execute('INSERT OR REPLACE INTO deferred_uploads VALUES(?,?,?)',
+                                   (key_prefix, row['id'], int(time.time())))
+            else:
+                state.conn.execute('DELETE FROM deferred_uploads WHERE key=? AND attempt_id=?', (key_prefix, row['id']))
+        state.set(key_prefix + ":cursor", max(state.get(key_prefix + ":cursor"), rows[-1]["rowid"]))
+        counters.add("executions", sum(r['rowid'] > cursor for r in rows))
 
 
 def environment_error(mapper, attempt) -> str | None:
@@ -771,6 +804,10 @@ class Client:
             mapper = Mapper(self.results_db)
             pending = mapper.conn.execute("SELECT COUNT(*) FROM attempts WHERE rowid>?",
                                           (self.state.get("fuzz:cursor"),)).fetchone()[0]
+            pending += sum(bool(mapper.conn.execute('SELECT 1 FROM attempts WHERE id=? AND rowid<=?',
+                           (r[0], self.state.get('fuzz:cursor'))).fetchone())
+                           for r in self.state.conn.execute("SELECT attempt_id FROM deferred_uploads WHERE key='fuzz'"))
+            mapper.conn.close()
         windows = self.unsent_windows()
         home = str(self.home().resolve())
         # installation_id is the stable identity shared with the managed

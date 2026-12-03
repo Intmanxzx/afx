@@ -118,7 +118,7 @@ def _prune_upload_state(path, cutoff, report):
         return
     with closing(sqlite3.connect(path.as_uri() + '?mode=rw', uri=True, timeout=.1)) as db, db:
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        for table in ('rejected', 'sent_windows'):
+        for table in ('rejected', 'sent_windows', 'deferred_uploads'):
             if table in tables:
                 n = db.execute('DELETE FROM '+table+' WHERE rowid IN (SELECT rowid FROM '+table+' WHERE at<? LIMIT ?)', (cutoff, ROW_LIMIT)).rowcount
                 _count(report, 'hard_expiry_upload_rows_removed', n)

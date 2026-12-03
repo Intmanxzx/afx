@@ -80,7 +80,13 @@ def skip_evidence(stage, sessions):
 
 
 def save_case(database,case,sessions,window_id,start,pool):
-    saved=[t for t in case.tasks if json.loads(t['execution'])['save_results']]
+    # Auxiliary eager baselines are real records of this Case too. Publish
+    # their timelines in the same transaction as the requested backends.
+    tasks = {t['attempt_id']: t for t in case.tasks}
+    session_ids = {s.session_id for s in case.stages.values()}
+    tasks.update((s.task['attempt_id'], s.task) for s in sessions.values()
+                 if s.identity in session_ids)
+    saved=[t for t in tasks.values() if json.loads(t['execution'])['save_results']]
     if not saved:return
     with closing(_connect(database,writable=True)) as conn,conn:
         initialize(conn)
@@ -106,7 +112,7 @@ def save_case(database,case,sessions,window_id,start,pool):
             if not conn.execute('SELECT 1 FROM attempts WHERE id=?',(t['attempt_id'],)).fetchone():continue
             conn.execute('INSERT OR IGNORE INTO stage_attempts_v1 VALUES (?,?,?)',(t['attempt_id'],case.identity,window_id))
         for s in case.stages.values():
-            if s.attempt_id and s.attempt_id not in committed:continue
+            if s.attempt_id and s.attempt_id not in committed and s.kind.value != 'record':continue
             payload={'version':1,'kind':s.kind.value,'state':s.state,'dependencies':list(s.dependencies),
                      'admitted':case.admitted['monotonic_ns'],'domain':case.admitted['domain'],**s.facts}
             row=(s.identity,window_id,case.identity,s.session_id,s.attempt_id,json.dumps(payload))
