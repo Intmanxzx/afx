@@ -86,6 +86,9 @@ class Proxy:
 
     def poll(self, waiting=None):
         result = self.call('poll', waiting=waiting)
+        # Refresh only our own live reservations, not another queue's state.
+        if 'leases' in result:
+            self.leases = result['leases']
         for identity, response in result.get('completed', {}).items():
             future = self.futures.get(identity)
             if future is not None and not future.done():
@@ -210,6 +213,12 @@ def serve(root):
                                     if stale in pool.leases:
                                         pool.release(stale)
                                     owned.discard(stale)
+                        with pool.resources:
+                            # Serialize under the transition lock: shallow live
+                            # references could change while conn.send encodes.
+                            import copy
+                            result['leases'] = {i: copy.deepcopy(pool.leases[i])
+                                                for i in owned if i in pool.leases}
                         result['completed'] = {}
                         for identity, future in futures.items():
                             if future.done():

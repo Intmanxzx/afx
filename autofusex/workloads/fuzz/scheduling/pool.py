@@ -218,6 +218,9 @@ class Pool:
                 send(worker['socket'], {'granted': response['event']})
                 response = receive(worker['socket'])
             response['worker_id'] = worker['identity']
+            observations = response.get('value', {}).pop('compile_observations', [])
+            if observations:
+                response['compile_observations'] = observations
             worker['count'] += 1
             from autofusex.execution.scheduling.budgets import group_rss, scratch_size
             rss = group_rss(worker['child'].pid)
@@ -307,7 +310,9 @@ class Pool:
             if event == 'compile_wait':
                 if not lease['device_held']:
                     raise RuntimeError('device already suspended')
-                lease['device_intervals'].append([lease.pop('device_since'), time.monotonic_ns()])
+                now = time.monotonic_ns()
+                lease['device_intervals'].append([lease.pop('device_since'), now])
+                lease['compile_since'] = now
                 lease['device_held'] = False
                 # The worker is now a producer waiting on host compilation.
                 # Return its CPU admission token while retaining the lease and
@@ -317,6 +322,9 @@ class Pool:
                 return
             if event != 'device_resume' or lease['device_held']:
                 raise RuntimeError('invalid device transition')
+            now = time.monotonic_ns()
+            lease.setdefault('compile_wait_intervals', []).append([lease.pop('compile_since'), now])
+            lease['device_wait_since'] = now
             self.device_waiters.append(identity)
             try:
                 while True:
@@ -338,6 +346,8 @@ class Pool:
                         lease['device_held'] = True
                         lease['cpu_released'] = False
                         lease['device_since'] = time.monotonic_ns()
+                        lease.setdefault('device_wait_intervals', []).append(
+                            [lease.pop('device_wait_since'), lease['device_since']])
                         return
                     self.resources.wait(min(.1, remaining))
             finally:
@@ -358,6 +368,10 @@ class Pool:
         with self.resources:
             lease = self.leases.pop(identity)
             now = time.monotonic_ns()
+            for clock, intervals in [('compile_since', 'compile_wait_intervals'),
+                                     ('device_wait_since', 'device_wait_intervals')]:
+                if clock in lease:
+                    lease.setdefault(intervals, []).append([lease.pop(clock), now])
             if lease.get('device_since') is not None:
                 lease['device_intervals'].append([lease.pop('device_since'), now])
             self.cancelled.discard(identity)

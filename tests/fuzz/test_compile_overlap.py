@@ -31,6 +31,12 @@ def test_compile_yield_admits_next_session_and_resumes_exclusively(tmp_path):
         lease=pool.release(a.identity)
         assert len(lease['device_intervals'])==2
         assert lease['device_intervals'][0][1] <= lease['device_intervals'][1][0]
+        compile_interval, = lease['compile_wait_intervals']
+        wait_interval, = lease['device_wait_intervals']
+        assert compile_interval[0] == lease['device_intervals'][0][1]
+        assert compile_interval[1] == wait_interval[0]
+        assert wait_interval[1] == lease['device_intervals'][1][0]
+        assert wait_interval[1] - wait_interval[0] >= 40_000_000
         pool.release(b.identity)
     finally:pool.close()
 
@@ -45,7 +51,9 @@ def test_suspended_session_keeps_memory_budget_and_resume_times_out(tmp_path):
         with pytest.raises(TimeoutError):
             pool._device_transition(a.identity,'device_resume',time.monotonic()-1)
         assert not pool.device_waiters
-        pool.release(a.identity)
+        lease = pool.release(a.identity)
+        assert 'device_wait_since' not in lease
+        assert len(lease['device_wait_intervals']) == 1
     finally:pool.close()
 
 
@@ -96,6 +104,10 @@ def test_only_known_cpu_futures_yield_and_failures_reacquire(monkeypatch):
         with pytest.raises(ValueError,match='compiler failure'):
             AsyncCompile().wait({'known':known})
     assert events==['sync','close','compile_wait','device_resume','acquire']
+    assert len(adapter.compile_observations) == 1
+    assert set(adapter.compile_observations[0]) == {
+        'compile_wait_ns', 'device_queue_wait_ns', 'device_reacquire_ns'}
+    assert all(v >= 0 for v in adapter.compile_observations[0].values())
 
 
 def test_pgo_retains_exclusive_lease(monkeypatch):
@@ -151,3 +163,18 @@ def test_topn_build_yields_but_runtime_load_still_has_device(monkeypatch):
         AsyncCompile().wait({'topn_build':future})
         events.append('runtime_load_and_autotune')
     assert events==['close','compile_wait','device_resume','acquire','runtime_load_and_autotune']
+
+
+def test_release_during_compile_closes_only_observed_interval(tmp_path):
+    pool = Pool(Budget(cpu_workers=2), tmp_path, 0, [Device('npu:0', 'uuid', 300)])
+    task = stage()
+    try:
+        pool.reserve(task)
+        pool._device_transition(task.identity, 'compile_wait', time.monotonic()+1)
+        lease = pool.release(task.identity)
+        assert 'compile_since' not in lease
+        assert len(lease['compile_wait_intervals']) == 1
+        assert not lease.get('device_wait_intervals')
+        assert lease['compile_wait_intervals'][0][1] == lease['released']
+    finally:
+        pool.close()

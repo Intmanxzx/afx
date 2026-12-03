@@ -74,11 +74,19 @@ class Reporter:
         counts={}
         for s in stages.values():
             if s.state=='running':counts[s.kind.value]=counts.get(s.kind.value,0)+1
+        phases = {'host_compile_wait': 0, 'device_queue_wait': 0, 'device_reserved': 0}
+        for lease in pool.leases.values():
+            if lease.get('compile_since') is not None:
+                phases['host_compile_wait'] += 1
+            elif lease.get('device_wait_since') is not None:
+                phases['device_queue_wait'] += 1
+            elif lease.get('device_held'):
+                phases['device_reserved'] += 1
         for c in cases.values():
             for task in c.tasks:self.backends.add(json.loads(task['execution'])['backend'])
         value=dict(run_id=self.identity,sequence=self.sequence,elapsed=now-self.start,state=state,
                    devices=[dict(uuid=d.uuid,model=d.model,logical=d.logical,busy=d.uuid in busy and state=='running') for d in self.devices],
-                   stages=counts if state=='running' else {},queued=queued if state=='running' else 0,active_cases=len(cases) if state=='running' else 0,
+                   stages=counts if state=='running' else {},host_device_phases=phases if state=='running' else {},queued=queued if state=='running' else 0,active_cases=len(cases) if state=='running' else 0,
                    completed=self.completed,success=self.success,case_errors=self.case_errors,record_failed=summary.get('record_failed',0),
                    backend=sorted(self.backends-{'cpu'}),versions=self.versions,
                    workers=dict(spawned=pool.stats['spawned'],reused=pool.stats['reused'],recycled=dict(pool.stats['recycled'])))
