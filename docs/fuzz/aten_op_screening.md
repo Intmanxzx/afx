@@ -1,20 +1,20 @@
 # ATen 构图范围初筛
 
-2026-12-02，面向 **Inductor → Ascend Autofuse、主流 LLM 和推荐模型**，对 [3829 条 ATen CSV 记录](aten_op_list.csv) 做第一轮范围筛选。当前执行入口使用 `torch.compile(..., backend="inductor", fullgraph=True)`。
+2026-12-03 更新，面向 **Inductor → Ascend Autofuse、主流 LLM 和推荐模型**，对 [3829 条 ATen CSV 记录](aten_op_list.csv) 做第一轮范围筛选。当前执行入口使用 `torch.compile(..., backend="inductor", fullgraph=True)`。
 
 这是构图覆盖建议，不是实际 kernel 支持判定。筛选单位为精确 overload，数量不能与 packet 数量混用。依据为 torch 2.9.1 的 schema、Dynamo/Inductor 源码及一个捕图样例，没有执行 NPU 验证，也没有收集完整目标模型算子轨迹。
 
 ## 如何使用 CSV
 
-原有 12 列和行序保持不变，`是否支持`仍表示当前生成器 RULES 状态。新增四列：`初筛结论`、`初筛理由`、`建议覆盖方式`、`初筛依据`。`支持计划`留给人工填写，不将建议直接变成产品支持承诺。
+原有列结构和行序保持不变，dtype 已统一展开为具体 torch.dtype 名称；参数类型及来源分别在新增 schema、dtype依据列说明；`是否支持`仍表示当前生成器 RULES 状态。新增四列：`初筛结论`、`初筛理由`、`建议覆盖方式`、`初筛依据`。`支持计划`留给人工填写，不将建议直接变成产品支持承诺。
 
 | 初筛结论 | overload 数 | 含义 |
 |---|---:|---|
 | 保留（已支持） | 368 | 保留现有规则，本轮不撤销覆盖 |
-| 保留候选 | 1885 | 建议新增构图能力，不代表已实现或 NPU 已支持 |
+| 保留候选 | 2086 | 建议新增构图能力，不代表已实现或 NPU 已支持 |
 | 待确认 | 467 | 缺少目标模型或后端证据，不能直接排除 |
 | 暂缓 | 358 | 目标主干优先级低；有具体模型证据后复评 |
-| 不纳入候选 | 751 | 本轮范围外的入口，建议不作为随机计算图的生成节点 |
+| 不纳入候选 | 550 | 本轮范围外的入口，建议不作为随机计算图的生成节点 |
 | 合计 | 3829 | 全部记录均保留 |
 
 可以先筛选 `初筛结论=不纳入候选`，人工决定“不计划支持”；再审核“暂缓”和“待确认”。这只是范围建议，不能把候选数量当成已支持数量。
@@ -27,7 +27,8 @@
 - **不因 out 形式一律保留**：FFT、矩阵分解等低优先级计算的 out 版本也暂缓；Named Tensor、特定非 NPU 后端等入口的 out 版本按其具体范围理由处理。
 - **原地更新、稀疏、量化、foreach、shape 和反向**：额外的布局、状态、别名或图生成因子都是实质建模工作，不再用“专项覆盖”掩盖这部分工作。与目标模型相关的入口保留候选。
 - **存储重绑定/容量调整**：set/set_、resize/resize_ 等改为“待确认”，需要实际模型图证据；不能仅因生命周期/别名建模复杂而排除。
-- **同名标量 overload**：按精确 schema 判断。可用于形状表达式的整数/通用数值标量入口保留；字符串、列表比较及不涉及形状的纯宿主标量入口不因与 Tensor 算子同名而一并保留。
+- **数值标量 overload**：保留 int/float/bool/complex/Scalar 数值运算，包括 acos 的四个纯标量重载。标量结果可以接入下游 Tensor–Scalar、多输入和广播组合，不限于 shape/guard；需要新增标量值、类型提升、定义域与跨节点依赖建模。纯标量不是零维 Tensor，也不保证一定保留为 Inductor 节点；记录实际捕图和常量折叠情况，不把被折叠的节点算作 Autofuse 执行覆盖。
+- **dtype 与接口类型分开**：dtype 只列具体 torch.dtype 名称；标量及容器参数类型在 schema 列展示，不映射成 Tensor 位宽。缺少 dtype 证据时留空，dtype依据说明来源或缺失原因。字符串、容器、类型枚举和运行时控制接口不因此自动纳入。
 
 ## 不纳入候选的范围
 
@@ -35,7 +36,7 @@
 
 | 理由 | overload 数 | 处理 |
 |---|---:|---|
-| 无 Tensor 的非形状宿主计算、字符串、查询等 | 355 | 不作为目标 Tensor 计算节点；数值形状依赖另外保留 |
+| 字符串、容器、类型枚举和运行时查询等 | 154 | 不属于本轮数值计算依赖；纯数值标量生产者已保留 |
 | 非 NPU 后端、设备迁移或打包入口 | 131 | 如 cudnn/miopen/mkldnn/MPS/FBGEMM；通用计算及 NPU 对应入口仍保留 |
 | 容器、成员判断和 TorchScript 循环辅助 | 123 | 如 __contains__、__getitem__、__derive_index；前端行为由 Dynamo 集成用例覆盖 |
 | Named Tensor 维度名接口 | 95 | 优先整数维度 overload；包括相应的 named out 版本，出现需求后复评 |
@@ -65,4 +66,4 @@ CSV 中的 S1–S5 对应以下证据。引用源码判断编译阶段和入口�
 | S4 | [Inductor decomposition.py](https://github.com/pytorch/pytorch/blob/v2.9.1/torch/_inductor/decomposition.py#L111)、[lowering.py](https://github.com/pytorch/pytorch/blob/v2.9.1/torch/_inductor/lowering.py#L3725) | select_scatter/slice_scatter/split 保留为 lowering 入口；index_put_ 有直接 lowering，不能整体排除原地更新 |
 | S5 | 本地 torch.export 样例：字典取 x、固定循环相加、clone 后切片赋值 | 原图含 add/clone/slice/copy_，功能化后含 copy/slice_scatter；没有这组容器/循环辅助 ATen 节点。仅为样例证据 |
 
-本次确认 3829 个精确 target 无增删、无重复，原有字段和人工计划列保持一致，现有 368 条支持记录全部保留。建议后续从目标 LLM/推荐模型的 Dynamo/AOT 导出图采样，再依据 **NPU 对应版本**的 decomposition、lowering 和 Autofuse 覆盖探针，收敛“待确认”并验证候选的实际可捕图性。已知本清单只包含 ATen；NPU 自定义、TorchRec/FBGEMM 自定义命名空间和分布式通信算子需要另列，不能由 ATen 清单证明完整模型覆盖。
+本次确认 3829 个精确 target 无增删、无重复，除 dtype 展开、未建模 result 还原、新增 schema/dtype依据与初筛建议外，原有字段和人工计划列保持一致，现有 368 条支持记录全部保留。建议后续从目标 LLM/推荐模型的 Dynamo/AOT 导出图采样，再依据 **NPU 对应版本**的 decomposition、lowering 和 Autofuse 覆盖探针，收敛“待确认”并验证候选的实际可捕图性。已知本清单只包含 ATen；NPU 自定义、TorchRec/FBGEMM 自定义命名空间和分布式通信算子需要另列，不能由 ATen 清单证明完整模型覆盖。
