@@ -120,7 +120,12 @@ def synchronize(manager, client):
             pass
     if execution:
         env.update(execution['environment'])
-        inventory = execution['inventory']
+        # The execution probe reports devices=None when it could not import the
+        # NPU runtime. That is a broken probe environment, not a host without
+        # cards: keep the daemon's own inventory so the fleet view and retest
+        # arch matching do not lose this machine.
+        if (execution.get('inventory') or {}).get('devices') is not None:
+            inventory = execution['inventory']
     control_path = store.home / 'daemon-control.json'
     session = store.get('session_control', {})
     current_state = store.get('session_state', 'stopped')
