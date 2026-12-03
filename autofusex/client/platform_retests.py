@@ -192,9 +192,19 @@ def run(home):
         client = Client(api, str(results_database(home)), retest_dir/'upload.sqlite', devices=devices)
         client.startup_spec = task
         client.env = collect(home)
-        client.env['device_model'] = available['model']
         # Do not borrow an identity from an unrelated historical results database.
-        client.identity = lambda: dict(client.env)
+        # The card model is probed on every identity request (cached for 60 s by
+        # device_inventory_info) instead of being frozen at startup: a probe that
+        # failed while the probe environment was being repaired must not pin
+        # npu_arch to "unknown" for the lifetime of this process, because the
+        # server matches retest tasks on the exact arch.
+        def identity():
+            env = dict(client.env)
+            model = device_inventory_info()['model']
+            if model:
+                env['device_model'] = model
+            return env
+        client.identity = identity
         try:
             from autofusex.client.retest_pipeline import run as run_pipeline
             run_pipeline(client, home)

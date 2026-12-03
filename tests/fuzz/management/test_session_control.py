@@ -63,6 +63,21 @@ def test_local_manifest_appends_newly_required_runtime_library(monkeypatch):
     assert manifest['env']['LD_LIBRARY_PATH'] == '/cann/lib64:/opt/gcc/lib64'
 
 
+def test_local_manifest_prefers_live_runtime_library_path(monkeypatch):
+    # A libstdc++ left in the registration by an older toolchain must not be
+    # searched before the one the daemon itself loads (CXXABI_1.3.15 case).
+    monkeypatch.setenv('LD_LIBRARY_PATH', '/cann/lib64:/opt/gcc-15/lib64')
+    registered = {'env': {'LD_LIBRARY_PATH': '/cann/lib64:/opt/gcc-13/lib64:/opt/gcc-15/lib64'}}
+    manifest = local_session._local_manifest(registered)
+    assert manifest['env']['LD_LIBRARY_PATH'] == '/cann/lib64:/opt/gcc-15/lib64:/opt/gcc-13/lib64'
+
+
+def test_local_manifest_without_live_library_path_keeps_registration(monkeypatch):
+    monkeypatch.delenv('LD_LIBRARY_PATH', raising=False)
+    manifest = local_session._local_manifest({'env': {'LD_LIBRARY_PATH': '/cann/lib64:/opt/gcc/lib64'}})
+    assert manifest['env']['LD_LIBRARY_PATH'] == '/cann/lib64:/opt/gcc/lib64'
+
+
 def test_local_manifest_does_not_append_control_pythonpath(monkeypatch):
     monkeypatch.setenv('PYTHONPATH', '/control/python')
     manifest = local_session._local_manifest({'env': {'PYTHONPATH': '/cann/python'}})
@@ -86,6 +101,18 @@ def test_refresh_repairs_stale_registered_environment(tmp_path, monkeypatch):
     assert saved == manifest
     # Idempotent: a second reconciliation changes nothing.
     assert local_session.refresh(store) == manifest
+
+
+def test_refresh_reorders_stale_runtime_library_after_live_one(tmp_path, monkeypatch):
+    store = Store(tmp_path)
+    stale = {'id': 'local', 'name': 'local', 'python': '/execution/bin/python',
+             'env': {'LD_LIBRARY_PATH': '/cann/lib64:/opt/gcc-13/lib64:/opt/gcc-15/lib64'}}
+    with store.connect() as db:
+        db.execute("INSERT INTO environments VALUES ('local','local',?,'ready')", (json.dumps(stale),))
+    monkeypatch.setenv('LD_LIBRARY_PATH', '/cann/lib64:/opt/gcc-15/lib64')
+    monkeypatch.delenv('PATH', raising=False)
+    manifest = local_session.refresh(store)
+    assert manifest['env']['LD_LIBRARY_PATH'] == '/cann/lib64:/opt/gcc-15/lib64:/opt/gcc-13/lib64'
 
 
 def test_refresh_registers_nothing_when_environment_absent(tmp_path):
