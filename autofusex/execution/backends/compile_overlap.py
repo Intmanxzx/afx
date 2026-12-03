@@ -8,6 +8,7 @@ Runtime patches live only in one worker invocation.
 from contextlib import contextmanager
 from concurrent.futures import Future
 from unittest.mock import patch
+import time
 
 
 class DeviceOwnershipLost(BaseException):
@@ -51,16 +52,26 @@ def overlap_compile(adapter):
         adapter.synchronize()
         adapter.lease.close()
         transition('compile_wait')
+        started = time.monotonic_ns()
         try:
             return original_wait(instance, scope)
         finally:
+            compiled = time.monotonic_ns()
             # The scheduler grants the slot before the OS lease is reacquired.
             # Even compilation failure must regain ownership before cleanup.
             try:
                 transition('device_resume')
+                granted = time.monotonic_ns()
                 adapter.lease.acquire(timeout=60)
+                acquired = time.monotonic_ns()
             except Exception as exc:
                 raise DeviceOwnershipLost('device ownership could not be restored') from exc
+            observations = getattr(adapter, 'compile_observations', None)
+            if observations is None:
+                observations = adapter.compile_observations = []
+            observations.append(dict(compile_wait_ns=compiled-started,
+                                     device_queue_wait_ns=granted-compiled,
+                                     device_reacquire_ns=acquired-granted))
             safe.difference_update(futures)
 
     with patch.object(compiler, '_start_parallel_jit_coordinator', submit), patch.object(AsyncCompile, 'wait', wait):

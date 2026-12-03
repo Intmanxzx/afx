@@ -77,8 +77,12 @@ def test_source_receipt_journal_survives_duplicate_claim(tmp_path,monkeypatch):
     class API:
         def call(self,method,path,body=None):
             calls.append(path)
+            if path == '/api/client/protocol':
+                return {'client_batch': {'max_operations': 16}}
             if path.endswith('/claim'):return {'job':dict(job_id='job',lease_id='lease',spec=spec,bundle=bundle)}
-            return {'state':'completed'}
+            assert path == '/api/client/batch'
+            return {'results': [dict(index=i, data={'state': 'completed'})
+                                for i, _ in enumerate(body['operations'])]}
     manager=SimpleNamespace(store=store,processes={},active=None)
     api=API();source_jobs.synchronize(manager,api,'machine')
     first=store.get('source_job')
@@ -88,7 +92,7 @@ def test_source_receipt_journal_survives_duplicate_claim(tmp_path,monkeypatch):
     store.state(first['operation_id'],'failed',{'message':'environment unavailable'})
     source_jobs.synchronize(manager,api,'machine')
     assert store.get('source_job') is None
-    assert calls[-1]=='/api/source-jobs/job/complete'
+    assert calls[-2:] == ['/api/client/protocol', '/api/client/batch']
 
 
 def test_manager_executes_claimed_source_operation_and_returns_receipt(tmp_path, monkeypatch):
@@ -102,10 +106,14 @@ def test_manager_executes_claimed_source_operation_and_returns_receipt(tmp_path,
     completed = []
     class API:
         def call(self, method, path, body=None):
+            if path == '/api/client/protocol':
+                return {'client_batch': {'max_operations': 16}}
             if path.endswith('/claim'):
                 return {'job': dict(job_id='job', lease_id='lease', spec=spec, bundle=bundle)}
-            completed.append(body)
-            return {'state': 'completed'}
+            assert path == '/api/client/batch'
+            completed.extend(op['body'] for op in body['operations'])
+            return {'results': [dict(index=i, data={'state': 'completed'})
+                                for i, _ in enumerate(body['operations'])]}
     def start(store, payload, operation_id, processes):
         prepared = tasks.prepare(store, payload)
         assert prepared['spec']['kind'] == 'imported_task'

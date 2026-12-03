@@ -173,8 +173,9 @@ def test_pipeline_releases_retention_lock_between_ticks(tmp_path, monkeypatch):
     client=SimpleNamespace(api=SimpleNamespace(pending=lambda:[dict(task_id=1,case_source='nnsmith')]))
     monkeypatch.setattr(pipeline,'Executor',Mock)
     monkeypatch.setattr(pipeline,'enabled',lambda home:True)
-    monkeypatch.setattr(pipeline,'MAX_OUTSTANDING',20)
+    monkeypatch.setattr(pipeline,'MAX_OUTSTANDING',1)
     monkeypatch.setattr(retest_queue,'synchronize',lambda *a,**kw:0)
+    monkeypatch.setattr(retest_queue,'admit_pending',lambda *a,**kw:{})
     def sleep(_):
         with access(tmp_path,exclusive=True):
             pass
@@ -182,3 +183,32 @@ def test_pipeline_releases_retention_lock_between_ticks(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline.time,'sleep',sleep)
     with pytest.raises(RuntimeError,match='finished probe'):
         pipeline.run(client,tmp_path)
+
+
+def test_refill_uses_freed_receipt_slots_before_next_delivery(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    from autofusex.client import retest_pipeline as pipeline,retest_queue,platform_transport
+    tasks=[dict(task_id=i,case_source='nnsmith') for i in range(60)]
+    order=[]
+    api=Mock();api.pending.side_effect=lambda:list(tasks)
+    def claim(body):
+        order.append(('claim',body['limit']))
+        assert len(tasks)==52 and body['limit']==8
+        tasks.extend(dict(task_id=i,case_source='nnsmith') for i in range(60,68))
+        return dict(tasks=tasks[-8:])
+    api.claim_more.side_effect=claim
+    client=SimpleNamespace(api=api,identity=lambda:{})
+    monkeypatch.setattr(pipeline,'Executor',Mock)
+    monkeypatch.setattr(pipeline,'enabled',lambda _:True)
+    monkeypatch.setattr(pipeline,'unfinished',lambda *a:12)
+    monkeypatch.setattr(platform_transport,'fresh_installed',lambda:{'af-mlir':{}})
+    monkeypatch.setattr(retest_queue,'admit_pending',lambda *a:{})
+    monkeypatch.setattr(pipeline.time,'sleep',lambda _:None)
+    def sync(*a,**kw):
+        order.append(('delivery',len(tasks)))
+        if len(order)>1:raise RuntimeError('end')
+        del tasks[:8]
+        return 8
+    monkeypatch.setattr(retest_queue,'synchronize',sync)
+    with pytest.raises(RuntimeError,match='end'):pipeline.run(client,tmp_path)
+    assert order==[('delivery',60),('claim',8),('delivery',60)]

@@ -1,6 +1,7 @@
 """Receive fixed-source jobs through the same owned managed-task executor."""
 import json
 from autofusex.client.artifacts import atomic
+from autofusex.client.retest_delivery import deliver_calls
 from autofusex.workloads.imported.registry import receive
 
 
@@ -16,20 +17,24 @@ def synchronize(manager, api, machine):
         run_id=outcome.get('run_id')
         if operation['state'] in {'failed','cancelled','needs_attention'}:
             result=dict(case=saved['case'],status='admission_failed',message=outcome,artifacts=[])
+            receipt_dir=None
         elif not run_id:
             return
         else:
             with store.connect() as db:
                 run=db.execute('SELECT state FROM runs WHERE id=?',(run_id,)).fetchone()
             directory=store.home/'runs'/run_id
-            atomic(directory/'source-upload.json', {'central_job':saved['job_id']})
             if run and run['state'] not in {'completed','failed','stopped','cancelled','interrupted'}:return
             result_path=directory/'result.json'
             result=json.loads(result_path.read_text()) if result_path.exists() else dict(case=saved['case'],status=run['state'] if run else 'interrupted',artifacts=[])
-        api.call('POST','/api/source-jobs/'+saved['job_id']+'/complete',dict(lease_id=saved['lease_id'],result=result))
+            receipt_dir=directory
+        calls=[('POST','/api/source-jobs/'+saved['job_id']+'/complete',
+                dict(lease_id=saved['lease_id'],result=result))]
         if run_id:
-            upload_artifacts(api,directory,saved['job_id'],saved['lease_id'],result)
-            atomic(directory/'source-upload.json', {'job_id':saved['job_id'], 'delivered':True})
+            calls.extend(artifact_calls(directory,saved['job_id'],saved['lease_id'],result))
+        deliver_calls(api,calls)
+        if receipt_dir is not None:
+            atomic(receipt_dir/'source-upload.json', {'job_id':saved['job_id'], 'delivered':True})
         store.put('source_job',None)
         return
     if manager.active:return
@@ -49,13 +54,16 @@ def synchronize(manager, api, machine):
     store.put('source_job',dict(job_id=job['job_id'],lease_id=job['lease_id'],operation_id=operation['id'],case=record))
 
 
-def upload_artifacts(api,directory,job_id,lease,result):
+def artifact_calls(directory,job_id,lease,result):
     import base64
     from pathlib import Path
     directory=Path(directory).resolve()
+    calls=[]
     for item in result.get('artifacts',[]):
         if item['size']>1024*1024:continue
         path=(directory/item['path']).resolve()
         if not path.is_relative_to(directory):raise ValueError('artifact escaped run directory')
         if path.suffix not in {'.html','.json','.txt','.csv','.svg'}:continue
-        api.call('POST','/api/source-jobs/'+job_id+'/artifacts',dict(lease_id=lease,path=item['path'],data=base64.b64encode(path.read_bytes()).decode('ascii')))
+        calls.append(('POST','/api/source-jobs/'+job_id+'/artifacts',
+                      dict(lease_id=lease,path=item['path'],data=base64.b64encode(path.read_bytes()).decode('ascii'))))
+    return calls

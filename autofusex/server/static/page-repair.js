@@ -10,44 +10,19 @@ import { knowledgeDrawer } from "./page-knowledge.js";
 
 import { reportPanel, assignmentEditor, membershipHistory, operationHistory, retryableMutation, eventHistory, mergeEditor } from "./issue-actions.js";
 
+import {issueClassification, accuracyReason, treatmentChip, issueSummary} from "./issue-summary.js";
+
 const STATIONS = [["claimed", "领取"], ["verifying", "验证"], ["regressing", "回归"], ["summarizing", "总结"], ["resolved", "关闭"]];
-function issueClassification(issue) {
-  if (issue.dimension === "accuracy") return el("span", { class: "chip warn" }, "精度失败");
-  if (issue.dimension === "performance") return el("span", { class: "chip bad" }, "性能问题");
-  if (issue.classifications === undefined) return el("span", {class:"muted small"}, "分类加载中…");
-  const classifications = issue.classifications || [];
-  return classifications.length ? el("span", {}, classifications.map(statusChip))
-    : el("span", { class: "chip gray" }, issue.current_case_count === 0 ? "无当前关联" : "未知");
-}
-function accuracyReason(issue) {
-  const raw = issue.category || issue.primary_category || "";
-  const parts = raw.split("·").map(value => value.trim());
-  if (parts.length < 5) return raw;
-  const [primary, anomaly, severity, ratio, pattern] = parts;
-  const anomalies = {finite:"有限值", nan:"NaN", inf:"Inf", "nan+inf":"NaN+Inf", unknown:"未知数值"};
-  const patterns = {none:"无", all:"全量", contiguous:"连续", periodic:"周期", scattered:"离散"};
-  const compact = value => ({nonfinite:"非有限值", unknown:"未知"}[value] || value.replaceAll("<=", "≤").replaceAll("-", "–"));
-  return [primary, anomalies[anomaly] || anomaly, `超容差:${compact(severity)}`,
-    `错误比例:${compact(ratio)}`, `错误形态:${patterns[pattern] || pattern}`].filter(Boolean).join("/");
-}
-function treatmentChip(issue) {
-  return el("span", { class: "chip priority-" + issue.treatment }, new Map(TREATMENTS).get(issue.treatment));
-}
 function similarLink(issue) {
   return issue.similar_to ? el("a", { href: "#", class: "chip warn", onclick: e => {
     e.preventDefault(); issueDrawer(issue.similar_to);
   } }, "与问题 " + issue.similar_to + " 相似") : null;
 }
 function issueCell(issue) {
-  const reason = issue.dimension === "function" ? issue.log_summary || "" : issue.dimension === "accuracy" ? accuracyReason(issue) : issue.category || "";
   return el("td", { class: "issue-cell" },
     el("a", { href: "#", class: "issue-summary-link", "aria-label": `查看问题 ${issue.issue_id} 详情`,
       onclick: e => { e.preventDefault(); issueDrawer(issue.issue_id); } },
-      el("span", { class: "issue-summary" },
-        el("span", { class: "issue-number" + (issue.similar_to ? " similar" : "") }, issue.issue_id),
-        treatmentChip(issue),
-        issueClassification(issue),
-        el("span", { class: "issue-reason", title: reason }, reason.slice(0, 110)))));
+      issueSummary(issue)));
 }
 function subway(issue) {
   const index = { open: -1, claimed: 0, verifying: 1, regressing: 2, summarizing: 3, resolved: 4, closed: 4 }[issue.status];
@@ -86,7 +61,7 @@ PAGES.repair = async (root, params) => {
   panel.append(el("div", {class:"toolbar"}, "每页", select([[20,"20"],[50,"50"],[100,"100"]], pageSize,
     limit => go("repair", {...Object.fromEntries(params), limit, page:null}))));
   const body = el("tbody");
-  const table = el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["问题", "涉及后端", "匹配 / 总用例", "状态", "领取人", "更新时间"].map(t => el("th", {}, t)))), body);
+  const table = el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["问题", "涉及后端", "当前 / 累计用例", "状态", "领取人", "更新时间"].map(t => el("th", {}, t)))), body);
   const list = paginatedList(el("div", { class: "table-wrap" }, table), page => navigate({ page }), "问题");
   panel.append(list.element);
   const load = async () => {
@@ -95,9 +70,10 @@ PAGES.repair = async (root, params) => {
     const rowNodes = new Map();
     for (const issue of page.issues) {
       const summary = issueCell(issue), backends = el("td", {}, "加载中…");
-      rowNodes.set(issue.issue_id, {issue, summary, backends});
+      const counts = el("td", {title:"筛选匹配用例：" + fmt(issue.matched_case_count)}, "加载中… / " + fmt(issue.case_count));
+      rowNodes.set(issue.issue_id, {issue, summary, backends, counts});
       body.append(el("tr", {}, summary, backends,
-        el("td", {}, fmt(issue.matched_case_count) + " / " + fmt(issue.case_count)), el("td", {}, subway(issue)),
+        counts, el("td", {}, subway(issue)),
         el("td", {class:"small"}, issue.owner_user ? issue.owner_user + " / " + issue.agent_id : "—"),
         el("td", {class:"small"}, time(issue.updated_at))));
     }
@@ -115,6 +91,7 @@ PAGES.repair = async (root, params) => {
           const fresh = issueCell(row.issue);
           row.summary.replaceWith(fresh); row.summary = fresh;
           row.backends.replaceChildren((item.backends || []).map(label).join(" · ") || "—");
+          row.counts.replaceChildren(fmt(item.current_case_count) + " / " + fmt(row.issue.case_count));
         }
         associationStatus.replaceChildren();
       } catch (err) {
@@ -160,15 +137,28 @@ export async function issueDrawer(issueId) {
   const rounds = el("div", {class:"muted"}, "验证进度加载中…");
   const pastRounds = el("div");
   const roundHistory = el("details", {}, el("summary", {}, "历史验证与回归"), pastRounds);
-  const related = el("div", {class:"issue-summary-meta muted"}, "关联信息加载中…");
+  const related = el("div", {class:"kv issue-metadata-grid"}, el("div", {}, "关联信息"), el("div", {class:"muted"}, "加载中…"));
+  const metadata = el("details", {class:"issue-metadata", open:true}, el("summary", {}, "问题元信息"),
+    el("div", {class:"kv issue-metadata-grid"}, [
+      ["类型", issue.issue_type], ["维度", {function:"功能", accuracy:"精度", performance:"性能"}[issue.dimension]],
+      ["领取", issue.owner_user ? [issue.owner_user, issue.agent_id].filter(Boolean).join(" / ") : "未领取"],
+      ["候选版本", issue.fix_version || "—"], ["首次后端", label(issue.backend)],
+      ["主算子类别", issue.primary_category || "—"], ["处理标签", treatmentChip(issue)],
+      ["代码链接", issue.fix_ref ? el("a", {href:issue.fix_ref, target:"_blank", rel:"noopener noreferrer"}, issue.fix_ref) : "—"],
+      ["知识", issue.knowledge_id ? el("a", {href:"#", onclick:e => {e.preventDefault(); knowledgeDrawer(issue.knowledge_id);}}, issue.knowledge_id) : "—"],
+      ["范围", issue.comparison_scope === "mlir" ? "Legacy 精度通过的 MLIR 问题" : "其他失败"],
+      ["首次出现", time(issue.first_seen_at)],
+    ].flat().map(value => el("div", {}, value))), related);
   const loadRelated = async () => {
     try {
       const full = await api("/api/issues/" + issueId + "?view=related");
       if (!related.isConnected) return;
-      related.replaceChildren(el("p", {}, "当前 / 累计用例：" + fmt(full.current_case_count) + " / " + fmt(full.case_count)),
-        issueClassification(full), el("p", {}, "涉及后端：" + full.backends.map(label).join(" · ")),
-        el("p", {}, "芯片：" + full.arches.map(archLabel).join(", ")),
-        full.paired_issue_id ? el("a", {href:"#", onclick:e => {e.preventDefault(); issueDrawer(full.paired_issue_id);}}, "配对问题 " + full.paired_issue_id) : "");
+      related.replaceChildren(...[
+        ["当前 / 累计用例", fmt(full.current_case_count) + " / " + fmt(full.case_count)],
+        ["失败分类", issueClassification(full)], ["涉及后端", full.backends.map(label).join(" · ") || "—"],
+        ["芯片", full.arches.map(archLabel).join(", ") || "—"],
+        ...(full.paired_issue_id ? [["配对问题", el("a", {href:"#", onclick:e => {e.preventDefault(); issueDrawer(full.paired_issue_id);}}, full.paired_issue_id)]] : []),
+      ].flat().map(value => el("div", {}, value)));
       const ordered = [...full.rounds].sort((a,b) => b.round_no - a.round_no);
       rounds.replaceChildren(...(ordered.length ? [roundPanel(issueId, ordered[0], full)] : [el("p", {}, "尚未提交验证")]));
       let historyBuilt = false;
@@ -179,26 +169,21 @@ export async function issueDrawer(issueId) {
       });
     } catch (err) {
       if (related.isConnected && err.name !== "AbortError") {
-        related.replaceChildren(errorBox(err), el("button", {onclick:loadRelated}, "重试"));
+        related.replaceChildren(el("div", {}, "关联信息"), el("div", {}, errorBox(err), el("button", {onclick:loadRelated}, "重试")));
         rounds.replaceChildren(el("p", {}, "验证进度加载失败，请重试关联信息"));
       }
     }
   };
-  const adminBox = isAdmin() && !["resolved", "closed"].includes(issue.status) ? el("div", { class: "toolbar" },
-    el("button", { class: "danger", onclick: async () => { const reason = prompt("关闭原因（不修复/误报/重复）："); if (!reason) return; try { await api(`/api/admin/issues/${issueId}/close`, { method: "POST", body: { request_key: rkey(), reason } }); issueDrawer(issueId); } catch (err) { alert(err.message); } } }, "关闭问题")) : null;
   openDrawer(el("h2", {class:"issue-detail-heading"}, issue.issue_id, " ", el("span", { class: "chip info" }, STATUS_LABEL[issue.status]), " ", similarLink(issue)), subway(issue),
-    el("div", {class:"issue-summary-meta"},
-      el("span", {}, "类型 · " + issue.issue_type),
-      el("span", {}, "领取人 · " + (issue.owner_user || "未领取")),
-      el("span", {}, "候选版本 · " + (issue.fix_version || "—"))),
+    metadata,
     issue.duplicate_of ? el("p", {}, "已合并至 ", el("a", {href:"#", onclick:e => { e.preventDefault(); issueDrawer(issue.duplicate_of); }}, issue.duplicate_of)) : null,
     issue.dimension === "accuracy" ? el("p", {class:"small"}, accuracyReason(issue)) : null,
     issue.log_summary ? el("pre", { class: "log issue-error-summary" }, issue.log_summary) : null,
     isAdmin() ? el("div", {class:"toolbar"}, "处理标签", select(TREATMENTS, issue.treatment, async treatment => {
       try { await api('/api/admin/issues/' + issueId + '/treatment', {method:"POST",body:{request_key:rkey(),treatment}}); await issueDrawer(issueId); }
       catch(err) { alert(err.message); }
-    })) : null, adminBox, isAdmin() ? el("details", {}, el("summary", {}, "修改问题状态"), adminStatusEditor(issue)) : null,
-    related, el("h3", {}, "当前验证与回归"), rounds,
+    })) : null, isAdmin() ? el("details", {}, el("summary", {}, "修改问题状态"), adminStatusEditor(issue)) : null,
+    el("h3", {}, "当前验证与回归"), rounds,
     lazyCaseSection(issueId, "current", "当前关联用例", true),
     el("p", {class:"muted small"}, "最新执行结果包含普通执行、复测、验证和回归，按同一构图版本、后端与芯片的执行时间排序。历史记录保留当时的结果。"),
     reportPanel(issueId),
@@ -207,13 +192,7 @@ export async function issueDrawer(issueId) {
     me ? mergeEditor(issueId, issueDrawer) : null,
     lazyCaseSection(issueId, "history", "历史关联用例"),
     lazyCaseSection(issueId, "regression", "回归证据"),
-    eventHistory(issueId), el("details", {}, el("summary", {}, "问题元信息"), el("div", { class: "kv", style: { marginTop: "12px" } }, [["维度", { function: "功能", accuracy: "精度", performance: "性能" }[issue.dimension]], ["首次后端", label(issue.backend)], ["主算子类别", issue.primary_category], ["处理标签", treatmentChip(issue)],
-      ["累计用例", fmt(issue.case_count)], ["领取", issue.owner_user ? `${issue.owner_user} / ${issue.agent_id}` : "—"],
-      ["修复版本", issue.fix_version || "—"], ["代码链接", issue.fix_ref ? el("a", { href: issue.fix_ref, target: "_blank", rel: "noopener noreferrer" }, issue.fix_ref) : "—"],
-      ["知识", issue.knowledge_id ? el("a", { href: "#", onclick: e => { e.preventDefault(); knowledgeDrawer(issue.knowledge_id); } }, issue.knowledge_id) : "—"],
-      ["范围", issue.comparison_scope === "mlir" ? "Legacy 精度通过的 MLIR 问题" : "其他失败"],
-
-      ["首次出现", time(issue.first_seen_at)]].flat().map(v => el("div", {}, v)))));
+    eventHistory(issueId));
   void loadRelated();
 }
 function roundTaskStatus(task) {
@@ -305,6 +284,7 @@ function caseList(cases, mode = "evidence") {
   const current = mode === "current";
   const headers = current ? ["用例", "芯片", "后端", "最新执行结果"]
     : ["用例", "芯片", "后端", "最新执行结果", "历史记录（当时）"];
+  if (me && current) headers.push("操作");
   const currentStatus = c => c.head_function_status ? statusChip({backend:c.backend, function_status:c.head_function_status,
     fail_stage:c.head_fail_stage, accuracy_status:c.head_accuracy_status, accuracy_ref:c.head_accuracy_ref,
     invalid_reason:c.head_invalid_reason}) : "暂无结果";
@@ -312,11 +292,12 @@ function caseList(cases, mode = "evidence") {
   return el("table", { class: "grid issue-cases" },
     el("thead", {}, el("tr", {}, headers.map(t => el("th", {}, t)))),
     el("tbody", {}, cases.map(c => el("tr", {},
-      el("td", {}, el("a", { href: "#", class: "mono small", onclick: e => { e.preventDefault(); openCase(c.case_key); } }, c.case_key), me && current ? assignmentEditor(c.case_id, issueDrawer) : null),
+      el("td", {}, el("a", { href: "#", class: "mono small", onclick: e => { e.preventDefault(); openCase(c.case_key); } }, c.case_key)),
       el("td", {}, archLabel(c.npu_arch)), el("td", {}, label(c.backend)),
       el("td", {}, el("div", {class:"issue-case-status"}, currentStatus(c)), !current && c.current_issue_id ?
         el("div", {class:"muted small issue-case-meta"}, el("a", {href:"#", onclick:e => {
           e.preventDefault(); issueDrawer(c.current_issue_id); }}, "当前问题 " + c.current_issue_id)) : null),
+      ...(me && current ? [el("td", {class:"issue-case-actions"}, assignmentEditor(c.case_id, issueDrawer))] : []),
       ...(current ? [] : [el("td", {}, el("details", {},
         el("summary", {}, "查看历史"),
         el("div", {class:"muted small issue-case-meta"}, source(c)),

@@ -189,6 +189,7 @@ def perform(job, device_transition=None):
     artifact = write_arrays(Path(job['directory'])/job['output_file'], outputs)
     # execute finally closes the physical lease only after all .cpu() transfers.
     # Drop callable/tensors and compiler state before publishing availability.
+    compile_observations = getattr(adapter, 'compile_observations', [])
     del outputs, adapter, bundle
     import torch
     if hasattr(torch, '_dynamo'):
@@ -220,6 +221,7 @@ def perform(job, device_transition=None):
             result['coverage_evidence'] = {'backend': config.backend, 'environment': collect(),
                 'autofuse_coverage': diagnostic['autofuse_coverage'], 'error': log()}
     return {'result': result, 'outputs': artifact, 'shape_starts': starts, 'device_memory_bytes': device_memory,
+            'compile_observations': compile_observations,
             'persistent_runtime': persistent_runtime,
             'case_skipped': (kind == 'reference' and result['status'] in {'error', 'unsupported'}) or no_coverage,
             'skip_reason': 'no_autofuse_coverage' if no_coverage else None}

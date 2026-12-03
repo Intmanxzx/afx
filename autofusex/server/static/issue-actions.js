@@ -1,6 +1,7 @@
 "use strict";
 import { el, api, rkey, errorBox, time } from './core.js';
 import { me } from './auth.js';
+import { assignmentTarget } from './assignment-target.js';
 
 // Keep the key after a lost response; a changed payload starts a new operation.
 export function retryableMutation() {
@@ -15,14 +16,18 @@ export function retryableMutation() {
 }
 
 export function reportPanel(issueId) {
-  const panel = el('section', {}, el('h3', {}, '问题分析报告'));
+  const panel = el('details', {}, el('summary', {}, '问题分析报告'));
   const body = el('div', {class:'muted'}, '加载中…');
   panel.append(body);
+  let loaded = false, loading = false;
   const load = async () => {
+    if (loading) return;
+    loading = true;
     try {
       const data = await api('/api/issues/' + issueId + '/report?limit=1');
       if (!panel.isConnected) return;
       const report = data.reports[0];
+      loaded = true;
       body.replaceChildren(report ? el('pre', {class:'log'}, report.content) : el('p', {}, '尚无分析报告'));
       if (report) {
         const versions = el('div');
@@ -66,53 +71,105 @@ export function reportPanel(issueId) {
       }}, '编辑报告'));
     } catch (err) {
       if (panel.isConnected) body.replaceChildren(errorBox(err), el('button', {onclick:load}, '重试'));
-    }
+    } finally { loading = false; }
   };
-  queueMicrotask(load);
+  panel.addEventListener('toggle', () => { if (panel.open && !loaded) load(); });
   return panel;
 }
 
 export function assignmentEditor(caseId, done) {
-  const target = el('input', {placeholder:'目标 issue ID；留空则新建', 'aria-label':'目标 issue ID'});
-  const type = el('select', {}, ['HF','HA','HP','F','A','P','MF','MA','MP'].map(value => el('option', {value}, value)));
+  const type = el('select', {'aria-label':'问题类型'}, [
+    ['HF', '疑难功能问题'], ['HA', '疑难精度问题'], ['HP', '疑难性能问题'],
+    ['F', '功能问题'], ['A', '精度问题'], ['P', '性能问题'],
+    ['MF', '纯MLIR功能问题'], ['MA', '纯MLIR精度问题'], ['MP', '纯MLIR性能问题'],
+  ].map(([value, description]) => el('option', {value}, value + ' - ' + description)));
   const title = el('input', {placeholder:'新 issue 标题', maxlength:300});
-  const report = el('textarea', {rows:8, placeholder:'新 issue 分析报告（疑难必填）'});
+  const picker = assignmentTarget(type, title), target = picker.input;
+  const report = el('textarea', {rows:5, placeholder:'填写问题现象、分析过程和已有结论；疑难问题必填'});
   const reason = el('input', {placeholder:'移动原因', maxlength:500});
-  const newIssue = el('div', {class:'issue-new-fields'}, type, title, report);
-  target.addEventListener('input', () => { newIssue.hidden = !!target.value.trim(); });
-  const error = el('div');
+  const field = (label, input) => el('label', {class:'assignment-field'},
+    el('span', {class:'assignment-label'}, label), input);
+  const error = el('div', {class:'assignment-error', 'aria-live':'polite'});
   const mutate = retryableMutation();
   let expected = null, loading = false;
   const loadMembership = async () => {
     if (loading) return;
-    loading = true; submit.disabled = true;
+    loading = true; expected = null; submit.disabled = true; type.disabled = true; target.disabled = true;
     try {
       const data = await api('/api/cases/' + caseId + '/issue-assignment');
-      expected = data.issue_ids; error.replaceChildren();
+      const current = await Promise.all(data.issue_ids.map(id => api('/api/issues/' + encodeURIComponent(id) + '?view=basic')));
+      if (!current.length) throw new Error('该 case 暂无当前关联问题');
+      const dimensions = new Set(current.map(issue => issue.issue_type.slice(-1)));
+      const previousType = type.value;
+      for (const option of type.options) { option.hidden = option.disabled = !dimensions.has(option.value.slice(-1)); }
+      const nextType = [...type.options].find(option => !option.disabled && option.value === previousType)?.value
+        || current[0].issue_type;
+      if (nextType !== previousType) { type.value = nextType; picker.reset(); }
+      expected = data.issue_ids; error.replaceChildren(); type.disabled = false; target.disabled = false;
       submit.disabled = false;
     } catch (err) {
       error.replaceChildren(errorBox(err), el('button', {onclick:loadMembership}, '重新加载归属'));
     } finally { loading = false; }
   };
-  const submit = el('button', {onclick:async () => {
+  const submit = el('button', {class:'primary', onclick:async () => {
     submit.disabled = true;
     try {
       if (expected === null) return;
       const body = {reason:reason.value, expected_issue_ids:expected};
-      if (target.value.trim()) body.target_issue_id = target.value.trim();
+      if (target.value.trim()) body.target_issue_id = (await picker.resolve()).issue_id;
       else Object.assign(body, {issue_type:type.value, title:title.value, report:report.value || null});
       const result = await mutate('/api/cases/' + caseId + '/issue-assignment', 'POST', body);
       await done(result.issue_id);
+      dialog.close();
     } catch (err) {
       error.replaceChildren(errorBox(err), ...(err.status === 409
         ? [el("button", {onclick:loadMembership}, "重新加载归属")] : []));
     }
-    finally { submit.disabled = false; }
+    finally { submit.disabled = expected === null; }
   }}, '移动 case');
   submit.disabled = true;
-  const panel = el('details', {}, el('summary', {}, '移动 / 标记疑难问题'), target, newIssue, reason, submit, error);
-  panel.addEventListener('toggle', () => { if (panel.open && expected === null) loadMembership(); });
-  return panel;
+  const escape = event => { if (event.key === 'Escape') dialog.close(); };
+  const close = el('button', {onclick:() => dialog.close(), 'aria-label':'关闭标记问题窗口'}, '关闭');
+  const dialog = el('dialog', {class:'assignment-dialog', 'aria-label':'标记问题',
+    onclick:event => event.stopPropagation(), onclose:() => {
+      document.removeEventListener('keydown', escape);
+      picker.hide();
+      dialog.remove();
+    }},
+    el('div', {class:'assignment-dialog-header'}, el('h2', {}, '标记问题'), close),
+    el('div', {class:'assignment-body'},
+      el('div', {class:'assignment-new-row'}, field('问题类型', type), picker.element),
+      field('问题标题', title), field('分析报告', report),
+      el('div', {class:'assignment-footer'}, field('移动原因（可选）', reason), submit), error));
+  const header = dialog.querySelector('.assignment-dialog-header');
+  let drag = null;
+  header.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || event.target.closest('button')) return;
+    const rect = dialog.getBoundingClientRect();
+    drag = {x:event.clientX - rect.left, y:event.clientY - rect.top};
+    header.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  header.addEventListener('pointermove', event => {
+    if (!drag) return;
+    dialog.style.left = Math.max(0, Math.min(innerWidth - dialog.offsetWidth, event.clientX - drag.x)) + 'px';
+    dialog.style.top = Math.max(0, Math.min(innerHeight - dialog.offsetHeight, event.clientY - drag.y)) + 'px';
+    dialog.style.margin = '0';
+  });
+  header.addEventListener('lostpointercapture', () => { drag = null; });
+  const trigger = el('button', {class:'assignment-trigger', 'aria-haspopup':'dialog', onclick:() => {
+    const active = document.querySelector('.assignment-dialog[open]');
+    if (active === dialog) { target.focus(); return; }
+    active?.close();
+    const container = trigger.closest('table') || trigger.parentElement;
+    dialog.style.left = ''; dialog.style.top = ''; dialog.style.margin = '';
+    dialog.style.width = Math.max(320, container.getBoundingClientRect().width) + 'px';
+    document.body.append(dialog);
+    dialog.show();
+    document.addEventListener('keydown', escape);
+    loadMembership();
+  }}, '标记问题');
+  return trigger;
 }
 
 export function membershipHistory(issueId) {

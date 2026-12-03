@@ -535,6 +535,37 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .issue-cases summary { cursor: pointer; color: var(--muted); white-space: nowrap; }
 .issue-cases details[open] { min-width: 180px; }
 
+/* Case assignment editor, shared by the issue table and case detail page. */
+.issue-case-actions { width: 1%; white-space: nowrap; }
+.assignment-trigger { color: var(--accent); white-space: nowrap; }
+.assignment-dialog { position: fixed; inset: 0; z-index: 60; margin: auto; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); box-shadow: 0 12px 48px rgba(10,18,32,.2); overflow-y: auto; }
+.assignment-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 20px; border-bottom: 1px solid var(--line); cursor: move; touch-action: none; user-select: none; }
+.assignment-dialog-header h2 { margin: 0; font-size: 16px; }
+.assignment-body { display: grid; gap: 16px; padding: 20px; }
+.assignment-field { display: grid; align-content: start; gap: 6px; min-width: 0; }
+.assignment-label { font-size: 12px; font-weight: 600; }
+.assignment-label { color: var(--text); }
+.assignment-field input, .assignment-field select, .assignment-field textarea { width: 100%; min-width: 0; padding: 8px 10px; }
+.assignment-field textarea { display: block; resize: vertical; min-height: 112px; }
+.assignment-new-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.assignment-new-row > .assignment-field { flex: 1 1 200px; }
+.assignment-target { position: relative; }
+.assignment-target > label { display: grid; gap: 6px; }
+.assignment-target-list { position: absolute; top: 100%; right: 0; z-index: 1; width: min(620px, calc(100vw - 72px)); max-height: 260px; overflow-y: auto; margin-top: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); }
+.assignment-target-option { display: block; width: 100%; padding: 8px; text-align: left; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: var(--panel); }
+.assignment-target-option:hover, .assignment-target-option[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 4%, var(--panel)); }
+.assignment-target-note, .assignment-target-more { padding: 10px; }
+.assignment-field input:disabled { background: var(--panel-2); color: var(--muted); }
+.assignment-footer { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.assignment-footer > label { flex: 1 1 180px; }
+.assignment-footer > button { min-height: 38px; padding: 8px 16px; white-space: nowrap; }
+.assignment-error:empty { display: none; }
+.assignment-error > button { margin-top: 8px; }
+@media (max-width: 480px) {
+  .assignment-body { padding: 12px; gap: 12px; }
+  .assignment-footer > button { width: 100%; }
+}
+
 .baize-dropzone { width: 100%; min-height: 240px; margin: 12px 0; padding: 32px 20px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; border: 2px dashed var(--line); border-radius: 16px; background: var(--panel-2); color: var(--text); cursor: pointer; transition: border-color .15s, background .15s; }
 .baize-dropzone:hover, .baize-dropzone.is-dragging { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
 .baize-dropzone:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
@@ -551,14 +582,17 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .comparison-status { display:inline-block; margin-right:8px; font-size:11px; color:var(--muted); }
 
 /* Issue details: current work first, historical material below. */
-.drawer:has(.issue-detail-heading) { width: min(960px, 100%); padding: 24px 28px; }
-.issue-detail-heading { margin: 0 0 12px; font-size: 24px; letter-spacing: -.4px; }
-.issue-summary-meta { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 14px 0; font-size: 13px; }
-.issue-summary-meta p { margin: 0; }
-.issue-error-summary { margin: 16px 0; border-left: 3px solid var(--bad); padding: 12px 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.drawer:has(.issue-detail-heading) { width: min(720px, 100%); padding: 18px 20px; }
+.issue-detail-heading { margin: 0 0 8px; font-size: 20px; letter-spacing: -.4px; }
+.issue-metadata-grid { grid-template-columns: 116px minmax(0, 1fr) 116px minmax(0, 1fr); margin-top: 8px; gap: 5px 12px; }
+@media (max-width: 640px) { .issue-metadata-grid { grid-template-columns: 116px minmax(0, 1fr); } }
+.issue-error-summary { margin: 12px 0; border-left: 3px solid var(--bad); padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .drawer:has(.issue-detail-heading) > h3,
-.issue-current-cases > div > section > h3 { font-size: 16px; margin: 24px 0 12px; padding-top: 16px; border-top: 1px solid var(--line); }
-.drawer:has(.issue-detail-heading) > details { border-top: 1px solid var(--line); padding: 12px 0; }
+.issue-current-cases > div > section > h3 { font-size: 14px; margin: 16px 0 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.drawer:has(.issue-detail-heading) > details { border-top: 1px solid var(--line); padding: 8px 0; }
 .drawer:has(.issue-detail-heading) > details > summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.drawer:has(.issue-detail-heading) .round-card { margin-bottom: 8px; }
+.drawer:has(.issue-detail-heading) .round-header { padding: 10px 12px 4px; gap: 8px; }
+.drawer:has(.issue-detail-heading) .round-meta { padding: 0 12px 8px; gap: 4px 12px; }
 .execution-error-log > .log, .execution-error-log pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-@media (max-width: 640px) { .drawer:has(.issue-detail-heading) { padding: 18px 14px; } }
+@media (max-width: 640px) { .drawer:has(.issue-detail-heading) { padding: 14px 12px; } }

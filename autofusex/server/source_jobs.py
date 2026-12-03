@@ -58,9 +58,10 @@ def claim(store,principal,machine):
 def complete(store,principal,identity,body):
     principal.require_write()
     result=body['result']
+    if not isinstance(result,dict):raise ValueError('invalid result')
     if result.get('status') not in {'passed','accuracy_failed','execution_failed','admission_failed','failed','stopped','cancelled','interrupted'}:
         raise ValueError('terminal result required')
-    if not isinstance(result,dict) or len(canonical_json(result).encode())>512*1024:raise ValueError('invalid result')
+    if len(canonical_json(result).encode())>512*1024:raise ValueError('invalid result')
     with store.write() as db:
         row=read_db.fetch_one(db, 'source_jobs.complete.1', 'SELECT * FROM source_jobs WHERE job_id=? AND owner=?', (identity,principal.user_id))
         if not row:raise LookupError('job not found')
@@ -83,12 +84,14 @@ def list_jobs(store,principal):
 def record_result(store,principal,body):
     """Idempotently publish an explicitly uploaded local run."""
     spec=body['spec'];result=body['result']
-    identity='local:'+result['execution_id']
-    job=submit(store,principal,dict(request_key=identity,spec=spec))
-    lease=str(uuid.uuid5(uuid.NAMESPACE_URL,principal.user_id+':'+identity))
+    request_key=body.get('request_key') or 'local:'+result['execution_id']
+    job=submit(store,principal,dict(request_key=request_key,spec=spec))
+    lease=str(uuid.uuid5(uuid.NAMESPACE_URL,principal.user_id+':'+request_key))
     with store.write() as db:
-        db.execute("UPDATE source_jobs SET lease_id=?,state=CASE WHEN state='completed' THEN state ELSE 'leased' END WHERE job_id=?",(lease,job['job_id']))
-    return complete(store,principal,job['job_id'],dict(lease_id=lease,result=result))
+        db.execute("UPDATE source_jobs SET lease_id=?,state=CASE WHEN state='completed' THEN state ELSE 'leased' END,updated_at=? WHERE job_id=?",(lease,now_ms(),job['job_id']))
+    receipt=complete(store,principal,job['job_id'],dict(lease_id=lease,result=result))
+    receipt['lease_id']=lease
+    return receipt
 
 
 def artifact(store,principal,identity,body=None,path=None):

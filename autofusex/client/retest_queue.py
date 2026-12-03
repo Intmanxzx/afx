@@ -42,8 +42,8 @@ def expire_pending(client, home, tasks):
                            if r[0] in saved.get('task_ids', [])]
                 for identity in ids:
                     ledger.stop(identity)
-            from autofusex.client.platform_retests import JournalAPI
-            if isinstance(client.api, JournalAPI):
+            from autofusex.client.retest_delivery import journal_api
+            if journal_api(client.api):
                 client.api.expire(task['task_id'], task['lease_id'], task.get('claimed_at', 0))
             task = dict(task_id=task['task_id'], lease_id=task['lease_id'],
                 case_source=task.get('case_source', 'nnsmith'), claimed_at=task.get('claimed_at', 0),
@@ -249,7 +249,7 @@ def _synchronize(client, home, *, executor=None, tasks=None):
     from autofusex.client.daemon import request
     if tasks is not None:
         tasks = expire_pending(client, home, tasks)
-        finish_expired(client, tasks)
+        finish_expired(client, [task for task in tasks if expired(task)][:8])
         tasks = [task for task in tasks if not expired(task)]
         if not tasks:
             return 0
@@ -276,25 +276,37 @@ def _synchronize(client, home, *, executor=None, tasks=None):
             if task.get('execution_group') and task['case_source'] == 'nnsmith':
                 if not reject_changed_task(client, task, installed):
                     prepared[task['task_id']] = request(home, {'action': 'platform_retest', 'task': task})
-    finished = 0
+    # Select ready receipts, not the first N claims (which may still execute).
+    # This bounds networking and returns to refill admission between batches.
+    ready = []
     for task in tasks:
+        saved = prepared.get(task['task_id'])
+        if saved and saved.get('delivered'):
+            continue
+        if saved and not saved.get('delivered'):
+            ledger = TaskLedger(saved['queue'])
+            if not all(ledger.get(i)['state'] in {'completed', 'cancelled', 'interrupted'} for i in saved['task_ids']):
+                continue
+        ready.append(task)
+        if len(ready) >= 8:
+            break
+
+    def action(task):
         if task['case_source'] == 'baize_torch':
             from autofusex.client.baize_retests import synchronize as replay_baize
             replay_baize(client, home, task, installed)
-            finished += 1
-            continue
+            return 1
         if task['case_source'] != 'nnsmith':
-            continue
+            return 0
         if executor is None and reject_changed_task(client, task, installed):
-            finished += 1
-            continue
+            return 1
         if executor is not None and task['task_id'] not in prepared:
             if reject_changed_task(client, task, installed):
-                finished += 1
-            continue
+                return 1
+            return 0
         saved = prepared.get(task['task_id']) or request(home, {'action': 'platform_retest', 'task': task})
         if saved.get('delivered'):
-            continue
+            return 0
         ledger = TaskLedger(Path(saved['queue']))
         if saved.get('standalone') and executor is None:
             saved = admit(retest_directory(home) / ('task-' + str(task['task_id']) + '.json'), saved)
@@ -306,7 +318,7 @@ def _synchronize(client, home, *, executor=None, tasks=None):
             evidence = skipped_evidence(saved)
             # The async fact writer commits after the ledger cancellation.
             if reason == 'no_autofuse_coverage' and saved.get('evidence_version') == 1 and not evidence:
-                continue
+                return 0
             observed_environment = next((e['environment'] for e in evidence if e.get('environment')), env)
             completion = client.api.call('POST', f"/api/client/retests/{task['task_id']}/complete", {
                 'request_key': f"terminal-{task['task_id']}-{task['lease_id'][:8]}",
@@ -316,14 +328,12 @@ def _synchronize(client, home, *, executor=None, tasks=None):
             saved['completion_state'] = completion.get('state', completion.get('result'))
             saved['delivered'] = True
             atomic(retest_directory(home) / ('task-' + str(task['task_id']) + '.json'), saved)
-            finished += 1
-            continue
+            return 1
         ids = completed(saved)
         if not ids:
-            continue
+            return 0
         if reject_changed_task(client, task, installed):
-            finished += 1
-            continue
+            return 1
         mapper = Mapper(saved['database'])
         auxiliary = []
         for identity in ids:
@@ -336,9 +346,19 @@ def _synchronize(client, home, *, executor=None, tasks=None):
                 auxiliary.extend(c['reference_exec_uuid'] for c in diagnostics.get('accuracy_evidence', {}).get('comparisons', []) if c.get('reference_exec_uuid'))
 
         try:
-            statuses = upload_new(client.api, mapper, client.state, client.counters,
-                key_prefix='task' + str(task['task_id']), attempt_ids=list(dict.fromkeys(auxiliary + ids)),
-                run_override={'run_uuid': task['run_uuid'][:64], 'kind': task['run_kind']})
+            identities = list(dict.fromkeys(auxiliary + ids))
+            proof = saved.get('uploaded_exec_uuids', [])
+            if set(identities) <= set(proof):
+                from autofusex.client.platform_transport import _ms
+                cutoff = (time.time() - MAX_LOCAL_AGE) * 1000
+                statuses = {}
+                for identity in identities:
+                    row = mapper.conn.execute('SELECT created_at FROM attempts WHERE id=?', (identity,)).fetchone()
+                    statuses[identity] = 'expired' if row and _ms(row['created_at']) <= cutoff else 'accepted'
+            else:
+                statuses = upload_new(client.api, mapper, client.state, client.counters,
+                    key_prefix='task' + str(task['task_id']), attempt_ids=identities,
+                    run_override={'run_uuid': task['run_uuid'][:64], 'kind': task['run_kind']})
         finally:
             mapper.conn.close()
         if any(statuses.get(i) == 'expired' for i in auxiliary + ids):
@@ -346,8 +366,7 @@ def _synchronize(client, home, *, executor=None, tasks=None):
             task = dict(task, expired=True)
             expired_tasks = expire_pending(client, home, [task])
             finish_expired(client, expired_tasks)
-            finished += 1
-            continue
+            return 1
         # Permanent upload failures must release the lease instead of filling
         # the admission window forever. Preserve the reason, not a test result.
         failed = {i: statuses[i] for i in dict.fromkeys(auxiliary + ids)
@@ -366,18 +385,16 @@ def _synchronize(client, home, *, executor=None, tasks=None):
             saved['completion_state'] = completion.get('state', completion.get('result'))
             saved['delivered'] = True
             atomic(retest_directory(home) / ('task-' + str(task['task_id']) + '.json'), saved)
-            finished += 1
-            continue
+            return 1
         uploaded = [i for i in ids if statuses.get(i) in {'accepted', 'duplicate'}]
         if len(uploaded) != len(ids) or any(statuses.get(i) not in {'accepted','duplicate'} for i in auxiliary):
-            continue
+            return 0
         # Receipt-local proof includes reference/baseline attempts. Commit before
         # completion: a lost response or lease_lost must not erase upload proof.
         saved['uploaded_exec_uuids'] = list(dict.fromkeys(auxiliary + ids))
         atomic(retest_directory(home) / ('task-' + str(task['task_id']) + '.json'), saved)
         if reject_changed_task(client, task, installed):
-            finished += 1
-            continue
+            return 1
         completion = client.api.call('POST', f"/api/client/retests/{task['task_id']}/complete", {
             'request_key': f"complete-{task['task_id']}-{task['lease_id'][:8]}",
             'lease_id': task['lease_id'], 'exec_uuids': uploaded, 'installed': installed,
@@ -390,8 +407,13 @@ def _synchronize(client, home, *, executor=None, tasks=None):
             saved['delivered_exec_uuids'] = list(saved['uploaded_exec_uuids'])
         saved['delivered'] = True
         atomic(Path(home) / 'retest' / ('task-' + str(task['task_id']) + '.json'), saved)
-        finished += 1
-    return finished
+        return 1
+    from autofusex.client.retest_delivery import deliver
+    if executor is None:
+        return sum(action(task) for task in ready)
+    nnsmith = [task for task in ready if task['case_source'] == 'nnsmith']
+    return deliver(client, nnsmith, action) + sum(action(task) for task in ready if task['case_source'] != 'nnsmith')
+
 
 
 def reject_changed_task(client, task, installed):

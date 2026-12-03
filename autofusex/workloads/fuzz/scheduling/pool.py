@@ -142,13 +142,17 @@ class Pool:
             if not worker['busy'] and worker['key']==key and worker['child'].poll() is None:
                 self.stats['reused'] += 1
                 return worker
-        # Evict idle incompatible workers rather than growing a pool per backend.
-        for worker in list(self.workers) if len(self.workers)>=self.worker_capacity else []:
-            if not worker['busy']:
+        # Keep the same capacity, but do not discard the oldest-created hot
+        # runtime just because it appears first in the list. Prefer a dead
+        # process, then a duplicate key, then the least recently used runtime.
+        # Keys include device, compile settings and queue ownership; none of
+        # these compatibility boundaries may be relaxed to obtain reuse.
+        if len(self.workers) >= self.worker_capacity:
+            worker = self._eviction_candidate()
+            if worker is not None:
                 self._count_recycle('evicted')
                 self._retire(worker)
                 self.workers.remove(worker)
-                break
         scratch = tempfile.TemporaryDirectory(prefix='runtime-', dir=self.directory)
         a, b = socket.socketpair()
         from autofusex.client.cleanup import debug_worker
@@ -171,10 +175,20 @@ class Pool:
         b.close()
         from autofusex.execution.core_logs import ProcessTail
         worker = {'key':key,'child':child,'socket':a,'scratch':scratch,'tail':ProcessTail(child.stdout),
-                  'debug_lease':debug_lease,'busy':False,'count':0,'identity':str(uuid.uuid4()),'rss_floor':None}
+                  'debug_lease':debug_lease,'busy':False,'count':0,'identity':str(uuid.uuid4()),'rss_floor':None,
+                  'last_used':time.monotonic_ns()}
         self.workers.append(worker)
         self.stats['spawned'] += 1
         return worker
+
+    def _eviction_candidate(self):
+        from collections import Counter
+        idle = [w for w in self.workers if not w['busy']]
+        if not idle:
+            return None
+        live_keys = Counter(w['key'] for w in self.workers if w['child'].poll() is None)
+        return min(idle, key=lambda w: (w['child'].poll() is None,
+                   live_keys[w['key']] <= 1, w.get('last_used', 0)))
 
     def _count_recycle(self, reason):
         self.stats['recycled'][reason] = self.stats['recycled'].get(reason, 0) + 1
@@ -218,7 +232,11 @@ class Pool:
                 send(worker['socket'], {'granted': response['event']})
                 response = receive(worker['socket'])
             response['worker_id'] = worker['identity']
+            observations = response.get('value', {}).pop('compile_observations', [])
+            if observations:
+                response['compile_observations'] = observations
             worker['count'] += 1
+            response['worker_use_count'] = worker['count']
             from autofusex.execution.scheduling.budgets import group_rss, scratch_size
             rss = group_rss(worker['child'].pid)
             response['rss_bytes'] = rss
@@ -236,16 +254,21 @@ class Pool:
             # First matching reason wins, so the distribution adds up to the number of recycled workers.
             reason = ('isolated' if isolated_session else
                       'stage_failed' if not response['ok'] and job['kind'] != 'generate' else
-                      'case_error' if not case_skipped and response.get('value',{}).get('result',{}).get('status') in {'error','unsupported'} else
+                      # compare preserves errors from its input result; that
+                      # is not a failure of this CPU worker. Its own exceptions
+                      # still take the stage_failed/crashed isolation paths.
+                      'case_error' if job['kind'] != 'compare' and not case_skipped and response.get('value',{}).get('result',{}).get('status') in {'error','unsupported'} else
                       'memory_budget' if rss > rss_limit else
                       'device_resident' if device_resident > 16*1024**2 else
                       'scratch' if scratch_size(worker['scratch'].name) > self.cache_capacity//max(1,self.budget.cpu_workers) else None)
             recycle = reason is not None
+            response['worker_recycle_reason'] = reason
             with self.lock:
                 if recycle:
                     self._count_recycle(reason)
                     self._retire(worker); self.workers.remove(worker)
                 else:
+                    worker['last_used'] = time.monotonic_ns()
                     worker['busy'] = False
             return response
         except BaseException as exc:
@@ -307,7 +330,9 @@ class Pool:
             if event == 'compile_wait':
                 if not lease['device_held']:
                     raise RuntimeError('device already suspended')
-                lease['device_intervals'].append([lease.pop('device_since'), time.monotonic_ns()])
+                now = time.monotonic_ns()
+                lease['device_intervals'].append([lease.pop('device_since'), now])
+                lease['compile_since'] = now
                 lease['device_held'] = False
                 # The worker is now a producer waiting on host compilation.
                 # Return its CPU admission token while retaining the lease and
@@ -317,6 +342,9 @@ class Pool:
                 return
             if event != 'device_resume' or lease['device_held']:
                 raise RuntimeError('invalid device transition')
+            now = time.monotonic_ns()
+            lease.setdefault('compile_wait_intervals', []).append([lease.pop('compile_since'), now])
+            lease['device_wait_since'] = now
             self.device_waiters.append(identity)
             try:
                 while True:
@@ -338,6 +366,8 @@ class Pool:
                         lease['device_held'] = True
                         lease['cpu_released'] = False
                         lease['device_since'] = time.monotonic_ns()
+                        lease.setdefault('device_wait_intervals', []).append(
+                            [lease.pop('device_wait_since'), lease['device_since']])
                         return
                     self.resources.wait(min(.1, remaining))
             finally:
@@ -358,6 +388,10 @@ class Pool:
         with self.resources:
             lease = self.leases.pop(identity)
             now = time.monotonic_ns()
+            for clock, intervals in [('compile_since', 'compile_wait_intervals'),
+                                     ('device_wait_since', 'device_wait_intervals')]:
+                if clock in lease:
+                    lease.setdefault(intervals, []).append([lease.pop(clock), now])
             if lease.get('device_since') is not None:
                 lease['device_intervals'].append([lease.pop('device_since'), now])
             self.cancelled.discard(identity)

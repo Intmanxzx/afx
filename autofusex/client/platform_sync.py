@@ -9,6 +9,7 @@ from pathlib import Path
 from autofusex.client.artifacts import atomic
 from autofusex.client.paths import retest_directory
 from autofusex.client.platform_transport import API, Client
+from autofusex.client.retest_delivery import deliver_calls
 
 
 def runtime_snapshots(home) -> list:
@@ -221,11 +222,17 @@ def synchronize(manager, client):
             receipt=directory/'source-upload.json'
             if result_file.exists() and not receipt.exists():
                 from autofusex.workloads.imported.registry import export
-                api.call('POST','/api/source-cases',export(store.home,spec['workload']['case_key']))
-                uploaded=api.call('POST','/api/source-results',dict(spec=spec,result=json.loads(result_file.read_text())))
-                from autofusex.client.source_jobs import upload_artifacts
-                job=api.call('GET','/api/source-jobs/'+uploaded['job_id'])
-                upload_artifacts(api,directory,job['job_id'],job['lease_id'],json.loads(result_file.read_text()))
+                from autofusex.client.source_jobs import artifact_calls
+                result=json.loads(result_file.read_text())
+                case=export(store.home,spec['workload']['case_key'])
+                request_key='local:'+str(result['execution_id'])
+                uploaded=deliver_calls(api,[
+                    ('POST','/api/source-cases',case),
+                    ('POST','/api/source-results',dict(
+                        spec=spec, result=result, request_key=request_key,
+                        machine_id=identity[:128])),
+                ])[-1]
+                deliver_calls(api,artifact_calls(directory,uploaded['job_id'],uploaded['lease_id'],result))
                 atomic(receipt,uploaded)
             continue
         if not (directory/'results.sqlite').exists():continue

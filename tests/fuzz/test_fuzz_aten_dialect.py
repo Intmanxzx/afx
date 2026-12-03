@@ -16,11 +16,16 @@ def test_documented_aten_list_matches_catalog():
         cells = [cell.strip().strip('`') for cell in line.split('|')[1:-1]]
         if len(cells) < 2 or not cells[1].startswith('aten.'):
             continue
-        assert len(cells) == 11
-        assert cells[-1] in {'是', '否'}
-        assert cells[5]  # A dtype group, a sourced reference, unknown, or not applicable.
+        assert len(cells) == 13
+        assert cells[10] in {'是', '否'}
+        assert cells[11]  # Provenance or reason for missing dtype evidence.
+        assert cells[12].startswith('aten::')
+        import re
+        assert not cells[5] or re.fullmatch(
+            r'(?:bool|u?int\d+|b?float\d+|complex\d+|float8_\w+)'
+            r'(?:, (?:bool|u?int\d+|b?float\d+|complex\d+|float8_\w+))*', cells[5])
         rows.append(cells[1])
-        if cells[-1] == '是':
+        if cells[10] == '是':
             supported.add(cells[1])
     assert len(rows) == len(set(rows))
     assert supported == {rule.target for rule in RULES}

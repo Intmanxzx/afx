@@ -14,11 +14,14 @@ export function openDrawer(...children) {
   if (drawerOutsideHandler) document.removeEventListener("click", drawerOutsideHandler);
   // Registered next tick so the click that opened the drawer doesn't immediately close it.
   setTimeout(() => {
-    drawerOutsideHandler = e => { if (!e.composedPath().includes(d)) closeDrawer(); };
+    drawerOutsideHandler = e => {
+      if (!e.composedPath().includes(d) && !document.querySelector('.assignment-dialog[open]')) closeDrawer();
+    };
     document.addEventListener("click", drawerOutsideHandler);
   }, 0);
 }
 export function closeDrawer() {
+  document.querySelector('.assignment-dialog[open]')?.close();
   $("#drawer").classList.add("hidden");
   if (drawerOutsideHandler) { document.removeEventListener("click", drawerOutsideHandler); drawerOutsideHandler = null; }
 }

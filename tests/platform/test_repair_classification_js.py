@@ -41,7 +41,9 @@ const api = async path => path.includes('/F1') && !path.includes('/cases') ? {..
 const subway = () => el('div', {});
 ''' + core[core.index('export const STAGE_LABEL'):core.index('// Offer current')].replace('export ', '')
     script += widgets[widgets.index('export function statusChip'):].replace('export ', '')
-    script += repair[repair.index('function issueClassification'):repair.index('function subway')]
+    summary = (root / 'issue-summary.js').read_text()
+    script += summary[summary.index('export function issueClassification'):].replace('export ', '')
+    script += repair[repair.index('function similarLink'):repair.index('function subway')]
     script += repair[repair.index('export async function issueDrawer'):repair.index('function evidenceVerdict')].replace('export ', '')
     script += repair[repair.index('function evidenceVerdict'):]
     script += r'''
