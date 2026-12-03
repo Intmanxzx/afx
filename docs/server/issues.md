@@ -102,10 +102,16 @@ case_count 保留累计唯一 case 数；列表与详情统一展示当前数 / 
 修复状态。不展示具体 Op、dtype、独立精度结果。
 
 GET /api/issues/{id}/cases 支持 scope=current|history|all，默认 all 保持兼容。
-未领取（open）且从未领取、无修复或验证历史的 issue，在全部涉及目标（case、后端、芯片）
-的当前执行头均为当前 case 版本的复测、功能与精度通过，且原问题结果均为 pass 时自动关闭。
-缺失、失效、skip、转移到其他问题和普通 fuzz 通过不算全部复测通过。
+未领取（open）且从未领取、无修复或验证历史的 issue，只要当前关联用例清空就自动关闭。
+复测或普通执行通过、转移到其他问题、无 AF 融合、手动移动和构图替换均适用；
+累计历史关联及其结果不阻止关闭。关闭只表示该 issue 无当前待处理用例，不表示所有历史用例验证通过。
 自动关闭保留 issue、关联和事件，并写入 close_reason；已领取过的 issue 继续原流程。
+存量空关联问题可先在私有备份副本预演，再停服务执行补齐：
+
+    PYTHONPATH=. python tools/close_empty_issues.py DATA --offline
+    PYTHONPATH=. python tools/close_empty_issues.py DATA --offline --apply
+
+默认回滚预演；关闭记录使用 auto_closed_empty，原有自动复测关闭事件保持不变。
 
 current 只返回 issue_current 指向的普通执行头；history 返回已不属于本 issue 的历史关联；
 all 返回累计关联证据。历史行的 function_status 等字段属于 last_exec_id 证据，
