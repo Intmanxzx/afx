@@ -194,7 +194,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
             if length is not None and not length.isdigit():
                 raise HTTPError(400, 'invalid', 'invalid Content-Length')
             path = request.url.path
-            limit = (16 * 1024 * 1024 if path in {'/api/retests', '/api/regression/pins'} else MAX_UPLOAD_BODY if path in {'/api/client/executions','/api/source-cases','/api/source-results','/api/baize/imports'} or path.startswith('/api/source-jobs/') else
+            limit = (16 * 1024 * 1024 if path in {'/api/retests', '/api/regression/pins'} else MAX_UPLOAD_BODY if path in {'/api/client/batch','/api/client/executions','/api/source-cases','/api/source-results','/api/baize/imports'} or path.startswith('/api/source-jobs/') else
                      MAX_HEARTBEAT_BODY if path == '/api/client/heartbeat' else MAX_BODY)
             if length is not None and int(length) > limit:
                 raise HTTPError(413, 'too_large', f'body exceeds {limit} bytes')
@@ -214,7 +214,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
                     principal = await run_in_threadpool(identity, request, None)
                     if principal.anonymous and (request.method != 'GET' or path == '/api/me'):
                         raise HTTPError(401, 'unauthorized', 'Bearer token required')
-                limiter = upload_limit if path == '/api/client/executions' else read_limit
+                limiter = upload_limit if path in {'/api/client/executions', '/api/client/batch'} else read_limit
                 if not limiter.allow(_rate_key(request, principal)):
                     raise HTTPError(429, 'rate_limited', 'too many requests', {'Retry-After': '5'})
                 needs_body = request.method in ('POST', 'PUT') or (
@@ -648,7 +648,13 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def upload_protocol():
         from autofusex.server.failure_attribution import VERSION
         return _success({"protocol_versions": [1, 2], "capture_versions": [1, 2],
-                         "preferred_protocol": 2, "classifier_version": VERSION})
+                         "preferred_protocol": 2, "classifier_version": VERSION,
+                         "client_batch": {"max_operations": 16, "max_items": 100}})
+
+    @route('/api/client/batch', 'POST')
+    def client_batch(body: m.ClientBatch, principal=Depends(writer)):
+        from autofusex.server.client_batch import execute
+        return _success(execute(store, ingestor, principal, data(body)['operations']))
 
     @route('/api/client/executions', 'POST')
     def upload(request: Request, body: m.Upload, principal=Depends(writer)):

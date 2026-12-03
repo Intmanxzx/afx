@@ -43,7 +43,8 @@ class FakeExecutor:
     def close(self): pass
 
 
-def test_offline_claim_and_completion_recover_before_new_claim(tmp_path, monkeypatch):
+@pytest.mark.parametrize('isolated', [False, True])
+def test_offline_claim_and_completion_recover_before_new_claim(tmp_path, monkeypatch, isolated):
     task, saved = receipt(tmp_path)
     atomic(tmp_path/'claims.json', {'tasks':[task]})
     executor = FakeExecutor()
@@ -59,9 +60,16 @@ def test_offline_claim_and_completion_recover_before_new_claim(tmp_path, monkeyp
                 raise transport.APIError(503, 'offline', 'probe')
             if route.endswith('/claim'):
                 return {'tasks': []}
+            if route == '/api/client/protocol':
+                return {'protocol_versions': [2]}
             assert route.endswith('/complete')
             raise transport.APIError(409, 'lease_lost', 'probe')
-    client = SimpleNamespace(api=JournalAPI(API(),tmp_path/'claims.json'), devices=['npu:0'], identity=lambda:{})
+    journal = JournalAPI
+    if isolated:
+        import runpy
+        from autofusex.client import platform_retests
+        journal = runpy.run_path(platform_retests.__file__)['JournalAPI']
+    client = SimpleNamespace(api=journal(API(),tmp_path/'claims.json'), devices=['npu:0'], identity=lambda:{})
     monkeypatch.setattr(pipeline,'Executor',lambda *a,**k:executor)
     monkeypatch.setattr(pipeline,'enabled',lambda _:bool(client.api.pending()))
     monkeypatch.setattr(pipeline.time,'monotonic',lambda:now[0])
@@ -85,7 +93,8 @@ def test_upload_proof_survives_complete_outage(tmp_path, monkeypatch, reply, pro
     executor = SimpleNamespace(condition=threading.Condition(), submit_all=lambda _:None)
     queue.admit_pending(None,tmp_path,executor,[task])
     ledger = TaskLedger(saved['queue']); row=ledger.claim(saved['task_ids'][0]); ledger.complete(saved['task_ids'][0],row['claim'])
-    mapper=Mock(); mapper.conn.execute.return_value.fetchone.return_value={'execution_id':'context'}
+    from datetime import datetime, timezone
+    mapper=Mock(); mapper.conn.execute.return_value.fetchone.return_value={'execution_id':'context', 'created_at':datetime.now(timezone.utc).isoformat()}
     mapper.context.return_value={'diagnostics':json.dumps({'baseline_exec_uuid':'baseline'})}
     monkeypatch.setattr(transport,'Mapper',lambda _:mapper)
     monkeypatch.setattr(transport,'fresh_installed',lambda:{'af-mlir':{}})
@@ -102,6 +111,7 @@ def test_upload_proof_survives_complete_outage(tmp_path, monkeypatch, reply, pro
     assert 'delivered_exec_uuids' not in final
     api.call.side_effect=None;api.call.return_value=reply
     assert queue.synchronize(client,tmp_path,executor=executor,tasks=[task])==1
+    assert upload.call_count == 1
     final=json.loads((tmp_path/'retest/task-1.json').read_text())
     assert bool(final.get('delivered_exec_uuids')) == proof
     if proof:

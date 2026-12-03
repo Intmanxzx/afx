@@ -212,6 +212,10 @@ class Execution(Payload):
     shapes: Optional[list[dict[str, Any]]] = None
 
 
+class ClientBatch(Payload):
+    operations: list[dict[str, Any]] = Field(min_length=1, max_length=16)
+
+
 class Upload(RequestKey):
     protocol_version: int = Field(default=1, ge=1)
     client: Client

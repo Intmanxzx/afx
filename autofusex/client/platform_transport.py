@@ -571,6 +571,71 @@ class Counters:
                 self.values[k] += v
 
 
+def protocol_capabilities(api):
+    caller = api
+    while 'api' in vars(api):
+        api = vars(api)['api']
+    cached = vars(api).get('_protocol_capabilities')
+    if cached is not None and time.monotonic() < cached[0]:
+        return cached[1]
+    result = caller.call('GET', '/api/client/protocol')
+    api._protocol_capabilities = (time.monotonic() + 300, result)
+    return result
+
+
+def prepare_upload(mapper, state, rows, *, key_prefix, run_override=None):
+    statuses = {}
+    groups: dict = {}
+    for row in rows:
+        # Hard local retention applies even before the cleanup sweep runs.
+        # Expiry is neither server acceptance nor permanent upload rejection.
+        if _ms(row['created_at']) <= (time.time() - 7 * 86400) * 1000:
+            statuses[row['id']] = 'expired'
+            continue
+
+        if run_override is None:
+            context = mapper.conn.execute("SELECT payload FROM contexts WHERE id=?", (row["execution_id"],)).fetchone()
+            if context and str(json.loads(context[0]).get('batch_id', '')).startswith('platform-retest:'):
+                continue  # The retest coordinator owns its batch and completion receipt.
+        env_error = environment_error(mapper, row)
+        if env_error:
+            state.conn.execute("INSERT OR REPLACE INTO rejected VALUES(?,?,?)",
+                               (row["id"], f"environment: {env_error}"[:500], int(time.time())))
+            statuses[row["id"]] = "environment"
+            continue
+        try:
+            item, info = mapper.item(row)
+        except Exception as exc:  # malformed local record: remember and skip, never block the queue
+            log.warning("skip attempt %s: %s", row["id"], exc)
+            state.conn.execute("INSERT OR REPLACE INTO rejected VALUES(?,?,?)",
+                               (row["id"], f"map: {exc}"[:500], int(time.time())))
+            statuses[row["id"]] = "skipped"
+            continue
+        run = run_override or info["run"]
+        groups.setdefault((run["run_uuid"], run["kind"], info["machine_id"]), (run, info, []))[2].append(item)
+    batches = []
+    for key, (run, info, items) in groups.items():
+        chunk, size = [], 0
+        for entry in items:
+            entry_size = len(json.dumps(entry, default=str))
+            if chunk and size + entry_size > UPLOAD_BUDGET:
+                batches.append((key, run, info, chunk))
+                chunk, size = [], 0
+            chunk.append(entry)
+            size += entry_size
+        if chunk:
+            batches.append((key, run, info, chunk))
+    bodies = []
+    for (run_uuid, kind, machine), run, info, items in batches:
+        body = {"protocol_version": 2, "request_key": "p2:" + key_prefix + ":" + hashlib.sha256(
+                    "|".join(sorted(i["exec_uuid"] for i in items)).encode()).hexdigest()[:40],
+                "client": {"machine_id": machine[:128], "hostname": socket.gethostname()[:128],
+                           "npu_arch": info["npu_arch"], "afx_version": info["afx_version"]},
+                "run": run, "items": items}
+        bodies.append(body)
+    return bodies, statuses
+
+
 def upload_new(api: API, mapper: Mapper, state: State, counters: Counters, *, key_prefix: str,
                run_override: dict | None = None, attempt_ids=None) -> dict:
     """Upload attempts after the saved cursor (or exactly attempt_ids). Returns {attempt_id: status}."""
@@ -584,56 +649,14 @@ def upload_new(api: API, mapper: Mapper, state: State, counters: Counters, *, ke
             rows = mapper.attempts_after(state.get(key_prefix + ":cursor"))
         if not rows:
             return statuses
-        groups: dict = {}
-        for row in rows:
-            # Hard local retention applies even before the cleanup sweep runs.
-            # Expiry is neither server acceptance nor permanent upload rejection.
-            if _ms(row['created_at']) <= (time.time() - 7 * 86400) * 1000:
-                statuses[row['id']] = 'expired'
-                continue
-
-            if run_override is None:
-                context = mapper.conn.execute("SELECT payload FROM contexts WHERE id=?", (row["execution_id"],)).fetchone()
-                if context and str(json.loads(context[0]).get('batch_id', '')).startswith('platform-retest:'):
-                    continue  # The retest coordinator owns its batch and completion receipt.
-            env_error = environment_error(mapper, row)
-            if env_error:
-                state.conn.execute("INSERT OR REPLACE INTO rejected VALUES(?,?,?)",
-                                   (row["id"], f"environment: {env_error}"[:500], int(time.time())))
-                statuses[row["id"]] = "environment"
-                continue
-            try:
-                item, info = mapper.item(row)
-            except Exception as exc:  # malformed local record: remember and skip, never block the queue
-                log.warning("skip attempt %s: %s", row["id"], exc)
-                state.conn.execute("INSERT OR REPLACE INTO rejected VALUES(?,?,?)",
-                                   (row["id"], f"map: {exc}"[:500], int(time.time())))
-                statuses[row["id"]] = "skipped"
-                continue
-            run = run_override or info["run"]
-            groups.setdefault((run["run_uuid"], run["kind"], info["machine_id"]), (run, info, []))[2].append(item)
-        batches = []
-        for key, (run, info, items) in groups.items():
-            chunk, size = [], 0
-            for entry in items:
-                entry_size = len(json.dumps(entry, default=str))
-                if chunk and size + entry_size > UPLOAD_BUDGET:
-                    batches.append((key, run, info, chunk))
-                    chunk, size = [], 0
-                chunk.append(entry)
-                size += entry_size
-            if chunk:
-                batches.append((key, run, info, chunk))
-        if batches:
-            capability = api.call("GET", "/api/client/protocol")
+        bodies, local = prepare_upload(mapper, state, rows, key_prefix=key_prefix, run_override=run_override)
+        statuses.update(local)
+        if bodies:
+            capability = protocol_capabilities(api)
             if 2 not in capability.get("protocol_versions", []):
                 raise APIError(426, "unsupported_protocol", "Server must support execution upload protocol 2; pending results retained")
-        for (run_uuid, kind, machine), run, info, items in batches:
-            body = {"protocol_version": 2, "request_key": "p2:" + key_prefix + ":" + hashlib.sha256(
-                        "|".join(sorted(i["exec_uuid"] for i in items)).encode()).hexdigest()[:40],
-                    "client": {"machine_id": machine[:128], "hostname": socket.gethostname()[:128],
-                               "npu_arch": info["npu_arch"], "afx_version": info["afx_version"]},
-                    "run": run, "items": items}
+        for body in bodies:
+            items = body['items']
             try:
                 result = api.call("POST", "/api/client/executions", body)
             except APIError as exc:

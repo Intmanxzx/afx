@@ -161,8 +161,8 @@ def run(client, home):
         resolve_resources(home, spec)
         runtime = dict(budget=budget_for(spec), devices=list(client.devices), timeout=spec['execution']['timeout'])
     executor = Executor(runtime, home=home)
-    from autofusex.client.platform_retests import JournalAPI
-    transport = client.api.api if isinstance(client.api, JournalAPI) else None
+    from autofusex.client.retest_delivery import journal_api
+    transport = client.api.api if journal_api(client.api) else None
     if transport is not None:
         client.api.api = SingleAttempt(transport)
     next_claim = next_delivery = 0.0
@@ -180,7 +180,7 @@ def run(client, home):
                 if accepting:
                     admit_pending(client, home, executor, tasks)
                 try:
-                    if accepting and shutil.disk_usage(home).free >= MIN_FREE_BYTES and time.monotonic() >= next_claim and len(tasks) <= MAX_OUTSTANDING - 20 and unfinished(home, tasks) < REFILL_BELOW:
+                    if accepting and shutil.disk_usage(home).free >= MIN_FREE_BYTES and time.monotonic() >= next_claim and len(tasks) < MAX_OUTSTANDING and unfinished(home, tasks) < REFILL_BELOW:
                         env = client.identity()
                         installed = fresh_installed()
                         Store(home).put('retest_activity', dict(
@@ -195,7 +195,8 @@ def run(client, home):
                         result = client.api.claim_more(dict(request_key='claim-' + str(uuid.uuid4()),
                             machine_id=env.get('installation_id') or __import__('socket').gethostname(),
                             npu_arch=env.get('device_model') or 'unknown', installed=installed,
-                            case_sources=['nnsmith', 'baize_torch'], coverage_environment=env, limit=20, group_case=True))
+                            case_sources=['nnsmith', 'baize_torch'], coverage_environment=env,
+                            limit=min(20, MAX_OUTSTANDING - len(tasks)), group_case=True))
                         claim_delay = 1.0
                         next_claim = time.monotonic() + (5 if not result['tasks'] else 0)
                         tasks = client.api.pending()

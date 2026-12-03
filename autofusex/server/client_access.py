@@ -57,6 +57,22 @@ def allowed(store, principal, path, method, body, policy=None):
     if not policy['enabled']:
         return True
     machine = body.get('machine_id')
+    if path == '/api/client/batch':
+        operations = body.get('operations')
+        if not isinstance(operations, list) or not 1 <= len(operations) <= 16:
+            return False
+        for op in operations:
+            if not isinstance(op, dict) or not isinstance(op.get('body'), dict):
+                return False
+            if op.get('kind') == 'upload':
+                target = '/api/client/executions'
+            elif op.get('kind') == 'complete' and type(op.get('task_id')) is int:
+                target = f"/api/client/retests/{op['task_id']}/complete"
+            else:
+                return False
+            if not allowed(store, principal, target, method, op['body'], policy):
+                return False
+        return True
     if path == '/api/client/executions':
         machine = (body.get('client') or {}).get('machine_id')
     elif path.startswith('/api/client/retests/') and path.endswith('/complete'):
