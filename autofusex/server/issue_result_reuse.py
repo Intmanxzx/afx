@@ -30,6 +30,8 @@ def reuse_pending(conn, issue_id, round_no, backend, arch, version, sha, environ
         # A transfer to another issue is a completed classification, not an
         # infrastructure failure. Retain it without treating it as a pass.
         transferred = result == 'skip' and re.match(r'^→ *[A-Z]+[0-9]+(?:$|;)', detail or '')
+        if row['baseline_pass'] and transferred:
+            continue
         if row['previous_status'] != 'done' or not (result == 'pass' or transferred):
             continue
         note = f"reused {result} from task {row['previous_id']}"

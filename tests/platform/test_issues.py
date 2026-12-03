@@ -285,6 +285,7 @@ def seed_failures(world):
         item("exec-0002", 2, status="compile_fail", fail_stage="schedule", summary="Schedule failed at 0x2a tile 32"),
         item("exec-0003", 3, status="runtime_fail", summary="aclrtSynchronize failed", c=case(3, "reduce")),
         *[item(f"exec-1{n:03d}", n) for n in range(10, 18)],
+        *[item(f"legacy-1{n:03d}", n, backend='af-legacy') for n in range(10, 18)],
         *[item(f"exec-2{n:03d}", n, backend="cpu") for n in range(1, 4)],
     ])
     listed = issues.list_issues(world.store)["issues"]
@@ -619,7 +620,8 @@ def test_accuracy_and_performance_issues(world):
 def test_full_lifecycle(world):
     schedule = seed_failures(world)["schedule"]
     issue_id = schedule["issue_id"]
-    world.upload([item("exec-3001", 30, c=case(30, "reduce"))])
+    world.upload([item("exec-3001", 30, c=case(30, "reduce")),
+                  item("legacy-3001", 30, backend='af-legacy', c=case(30, "reduce"))])
     regression.add_pins(world.store, world.admin, {"request_key": world.key(), "scope": "global",
                                                    "case_keys": [seed(30)], "reason": "key reduce graph"})
 
@@ -813,6 +815,7 @@ def test_pinning_frozen_after_regression_starts(world):
 
 def test_regression_budget_respected(world):
     world.upload([item(f"exec-{n:04d}", n, c=case(n, ["elementwise", "reduce", "view"][n % 3])) for n in range(10, 60)])
+    world.upload([item(f"legacy-{n:04d}", n, backend='af-legacy', c=case(n, ["elementwise", "reduce", "view"][n % 3])) for n in range(10, 60)])
     world.upload([item("exec-0001", 1, status="compile_fail", fail_stage="schedule", summary="x")])
     issue = world.store.reader().execute("SELECT * FROM issues").fetchone()
     picks = regression.select(world.store.reader(), issue, 2, budget=10)

@@ -1048,6 +1048,37 @@ CREATE INDEX executions_issue_classification ON executions(
 
 
 CORE.append((56, None))
+CORE.append((57, """
+ALTER TABLE retest_tasks ADD COLUMN baseline_exec_id INTEGER;
+ALTER TABLE retest_tasks ADD COLUMN baseline_pass INTEGER NOT NULL DEFAULT 0 CHECK(baseline_pass IN (0,1));
+CREATE INDEX executions_passing_baseline ON executions(case_id,case_revision,backend,npu_arch,received_at,exec_id)
+WHERE function_status='pass' AND accuracy_status='pass';
+UPDATE retest_tasks SET baseline_exec_id=(SELECT e.exec_id FROM executions e INDEXED BY executions_passing_baseline
+ WHERE e.case_id=retest_tasks.case_id AND e.case_revision=retest_tasks.case_revision
+ AND e.backend=retest_tasks.required_backend AND e.npu_arch=retest_tasks.npu_arch
+ AND e.function_status='pass' AND e.accuracy_status='pass' AND e.received_at<=retest_tasks.created_at
+ AND NOT EXISTS(SELECT 1 FROM retest_task_execs x WHERE x.task_id=retest_tasks.task_id AND x.exec_id=e.exec_id)
+ ORDER BY e.received_at DESC,e.exec_id DESC LIMIT 1);
+UPDATE retest_tasks SET baseline_pass=1 WHERE baseline_exec_id IS NOT NULL;
+CREATE TRIGGER retest_baseline_insert AFTER INSERT ON retest_tasks WHEN NEW.case_revision IS NOT NULL BEGIN
+ UPDATE retest_tasks SET baseline_exec_id=(SELECT e.exec_id FROM executions e INDEXED BY executions_passing_baseline
+ WHERE e.case_id=NEW.case_id AND e.case_revision=NEW.case_revision
+ AND e.backend=NEW.required_backend AND e.npu_arch=NEW.npu_arch
+ AND e.function_status='pass' AND e.accuracy_status='pass'
+ ORDER BY e.received_at DESC,e.exec_id DESC LIMIT 1) WHERE task_id=NEW.task_id;
+ UPDATE retest_tasks SET baseline_pass=(baseline_exec_id IS NOT NULL) WHERE task_id=NEW.task_id;
+END;
+CREATE TRIGGER retest_baseline_revision AFTER UPDATE OF case_revision ON retest_tasks
+WHEN OLD.case_revision IS NULL AND NEW.case_revision IS NOT NULL BEGIN
+ UPDATE retest_tasks SET baseline_exec_id=(SELECT e.exec_id FROM executions e INDEXED BY executions_passing_baseline
+ WHERE e.case_id=NEW.case_id AND e.case_revision=NEW.case_revision
+ AND e.backend=NEW.required_backend AND e.npu_arch=NEW.npu_arch
+ AND e.function_status='pass' AND e.accuracy_status='pass'
+ ORDER BY e.received_at DESC,e.exec_id DESC LIMIT 1) WHERE task_id=NEW.task_id;
+ UPDATE retest_tasks SET baseline_pass=(baseline_exec_id IS NOT NULL) WHERE task_id=NEW.task_id;
+END;
+"""))
+CORE.append((58, None))
 
 
 CONTENT = [
@@ -1131,6 +1162,14 @@ def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
                 try:
                     conn.row_factory = sqlite3.Row
                     repair_coverage_rounds(conn)
+                finally:
+                    conn.row_factory = previous_factory
+            elif sql is None and schema == "main" and version == 58:
+                from autofusex.server.retests import repair_baseline_regressions
+                previous_factory = conn.row_factory
+                try:
+                    conn.row_factory = sqlite3.Row
+                    repair_baseline_regressions(conn)
                 finally:
                     conn.row_factory = previous_factory
             elif sql is None and schema == "main" and version == 56:
