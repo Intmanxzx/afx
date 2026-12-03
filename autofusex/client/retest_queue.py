@@ -287,6 +287,18 @@ def _synchronize(client, home, *, executor=None, tasks=None):
             ledger = TaskLedger(saved['queue'])
             if not all(ledger.get(i)['state'] in {'completed', 'cancelled', 'interrupted'} for i in saved['task_ids']):
                 continue
+            # Old/recovered ledgers may already say completed. Do not let an
+            # unfinished Case consume one of the eight bulk receipt slots.
+            attempts = completed(saved)
+            if attempts:
+                mapper = Mapper(saved['database'])
+                try:
+                    rows = [mapper.conn.execute('SELECT * FROM attempts WHERE id=?', (i,)).fetchone()
+                            for i in attempts]
+                    if any(row is None or not mapper.upload_ready(row) for row in rows):
+                        continue
+                finally:
+                    mapper.conn.close()
         ready.append(task)
         if len(ready) >= 8:
             break

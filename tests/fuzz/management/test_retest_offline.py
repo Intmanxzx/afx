@@ -228,7 +228,8 @@ def test_expired_upload_becomes_terminal_not_success(tmp_path,monkeypatch):
     atomic(tmp_path/'claims.json',{'tasks':[task]})
     api=Mock();api.call.return_value={'task_id':1,'result':'invalid'}
     client=SimpleNamespace(api=JournalAPI(api,tmp_path/'claims.json'),devices=['npu:0'],identity=lambda:{},state=Mock(),counters=Mock())
-    mapper=Mock();mapper.conn.execute.return_value.fetchone.return_value=None
+    mapper=Mock();mapper.conn.execute.return_value.fetchone.return_value={'execution_id':'old'}
+    mapper.context.return_value = {}
     monkeypatch.setattr(transport,'Mapper',lambda _:mapper)
     monkeypatch.setattr(transport,'fresh_installed',lambda:{'af-mlir':{}})
     monkeypatch.setattr(transport,'upload_new',lambda *a,**k:{'old':'expired'})

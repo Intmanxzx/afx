@@ -87,6 +87,22 @@ def test_pending_and_rejected_uploads(tmp_path):
     sweep(store,NOW);assert not directory.exists()
 
 
+def test_deferred_case_counts_as_pending_and_prevents_cleanup(tmp_path):
+    from autofusex.client.platform_transport import State
+    from autofusex.client.platform_sync import pending_uploads
+    store=Store(tmp_path);directory=run(store,upload=True)
+    state=State(directory/'upload.sqlite');state.set('fuzz:cursor',1)
+    state.conn.execute("INSERT INTO deferred_uploads VALUES ('fuzz','attempt',?)",(NOW,))
+    assert pending_uploads(store) == 1
+    age(directory)
+    sweep(store,NOW);assert directory.exists()
+    state.conn.execute('DELETE FROM deferred_uploads')
+    state.conn.close()
+    assert pending_uploads(store) == 0
+    age(directory)
+    sweep(store,NOW);assert not directory.exists()
+
+
 @pytest.mark.parametrize('reference',['upgrade','retest','source'])
 def test_unfinished_delivery_and_upgrade_references(tmp_path,reference):
     store=Store(tmp_path);directory=run(store)

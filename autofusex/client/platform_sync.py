@@ -54,12 +54,17 @@ def pending_uploads(store) -> int:
         try:
             source = sqlite3.connect(results)
             cursor = 0
+            deferred = []
             if progress.exists():
                 state = sqlite3.connect(progress)
                 row = state.execute("SELECT value FROM progress WHERE key='fuzz:cursor'").fetchone()
                 cursor = int(row[0]) if row else 0
+                if state.execute("SELECT 1 FROM sqlite_master WHERE name='deferred_uploads'").fetchone():
+                    deferred = [r[0] for r in state.execute("SELECT attempt_id FROM deferred_uploads WHERE key='fuzz'")]
                 state.close()
             total += source.execute("SELECT COUNT(*) FROM attempts WHERE rowid>?", (cursor,)).fetchone()[0]
+            total += sum(bool(source.execute('SELECT 1 FROM attempts WHERE id=? AND rowid<=?', (i,cursor)).fetchone())
+                         for i in deferred)
             source.close()
         except (OSError, sqlite3.Error, ValueError, TypeError):
             continue

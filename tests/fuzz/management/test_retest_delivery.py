@@ -21,7 +21,7 @@ def setup(home, monkeypatch, count=10):
     database = home/'results.sqlite'
     conn = sqlite3.connect(database)
     conn.row_factory = sqlite3.Row
-    conn.executescript('CREATE TABLE attempts(id TEXT,created_at TEXT,execution_id TEXT,error_summary TEXT); CREATE TABLE shapes(attempt_id TEXT,error_summary TEXT);')
+    conn.executescript('CREATE TABLE attempts(id TEXT,created_at TEXT,execution_id TEXT,error_summary TEXT); CREATE TABLE shapes(attempt_id TEXT,error_summary TEXT); CREATE TABLE contexts(id TEXT PRIMARY KEY,payload TEXT);')
     ledger = TaskLedger(home/'tasks.sqlite')
     tasks = []
     for number in range(1, count+1):
@@ -35,11 +35,21 @@ def setup(home, monkeypatch, count=10):
         tasks.append(dict(task_id=number,lease_id='lease',case_source='nnsmith',run_uuid=f'retest-t{number}',run_kind='retest'))
     conn.commit()
     atomic(home/'retest/claims.json',dict(tasks=tasks))
+    ready = transport.Mapper.upload_ready
+    attempts_after = transport.Mapper.attempts_after
     def mapper(_):
         db = sqlite3.connect(database);db.row_factory=sqlite3.Row
         def item(row):
             return dict(exec_uuid=row['id'],created_at=1),dict(machine_id='probe',npu_arch='910b',afx_version='test',run={})
-        return SimpleNamespace(conn=db,context=lambda _: {},item=item)
+        class Mapper:
+            upload_ready = ready
+            def attempts_after(self, cursor):
+                return attempts_after(self, cursor)
+        value = Mapper()
+        value.conn = db
+        value.context = lambda identity: json.loads(row[0]) if (row := db.execute('SELECT payload FROM contexts WHERE id=?', (identity,)).fetchone()) else {}
+        value.item = item
+        return value
     monkeypatch.setattr(transport,'Mapper',mapper)
     monkeypatch.setattr(transport,'fresh_installed',lambda:{'af-mlir':{}})
     return tasks, ledger
@@ -160,5 +170,111 @@ def test_runpy_journal_class_enables_batch_and_single_attempt(tmp_path,monkeypat
     assert queue.synchronize(value,tmp_path,executor=SimpleNamespace(submit_all=lambda _:None),tasks=tasks)==2
     assert [r for r,_ in api.calls]==['/api/client/protocol','/api/client/batch','/api/client/batch']
     value.state.conn.close()
+
+
+def staged_case(home, ledger, identities, *, finalize=False):
+    """Publish the same atomic completion mapping as the stage fact writer."""
+    with sqlite3.connect(home/'results.sqlite') as db:
+        db.executescript('CREATE TABLE IF NOT EXISTS stage_attempts_v1(attempt_id TEXT PRIMARY KEY,case_id TEXT,window_id TEXT);'
+                        'CREATE TABLE IF NOT EXISTS stage_facts_v1(case_id TEXT,payload TEXT);')
+        for identity in identities:
+            attempt = ledger.get(identity)['attempt_id']
+            execution = dict(scheduling='staged',round_id=identity)
+            db.execute('INSERT OR REPLACE INTO contexts VALUES (?,?)', (identity,json.dumps(execution)))
+            db.execute('UPDATE attempts SET execution_id=? WHERE id=?', (identity,attempt))
+            if finalize:
+                db.execute('INSERT OR IGNORE INTO stage_attempts_v1 VALUES (?,?,?)', (attempt,identity,'window'))
+
+
+def test_unfinished_cases_do_not_starve_bulk_receipts(tmp_path, monkeypatch):
+    tasks, ledger = setup(tmp_path, monkeypatch, 10)
+    identities = [t['id'] for t in ledger.page()['items']]
+    staged_case(tmp_path, ledger, identities[:8])
+    staged_case(tmp_path, ledger, identities[8:], finalize=True)
+    api = API(tmp_path); value = client(tmp_path, api)
+    executor = SimpleNamespace(submit_all=lambda _: None)
+    assert queue.synchronize(value, tmp_path, executor=executor, tasks=tasks) == 2
+    assert len(api.accepted) == 2
+    assert len(value.api.pending()) == 8
+    staged_case(tmp_path, ledger, identities[:8], finalize=True)
+    assert queue.synchronize(value, tmp_path, executor=executor, tasks=value.api.pending()) == 8
+    assert not value.api.pending()
+    assert [len(b['operations']) for r,b in api.calls if r.endswith('/batch')] == [2,2,8,8]
+    value.state.conn.close()
+
+
+def test_bulk_waits_for_auxiliary_result_and_facts_then_retries_identical_payload(tmp_path, monkeypatch):
+    tasks, ledger = setup(tmp_path, monkeypatch, 2)
+    identities = [t['id'] for t in ledger.page()['items']]
+    staged_case(tmp_path, ledger, identities, finalize=True)
+    first = ledger.get(identities[0])['attempt_id']
+    with sqlite3.connect(tmp_path/'results.sqlite') as db:
+        execution = json.loads(db.execute('SELECT payload FROM contexts WHERE id=?',(identities[0],)).fetchone()[0])
+        execution['diagnostics'] = json.dumps(dict(accuracy_evidence=dict(comparisons=[dict(reference_exec_uuid='aux')])))
+        db.execute('UPDATE contexts SET payload=? WHERE id=?',(json.dumps(execution),identities[0]))
+        db.execute('DELETE FROM stage_attempts_v1 WHERE case_id=?',(identities[0],))
+    api = API(tmp_path); value = client(tmp_path, api)
+    executor = SimpleNamespace(submit_all=lambda _:None)
+    assert queue.synchronize(value,tmp_path,executor=executor,tasks=tasks) == 1
+    assert first not in api.accepted
+    with sqlite3.connect(tmp_path/'results.sqlite') as db:
+        db.execute('INSERT INTO contexts VALUES (?,?)',('aux',json.dumps(dict(scheduling='staged',round_id=identities[0]))))
+        db.execute('INSERT INTO attempts VALUES (?,?,?,?)',('aux',datetime.now(timezone.utc).isoformat(),'aux',''))
+    assert queue.synchronize(value,tmp_path,executor=executor,tasks=value.api.pending()) == 0
+    with sqlite3.connect(tmp_path/'results.sqlite') as db:
+        db.execute('INSERT INTO stage_attempts_v1 VALUES (?,?,?)',('aux',identities[0],'window'))
+        db.execute('INSERT INTO stage_attempts_v1 VALUES (?,?,?)',(first,identities[0],'window'))
+    api.lose_upload = True
+    with pytest.raises(TimeoutError):
+        queue.synchronize(value,tmp_path,executor=executor,tasks=value.api.pending())
+    sent = api.calls[-1][1]
+    assert {i['exec_uuid'] for i in sent['operations'][0]['body']['items']} == {first,'aux'}
+    value.state.conn.close(); value = client(tmp_path,api)
+    assert queue.synchronize(value,tmp_path,executor=executor,tasks=value.api.pending()) == 1
+    assert api.calls[-2][1] == sent
+    value.state.conn.close()
+
+
+def test_fuzz_cursor_defers_unfinished_case_without_blocking_ready_case(tmp_path, monkeypatch):
+    _, ledger = setup(tmp_path, monkeypatch, 2)
+    identities = [t['id'] for t in ledger.page()['items']]
+    staged_case(tmp_path,ledger,identities[:1])
+    staged_case(tmp_path,ledger,identities[1:],finalize=True)
+    class DirectAPI:
+        def __init__(self): self.items=[]
+        def call(self,method,route,body=None):
+            if route.endswith('/protocol'):return dict(protocol_versions=[2])
+            self.items.extend(i['exec_uuid'] for i in body['items'])
+            return dict(results=[dict(index=i,status='accepted') for i in range(len(body['items']))])
+    api=DirectAPI(); state=transport.State(tmp_path/'upload.sqlite')
+    def tick():
+        mapper=transport.Mapper(str(tmp_path/'results.sqlite'))
+        try:return transport.upload_new(api,mapper,state,transport.Counters(),key_prefix='fuzz',run_override=dict(run_uuid='fuzz',kind='fuzz'))
+        finally:mapper.conn.close()
+    attempts=[ledger.get(i)['attempt_id'] for i in identities]
+    # Normal fuzz scanning has no explicit IDs; use the same grouping metadata.
+    assert tick() == {attempts[0]:'pending',attempts[1]:'accepted'}
+    assert state.get('fuzz:cursor') == 2
+    assert api.items == [attempts[1]]
+    staged_case(tmp_path,ledger,identities[:1],finalize=True)
+    assert tick() == {attempts[0]:'accepted'}
+    assert api.items == [attempts[1],attempts[0]]
+    assert state.get('fuzz:cursor') == 2
+    assert not state.conn.execute('SELECT * FROM deferred_uploads').fetchall()
+    state.conn.close()
+
+
+def test_combined_deferred_and_new_rows_keep_hundred_item_upload_limit(tmp_path, monkeypatch):
+    setup(tmp_path,monkeypatch,101)
+    mapper=transport.Mapper(str(tmp_path/'results.sqlite'))
+    state=transport.State(tmp_path/'upload.sqlite')
+    try:
+        rows=mapper.conn.execute('SELECT rowid,* FROM attempts ORDER BY rowid').fetchall()
+        bodies,local=transport.prepare_upload(mapper,state,rows,key_prefix='fuzz',
+            run_override=dict(run_uuid='fuzz',kind='fuzz'))
+        assert not local
+        assert [len(b['items']) for b in bodies] == [100,1]
+    finally:
+        mapper.conn.close();state.conn.close()
 
 

@@ -100,7 +100,9 @@ def _uploaded(directory, spec):
     with _read_db(directory / 'upload.sqlite') as db:
         cursor = db.execute("SELECT value FROM progress WHERE key='fuzz:cursor'").fetchone()
         rejected = db.execute("SELECT 1 FROM rejected WHERE reason IS NULL OR reason NOT LIKE 'environment:%' LIMIT 1").fetchone()
-    return bool(cursor and cursor[0] >= maximum and not rejected)
+        deferred = (db.execute("SELECT 1 FROM deferred_uploads WHERE key='fuzz' LIMIT 1").fetchone()
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE name='deferred_uploads'").fetchone() else None)
+    return bool(cursor and cursor[0] >= maximum and not rejected and not deferred)
 
 
 def _protected(store, identity):

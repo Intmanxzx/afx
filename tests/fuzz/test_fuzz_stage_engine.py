@@ -119,6 +119,70 @@ def test_real_staged_cpu_shared_generation_and_runtime(tmp_path):
         assert conn.execute("SELECT count(*) FROM attempts WHERE status='ok'").fetchone()[0]==2
 
 
+@pytest.mark.skipif(sys.platform != 'linux', reason='Linux managed runtime')
+@pytest.mark.parametrize('device', ['cpu', 'npu:0', 'npu:1'])
+def test_case_completion_waits_for_peer_record_and_facts(tmp_path, monkeypatch, device):
+    import os
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    if device != 'cpu' and os.environ.get('AFX_TEST_UPGRADE_NPU') != '1':
+        pytest.skip('requires explicit NPU validation environment')
+    from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
+    from autofusex.workloads.fuzz.scheduling.staged import drain
+    from autofusex.execution.scheduling.budgets import write_policy
+    from autofusex.execution.storage import stage_facts
+    from autofusex.client.platform_transport import Mapper
+    ledger = TaskLedger(tmp_path/'tasks.sqlite')
+    target = 'cpu-compile' if device == 'cpu' else 'eager-npu'
+    identities = [ledger.enqueue(CURRENT_SEED, ExecutionConfig(b, 'cpu' if b == 'cpu' else device, 1,
+        scheduling='staged', static_only=True, batch_id='barrier'), EvaluationConfig()) for b in ['cpu', target]]
+    write_policy(ledger, Budget(cpu_workers=2))
+    peer_started, release_peer, facts_started, release_facts = [threading.Event() for _ in range(4)]
+    original_run, original_save = Pool._run, stage_facts.save_case
+    def delayed_record(self, identity, key, job, timeout):
+        if job['kind'] == 'record' and job['result']['backend'] == target:
+            peer_started.set()
+            assert release_peer.wait(120)
+        return original_run(self, identity, key, job, timeout)
+    def delayed_facts(*args):
+        facts_started.set()
+        assert release_facts.wait(120)
+        return original_save(*args)
+    monkeypatch.setattr(Pool, '_run', delayed_record)
+    monkeypatch.setattr(stage_facts, 'save_case', delayed_facts)
+    database = tmp_path/'results.sqlite'
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(drain, ledger, database, timeout=120)
+        try:
+            assert peer_started.wait(120)
+            until = time.monotonic()+30
+            while time.monotonic() < until:
+                if database.exists():
+                    with sqlite3.connect(database) as db:
+                        if db.execute('SELECT count(*) FROM attempts').fetchone()[0]:break
+                time.sleep(.02)
+            assert all(ledger.get(i)['state'] == 'running' for i in identities)
+            mapper = Mapper(str(database))
+            try:
+                rows = mapper.attempts_after(0)
+                assert len(rows) == 1 and not mapper.upload_ready(rows[0])
+            finally:mapper.conn.close()
+            release_peer.set()
+            assert facts_started.wait(120)
+            assert all(ledger.get(i)['state'] == 'running' for i in identities)
+            release_facts.set()
+            assert future.result(timeout=120)['completed'] == 2
+        finally:
+            release_peer.set(); release_facts.set()
+    assert all(ledger.get(i)['state'] == 'completed' for i in identities)
+    mapper = Mapper(str(database))
+    try:
+        rows = mapper.attempts_after(0)
+        assert len(rows) == 2 and all(mapper.upload_ready(r) for r in rows)
+        assert all(mapper.detail(r['id'])['stage_timeline'] for r in rows)
+    finally:mapper.conn.close()
+
+
 @pytest.mark.skipif(sys.platform!='linux',reason='Linux managed runtime')
 def test_staged_cancel_reaps_workers_and_preserves_retry(tmp_path,monkeypatch):
     import threading

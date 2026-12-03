@@ -371,21 +371,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
             elif s.kind==Kind.RECORD:
                 if response['ok']:
                     if not session.task.get('_auxiliary'):
-                        # A stop/recovery watcher can interrupt the claim after
-                        # the record worker has persisted its result but before
-                        # this acknowledgement.  Treat that race as an already
-                        # terminal claim; crashing the drain here used to leave
-                        # the retest runner stuck and repeatedly re-submit
-                        # stale work.
-                        try:
-                            ledger.complete(session.task['id'],session.task['claim'])
-                            summary['completed']+=1
-                        except ValueError as exc:
-                            current = ledger.get(session.task['id'])
-                            if current['state'] in {'interrupted','cancelled','completed'}:
-                                summary['interrupted'] += current['state'] != 'completed'
-                            else:
-                                raise
+                        session.task['_record_pending_ack'] = True
                     completed_attempts.append(session.task['attempt_id'])
                     reporter.record(s.output['result'],json.loads(session.task['execution'])['backend'])
                     if response['value'].get('status')!='ok':summary['failed']+=1
@@ -495,6 +481,26 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                             finalized[case.identity]=finalizer.submit(save_case,database,case,dict(sessions),window_id,window_start,pool)
                         if not finalized[case.identity].done():continue
                         finalized.pop(case.identity).result()
+                        # completed is visible to the upload coordinator. Only
+                        # publish it after every record and save_case committed.
+                        record_failed = any(s.kind == Kind.RECORD and s.state != 'succeeded'
+                                            for s in case.stages.values())
+                        for task in case.tasks:
+                            if not task.get('_record_pending_ack'):
+                                continue
+                            try:
+                                if record_failed:
+                                    ledger.interrupt(task['id'], task['claim'], 'record_failed')
+                                    summary['interrupted'] += 1
+                                else:
+                                    ledger.complete(task['id'], task['claim'])
+                                    summary['completed'] += 1
+                            except ValueError:
+                                current = ledger.get(task['id'])
+                                if current['state'] not in {'interrupted', 'cancelled', 'completed'}:
+                                    raise
+                                summary['interrupted'] += current['state'] != 'completed'
+                            task.pop('_record_pending_ack')
                         shutil.rmtree(case.directory)
                         for sid in list(case.stages):stages.pop(sid,None)
                         for sid,ss in list(sessions.items()):
@@ -551,7 +557,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
             finalizer.shutdown(wait=True)
             for case in cases.values():
                 for t in case.tasks:
-                    if not t.get('done'):
+                    if not t.get('done') or t.get('_record_pending_ack'):
                         try:ledger.interrupt(t['id'],t['claim'],'stage_supervisor_interrupted')
                         except ValueError:pass
 
