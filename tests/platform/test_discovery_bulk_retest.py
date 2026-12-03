@@ -231,7 +231,7 @@ def test_existing_tasks_migrate_to_requesting_user(tmp_path):
     conn.close()
 
 
-def test_no_coverage_receipt_finishes_without_fabricating_execution(tmp_path):
+def test_no_coverage_receipt_persists_unsupported_execution_idempotently(tmp_path):
     w = World(tmp_path)
     w.upload([item('coverage-retest', 1)])
     retests.create_manual(w.store, w.client, dict(request_key='no-coverage', case_keys=[seed(1)], backends=['af-mlir']))
@@ -248,7 +248,11 @@ def test_no_coverage_receipt_finishes_without_fabricating_execution(tmp_path):
     for batch in (retests.list_manual(w.store, w.client)[0],
                   retests.list_manual_batch(w.store, w.client, 'no-coverage')):
         assert (batch['skipped'], batch['invalid'], batch['failed'], batch['running']) == (1, 0, 0, 0)
-    assert w.store.reader().execute('SELECT COUNT(*) FROM executions').fetchone()[0] == 1
+    assert w.store.reader().execute('SELECT COUNT(*) FROM executions').fetchone()[0] == 2
+    result = queries.case_history(w.store, seed(1))['executions'][0]
+    assert result['function_status'] == 'unsupported'
+    assert result['invalid_reason'] == 'no_autofuse_coverage'
+    assert result['accuracy_status'] is None
 
 
 def test_migrate_no_coverage_tasks_to_skip(tmp_path):
@@ -363,17 +367,19 @@ def test_environment_terminal_does_not_exclude_case(tmp_path):
         case_keys=[seed(1)], backends=['af-mlir']))['tasks'] == 1
 
 
-def test_no_coverage_preserves_original_execution_and_statistics(tmp_path):
+def test_no_coverage_preserves_original_execution_and_updates_statistics(tmp_path):
     w = World(tmp_path)
     w.upload([item('original-pass', 1)])
     before = queries.case_history(w.store, seed(1))['executions'][0]
-    stats = queries.backend_stats(w.store, 'af-mlir')['groups']
     retests.create_manual(w.store, w.client, dict(request_key='observe', case_keys=[seed(1)], backends=['af-mlir']))
     task = w.claim_tasks()[0]
     retests.complete(w.store, w.client, task['task_id'], dict(request_key='observed',
         lease_id=task['lease_id'], installed=INSTALLED, exec_uuids=[], terminal_reason='no_autofuse_coverage'))
-    assert queries.case_history(w.store, seed(1))['executions'][0] == before
-    assert queries.backend_stats(w.store, 'af-mlir')['groups'] == stats
+    history = queries.case_history(w.store, seed(1))['executions']
+    assert history[1] == dict(before, is_head=False)
+    assert history[0]['function_status'] == 'unsupported'
+    stats = queries.backend_stats(w.store, 'af-mlir')['groups'][0]
+    assert stats['unsupported'] == 1 and stats['pass'] == stats['valid_total'] == 0
     assert retests.create_manual(w.store, w.client, dict(request_key='retry', case_keys=[seed(1)], backends=['af-mlir']))['tasks'] == 1
 
 

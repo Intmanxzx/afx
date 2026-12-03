@@ -274,6 +274,9 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                              (task_id, task['case_id'], task['case_revision'], task['required_backend'], task['npu_arch'],
                               reusable_key, json.dumps(environment, sort_keys=True), json.dumps(installed, sort_keys=True),
                               json.dumps(evidence), now_ms()))
+                from autofusex.server.coverage_results import record
+                finished = dict(task, finished_at=read_db.fetch_one(conn, 'retests.coverage_finished', 'SELECT finished_at FROM retest_tasks WHERE task_id=?', (task_id,))[0])
+                record(conn, finished, environment, evidence)
 
             if task["issue_id"]:
                 if result == 'skip':
