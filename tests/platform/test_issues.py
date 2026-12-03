@@ -99,22 +99,48 @@ def world(tmp_path):
     return World(tmp_path)
 
 
-def test_unclaimed_issue_closes_only_after_all_targets_pass_retest(world):
+def test_unclaimed_issue_closes_when_last_current_target_leaves(world):
     world.upload([item('auto-fail-1', 901, status='compile_fail', fail_stage='schedule', summary='Schedule failed'),
                   item('auto-fail-2', 902, status='compile_fail', fail_stage='schedule', summary='Schedule failed')])
     issue_id = issues.list_issues(world.store)['issues'][0]['issue_id']
     world.upload([item('auto-pass-1', 901, created=2000)], kind='retest')
     assert world.issue(issue_id)['status'] == 'open'
     world.upload([item('auto-fuzz-2', 902, created=2000)])
-    assert world.issue(issue_id)['status'] == 'open'
+    assert world.issue(issue_id)['status'] == 'closed'
     world.upload([item('auto-pass-2', 902, created=3000)], kind='retest')
     issue = world.issue(issue_id)
     assert issue['status'] == 'closed'
     assert issue['close_reason'] and issue['frozen_at'] and issue['resolved_at']
     assert issue['current_case_count'] == 0
-    assert sum(e['kind'] == 'auto_closed_retest_passed' for e in issue['events']) == 1
+    assert sum(e['kind'] == 'auto_closed_empty' for e in issue['events']) == 1
     assert len(issues.list_issues(world.store, scope='all', results='schedule', status='closed')['issues']) == 1
     assert not issues.list_issues(world.store, scope='all', status='open')['issues']
+
+
+@pytest.mark.parametrize('status', ['claimed', 'verifying', 'regressing', 'summarizing', 'resolved', 'closed'])
+def test_empty_workflow_issue_remains_searchable_in_rows_and_count(world, status):
+    world.upload([item('visible-fail', 951, status='compile_fail', fail_stage='mlir', summary='error: index cast')])
+    with world.store.write() as conn:
+        conn.execute("UPDATE executions SET fail_stage='mlir' WHERE exec_uuid='visible-fail'")
+    issue_id = issues.list_issues(world.store)['issues'][0]['issue_id']
+    issues.claim(world.store, world.agent, dict(request_key=world.key(), issue_id=issue_id, agent_id='visibility'))
+    with world.store.write() as conn:
+        conn.execute('UPDATE issues SET status=? WHERE issue_id=?', (status, issue_id))
+    world.upload([item('visible-pass', 951, created=2000)], kind='retest')
+    detail = world.issue(issue_id)
+    assert detail['membership_status'] == 'empty'
+    assert detail['current_case_count'] == 0
+    assert detail['case_count'] == 1
+    query = dict(scope='all', results='mlir,fused_kernel', selected_backends='af-legacy,af-mlir',
+                 treatment='low,normal,high', status='resolved,closed' if status in {'resolved', 'closed'} else status)
+    for search in [None, issue_id]:
+        for view in ['full', 'rows', 'count']:
+            page = issues.list_issues(world.store, **query, q=search, view=view)
+            if view != 'rows':
+                assert page['total'] == 1
+            if view != 'count':
+                assert [row['issue_id'] for row in page['issues']] == [issue_id]
+    assert issues.list_issues(world.store, **query, membership_status='active')['total'] == 0
 
 
 def test_issue_evidence_projection_tracks_reclassification_and_membership(world):
@@ -131,8 +157,49 @@ def test_issue_evidence_projection_tracks_reclassification_and_membership(world)
     assert not world.store.reader().execute('SELECT 1 FROM issue_case_evidence').fetchone()
 
 
+def test_empty_issue_catchup_is_idempotent_and_preserves_evidence(world):
+    world.upload([item('catchup-fail', 952, status='compile_fail', fail_stage='schedule', summary='Schedule failed')])
+    issue_id = issues.list_issues(world.store)['issues'][0]['issue_id']
+    with world.store.write() as conn:
+        evidence = [tuple(r) for r in conn.execute('SELECT * FROM issue_cases')]
+        conn.execute('DELETE FROM issue_current WHERE issue_id=?', (issue_id,))
+        assert issues.close_unclaimed_empty(conn) == [issue_id]
+        assert issues.close_unclaimed_empty(conn) == []
+        assert [tuple(r) for r in conn.execute('SELECT * FROM issue_cases')] == evidence
+    detail = world.issue(issue_id)
+    assert detail['status'] == 'closed'
+    assert detail['membership_status'] == 'empty'
+    assert detail['frozen_at'] and detail['resolved_at']
+    assert sum(e['kind'] == 'auto_closed_empty' for e in detail['events']) == 1
+
+
+def test_empty_issue_catchup_preview_rolls_back(world):
+    from tools.close_empty_issues import run
+    world.upload([item('preview-fail', 954, status='compile_fail', summary='failure')])
+    issue_id = issues.list_issues(world.store)['issues'][0]['issue_id']
+    with world.store.write() as conn:
+        conn.execute('DELETE FROM issue_current WHERE issue_id=?', (issue_id,))
+    assert run(world.store)['issue_ids'] == [issue_id]
+    assert world.issue(issue_id)['status'] == 'open'
+    assert not any(e['kind'] == 'auto_closed_empty' for e in world.issue(issue_id)['events'])
+    assert run(world.store, apply=True)['issue_ids'] == [issue_id]
+    assert world.issue(issue_id)['status'] == 'closed'
+    assert run(world.store, apply=True)['count'] == 0
+
+
+def test_empty_issue_closure_does_not_discard_new_failure(world):
+    world.upload([item('old-failure', 953, status='compile_fail', summary='old failure')])
+    old = issues.list_issues(world.store)['issues'][0]['issue_id']
+    world.upload([item('new-failure', 953, status='runtime_fail', summary='new failure', created=2000)], kind='retest')
+    assert world.issue(old)['status'] == 'closed'
+    current = world.store.reader().execute('SELECT issue_id FROM issue_current').fetchone()[0]
+    assert current != old
+    assert world.issue(current)['status'] == 'open'
+    assert world.issue(current)['current_case_count'] == 1
+
+
 @pytest.mark.parametrize('state', ['claimed', 'released', 'summarizing', 'transferred', 'unchecked', 'unsupported'])
-def test_auto_close_preserves_workflow_and_requires_real_pass(world, state):
+def test_auto_close_preserves_workflow_and_ignores_historical_results(world, state):
     world.upload([item('guard-fail', 903, status='compile_fail', fail_stage='schedule', summary='Schedule failed')])
     issue_id = issues.list_issues(world.store)['issues'][0]['issue_id']
     if state in {'claimed', 'released', 'summarizing'}:
@@ -148,7 +215,7 @@ def test_auto_close_preserves_workflow_and_requires_real_pass(world, state):
     if state == 'unsupported':
         extra['status'] = 'unsupported'
     world.upload([item('guard-retest', 903, created=2000, **extra)], kind='retest')
-    assert world.issue(issue_id)['status'] != 'closed'
+    assert (world.issue(issue_id)['status'] == 'closed') == (state in {'transferred', 'unchecked', 'unsupported'})
     rows = issues.list_issues(world.store, scope='all', results='schedule', q=issue_id)['issues']
     assert len(rows) == 1
 

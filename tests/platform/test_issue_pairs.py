@@ -29,7 +29,15 @@ def test_scopes_share_number_and_have_independent_priority(env, dimension, prefi
     upload(ingestor, principal, body([
         item('pair-legacy-fail', backend='af-legacy', status='timeout', created=2000),
     ], key='legacy-fail'))
-    assert store.reader().execute("SELECT issue_id FROM issue_current WHERE backend='af-mlir'").fetchone()[0] == general['issue_id']
+    # The old general issue closed when its last member moved to the M scope.
+    # A later failure in that scope follows the existing closed-issue successor flow.
+    assert issues.issue_detail(store, general['issue_id'])['status'] == 'closed'
+    assert issues.issue_detail(store, scoped['issue_id'])['status'] == 'closed'
+    current = store.reader().execute("SELECT i.* FROM issue_current c JOIN issues i USING(issue_id) "
+                                     "WHERE c.backend='af-mlir'").fetchone()
+    assert current['similar_to'] == general['issue_id']
+    assert current['status'] == 'open'
+    assert current['comparison_scope'] == 'general'
 
 
 @pytest.mark.parametrize('phase', ['verifying', 'regressing'])

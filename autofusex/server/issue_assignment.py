@@ -76,6 +76,8 @@ def assign(store, principal, case_id, body):
                 "WHEN EXISTS(SELECT 1 FROM issue_current WHERE issue_id=?) THEN 'active' ELSE 'empty' END, "
                 "case_count=(SELECT COUNT(DISTINCT case_id) FROM issue_cases WHERE issue_id=? AND role='affected'),updated_at=? WHERE issue_id=?",
                 (identity, identity, stamp, identity))
+        for identity in {m['issue_id'] for m in members} - {target_id}:
+            issues.close_unclaimed_empty(conn, identity)
         return dict(case_id=case_id, issue_id=target_id, operation_id=operation_id, moved_memberships=changed)
     return issues.idempotent(store, principal, 'assign:' + str(case_id), request_key, body, action)
 

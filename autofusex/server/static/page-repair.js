@@ -65,7 +65,7 @@ PAGES.repair = async (root, params) => {
   const list = paginatedList(el("div", { class: "table-wrap" }, table), page => navigate({ page }), "问题");
   panel.append(list.element);
   const load = async () => {
-    const query = { dimension:dimension === "hard" ? null : dimension, issue_type:dimension === "hard" ? "HF,HA,HP" : params.get("issue_type"), membership_status:params.get("membership_status") || "active", status, q, case_q:caseQuery, page: pageNumber, limit: pageSize, selected_backends:params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips:params.get("chips"), results:dimension === "function" ? params.get("results") || REPAIR_DEFAULT_RESULTS.join(",") : null, categories:params.get("categories"), treatment:params.get("treatment") || "low,normal,high", scope:params.get("scope") || "all" };
+    const query = { dimension:dimension === "hard" ? null : dimension, issue_type:dimension === "hard" ? "HF,HA,HP" : params.get("issue_type"), membership_status:params.get("membership_status"), status, q, case_q:caseQuery, page: pageNumber, limit: pageSize, selected_backends:params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips:params.get("chips"), results:dimension === "function" ? params.get("results") || REPAIR_DEFAULT_RESULTS.join(",") : null, categories:params.get("categories"), treatment:params.get("treatment") || "low,normal,high", scope:params.get("scope") || "all" };
     const page = await api("/api/issues" + qs({...query, view:"rows", associations:false}));
     const rowNodes = new Map();
     for (const issue of page.issues) {

@@ -311,6 +311,8 @@ def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserv
             event(conn,previous[0],'system','current_membership_changed',None,None,
                   f"case {execution['case_id']} {execution['backend']} → {target_id or 'none'}")
     if preserve_evidence:
+        if source_id is None and before_id and before_id != after_id:
+            close_unclaimed_empty(conn, before_id)
         return target_id
     rows = read_db.fetch_all(conn, 'issues.reconcile.1', "SELECT ic.issue_id, i.dimension, i.status, i.frozen_at FROM issue_cases ic JOIN issues i USING(issue_id) "
         "WHERE ic.case_id=? AND ic.npu_arch=? AND ic.backend=? AND ic.role='affected' "
@@ -333,38 +335,33 @@ def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserv
         if result == "skip":
             event(conn, row["issue_id"], "system", "case_reclassified", None, None,
                   f"{traits['case_key']} ({execution['npu_arch']}) → {target_id}")
+    if source_id is None and before_id and before_id != after_id:
+        close_unclaimed_empty(conn, before_id)
     return target_id
 
 
-def close_unclaimed_retested(conn, case_id, backend, arch):
-    """Close untouched issues only when every affected target has a passing retest head."""
-    candidates = read_db.fetch_all(conn, 'issues.auto_close_candidates',
-        "SELECT i.* FROM issues i JOIN issue_cases ic USING(issue_id) "
-        "WHERE ic.case_id=? AND ic.backend=? AND ic.npu_arch=? AND ic.role='affected' "
-        "AND i.status='open' AND i.claimed_at IS NULL AND i.owner_user IS NULL "
+def close_unclaimed_empty(conn, issue_id=None):
+    """Close untouched issues once their current membership is empty.
+
+    Historical failures and transfers remain evidence, not pending work for
+    this issue. A specific ID keeps normal membership transitions bounded;
+    omitting it is reserved for an explicit catch-up of existing empty issues.
+    """
+    candidates = read_db.fetch_all(conn, 'issues.auto_close_empty_candidates',
+        "SELECT i.* FROM issues i WHERE " + ("i.issue_id=? AND " if issue_id else "") +
+        "i.status='open' AND i.claimed_at IS NULL AND i.owner_user IS NULL "
         "AND i.lease_id IS NULL AND i.agent_id IS NULL AND i.round_no=0 "
         "AND i.fix_version IS NULL AND i.fix_sha256 IS NULL AND i.fix_ref IS NULL "
-        "AND i.knowledge_id IS NULL AND i.frozen_at IS NULL "
+        "AND i.knowledge_id IS NULL AND i.frozen_at IS NULL AND i.duplicate_of IS NULL "
+        "AND NOT EXISTS (SELECT 1 FROM issue_current cur WHERE cur.issue_id=i.issue_id) "
         "AND NOT EXISTS (SELECT 1 FROM issue_events ev WHERE ev.issue_id=i.issue_id AND ev.kind='claimed') "
         "AND NOT EXISTS (SELECT 1 FROM issue_rounds r WHERE r.issue_id=i.issue_id)",
-        (case_id, backend, arch))
+        (issue_id,) if issue_id else (), timeout=read_db.TIMEOUT_SECONDS if issue_id else 60)
     for issue in candidates:
-        blocked = read_db.fetch_one(conn, 'issues.auto_close_incomplete',
-            "SELECT 1 FROM issue_cases ic JOIN cases c USING(case_id) "
-            "LEFT JOIN execution_heads h ON h.case_id=ic.case_id AND h.backend=ic.backend AND h.npu_arch=ic.npu_arch "
-            "LEFT JOIN executions e ON e.exec_id=h.exec_id "
-            "WHERE ic.issue_id=? AND ic.role='affected' AND (ic.stale<>0 "
-            "OR ic.case_revision<>c.case_revision OR COALESCE(ic.result,'')<>'pass' "
-            "OR e.exec_id IS NULL OR e.case_revision<>c.case_revision OR e.run_kind<>'retest' "
-            "OR e.function_status<>'pass' OR COALESCE(e.accuracy_status,'')<>'pass') LIMIT 1",
-            (issue['issue_id'],))
-        current = read_db.fetch_one(conn, 'issues.auto_close_current',
-            "SELECT 1 FROM issue_current WHERE issue_id=? LIMIT 1", (issue['issue_id'],))
-        if blocked or current:
-            continue
-        reason = '全部涉及用例在当前 case 版本复测通过，且问题从未领取，自动关闭'
-        _set_status(conn, issue, 'closed', 'system', 'auto_closed_retest_passed', reason,
-                    close_reason=reason, resolved_at=now_ms())
+        reason = '当前关联用例已清空，且问题从未领取，自动关闭'
+        _set_status(conn, issue, 'closed', 'system', 'auto_closed_empty', reason,
+                    close_reason=reason, resolved_at=now_ms(), membership_status='empty')
+    return [issue['issue_id'] for issue in candidates]
 
 
 def _timed(row) -> bool:
@@ -460,6 +457,8 @@ def mark_stale(conn, case_id: int, revision: int) -> None:
     conn.execute("UPDATE issue_cases SET stale=1 WHERE case_id=? AND case_revision<? AND issue_id IN (SELECT issue_id FROM issues WHERE frozen_at IS NULL)", (case_id, revision))
     for row in rows:
         event(conn, row[0], "system", "case_stale", None, None, f"case {case_id} graph replaced (rev {revision})")
+    for identity in old_ids:
+        close_unclaimed_empty(conn, identity)
 
 
 def event(conn, issue_id, actor, kind, from_status, to_status, detail=None):
