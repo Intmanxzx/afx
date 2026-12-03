@@ -7,6 +7,8 @@ This is a Linux diagnostic gate, not a general backend capability API.
 """
 from pathlib import Path
 import subprocess
+import os
+from functools import lru_cache
 from autofusex.execution.backends.base import UnsupportedBackend
 
 
@@ -32,6 +34,16 @@ def verify_compile_adapter():
             'later PYTHONPATH packages. Cause: ' + str(exc)) from exc
 
 
+@lru_cache(maxsize=8)
+def _verify_symbols(pid, library, device, inode, size, modified, changed):
+    # Cache only successful validation of this process and exact file identity.
+    # A replacement, in-place update or fork must pass the gate again.
+    symbols = subprocess.run(['nm', '-D', '--defined-only', library],
+                             capture_output=True, text=True, timeout=15, check=True).stdout
+    if 'RunMlirCodegen' not in symbols:
+        raise ValueError('loaded codegen was built without the MLIR bridge')
+
+
 def verify_runtime():
     try:
         import autofuse.pyautofuse  # noqa: F401; resolve the actual runtime first
@@ -40,10 +52,9 @@ def verify_runtime():
         if len(libraries) != 1:
             raise ValueError('expected exactly one loaded codegen library')
         library = libraries.pop()
-        symbols = subprocess.run(['nm', '-D', '--defined-only', library],
-                                 capture_output=True, text=True, timeout=15, check=True).stdout
-        if 'RunMlirCodegen' not in symbols:
-            raise ValueError('loaded codegen was built without the MLIR bridge')
+        stat = Path(library).stat()
+        _verify_symbols(os.getpid(), library, stat.st_dev, stat.st_ino, stat.st_size,
+                        stat.st_mtime_ns, stat.st_ctime_ns)
         return library
     except Exception as exc:
         raise UnsupportedBackend('af-mlir runtime verification failed: ' + str(exc)) from exc
