@@ -1047,6 +1047,9 @@ CREATE INDEX executions_issue_classification ON executions(
 """))
 
 
+CORE.append((56, None))
+
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(
@@ -1128,6 +1131,14 @@ def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
                 try:
                     conn.row_factory = sqlite3.Row
                     repair_coverage_rounds(conn)
+                finally:
+                    conn.row_factory = previous_factory
+            elif sql is None and schema == "main" and version == 56:
+                from autofusex.server.coverage_results import backfill
+                previous_factory = conn.row_factory
+                try:
+                    conn.row_factory = sqlite3.Row
+                    backfill(conn)
                 finally:
                     conn.row_factory = previous_factory
             else:
