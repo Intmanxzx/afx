@@ -240,14 +240,14 @@ def test_no_coverage_receipt_persists_unsupported_execution_idempotently(tmp_pat
                 exec_uuids=[], terminal_reason='no_autofuse_coverage')
     with pytest.raises(IssueError):
         retests.complete(w.store, w.admin, task['task_id'], dict(body))
-    assert retests.complete(w.store, w.client, task['task_id'], dict(body))['result'] == 'skip'
-    assert retests.complete(w.store, w.client, task['task_id'], dict(body))['result'] == 'skip'
+    assert retests.complete(w.store, w.client, task['task_id'], dict(body))['result'] == 'fail'
+    assert retests.complete(w.store, w.client, task['task_id'], dict(body))['result'] == 'fail'
     assert w.claim_tasks() == []
     row = w.store.reader().execute('SELECT status,result,detail,lease_id,lease_expires_at FROM retest_tasks').fetchone()
-    assert tuple(row) == ('done', 'skip', 'no_autofuse_coverage', None, None)
+    assert tuple(row) == ('done', 'fail', 'no_autofuse_coverage', None, None)
     for batch in (retests.list_manual(w.store, w.client)[0],
                   retests.list_manual_batch(w.store, w.client, 'no-coverage')):
-        assert (batch['skipped'], batch['invalid'], batch['failed'], batch['running']) == (1, 0, 0, 0)
+        assert (batch['skipped'], batch['invalid'], batch['failed'], batch['running']) == (0, 0, 1, 0)
     assert w.store.reader().execute('SELECT COUNT(*) FROM executions').fetchone()[0] == 2
     result = queries.case_history(w.store, seed(1))['executions'][0]
     assert result['function_status'] == 'unsupported'
@@ -308,7 +308,7 @@ ENV = dict(torch='2.10', torch_npu='post7', torch_npu_build='b'*64, cann='9.2', 
 
 def test_no_coverage_skips_only_proven_matching_environment(tmp_path):
     w = World(tmp_path)
-    w.upload([item('coverage-observation', 1)])
+    w.upload([item('coverage-observation', 1, status='unsupported')])
     def create(key, **extra):
         return retests.create_manual(w.store, w.client, dict(request_key=key,
             case_keys=[seed(1)], backends=['af-mlir'], **extra))
@@ -339,7 +339,7 @@ def test_no_coverage_skips_only_proven_matching_environment(tmp_path):
 
 def test_no_coverage_is_revision_scoped(tmp_path):
     w = World(tmp_path)
-    w.upload([item('queued-coverage', 1)])
+    w.upload([item('queued-coverage', 1, status='unsupported')])
     for key in ('queued-one',):
         retests.create_manual(w.store, w.client, dict(request_key=key,
             case_keys=[seed(1)], backends=['af-mlir']))
@@ -467,7 +467,7 @@ def test_case_assignment_balances_tasks_and_ignores_skipped_cases(tmp_path):
     assert owners == {seed(2): None, seed(3): None, seed(4): None}
 
 
-def test_reference_worker_failure_is_unknown_terminal_result(tmp_path):
+def test_reference_worker_failure_blocks_previously_passing_target(tmp_path):
     w = World(tmp_path)
     w.upload([item('reference-original', 1)])
     retests.create_manual(w.store, w.client, dict(request_key='reference-retest',
@@ -476,12 +476,12 @@ def test_reference_worker_failure_is_unknown_terminal_result(tmp_path):
     receipt = dict(request_key='reference-receipt', lease_id=task['lease_id'],
                    installed=INSTALLED, exec_uuids=[], terminal_reason='reference_worker_failed')
     result = retests.complete(w.store, w.client, task['task_id'], dict(receipt))
-    assert result['result'] == 'unknown'
+    assert result['result'] == 'fail'
     assert retests.complete(w.store, w.client, task['task_id'], dict(receipt)) == result
     row = w.store.reader().execute('SELECT status,result,detail,lease_id FROM retest_tasks WHERE task_id=?', (task['task_id'],)).fetchone()
-    assert tuple(row) == ('done', 'unknown', 'reference_worker_failed', None)
+    assert tuple(row) == ('done', 'fail', 'reference_worker_failed', None)
     batch = retests.list_manual(w.store, w.client)[0]
-    assert batch['unknown'] == 1 and batch['running'] == 0 and batch['failed'] == 0
+    assert batch['unknown'] == 0 and batch['running'] == 0 and batch['failed'] == 1
 
 
 def test_claim_priorities_apply_across_backends_and_admin_updates(tmp_path):

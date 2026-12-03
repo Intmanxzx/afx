@@ -221,7 +221,7 @@ def detail(conn, issue_id: str, *, repro: bool = False, view="full") -> dict:
         out["rounds"] = [dict(r) for r in db.fetch_all(conn, 'issues.rounds',
             "SELECT round_no, kind, fix_version, fix_sha256, started_at, finished_at, outcome, pass_count, fail_count, "
             "invalid_count, (SELECT COUNT(*) FROM retest_tasks t WHERE t.issue_id=r.issue_id "
-            "AND t.round_no=r.round_no AND t.status='done' AND t.result='skip' "
+            "AND t.round_no=r.round_no AND t.status='done' AND t.result IN ('skip','fail') "
             "AND t.detail='no_autofuse_coverage') AS no_autofuse_count "
             "FROM issue_rounds r WHERE issue_id=? ORDER BY round_no", (issue_id,))]
         out["events"] = [] if view == "related" else [dict(r) for r in db.fetch_all(conn, 'issues.events',

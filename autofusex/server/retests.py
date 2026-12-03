@@ -57,10 +57,12 @@ def _expire(conn) -> None:
                  "detail=CASE WHEN attempts>=? THEN 'lease expired too often' ELSE detail END, "
                  "client_id=NULL, lease_id=NULL, lease_expires_at=NULL "
                  "WHERE status='leased' AND lease_expires_at<=?", (MAX_ATTEMPTS,) * 3 + (now,))
+    conn.execute("UPDATE retest_tasks SET status='done',result='fail',finished_at=? "
+                 "WHERE baseline_pass=1 AND status='invalid' AND detail='lease expired too often'", (now,))
     # Rounds whose last task just became invalid need evaluating too.
     for row in read_db.fetch_all(conn, 'retests._expire.1', "SELECT DISTINCT t.issue_id, t.round_no FROM retest_tasks t JOIN issue_rounds r "
                             "ON r.issue_id=t.issue_id AND r.round_no=t.round_no WHERE r.finished_at IS NULL "
-                            "AND t.status='invalid'"):
+                            "AND (t.status='invalid' OR (t.baseline_pass=1 AND t.status='done' AND t.result='fail'))"):
         _maybe_finish(conn, row["issue_id"], row["round_no"])
 
 
@@ -96,7 +98,7 @@ def coverage_context(body):
 
 
 def reusable_coverage(conn, task, key):
-    if key is None or task['force_coverage'] or task['issue_id']:
+    if key is None or task['force_coverage'] or task['issue_id'] or task['baseline_pass']:
         return None
     return read_db.fetch_one(conn, 'retests.reusable_coverage.1', "SELECT o.task_id FROM coverage_observations o WHERE o.case_id=? AND o.case_revision=? "
         "AND o.backend=? AND o.npu_arch=? AND o.environment_key=? AND NOT EXISTS ("
@@ -256,6 +258,8 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                              "assigned_user=CASE WHEN issue_id='' THEN NULL ELSE assigned_user END,attempts=MAX(0,attempts-1) WHERE task_id=?", (task_id,))
                 return dict(task_id=task_id, result='requeued', detail=terminal_reason)
             result = {'reference_worker_failed': 'unknown', 'no_autofuse_coverage': 'skip'}.get(terminal_reason, 'invalid')
+            if task['baseline_pass'] and result != 'pass':
+                result = 'fail'
             conn.execute("UPDATE retest_tasks SET status=?,result=?,detail=?,finished_at=?, "
                          "lease_id=NULL,lease_expires_at=NULL WHERE task_id=?",
                          ('invalid' if result == 'invalid' else 'done', result, terminal_reason, now_ms(), task_id))
@@ -279,6 +283,11 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                 record(conn, finished, environment, evidence)
 
             if task["issue_id"]:
+                if task['baseline_pass'] and result == 'fail':
+                    conn.execute("UPDATE issue_cases SET result='fail' WHERE issue_id=? AND role=? "
+                                 "AND case_id=? AND npu_arch=? AND backend=? AND round_no=?",
+                                 (task['issue_id'], 'affected' if task['kind'] == 'verify' else 'regression', task['case_id'], task['npu_arch'],
+                                  task['required_backend'], task['round_no']))
                 if result == 'skip':
                     _coverage_skipped(conn, task)
                     return {"task_id": task_id, "result": result, "detail": terminal_reason}
@@ -317,8 +326,10 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
             destination = reconcile(conn, target, anchor, source_id=task["issue_id"])
             if (task["issue_id"] and destination and destination != task["issue_id"]
                     and not same_function_issue(conn, task['issue_id'], destination)):
-                result, detail = "skip", f"→ {destination}"
+                result, detail = ("fail" if task['baseline_pass'] else "skip"), f"→ {destination}"
 
+        if task['baseline_pass'] and result != 'pass':
+            result = 'fail'
         conn.execute("UPDATE retest_tasks SET status=?, result=?, detail=?, finished_at=?, lease_id=NULL, "
                      "lease_expires_at=NULL WHERE task_id=?",
                      ("invalid" if result == "invalid" else "done", result, detail, now_ms(), task_id))
@@ -375,17 +386,18 @@ def _judge(conn, task, rows, installed):
 
 
 def _maybe_finish(conn, issue_id, round_no) -> None:
+    rnd = read_db.fetch_one(conn, 'retests._maybe_finish.2', "SELECT * FROM issue_rounds WHERE issue_id=? AND round_no=?", (issue_id, round_no))
+    if rnd is None or rnd["finished_at"] is not None:
+        return
+    _reject_baseline_regressions(conn, issue_id, round_no)
     counts = {row[0]: row[1] for row in read_db.fetch_all(conn, 'retests._maybe_finish.1', "SELECT COALESCE(result, status), COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=? "
         "AND status<>'cancelled' GROUP BY 1", (issue_id, round_no))}
     if counts.get("pending") or counts.get("leased"):
         return
-    rnd = read_db.fetch_one(conn, 'retests._maybe_finish.2', "SELECT * FROM issue_rounds WHERE issue_id=? AND round_no=?", (issue_id, round_no))
-    if rnd is None or rnd["finished_at"] is not None:
-        return
     passed, failed, invalid = counts.get("pass", 0), counts.get("fail", 0), counts.get("invalid", 0) + counts.get("unknown", 0)
     skipped = counts.get("skip", 0)
     no_af = read_db.fetch_one(conn, 'retests._maybe_finish.4', "SELECT COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=? "
-                         "AND status='done' AND result='skip' AND detail='no_autofuse_coverage'", (issue_id, round_no))[0]
+                         "AND status='done' AND result IN ('skip','fail') AND detail='no_autofuse_coverage'", (issue_id, round_no))[0]
     outcome = "failed" if failed else ("invalid" if invalid else "passed")
     conn.execute("UPDATE issue_rounds SET finished_at=?, outcome=?, pass_count=?, fail_count=?, invalid_count=? "
                  "WHERE issue_id=? AND round_no=?", (now_ms(), outcome, passed, failed, invalid, issue_id, round_no))
@@ -397,6 +409,58 @@ def _maybe_finish(conn, issue_id, round_no) -> None:
         _move(conn, issue, to_status, f"{rnd['kind']}_{outcome}", detail)
         return
     _finish_passed(conn, issue, rnd, detail)
+
+
+def _reject_baseline_regressions(conn, issue_id, round_no):
+    """Historically passing targets must pass, regardless of task kind."""
+    conn.execute("UPDATE retest_tasks SET status='done',result='fail' WHERE issue_id=? AND round_no=? "
+                 "AND baseline_pass=1 AND status IN ('done','invalid') AND COALESCE(result,'') NOT IN ('pass','fail')", (issue_id, round_no))
+    targets = read_db.fetch_all(conn, 'retests.reject_baseline.targets',
+        "SELECT DISTINCT case_id,npu_arch,required_backend FROM retest_tasks WHERE issue_id=? AND round_no=? "
+        "AND baseline_pass=1 AND status='done' AND result='fail'", (issue_id, round_no))
+    conn.executemany("UPDATE issue_cases SET result='fail' WHERE issue_id=? AND round_no=? "
+                     "AND case_id=? AND npu_arch=? AND backend=? AND COALESCE(result,'')<>'fail'",
+                     [(issue_id, round_no, *row) for row in targets])
+
+
+def repair_baseline_regressions(conn):
+    """Correct old verdicts; undo only the latest automatic regression transition."""
+    rounds = read_db.fetch_all(conn, 'retests.repair_baseline_regressions.rounds',
+        "SELECT r.* FROM issue_rounds r WHERE EXISTS ("
+        "SELECT 1 FROM retest_tasks t WHERE t.issue_id=r.issue_id AND t.round_no=r.round_no "
+        "AND t.baseline_pass=1 AND t.status IN ('done','invalid') AND COALESCE(t.result,'') NOT IN ('pass','fail')) ORDER BY r.issue_id,r.round_no")
+    manual = read_db.fetch_all(conn, 'retests.repair_baseline_regressions.manual',
+        "SELECT task_id FROM retest_tasks WHERE issue_id='' AND baseline_pass=1 "
+        "AND status IN ('done','invalid') AND COALESCE(result,'') NOT IN ('pass','fail')")
+    conn.executemany("UPDATE retest_tasks SET status='done',result='fail' WHERE task_id=?",
+                     [(row[0],) for row in manual])
+    for rnd in rounds:
+        issue_id, number = rnd['issue_id'], rnd['round_no']
+        _reject_baseline_regressions(conn, issue_id, number)
+        if rnd['finished_at'] is None:
+            _maybe_finish(conn, issue_id, number)
+            continue
+        counts = {r[0]: r[1] for r in read_db.fetch_all(conn, 'retests.repair_baseline_regressions.counts',
+            "SELECT COALESCE(result,status),COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=? "
+            "AND status<>'cancelled' GROUP BY 1", (issue_id, number))}
+        passed, failed = counts.get('pass', 0), counts.get('fail', 0)
+        invalid = counts.get('invalid', 0) + counts.get('unknown', 0)
+        conn.execute("UPDATE issue_rounds SET outcome='failed',pass_count=?,fail_count=?,invalid_count=? "
+                     "WHERE issue_id=? AND round_no=?", (passed, failed, invalid, issue_id, number))
+        detail = f"round {number} {rnd['kind']}: {passed} pass, {failed} fail, {invalid} invalid; historically passing targets must pass"
+        issue = read_db.fetch_one(conn, 'retests.repair_baseline_regressions.issue',
+                                 'SELECT * FROM issues WHERE issue_id=?', (issue_id,))
+        last = read_db.fetch_one(conn, 'retests.repair_baseline_regressions.event',
+            "SELECT * FROM issue_events WHERE issue_id=? AND to_status IS NOT NULL ORDER BY event_id DESC LIMIT 1", (issue_id,))
+        latest = read_db.fetch_one(conn, 'retests.repair_baseline_regressions.latest',
+                                  'SELECT MAX(round_no) FROM issue_rounds WHERE issue_id=?', (issue_id,))[0]
+        event(conn, issue_id, 'system', 'baseline_regressions_corrected', None, None, detail)
+        if (rnd['outcome'] == 'passed' and issue['status'] == 'summarizing'
+                and issue['round_no'] == number == latest and not issue['duplicate_of']
+                and (issue['fix_version'], issue['fix_sha256']) == (rnd['fix_version'], rnd['fix_sha256'])
+                and last is not None and last['kind'] == f"{rnd['kind']}_passed"
+                and last['to_status'] == issue['status']):
+            _move(conn, issue, 'claimed' if issue['lease_id'] else 'open', f"{rnd['kind']}_failed", detail)
 
 
 def repair_coverage_rounds(conn):
