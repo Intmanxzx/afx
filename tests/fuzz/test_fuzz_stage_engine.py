@@ -375,6 +375,8 @@ def test_compiled_runtime_reuse_preserves_recycling_guards(tmp_path, monkeypatch
         result = pool._run('stage', ('af-mlir', 'npu:0', 1),
                            {'kind': 'first_call_combined', 'config': {'backend': 'af-mlir'}}, 30)
         assert result['ok']
+        assert result['worker_use_count'] == count + 1
+        assert result['worker_recycle_reason'] == retired
         assert bool(removed) is (retired is not None)
         assert pool.stats['recycled'] == ({retired: 1} if retired else {})
         assert (worker in pool.workers) is (retired is None)

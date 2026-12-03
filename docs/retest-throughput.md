@@ -95,3 +95,38 @@ MLIR 实际补传 103 个窗口，服务端全部接受，window outbox 清零�
 客户端六个文件补丁已在 MLIR 加载，部署时先用队列 upgrade 控制只停止新 Case 准入，让已接纳 Case 完成，保留 pending、claims 和结果；未发布安装包、未改服务端。最近完整私有备份 /home/developer/.local/share/autofusex/private/host-phases-20261203-001146。代码哈希与本地一致，实际阶段记录及批量回传正常。
 
 验证：本地客户端、调度器及服务端相关联合回归 414 passed、4 skipped；另有 stage engine 非依赖用例 24 passed、12 skipped、2 deselected。本地两项生成过滤测试缺 NNSmith，未宣称完整 stage suite 通过。MLIR 完整注册环境的定向回归 31 passed；较早广回归 360 passed、2 skipped、1 failed（测试夹具意外发现真实已安装后端，缺少任务配置），夹具隔离后在定向重跑通过；广回归没有重新全跑。
+
+## 2026-12-03：worker 冷启动与回收复核
+
+现场平台复测在 03:52 已交付完，上午复查时没有 pending/running，不能把该空闲期当作吞吐瓶颈。取最后十分钟阶段事实，成功 AF-MLIR 冷启动 19 条中位数 21.042 秒，热态 85 条中位数 9.796 秒；成功 AF-Legacy 冷启动 18 条中位数 18.979 秒，热态 86 条中位数 9.751 秒。MLIR 冷/热态首次持卡区间中位数为 6.244/0.444 秒，说明首次持卡有明显 Host 准备开销，不能作为 kernel 占用解释。以上各列独立取中位数，不应相加解释单个用例。
+
+最近 30000 条阶段事实中，1373 个 CPU compare 阶段正常完成但保留了上游 error 结果。旧调度器对整个 result.status 做 case_error 判断，导致执行 worker 回收后，正常处理该错误结果的 CPU compare worker 再被回收一次。修正只排除 compare 继承结果状态造成的回收；compare 自身失败仍 stage_failed，崩溃仍 crashed，RSS、设备残留和 scratch 保护不变。结果状态和诊断不改判。
+
+使用真实结果库中的错误诊断和真实 stage_worker 子进程连续执行八次 CPU compare：旧逻辑 spawned=8、reused=0、case_error=8，耗时 22.144 秒；新逻辑 spawned=1、reused=7，无回收，耗时 2.509 秒；每次仍返回 error。这里只证明该错误结果处理路径消除了重复冷启动，不代表整体复测吞吐提升倍数。
+
+另外候选修改把空闲淘汰从列表首个改为“已退出进程优先、重复 key 优先、最后使用时间 LRU”；只在原容量处选择空闲 worker，不改变 worker/线程配比、队列归属、后端/设备/编译设置隔离或资源保护。增加 worker_use_count、worker_recycle_reason 本地阶段事实，便于区分输入错误和进程生命周期。
+
+隔离验证不使用平台凭据、不上传结果，源码根目录与正式安装分离。首组同用例双卡各 32 任务均成功：旧 81.923 秒、新 83.465 秒，冷启动 15/14；短批次没有吞吐收益，不能只按冷启动数宣布优化成功。持续负载按同一 16 个历史成功 Case 重复四轮，各执行 128 个后端任务，采用旧/新/新/旧顺序；重复用例会受进程内及编译缓存影响，因此该测试不代表新 Case 的线上提速比例。
+
+一次初始持续负载实验使用了比正式配置更小的隔离预算，出现 cancel_requested/SIGKILL 后作废；已结束并排空隔离 worker，未用于吞吐比较。有效持续测试使用正式队列相同的 8×4 与资源预算，所有结果仍只写入隔离目录。
+
+本地相关回归 392 passed、16 skipped、2 deselected（本地生成过滤测试缺 NNSmith，明确排除）；MLIR 注册环境定向回归 54 passed、6 deselected。远端最初缺少测试 helper/JSON fixture，补齐后完整重跑上述定向选择通过。此处为部署前验证；最终部署情况见下文。
+
+### 持续负载完成结果
+
+| 顺序 | 策略 | 任务数/成功数 | 耗时（秒） | 后端冷启动数 | worker 启动数 | 空闲淘汰数 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 旧 | 128/128 | 193.710 | 36 | 54 | 38 |
+| 2 | 重复 key 优先 + LRU | 128/128 | 158.533 | 25 | 39 | 23 |
+| 3 | 重复 key 优先 + LRU | 128/128 | 153.227 | 24 | 37 | 21 |
+| 4 | 旧 | 128/128 | 182.221 | 30 | 47 | 31 |
+
+旧/新平均耗时 187.966/155.880 秒，下降 17.07%；同任务数换算吞吐增加 20.58%，两种口径不能混用。该结果只适用于这组重复用例，不是线上持续新 Case 吞吐承诺。有效四组全部成功，没有错误路径，因此这一比较只覆盖淘汰策略，不包含 compare 误回收修正的收益。每组使用独立安装 home、独立 scratch 和新 dispatcher；后端编译缓存仍会影响重复用例，未声称完全无缓存比较。报告保存在 /home/developer/worker-reuse-sustained-1203-v2/*/report.json。
+
+### 安装范围与保护
+
+09:58 在正式 dispatcher 启动锁内确认正式 retest 队列无 pending/running、manager 无普通 runs、正式 dispatcher 已退出，备份后仅原子替换 pool.py；未重启 daemon/runner，未改队列、结果、上传证明或平台数据。备份为 /home/developer/.local/share/autofusex/private/worker-reuse-idle-20261203-095806；安装 SHA256 为 41cfa2c2ac4b7b78b46a58e8faf46e241003e19fb3e374ca0dd914a38f11f7a5，与本地一致。正式队列随后仍无新任务，不能声称已观察到新一轮线上吞吐。
+
+从实际 site-packages 安装路径启动的真实 CPU compare 进程已验证两次 error 结果使用同一 worker，use_count 为 1/2，recycle_reason 为空；任务结果仍为 error。真实双卡安装冒烟另行使用隔离队列，不领取、不上传平台数据。首次安装冒烟误用了前述较小预算，统计脚本还对缺少 started 的失败阶段报 KeyError，未计为安装验证通过；已改用正式资源预算和容错统计重跑。
+
+最终安装路径双卡冒烟完成：32 个任务全部成功（AF-Legacy/AF-MLIR 各 16），0 interrupted、0 cancelled、0 record_failed；耗时 86.204 秒，仅作为安装与兼容性验证，不与前述不同预算/批次冒烟拼接计算提速。128 条阶段事实实际含 worker_use_count，证明新调度代码被加载。正式队列状态未变化、无 upgrade 控制文件；未提交 Git、未发布安装包、未修改服务端。
