@@ -76,11 +76,17 @@ export function assignmentEditor(caseId, done) {
   const target = el('input', {placeholder:'目标 issue ID；留空则新建', 'aria-label':'目标 issue ID'});
   const type = el('select', {}, ['HF','HA','HP','F','A','P','MF','MA','MP'].map(value => el('option', {value}, value)));
   const title = el('input', {placeholder:'新 issue 标题', maxlength:300});
-  const report = el('textarea', {rows:8, placeholder:'新 issue 分析报告（疑难必填）'});
+  const report = el('textarea', {rows:5, placeholder:'填写问题现象、分析过程和已有结论；疑难问题必填'});
   const reason = el('input', {placeholder:'移动原因', maxlength:500});
-  const newIssue = el('div', {class:'issue-new-fields'}, type, title, report);
+  const field = (label, input, hint = null) => el('label', {class:'assignment-field'},
+    el('span', {class:'assignment-label'}, label), input,
+    hint ? el('span', {class:'muted small'}, hint) : null);
+  const newIssue = el('div', {class:'issue-new-fields'},
+    el('div', {class:'assignment-heading'}, '新建 issue'),
+    el('div', {class:'assignment-new-row'}, field('问题类型', type), field('问题标题', title)),
+    field('分析报告', report, '疑难问题需要填写分析报告，其余类型可选。'));
   target.addEventListener('input', () => { newIssue.hidden = !!target.value.trim(); });
-  const error = el('div');
+  const error = el('div', {class:'assignment-error', 'aria-live':'polite'});
   const mutate = retryableMutation();
   let expected = null, loading = false;
   const loadMembership = async () => {
@@ -94,7 +100,7 @@ export function assignmentEditor(caseId, done) {
       error.replaceChildren(errorBox(err), el('button', {onclick:loadMembership}, '重新加载归属'));
     } finally { loading = false; }
   };
-  const submit = el('button', {onclick:async () => {
+  const submit = el('button', {class:'primary', onclick:async () => {
     submit.disabled = true;
     try {
       if (expected === null) return;
@@ -110,7 +116,12 @@ export function assignmentEditor(caseId, done) {
     finally { submit.disabled = false; }
   }}, '移动 case');
   submit.disabled = true;
-  const panel = el('details', {}, el('summary', {}, '移动 / 标记疑难问题'), target, newIssue, reason, submit, error);
+  const panel = el('details', {class:'assignment-editor'},
+    el('summary', {}, '移动 / 标记疑难问题'),
+    el('div', {class:'assignment-body'},
+      field('目标 issue ID', target, '填写已有 issue ID；留空时使用下方信息新建 issue。'),
+      newIssue,
+      el('div', {class:'assignment-footer'}, field('移动原因（可选）', reason), submit), error));
   panel.addEventListener('toggle', () => { if (panel.open && expected === null) loadMembership(); });
   return panel;
 }
