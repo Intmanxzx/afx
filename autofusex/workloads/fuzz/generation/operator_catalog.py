@@ -1,5 +1,5 @@
 """Import-light current ATen names; whitelist filtering never changes generation."""
-from autofusex.workloads.fuzz.nnsmith.aten_catalog import RULES
+from autofusex.workloads.fuzz.nnsmith.operator_metadata import OPERATORS as RULES, BY_TARGET
 
 OP_ALIASES = {rule.target: rule.target for rule in RULES}
 OP_ALIASES.update({rule.target.split('.')[1]: rule.target.split('.')[1] for rule in RULES})
@@ -53,7 +53,6 @@ def normalize_ops(values):
 def matches_ops(op, accepted):
     if op in accepted or (op.startswith('aten.') and op.split('.')[1] in accepted):
         return True
-    from autofusex.workloads.fuzz.nnsmith.aten_catalog import BY_TARGET
     rule = BY_TARGET.get(op)
     return bool(rule and (rule.display_name in accepted or
                          any(value.lower() == rule.category.lower() for value in accepted)))

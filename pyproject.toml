@@ -27,3 +27,5 @@ include = ["afx*", "autofusex*"]
 [tool.setuptools.package-data]
 # Offline and cloud viewers share these prebuilt assets.
 autofusex = ["server/static/*"]
+
+"autofusex.workloads.fuzz.nnsmith" = ["operators.json"]

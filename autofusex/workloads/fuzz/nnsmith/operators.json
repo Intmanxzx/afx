@@ -1,0 +1,6300 @@
+{
+  "schema_version": 1,
+  "catalog_version": 2,
+  "operators": [
+    {
+      "target": "aten.Bool.Tensor",
+      "display_name": "Bool",
+      "category": "Other"
+    },
+    {
+      "target": "aten.Bool.float",
+      "display_name": "Bool",
+      "category": "Scalar"
+    },
+    {
+      "target": "aten.Bool.int",
+      "display_name": "Bool",
+      "category": "Scalar"
+    },
+    {
+      "target": "aten.Float.Scalar",
+      "display_name": "Float",
+      "category": "Scalar"
+    },
+    {
+      "target": "aten.Float.Tensor",
+      "display_name": "Float",
+      "category": "Other"
+    },
+    {
+      "target": "aten.Float.bool",
+      "display_name": "Float",
+      "category": "Scalar"
+    },
+    {
+      "target": "aten.Float.int",
+      "display_name": "Float",
+      "category": "Scalar"
+    },
+    {
+      "target": "aten.FloatImplicit.default",
+      "display_name": "FloatImplicit",
+      "category": "Other"
+    },
+    {
+      "target": "aten.Int.Scalar",
+      "display_name": "Int",
+      "category": "Scalar"
+    },
+    {
+      "target": "aten.Int.Tensor",
+      "display_name": "Int",
+      "category": "Other"
+    },
+    {
+      "target": "aten.Int.bool",
+      "display_name": "Int",
+      "category": "Scalar"
+    },
+    {
+      "target": "aten.Int.float",
+      "display_name": "Int",
+      "category": "Scalar"
+    },
+    {
+      "target": "aten.IntImplicit.default",
+      "display_name": "IntImplicit",
+      "category": "Other"
+    },
+    {
+      "target": "aten.__and__.Scalar",
+      "display_name": "and",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__and__.Tensor",
+      "display_name": "and",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__and__.bool",
+      "display_name": "and",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__and__.int",
+      "display_name": "and",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__lshift__.Scalar",
+      "display_name": "lshift",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__lshift__.Tensor",
+      "display_name": "lshift",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__lshift__.int",
+      "display_name": "lshift",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__not__.default",
+      "display_name": "not",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__or__.Scalar",
+      "display_name": "or",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__or__.Tensor",
+      "display_name": "or",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__or__.bool",
+      "display_name": "or",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__or__.int",
+      "display_name": "or",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__round_to_zero_floordiv.int",
+      "display_name": "round_to_zero_floordiv",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__rshift__.Scalar",
+      "display_name": "rshift",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__rshift__.Tensor",
+      "display_name": "rshift",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__rshift__.int",
+      "display_name": "rshift",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__xor__.Scalar",
+      "display_name": "xor",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__xor__.Tensor",
+      "display_name": "xor",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__xor__.bool",
+      "display_name": "xor",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.__xor__.int",
+      "display_name": "xor",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._add_relu.Scalar",
+      "display_name": "add_relu",
+      "category": "Other"
+    },
+    {
+      "target": "aten._add_relu.Tensor",
+      "display_name": "add_relu",
+      "category": "Other"
+    },
+    {
+      "target": "aten._addmm_activation.default",
+      "display_name": "addmm_activation",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten._aminmax.default",
+      "display_name": "aminmax",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten._aminmax.dim",
+      "display_name": "aminmax",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten._batch_norm_impl_index.default",
+      "display_name": "batch_norm_impl_index",
+      "category": "Norm"
+    },
+    {
+      "target": "aten._batch_norm_no_update.default",
+      "display_name": "batch_norm_no_update",
+      "category": "Norm"
+    },
+    {
+      "target": "aten._batch_norm_with_update.default",
+      "display_name": "batch_norm_with_update",
+      "category": "Norm"
+    },
+    {
+      "target": "aten._batch_norm_with_update_functional.default",
+      "display_name": "batch_norm_with_update_functional",
+      "category": "Norm"
+    },
+    {
+      "target": "aten._cast_Byte.default",
+      "display_name": "cast_Byte",
+      "category": "Cast"
+    },
+    {
+      "target": "aten._cast_Char.default",
+      "display_name": "cast_Char",
+      "category": "Cast"
+    },
+    {
+      "target": "aten._cast_Double.default",
+      "display_name": "cast_Double",
+      "category": "Cast"
+    },
+    {
+      "target": "aten._cast_Float.default",
+      "display_name": "cast_Float",
+      "category": "Cast"
+    },
+    {
+      "target": "aten._cast_Half.default",
+      "display_name": "cast_Half",
+      "category": "Cast"
+    },
+    {
+      "target": "aten._cast_Int.default",
+      "display_name": "cast_Int",
+      "category": "Cast"
+    },
+    {
+      "target": "aten._cast_Long.default",
+      "display_name": "cast_Long",
+      "category": "Cast"
+    },
+    {
+      "target": "aten._cast_Short.default",
+      "display_name": "cast_Short",
+      "category": "Cast"
+    },
+    {
+      "target": "aten._conj.default",
+      "display_name": "conj",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._conj_physical.default",
+      "display_name": "conj_physical",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._embedding_bag.default",
+      "display_name": "embedding_bag",
+      "category": "Gather"
+    },
+    {
+      "target": "aten._empty_affine_quantized.default",
+      "display_name": "empty_affine_quantized",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten._empty_per_channel_affine_quantized.default",
+      "display_name": "empty_per_channel_affine_quantized",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten._fake_quantize_learnable_per_channel_affine.default",
+      "display_name": "fake_quantize_learnable_per_channel_affine",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten._fake_quantize_learnable_per_tensor_affine.default",
+      "display_name": "fake_quantize_learnable_per_tensor_affine",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten._fake_quantize_per_tensor_affine_cachemask_tensor_qparams.default",
+      "display_name": "fake_quantize_per_tensor_affine_cachemask_tensor_qparams",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten._foreach_abs.default",
+      "display_name": "foreach_abs",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_acos.default",
+      "display_name": "foreach_acos",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_add.List",
+      "display_name": "foreach_add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_add.Scalar",
+      "display_name": "foreach_add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_add.ScalarList",
+      "display_name": "foreach_add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_add.Tensor",
+      "display_name": "foreach_add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_addcdiv.Scalar",
+      "display_name": "foreach_addcdiv",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_addcdiv.ScalarList",
+      "display_name": "foreach_addcdiv",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_addcdiv.Tensor",
+      "display_name": "foreach_addcdiv",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_addcmul.Scalar",
+      "display_name": "foreach_addcmul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_addcmul.ScalarList",
+      "display_name": "foreach_addcmul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_addcmul.Tensor",
+      "display_name": "foreach_addcmul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_asin.default",
+      "display_name": "foreach_asin",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_atan.default",
+      "display_name": "foreach_atan",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_ceil.default",
+      "display_name": "foreach_ceil",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_clamp_max.List",
+      "display_name": "foreach_clamp_max",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_clamp_max.Scalar",
+      "display_name": "foreach_clamp_max",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_clamp_max.ScalarList",
+      "display_name": "foreach_clamp_max",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_clamp_min.List",
+      "display_name": "foreach_clamp_min",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_clamp_min.Scalar",
+      "display_name": "foreach_clamp_min",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_clamp_min.ScalarList",
+      "display_name": "foreach_clamp_min",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_cos.default",
+      "display_name": "foreach_cos",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_cosh.default",
+      "display_name": "foreach_cosh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_div.List",
+      "display_name": "foreach_div",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_div.Scalar",
+      "display_name": "foreach_div",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_div.ScalarList",
+      "display_name": "foreach_div",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_div.Tensor",
+      "display_name": "foreach_div",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_erf.default",
+      "display_name": "foreach_erf",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_erfc.default",
+      "display_name": "foreach_erfc",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_exp.default",
+      "display_name": "foreach_exp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_expm1.default",
+      "display_name": "foreach_expm1",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_floor.default",
+      "display_name": "foreach_floor",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_frac.default",
+      "display_name": "foreach_frac",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_lerp.List",
+      "display_name": "foreach_lerp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_lerp.Scalar",
+      "display_name": "foreach_lerp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_lerp.ScalarList",
+      "display_name": "foreach_lerp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_lgamma.default",
+      "display_name": "foreach_lgamma",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_log.default",
+      "display_name": "foreach_log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_log10.default",
+      "display_name": "foreach_log10",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_log1p.default",
+      "display_name": "foreach_log1p",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_log2.default",
+      "display_name": "foreach_log2",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_max.default",
+      "display_name": "foreach_max",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten._foreach_maximum.List",
+      "display_name": "foreach_maximum",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_maximum.Scalar",
+      "display_name": "foreach_maximum",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_maximum.ScalarList",
+      "display_name": "foreach_maximum",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_minimum.List",
+      "display_name": "foreach_minimum",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_minimum.Scalar",
+      "display_name": "foreach_minimum",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_minimum.ScalarList",
+      "display_name": "foreach_minimum",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_mul.List",
+      "display_name": "foreach_mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_mul.Scalar",
+      "display_name": "foreach_mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_mul.ScalarList",
+      "display_name": "foreach_mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_mul.Tensor",
+      "display_name": "foreach_mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_neg.default",
+      "display_name": "foreach_neg",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_norm.Scalar",
+      "display_name": "foreach_norm",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten._foreach_pow.List",
+      "display_name": "foreach_pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_pow.Scalar",
+      "display_name": "foreach_pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_pow.ScalarAndTensor",
+      "display_name": "foreach_pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_pow.ScalarList",
+      "display_name": "foreach_pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_reciprocal.default",
+      "display_name": "foreach_reciprocal",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_round.default",
+      "display_name": "foreach_round",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_rsqrt.default",
+      "display_name": "foreach_rsqrt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_sigmoid.default",
+      "display_name": "foreach_sigmoid",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_sign.default",
+      "display_name": "foreach_sign",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_sin.default",
+      "display_name": "foreach_sin",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_sinh.default",
+      "display_name": "foreach_sinh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_sqrt.default",
+      "display_name": "foreach_sqrt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_sub.List",
+      "display_name": "foreach_sub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_sub.Scalar",
+      "display_name": "foreach_sub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_sub.ScalarList",
+      "display_name": "foreach_sub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_tan.default",
+      "display_name": "foreach_tan",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_tanh.default",
+      "display_name": "foreach_tanh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_trunc.default",
+      "display_name": "foreach_trunc",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._foreach_zero.default",
+      "display_name": "foreach_zero",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten._fused_adagrad.default",
+      "display_name": "fused_adagrad",
+      "category": "Other"
+    },
+    {
+      "target": "aten._fused_adagrad.tensor_lr",
+      "display_name": "fused_adagrad",
+      "category": "Other"
+    },
+    {
+      "target": "aten._fused_adam.default",
+      "display_name": "fused_adam",
+      "category": "Other"
+    },
+    {
+      "target": "aten._fused_adam.tensor_lr",
+      "display_name": "fused_adam",
+      "category": "Other"
+    },
+    {
+      "target": "aten._fused_adamw.default",
+      "display_name": "fused_adamw",
+      "category": "Other"
+    },
+    {
+      "target": "aten._fused_adamw.tensor_lr",
+      "display_name": "fused_adamw",
+      "category": "Other"
+    },
+    {
+      "target": "aten._fused_dropout.default",
+      "display_name": "fused_dropout",
+      "category": "Other"
+    },
+    {
+      "target": "aten._fused_moving_avg_obs_fq_helper_functional.default",
+      "display_name": "fused_moving_avg_obs_fq_helper_functional",
+      "category": "Other"
+    },
+    {
+      "target": "aten._fused_rms_norm.default",
+      "display_name": "fused_rms_norm",
+      "category": "Other"
+    },
+    {
+      "target": "aten._fused_rms_norm_backward.default",
+      "display_name": "fused_rms_norm_backward",
+      "category": "Backward"
+    },
+    {
+      "target": "aten._fused_sgd.default",
+      "display_name": "fused_sgd",
+      "category": "Other"
+    },
+    {
+      "target": "aten._fused_sgd.tensor_lr",
+      "display_name": "fused_sgd",
+      "category": "Other"
+    },
+    {
+      "target": "aten._grad_sum_to_size.default",
+      "display_name": "grad_sum_to_size",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten._grouped_mm.default",
+      "display_name": "grouped_mm",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten._log_softmax.default",
+      "display_name": "logsoftmax",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten._logcumsumexp.default",
+      "display_name": "logcumsumexp",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten._make_per_channel_quantized_tensor.default",
+      "display_name": "make_per_channel_quantized_tensor",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten._make_per_tensor_quantized_tensor.default",
+      "display_name": "make_per_tensor_quantized_tensor",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten._native_batch_norm_legit.default",
+      "display_name": "native_batch_norm_legit",
+      "category": "Norm"
+    },
+    {
+      "target": "aten._native_batch_norm_legit.no_stats",
+      "display_name": "native_batch_norm_legit",
+      "category": "Norm"
+    },
+    {
+      "target": "aten._native_batch_norm_legit_functional.default",
+      "display_name": "native_batch_norm_legit_functional",
+      "category": "Norm"
+    },
+    {
+      "target": "aten._native_batch_norm_legit_no_training.default",
+      "display_name": "native_batch_norm_legit_no_training",
+      "category": "Norm"
+    },
+    {
+      "target": "aten._prelu_kernel.default",
+      "display_name": "prelu_kernel",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten._reshape_alias.default",
+      "display_name": "reshape_alias",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten._reshape_alias_copy.default",
+      "display_name": "reshape_alias_copy",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten._safe_softmax.default",
+      "display_name": "safe_softmax",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten._scaled_mm.default",
+      "display_name": "scaled_mm",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten._softmax.default",
+      "display_name": "softmax",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten._softmax_backward_data.default",
+      "display_name": "softmax_backward_data",
+      "category": "Backward"
+    },
+    {
+      "target": "aten._stack.default",
+      "display_name": "stack",
+      "category": "Concat"
+    },
+    {
+      "target": "aten._to_copy.default",
+      "display_name": "to_copy",
+      "category": "Other"
+    },
+    {
+      "target": "aten._unique.default",
+      "display_name": "unique",
+      "category": "Sort"
+    },
+    {
+      "target": "aten._unique2.default",
+      "display_name": "unique2",
+      "category": "Sort"
+    },
+    {
+      "target": "aten._unsafe_view.default",
+      "display_name": "reshape",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten._weight_norm.default",
+      "display_name": "weight_norm",
+      "category": "Norm"
+    },
+    {
+      "target": "aten._weight_norm_interface.default",
+      "display_name": "weight_norm_interface",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.abs.default",
+      "display_name": "abs",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.absolute.default",
+      "display_name": "abs",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.acos.Scalar",
+      "display_name": "acos",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.acos.complex",
+      "display_name": "acos",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.acos.default",
+      "display_name": "acos",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.acos.float",
+      "display_name": "acos",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.acos.int",
+      "display_name": "acos",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.acosh.Scalar",
+      "display_name": "acosh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.acosh.complex",
+      "display_name": "acosh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.acosh.default",
+      "display_name": "acosh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.acosh.float",
+      "display_name": "acosh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.acosh.int",
+      "display_name": "acosh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.add.Scalar",
+      "display_name": "add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.add.Tensor",
+      "display_name": "add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.add.complex",
+      "display_name": "add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.add.complex_float",
+      "display_name": "add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.add.complex_int",
+      "display_name": "add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.add.default",
+      "display_name": "add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.add.float",
+      "display_name": "add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.add.float_complex",
+      "display_name": "add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.add.float_int",
+      "display_name": "add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.add.int",
+      "display_name": "add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.add.int_complex",
+      "display_name": "add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.add.int_float",
+      "display_name": "add",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.addbmm.default",
+      "display_name": "addbmm",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.addcdiv.default",
+      "display_name": "addcdiv",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.addcmul.default",
+      "display_name": "addcmul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.addmm.default",
+      "display_name": "addmm",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.addmm.dtype",
+      "display_name": "addmm",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.addmv.default",
+      "display_name": "addmv",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.addr.default",
+      "display_name": "addr",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.alias.default",
+      "display_name": "alias",
+      "category": "View"
+    },
+    {
+      "target": "aten.all.bool",
+      "display_name": "all",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.all.default",
+      "display_name": "reduceall",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.all.dim",
+      "display_name": "reduceall",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.all.dims",
+      "display_name": "reduceall",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.all.float",
+      "display_name": "all",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.all.int",
+      "display_name": "all",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.amax.default",
+      "display_name": "reducemax",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.amin.default",
+      "display_name": "reducemin",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.aminmax.default",
+      "display_name": "aminmax",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.angle.Scalar",
+      "display_name": "angle",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.angle.complex",
+      "display_name": "angle",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.angle.default",
+      "display_name": "angle",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.angle.float",
+      "display_name": "angle",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.angle.int",
+      "display_name": "angle",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.any.bool",
+      "display_name": "any",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.any.default",
+      "display_name": "reduceany",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.any.dim",
+      "display_name": "reduceany",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.any.dims",
+      "display_name": "reduceany",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.any.float",
+      "display_name": "any",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.any.int",
+      "display_name": "any",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.arange.default",
+      "display_name": "arange",
+      "category": "Factory"
+    },
+    {
+      "target": "aten.arange.start",
+      "display_name": "arange",
+      "category": "Factory"
+    },
+    {
+      "target": "aten.arange.start_step",
+      "display_name": "arange",
+      "category": "Factory"
+    },
+    {
+      "target": "aten.argmax.default",
+      "display_name": "argmax",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.argmin.default",
+      "display_name": "argmin",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.argsort.default",
+      "display_name": "argsort",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.argsort.stable",
+      "display_name": "argsort",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.argwhere.default",
+      "display_name": "argwhere",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.as_strided_scatter.default",
+      "display_name": "as_strided_scatter",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.asin.Scalar",
+      "display_name": "asin",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.asin.complex",
+      "display_name": "asin",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.asin.default",
+      "display_name": "asin",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.asin.float",
+      "display_name": "asin",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.asin.int",
+      "display_name": "asin",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.asinh.Scalar",
+      "display_name": "asinh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.asinh.complex",
+      "display_name": "asinh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.asinh.default",
+      "display_name": "asinh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.asinh.float",
+      "display_name": "asinh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.asinh.int",
+      "display_name": "asinh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atan.Scalar",
+      "display_name": "atan",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atan.complex",
+      "display_name": "atan",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atan.default",
+      "display_name": "atan",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atan.float",
+      "display_name": "atan",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atan.int",
+      "display_name": "atan",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atan2.Scalar_Scalar",
+      "display_name": "atan2",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atan2.default",
+      "display_name": "atan2",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atan2.float",
+      "display_name": "atan2",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atan2.float_int",
+      "display_name": "atan2",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atan2.int",
+      "display_name": "atan2",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atan2.int_float",
+      "display_name": "atan2",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atanh.Scalar",
+      "display_name": "atanh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atanh.complex",
+      "display_name": "atanh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atanh.default",
+      "display_name": "atanh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atanh.float",
+      "display_name": "atanh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atanh.int",
+      "display_name": "atanh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.atleast_1d.Sequence",
+      "display_name": "atleast_1d",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.atleast_1d.default",
+      "display_name": "atleast_1d",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.atleast_2d.Sequence",
+      "display_name": "atleast_2d",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.atleast_2d.default",
+      "display_name": "atleast_2d",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.atleast_3d.Sequence",
+      "display_name": "atleast_3d",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.atleast_3d.default",
+      "display_name": "atleast_3d",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.baddbmm.default",
+      "display_name": "baddbmm",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.baddbmm.dtype",
+      "display_name": "baddbmm",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.batch_norm.default",
+      "display_name": "batch_norm",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.batch_norm_elemt.default",
+      "display_name": "batch_norm_elemt",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.batch_norm_gather_stats.default",
+      "display_name": "batch_norm_gather_stats",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.batch_norm_gather_stats_with_counts.default",
+      "display_name": "batch_norm_gather_stats_with_counts",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.batch_norm_stats.default",
+      "display_name": "batch_norm_stats",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.batch_norm_update_stats.default",
+      "display_name": "batch_norm_update_stats",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.bilinear.default",
+      "display_name": "bilinear",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.bitwise_and.Scalar",
+      "display_name": "bitwise_and",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.bitwise_and.Scalar_Tensor",
+      "display_name": "bitwise_and",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.bitwise_and.Tensor",
+      "display_name": "bitwise_and",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.bitwise_left_shift.Scalar_Tensor",
+      "display_name": "bitwise_lshift",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.bitwise_left_shift.Tensor",
+      "display_name": "bitwise_lshift",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.bitwise_left_shift.Tensor_Scalar",
+      "display_name": "bitwise_lshift",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.bitwise_not.default",
+      "display_name": "bitwise_not",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.bitwise_or.Scalar",
+      "display_name": "bitwise_or",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.bitwise_or.Scalar_Tensor",
+      "display_name": "bitwise_or",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.bitwise_or.Tensor",
+      "display_name": "bitwise_or",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.bitwise_right_shift.Scalar_Tensor",
+      "display_name": "bitwise_rshift",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.bitwise_right_shift.Tensor",
+      "display_name": "bitwise_rshift",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.bitwise_right_shift.Tensor_Scalar",
+      "display_name": "bitwise_rshift",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.bitwise_xor.Scalar",
+      "display_name": "bitwise_xor",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.bitwise_xor.Scalar_Tensor",
+      "display_name": "bitwise_xor",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.bitwise_xor.Tensor",
+      "display_name": "bitwise_xor",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.block_diag.default",
+      "display_name": "block_diag",
+      "category": "Concat"
+    },
+    {
+      "target": "aten.bmm.default",
+      "display_name": "bmm",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.bmm.dtype",
+      "display_name": "bmm",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.broadcast_tensors.default",
+      "display_name": "broadcast",
+      "category": "Broadcast"
+    },
+    {
+      "target": "aten.broadcast_to.default",
+      "display_name": "broadcast",
+      "category": "Broadcast"
+    },
+    {
+      "target": "aten.cartesian_prod.default",
+      "display_name": "cartesian_prod",
+      "category": "Broadcast"
+    },
+    {
+      "target": "aten.cat.default",
+      "display_name": "cat",
+      "category": "Concat"
+    },
+    {
+      "target": "aten.ceil.Scalar",
+      "display_name": "ceil",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ceil.default",
+      "display_name": "ceil",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ceil.float",
+      "display_name": "ceil",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ceil.int",
+      "display_name": "ceil",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.celu.default",
+      "display_name": "celu",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.chunk.default",
+      "display_name": "split",
+      "category": "Split"
+    },
+    {
+      "target": "aten.clamp.Tensor",
+      "display_name": "clamp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.clamp.default",
+      "display_name": "clamp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.clamp_max.Tensor",
+      "display_name": "clamp_max",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.clamp_max.default",
+      "display_name": "clamp_max",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.clamp_min.Tensor",
+      "display_name": "clamp_min",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.clamp_min.default",
+      "display_name": "clamp_min",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.clip.Tensor",
+      "display_name": "clip",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.clip.default",
+      "display_name": "clip",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.clone.default",
+      "display_name": "clone",
+      "category": "View"
+    },
+    {
+      "target": "aten.column_stack.default",
+      "display_name": "column_stack",
+      "category": "Concat"
+    },
+    {
+      "target": "aten.complex.default",
+      "display_name": "complex",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.conj.default",
+      "display_name": "conj",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.conj_physical.default",
+      "display_name": "conj_physical",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.contiguous.default",
+      "display_name": "contiguous",
+      "category": "View"
+    },
+    {
+      "target": "aten.copy.default",
+      "display_name": "copy",
+      "category": "Copy"
+    },
+    {
+      "target": "aten.copysign.Scalar",
+      "display_name": "copysign",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.copysign.Tensor",
+      "display_name": "copysign",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.copysign.default",
+      "display_name": "copysign",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.copysign.float",
+      "display_name": "copysign",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.copysign.float_int",
+      "display_name": "copysign",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.copysign.int",
+      "display_name": "copysign",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.copysign.int_float",
+      "display_name": "copysign",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.cos.Scalar",
+      "display_name": "cos",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.cos.complex",
+      "display_name": "cos",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.cos.default",
+      "display_name": "cos",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.cos.float",
+      "display_name": "cos",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.cos.int",
+      "display_name": "cos",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.cosh.Scalar",
+      "display_name": "cosh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.cosh.complex",
+      "display_name": "cosh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.cosh.default",
+      "display_name": "cosh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.cosh.float",
+      "display_name": "cosh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.cosh.int",
+      "display_name": "cosh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.count_nonzero.default",
+      "display_name": "count_nonzero",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.count_nonzero.dim_IntList",
+      "display_name": "count_nonzero",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.cummax.default",
+      "display_name": "cummax",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.cummin.default",
+      "display_name": "cummin",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.cumprod.default",
+      "display_name": "cumprod",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.cumsum.default",
+      "display_name": "cumsum",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.cumulative_trapezoid.dx",
+      "display_name": "cumulative_trapezoid",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.cumulative_trapezoid.x",
+      "display_name": "cumulative_trapezoid",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.deg2rad.default",
+      "display_name": "deg2rad",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.dequantize.list",
+      "display_name": "dequantize",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.dequantize.self",
+      "display_name": "dequantize",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.dequantize.tensor",
+      "display_name": "dequantize",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.dequantize.tensors",
+      "display_name": "dequantize",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.detach.default",
+      "display_name": "detach",
+      "category": "View"
+    },
+    {
+      "target": "aten.detach_copy.default",
+      "display_name": "detach_copy",
+      "category": "View"
+    },
+    {
+      "target": "aten.diag.default",
+      "display_name": "diag",
+      "category": "View"
+    },
+    {
+      "target": "aten.diag_embed.default",
+      "display_name": "diag_embed",
+      "category": "View"
+    },
+    {
+      "target": "aten.diagflat.default",
+      "display_name": "diagflat",
+      "category": "View"
+    },
+    {
+      "target": "aten.diagonal.default",
+      "display_name": "diagonal",
+      "category": "View"
+    },
+    {
+      "target": "aten.diagonal_copy.default",
+      "display_name": "diagonal_copy",
+      "category": "View"
+    },
+    {
+      "target": "aten.diff.default",
+      "display_name": "diff",
+      "category": "View"
+    },
+    {
+      "target": "aten.digamma.default",
+      "display_name": "digamma",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.dist.default",
+      "display_name": "dist",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.div.Scalar",
+      "display_name": "div",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.div.Scalar_mode",
+      "display_name": "div",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.div.Tensor",
+      "display_name": "div",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.div.Tensor_mode",
+      "display_name": "div",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.div.complex",
+      "display_name": "div",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.div.default",
+      "display_name": "div",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.div.float",
+      "display_name": "div",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.div.int",
+      "display_name": "div",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.divide.Scalar",
+      "display_name": "divide",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.divide.Tensor",
+      "display_name": "divide",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.divmod.float",
+      "display_name": "divmod",
+      "category": "Scalar"
+    },
+    {
+      "target": "aten.divmod.float_int",
+      "display_name": "divmod",
+      "category": "Scalar"
+    },
+    {
+      "target": "aten.divmod.int",
+      "display_name": "divmod",
+      "category": "Scalar"
+    },
+    {
+      "target": "aten.divmod.int_float",
+      "display_name": "divmod",
+      "category": "Scalar"
+    },
+    {
+      "target": "aten.dot.default",
+      "display_name": "dot",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.dsplit.array",
+      "display_name": "dsplit",
+      "category": "Split"
+    },
+    {
+      "target": "aten.dsplit.int",
+      "display_name": "dsplit",
+      "category": "Split"
+    },
+    {
+      "target": "aten.dstack.default",
+      "display_name": "dstack",
+      "category": "Concat"
+    },
+    {
+      "target": "aten.einsum.default",
+      "display_name": "einsum",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.einsum.sublist",
+      "display_name": "einsum",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.elu.default",
+      "display_name": "elu",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.elu_backward.default",
+      "display_name": "elu_backward",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.embedding.default",
+      "display_name": "embedding",
+      "category": "Gather"
+    },
+    {
+      "target": "aten.embedding_bag.default",
+      "display_name": "embedding_bag",
+      "category": "Gather"
+    },
+    {
+      "target": "aten.embedding_bag.padding_idx",
+      "display_name": "embedding_bag",
+      "category": "Gather"
+    },
+    {
+      "target": "aten.empty_quantized.default",
+      "display_name": "empty_quantized",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.eq.Scalar",
+      "display_name": "eq",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.eq.Tensor",
+      "display_name": "eq",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.eq.bool",
+      "display_name": "eq",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.eq.complex",
+      "display_name": "eq",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.eq.complex_float",
+      "display_name": "eq",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.eq.default",
+      "display_name": "eq",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.eq.float",
+      "display_name": "eq",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.eq.float_complex",
+      "display_name": "eq",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.eq.float_int",
+      "display_name": "eq",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.eq.int",
+      "display_name": "eq",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.eq.int_float",
+      "display_name": "eq",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.erf.Scalar",
+      "display_name": "erf",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.erf.default",
+      "display_name": "erf",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.erf.float",
+      "display_name": "erf",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.erf.int",
+      "display_name": "erf",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.erfc.Scalar",
+      "display_name": "erfc",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.erfc.default",
+      "display_name": "erfc",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.erfc.float",
+      "display_name": "erfc",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.erfc.int",
+      "display_name": "erfc",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.erfinv.default",
+      "display_name": "erfinv",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.exp.Scalar",
+      "display_name": "exp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.exp.complex",
+      "display_name": "exp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.exp.default",
+      "display_name": "exp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.exp.float",
+      "display_name": "exp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.exp.int",
+      "display_name": "exp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.exp2.default",
+      "display_name": "exp2",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.expand.default",
+      "display_name": "expand",
+      "category": "Broadcast"
+    },
+    {
+      "target": "aten.expand_as.default",
+      "display_name": "expand_as",
+      "category": "Broadcast"
+    },
+    {
+      "target": "aten.expand_copy.default",
+      "display_name": "expand_copy",
+      "category": "Broadcast"
+    },
+    {
+      "target": "aten.expm1.Scalar",
+      "display_name": "expm1",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.expm1.default",
+      "display_name": "expm1",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.expm1.float",
+      "display_name": "expm1",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.expm1.int",
+      "display_name": "expm1",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.fabs.Scalar",
+      "display_name": "fabs",
+      "category": "Scalar"
+    },
+    {
+      "target": "aten.fabs.float",
+      "display_name": "fabs",
+      "category": "Scalar"
+    },
+    {
+      "target": "aten.fabs.int",
+      "display_name": "fabs",
+      "category": "Scalar"
+    },
+    {
+      "target": "aten.fake_quantize_per_channel_affine.default",
+      "display_name": "fake_quantize_per_channel_affine",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.fake_quantize_per_channel_affine_cachemask.default",
+      "display_name": "fake_quantize_per_channel_affine_cachemask",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.fake_quantize_per_tensor_affine.default",
+      "display_name": "fake_quantize_per_tensor_affine",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.fake_quantize_per_tensor_affine.tensor_qparams",
+      "display_name": "fake_quantize_per_tensor_affine",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.fake_quantize_per_tensor_affine_cachemask.default",
+      "display_name": "fake_quantize_per_tensor_affine_cachemask",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.fill.Scalar",
+      "display_name": "fill",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.fill.Tensor",
+      "display_name": "fill",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.flatten.using_ints",
+      "display_name": "reshape",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.flip.default",
+      "display_name": "flip",
+      "category": "View"
+    },
+    {
+      "target": "aten.fliplr.default",
+      "display_name": "fliplr",
+      "category": "View"
+    },
+    {
+      "target": "aten.flipud.default",
+      "display_name": "flipud",
+      "category": "View"
+    },
+    {
+      "target": "aten.float_power.Scalar",
+      "display_name": "float_power",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.float_power.Tensor_Scalar",
+      "display_name": "float_power",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.float_power.Tensor_Tensor",
+      "display_name": "float_power",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.floor.Scalar",
+      "display_name": "floor",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.floor.default",
+      "display_name": "floor",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.floor.float",
+      "display_name": "floor",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.floor.int",
+      "display_name": "floor",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.floor_divide.Scalar",
+      "display_name": "floor_divide",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.floor_divide.default",
+      "display_name": "floor_divide",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.floordiv.default",
+      "display_name": "floordiv",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.floordiv.float",
+      "display_name": "floordiv",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.floordiv.float_int",
+      "display_name": "floordiv",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.floordiv.int",
+      "display_name": "floordiv",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.floordiv.int_float",
+      "display_name": "floordiv",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.fmax.default",
+      "display_name": "fmax",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.fmin.default",
+      "display_name": "fmin",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.fmod.Scalar",
+      "display_name": "fmod",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.fmod.Tensor",
+      "display_name": "fmod",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.fmod.default",
+      "display_name": "fmod",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.fmod.float",
+      "display_name": "fmod",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.fmod.float_int",
+      "display_name": "fmod",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.fmod.int",
+      "display_name": "fmod",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.fmod.int_float",
+      "display_name": "fmod",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.frac.default",
+      "display_name": "frac",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.frexp.Tensor",
+      "display_name": "frexp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.frexp.default",
+      "display_name": "frexp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.fused_moving_avg_obs_fake_quant.default",
+      "display_name": "fused_moving_avg_obs_fake_quant",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.gather.default",
+      "display_name": "gather",
+      "category": "Gather"
+    },
+    {
+      "target": "aten.gather_backward.default",
+      "display_name": "gather_backward",
+      "category": "Gather"
+    },
+    {
+      "target": "aten.gcd.default",
+      "display_name": "gcd",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.gcd.int",
+      "display_name": "gcd",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ge.Scalar",
+      "display_name": "ge",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ge.Tensor",
+      "display_name": "ge",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ge.default",
+      "display_name": "ge",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ge.float",
+      "display_name": "ge",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ge.float_int",
+      "display_name": "ge",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ge.int",
+      "display_name": "ge",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ge.int_float",
+      "display_name": "ge",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.gelu.default",
+      "display_name": "gelu",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.gelu_backward.default",
+      "display_name": "gelu_backward",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.glu.default",
+      "display_name": "glu",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.glu_backward.default",
+      "display_name": "glu_backward",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.glu_backward_jvp.default",
+      "display_name": "glu_backward_jvp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.glu_jvp.default",
+      "display_name": "glu_jvp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.group_norm.default",
+      "display_name": "group_norm",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.gt.Scalar",
+      "display_name": "gt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.gt.Tensor",
+      "display_name": "gt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.gt.default",
+      "display_name": "gt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.gt.float",
+      "display_name": "gt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.gt.float_int",
+      "display_name": "gt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.gt.int",
+      "display_name": "gt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.gt.int_float",
+      "display_name": "gt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.hardshrink.default",
+      "display_name": "hardshrink",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.hardsigmoid.default",
+      "display_name": "hardsigmoid",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.hardswish.default",
+      "display_name": "hardswish",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.hardtanh.default",
+      "display_name": "hardtanh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.heaviside.default",
+      "display_name": "heaviside",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.hsplit.array",
+      "display_name": "hsplit",
+      "category": "Split"
+    },
+    {
+      "target": "aten.hsplit.int",
+      "display_name": "hsplit",
+      "category": "Split"
+    },
+    {
+      "target": "aten.hstack.default",
+      "display_name": "hstack",
+      "category": "Concat"
+    },
+    {
+      "target": "aten.hypot.default",
+      "display_name": "hypot",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.i0.default",
+      "display_name": "i0",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.igamma.default",
+      "display_name": "igamma",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.igammac.default",
+      "display_name": "igammac",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.imag.default",
+      "display_name": "imag",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.index.Tensor",
+      "display_name": "index",
+      "category": "Gather"
+    },
+    {
+      "target": "aten.index.Tensor_hacked_twin",
+      "display_name": "index",
+      "category": "Gather"
+    },
+    {
+      "target": "aten.index.list_Tensor",
+      "display_name": "index",
+      "category": "Gather"
+    },
+    {
+      "target": "aten.index_add.default",
+      "display_name": "index_add",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.index_copy.default",
+      "display_name": "index_copy",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.index_fill.int_Scalar",
+      "display_name": "index_fill",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.index_fill.int_Tensor",
+      "display_name": "index_fill",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.index_put.default",
+      "display_name": "index_put",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.index_put.hacked_twin",
+      "display_name": "index_put",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.index_reduce.default",
+      "display_name": "index_reduce",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.index_select.default",
+      "display_name": "index_select",
+      "category": "Gather"
+    },
+    {
+      "target": "aten.indices.default",
+      "display_name": "indices",
+      "category": "Gather"
+    },
+    {
+      "target": "aten.indices_copy.default",
+      "display_name": "indices_copy",
+      "category": "Gather"
+    },
+    {
+      "target": "aten.inner.default",
+      "display_name": "inner",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.instance_norm.default",
+      "display_name": "instance_norm",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.int_repr.default",
+      "display_name": "int_repr",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.isclose.default",
+      "display_name": "isclose",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.isfinite.complex",
+      "display_name": "isfinite",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.isfinite.default",
+      "display_name": "isfinite",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.isfinite.float",
+      "display_name": "isfinite",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.isin.Scalar_Tensor",
+      "display_name": "isin",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.isin.Tensor_Scalar",
+      "display_name": "isin",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.isin.Tensor_Tensor",
+      "display_name": "isin",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.isinf.complex",
+      "display_name": "isinf",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.isinf.default",
+      "display_name": "isinf",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.isinf.float",
+      "display_name": "isinf",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.isnan.complex",
+      "display_name": "isnan",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.isnan.default",
+      "display_name": "isnan",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.isnan.float",
+      "display_name": "isnan",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.isneginf.default",
+      "display_name": "isneginf",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.isposinf.default",
+      "display_name": "isposinf",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.isreal.default",
+      "display_name": "isreal",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.kthvalue.default",
+      "display_name": "kthvalue",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.layer_norm.default",
+      "display_name": "layer_norm",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.lcm.default",
+      "display_name": "lcm",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ldexp.Tensor",
+      "display_name": "ldexp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ldexp.default",
+      "display_name": "ldexp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.le.Scalar",
+      "display_name": "le",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.le.Tensor",
+      "display_name": "le",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.le.default",
+      "display_name": "le",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.le.float",
+      "display_name": "le",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.le.float_int",
+      "display_name": "le",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.le.int",
+      "display_name": "le",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.le.int_float",
+      "display_name": "le",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.leaky_relu.default",
+      "display_name": "leaky_relu",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.lerp.Scalar",
+      "display_name": "lerp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.lerp.Tensor",
+      "display_name": "lerp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.lgamma.Scalar",
+      "display_name": "lgamma",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.lgamma.default",
+      "display_name": "lgamma",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.lgamma.float",
+      "display_name": "lgamma",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.lgamma.int",
+      "display_name": "lgamma",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.linalg_vector_norm.default",
+      "display_name": "vector_norm",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.linear.default",
+      "display_name": "linear",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.log.Scalar",
+      "display_name": "log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log.Scalar_Scalar",
+      "display_name": "log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log.complex",
+      "display_name": "log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log.complex_complex",
+      "display_name": "log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log.complex_float",
+      "display_name": "log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log.complex_int",
+      "display_name": "log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log.default",
+      "display_name": "log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log.float",
+      "display_name": "log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log.float_complex",
+      "display_name": "log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log.float_float",
+      "display_name": "log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log.float_int",
+      "display_name": "log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log.int",
+      "display_name": "log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log.int_complex",
+      "display_name": "log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log.int_float",
+      "display_name": "log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log.int_int",
+      "display_name": "log",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log10.Scalar",
+      "display_name": "log10",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log10.complex",
+      "display_name": "log10",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log10.default",
+      "display_name": "log10",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log10.float",
+      "display_name": "log10",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log10.int",
+      "display_name": "log10",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log1p.Scalar",
+      "display_name": "log1p",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log1p.default",
+      "display_name": "log1p",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log1p.float",
+      "display_name": "log1p",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log1p.int",
+      "display_name": "log1p",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log2.default",
+      "display_name": "log2",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log_sigmoid.default",
+      "display_name": "logsigmoid",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.log_softmax.int",
+      "display_name": "logsoftmax",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.logaddexp.default",
+      "display_name": "logaddexp",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.logaddexp2.default",
+      "display_name": "logaddexp2",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.logcumsumexp.default",
+      "display_name": "logcumsumexp",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.logical_and.default",
+      "display_name": "logical_and",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.logical_not.default",
+      "display_name": "logical_not",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.logical_or.default",
+      "display_name": "logical_or",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.logical_xor.default",
+      "display_name": "logical_xor",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.logit.default",
+      "display_name": "logit",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.logit_backward.default",
+      "display_name": "logit_backward",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.logsumexp.default",
+      "display_name": "logsumexp",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.lt.Scalar",
+      "display_name": "lt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.lt.Tensor",
+      "display_name": "lt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.lt.default",
+      "display_name": "lt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.lt.float",
+      "display_name": "lt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.lt.float_int",
+      "display_name": "lt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.lt.int",
+      "display_name": "lt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.lt.int_float",
+      "display_name": "lt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mH.a",
+      "display_name": "mH",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.mH.default",
+      "display_name": "mH",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.mT.a",
+      "display_name": "mT",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.mT.default",
+      "display_name": "mT",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.masked_fill.Scalar",
+      "display_name": "masked_fill",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.masked_fill.Tensor",
+      "display_name": "masked_fill",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.masked_scatter.default",
+      "display_name": "masked_scatter",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.masked_select.default",
+      "display_name": "masked_select",
+      "category": "Gather"
+    },
+    {
+      "target": "aten.matmul.default",
+      "display_name": "matmul",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.matrix_H.a",
+      "display_name": "matrix_H",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.matrix_H.default",
+      "display_name": "matrix_H",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.max.default",
+      "display_name": "max",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.max.dim",
+      "display_name": "max",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.max.other",
+      "display_name": "max",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.maximum.default",
+      "display_name": "maximum",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mean.default",
+      "display_name": "reducemean",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.mean.dim",
+      "display_name": "reducemean",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.median.default",
+      "display_name": "median",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.median.dim",
+      "display_name": "median",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.meshgrid.default",
+      "display_name": "meshgrid",
+      "category": "Broadcast"
+    },
+    {
+      "target": "aten.meshgrid.indexing",
+      "display_name": "meshgrid",
+      "category": "Broadcast"
+    },
+    {
+      "target": "aten.min.default",
+      "display_name": "min",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.min.dim",
+      "display_name": "min",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.min.other",
+      "display_name": "min",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.minimum.default",
+      "display_name": "minimum",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mish.default",
+      "display_name": "mish",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mm.default",
+      "display_name": "mm",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.mm.dtype",
+      "display_name": "mm",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.mode.default",
+      "display_name": "mode",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.movedim.int",
+      "display_name": "permute",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.movedim.intlist",
+      "display_name": "permute",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.msort.default",
+      "display_name": "msort",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.mul.Scalar",
+      "display_name": "mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mul.Tensor",
+      "display_name": "mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mul.complex",
+      "display_name": "mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mul.complex_float",
+      "display_name": "mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mul.complex_int",
+      "display_name": "mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mul.default",
+      "display_name": "mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mul.float",
+      "display_name": "mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mul.float_complex",
+      "display_name": "mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mul.float_int",
+      "display_name": "mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mul.int",
+      "display_name": "mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mul.int_complex",
+      "display_name": "mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mul.int_float",
+      "display_name": "mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.multiply.Scalar",
+      "display_name": "mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.multiply.Tensor",
+      "display_name": "mul",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.mv.default",
+      "display_name": "mv",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.mvlgamma.default",
+      "display_name": "mvlgamma",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.nan_to_num.default",
+      "display_name": "nan_to_num",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.nanmean.default",
+      "display_name": "nanmean",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.nanmedian.default",
+      "display_name": "nanmedian",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.nanmedian.dim",
+      "display_name": "nanmedian",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.nanquantile.default",
+      "display_name": "nanquantile",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.nanquantile.scalar",
+      "display_name": "nanquantile",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.nansum.default",
+      "display_name": "nansum",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.narrow.Tensor",
+      "display_name": "narrow",
+      "category": "View"
+    },
+    {
+      "target": "aten.narrow.default",
+      "display_name": "narrow",
+      "category": "View"
+    },
+    {
+      "target": "aten.narrow_copy.default",
+      "display_name": "narrow_copy",
+      "category": "View"
+    },
+    {
+      "target": "aten.native_batch_norm.default",
+      "display_name": "native_batch_norm",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.native_batch_norm_backward.default",
+      "display_name": "native_batch_norm_backward",
+      "category": "Backward"
+    },
+    {
+      "target": "aten.native_dropout.default",
+      "display_name": "native_dropout",
+      "category": "Random"
+    },
+    {
+      "target": "aten.native_dropout_backward.default",
+      "display_name": "native_dropout_backward",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.native_group_norm.default",
+      "display_name": "native_group_norm",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.native_layer_norm.default",
+      "display_name": "native_layer_norm",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.native_layer_norm_backward.default",
+      "display_name": "native_layer_norm_backward",
+      "category": "Backward"
+    },
+    {
+      "target": "aten.ne.Scalar",
+      "display_name": "ne",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ne.Tensor",
+      "display_name": "ne",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ne.bool",
+      "display_name": "ne",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ne.complex",
+      "display_name": "ne",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ne.complex_float",
+      "display_name": "ne",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ne.default",
+      "display_name": "ne",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ne.float",
+      "display_name": "ne",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ne.float_complex",
+      "display_name": "ne",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ne.float_int",
+      "display_name": "ne",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ne.int",
+      "display_name": "ne",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ne.int_float",
+      "display_name": "ne",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.neg.Scalar",
+      "display_name": "neg",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.neg.complex",
+      "display_name": "neg",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.neg.default",
+      "display_name": "neg",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.neg.float",
+      "display_name": "neg",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.neg.int",
+      "display_name": "neg",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.negative.default",
+      "display_name": "neg",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.nextafter.default",
+      "display_name": "nextafter",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.nonzero.default",
+      "display_name": "nonzero",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.nonzero_static.default",
+      "display_name": "nonzero_static",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.norm.Scalar",
+      "display_name": "norm",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.norm.ScalarOpt_dim",
+      "display_name": "norm",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.norm.ScalarOpt_dim_dtype",
+      "display_name": "norm",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.norm.ScalarOpt_dtype",
+      "display_name": "norm",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.norm_except_dim.default",
+      "display_name": "norm_except_dim",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.numpy_T.a",
+      "display_name": "numpy_T",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.numpy_T.default",
+      "display_name": "numpy_T",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.one_hot.default",
+      "display_name": "one_hot",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.ones.default",
+      "display_name": "ones",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.ones_like.default",
+      "display_name": "ones_like",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.outer.default",
+      "display_name": "outer",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.permute.default",
+      "display_name": "permute",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.permute_copy.default",
+      "display_name": "permute",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.polar.Scalar_Scalar",
+      "display_name": "polar",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.polar.default",
+      "display_name": "polar",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.polar.float",
+      "display_name": "polar",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.polar.float_int",
+      "display_name": "polar",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.polar.int",
+      "display_name": "polar",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.polar.int_float",
+      "display_name": "polar",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.polygamma.default",
+      "display_name": "polygamma",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.positive.default",
+      "display_name": "positive",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.pow.Scalar",
+      "display_name": "pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.pow.Scalar_Scalar",
+      "display_name": "pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.pow.Tensor_Scalar",
+      "display_name": "pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.pow.Tensor_Tensor",
+      "display_name": "pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.pow.complex",
+      "display_name": "pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.pow.complex_float",
+      "display_name": "pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.pow.float",
+      "display_name": "pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.pow.float_complex",
+      "display_name": "pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.pow.float_int",
+      "display_name": "pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.pow.int",
+      "display_name": "pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.pow.int_float",
+      "display_name": "pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.pow.int_to_int",
+      "display_name": "pow",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.prelu.default",
+      "display_name": "prelu",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.prod.default",
+      "display_name": "prod",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.prod.dim_int",
+      "display_name": "prod",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.put.default",
+      "display_name": "put",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.q_per_channel_axis.default",
+      "display_name": "q_per_channel_axis",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.q_per_channel_scales.default",
+      "display_name": "q_per_channel_scales",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.q_per_channel_zero_points.default",
+      "display_name": "q_per_channel_zero_points",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.quantile.default",
+      "display_name": "quantile",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.quantile.scalar",
+      "display_name": "quantile",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.quantize_per_channel.default",
+      "display_name": "quantize_per_channel",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.quantize_per_tensor.default",
+      "display_name": "quantize_per_tensor",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.quantize_per_tensor.tensor_qparams",
+      "display_name": "quantize_per_tensor",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.quantize_per_tensor.tensors",
+      "display_name": "quantize_per_tensor",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.quantize_per_tensor_dynamic.default",
+      "display_name": "quantize_per_tensor_dynamic",
+      "category": "Quantized"
+    },
+    {
+      "target": "aten.quantized_batch_norm.default",
+      "display_name": "quantized_batch_norm",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.rad2deg.default",
+      "display_name": "rad2deg",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.rand.default",
+      "display_name": "rand",
+      "category": "Random"
+    },
+    {
+      "target": "aten.rand_like.default",
+      "display_name": "rand_like",
+      "category": "Random"
+    },
+    {
+      "target": "aten.randint.default",
+      "display_name": "randint",
+      "category": "Random"
+    },
+    {
+      "target": "aten.randn.default",
+      "display_name": "randn",
+      "category": "Random"
+    },
+    {
+      "target": "aten.ravel.default",
+      "display_name": "reshape",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.real.default",
+      "display_name": "real",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.reciprocal.default",
+      "display_name": "reciprocal",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.relu.default",
+      "display_name": "relu",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.relu6.default",
+      "display_name": "relu6",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.remainder.Scalar",
+      "display_name": "remainder",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.remainder.Scalar_Tensor",
+      "display_name": "remainder",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.remainder.Tensor",
+      "display_name": "remainder",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.remainder.default",
+      "display_name": "remainder",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.remainder.float",
+      "display_name": "remainder",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.remainder.float_int",
+      "display_name": "remainder",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.remainder.int",
+      "display_name": "remainder",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.remainder.int_float",
+      "display_name": "remainder",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.renorm.default",
+      "display_name": "renorm",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.repeat.default",
+      "display_name": "repeat",
+      "category": "View"
+    },
+    {
+      "target": "aten.repeat_interleave.Tensor",
+      "display_name": "repeat_interleave",
+      "category": "View"
+    },
+    {
+      "target": "aten.repeat_interleave.self_Tensor",
+      "display_name": "repeat_interleave",
+      "category": "View"
+    },
+    {
+      "target": "aten.repeat_interleave.self_int",
+      "display_name": "repeat_interleave",
+      "category": "View"
+    },
+    {
+      "target": "aten.reshape.default",
+      "display_name": "reshape",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.reshape_as.default",
+      "display_name": "reshape_as",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.resolve_conj.default",
+      "display_name": "resolve_conj",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.resolve_neg.default",
+      "display_name": "resolve_neg",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.rms_norm.default",
+      "display_name": "rms_norm",
+      "category": "Norm"
+    },
+    {
+      "target": "aten.roll.default",
+      "display_name": "roll",
+      "category": "View"
+    },
+    {
+      "target": "aten.rot90.default",
+      "display_name": "rot90",
+      "category": "View"
+    },
+    {
+      "target": "aten.round.Scalar",
+      "display_name": "round",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.round.decimals",
+      "display_name": "round",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.round.default",
+      "display_name": "round",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.round.float",
+      "display_name": "round",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.round.int",
+      "display_name": "round",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.rrelu.default",
+      "display_name": "rrelu",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.rsqrt.default",
+      "display_name": "rsqrt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.rsub.Scalar",
+      "display_name": "rsub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.rsub.Tensor",
+      "display_name": "rsub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.scatter.reduce",
+      "display_name": "scatter",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.scatter.src",
+      "display_name": "scatter",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.scatter.value",
+      "display_name": "scatter",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.scatter.value_reduce",
+      "display_name": "scatter",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.scatter_add.default",
+      "display_name": "scatter_add",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.scatter_reduce.two",
+      "display_name": "scatter_reduce",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.searchsorted.Scalar",
+      "display_name": "searchsorted",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.searchsorted.Tensor",
+      "display_name": "searchsorted",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.segment_reduce.default",
+      "display_name": "segment_reduce",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.select.int",
+      "display_name": "select",
+      "category": "View"
+    },
+    {
+      "target": "aten.select_copy.int",
+      "display_name": "select",
+      "category": "Select"
+    },
+    {
+      "target": "aten.select_scatter.default",
+      "display_name": "select_scatter",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.selu.default",
+      "display_name": "selu",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sgn.default",
+      "display_name": "sgn",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sigmoid.default",
+      "display_name": "sigmoid",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sigmoid_backward.default",
+      "display_name": "sigmoid_backward",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sign.default",
+      "display_name": "sign",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.signbit.default",
+      "display_name": "signbit",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.silu.default",
+      "display_name": "silu",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.silu_backward.default",
+      "display_name": "silu_backward",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sin.Scalar",
+      "display_name": "sin",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sin.complex",
+      "display_name": "sin",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sin.default",
+      "display_name": "sin",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sin.float",
+      "display_name": "sin",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sin.int",
+      "display_name": "sin",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sinc.default",
+      "display_name": "sinc",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sinh.Scalar",
+      "display_name": "sinh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sinh.complex",
+      "display_name": "sinh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sinh.default",
+      "display_name": "sinh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sinh.float",
+      "display_name": "sinh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sinh.int",
+      "display_name": "sinh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.slice.Tensor",
+      "display_name": "slice",
+      "category": "View"
+    },
+    {
+      "target": "aten.slice_copy.Tensor",
+      "display_name": "slice_copy",
+      "category": "Split"
+    },
+    {
+      "target": "aten.slice_inverse.default",
+      "display_name": "slice",
+      "category": "Split"
+    },
+    {
+      "target": "aten.slice_scatter.default",
+      "display_name": "slice_scatter",
+      "category": "Scatter"
+    },
+    {
+      "target": "aten.softmax.int",
+      "display_name": "softmax",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.softplus.default",
+      "display_name": "softplus",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.softshrink.default",
+      "display_name": "softshrink",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sort.Tensor",
+      "display_name": "sort",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.sort.bool",
+      "display_name": "sort",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.sort.default",
+      "display_name": "sort",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.sort.float",
+      "display_name": "sort",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.sort.int",
+      "display_name": "sort",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.sort.stable",
+      "display_name": "sort",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.special_airy_ai.default",
+      "display_name": "special_airy_ai",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_bessel_j0.default",
+      "display_name": "special_bessel_j0",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_bessel_j1.default",
+      "display_name": "special_bessel_j1",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_bessel_y0.default",
+      "display_name": "special_bessel_y0",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_bessel_y1.default",
+      "display_name": "special_bessel_y1",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_chebyshev_polynomial_t.default",
+      "display_name": "special_chebyshev_polynomial_t",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_chebyshev_polynomial_t.n_scalar",
+      "display_name": "special_chebyshev_polynomial_t",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_chebyshev_polynomial_t.x_scalar",
+      "display_name": "special_chebyshev_polynomial_t",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_chebyshev_polynomial_u.default",
+      "display_name": "special_chebyshev_polynomial_u",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_chebyshev_polynomial_u.n_scalar",
+      "display_name": "special_chebyshev_polynomial_u",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_chebyshev_polynomial_u.x_scalar",
+      "display_name": "special_chebyshev_polynomial_u",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_chebyshev_polynomial_v.default",
+      "display_name": "special_chebyshev_polynomial_v",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_chebyshev_polynomial_v.n_scalar",
+      "display_name": "special_chebyshev_polynomial_v",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_chebyshev_polynomial_v.x_scalar",
+      "display_name": "special_chebyshev_polynomial_v",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_chebyshev_polynomial_w.default",
+      "display_name": "special_chebyshev_polynomial_w",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_chebyshev_polynomial_w.n_scalar",
+      "display_name": "special_chebyshev_polynomial_w",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_chebyshev_polynomial_w.x_scalar",
+      "display_name": "special_chebyshev_polynomial_w",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_entr.default",
+      "display_name": "special_entr",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_erfcx.default",
+      "display_name": "special_erfcx",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_hermite_polynomial_h.default",
+      "display_name": "special_hermite_polynomial_h",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_hermite_polynomial_h.n_scalar",
+      "display_name": "special_hermite_polynomial_h",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_hermite_polynomial_h.x_scalar",
+      "display_name": "special_hermite_polynomial_h",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_hermite_polynomial_he.default",
+      "display_name": "special_hermite_polynomial_he",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_hermite_polynomial_he.n_scalar",
+      "display_name": "special_hermite_polynomial_he",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_hermite_polynomial_he.x_scalar",
+      "display_name": "special_hermite_polynomial_he",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_i0e.default",
+      "display_name": "special_i0e",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_i1.default",
+      "display_name": "special_i1",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_i1e.default",
+      "display_name": "special_i1e",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_laguerre_polynomial_l.default",
+      "display_name": "special_laguerre_polynomial_l",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_laguerre_polynomial_l.n_scalar",
+      "display_name": "special_laguerre_polynomial_l",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_laguerre_polynomial_l.x_scalar",
+      "display_name": "special_laguerre_polynomial_l",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_legendre_polynomial_p.default",
+      "display_name": "special_legendre_polynomial_p",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_legendre_polynomial_p.n_scalar",
+      "display_name": "special_legendre_polynomial_p",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_legendre_polynomial_p.x_scalar",
+      "display_name": "special_legendre_polynomial_p",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_log_ndtr.default",
+      "display_name": "special_log_ndtr",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_modified_bessel_i0.default",
+      "display_name": "special_modified_bessel_i0",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_modified_bessel_i1.default",
+      "display_name": "special_modified_bessel_i1",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_modified_bessel_k0.default",
+      "display_name": "special_modified_bessel_k0",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_modified_bessel_k1.default",
+      "display_name": "special_modified_bessel_k1",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_ndtr.default",
+      "display_name": "special_ndtr",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_ndtri.default",
+      "display_name": "special_ndtri",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_scaled_modified_bessel_k0.default",
+      "display_name": "special_scaled_modified_bessel_k0",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_scaled_modified_bessel_k1.default",
+      "display_name": "special_scaled_modified_bessel_k1",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_shifted_chebyshev_polynomial_t.default",
+      "display_name": "special_shifted_chebyshev_polynomial_t",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_shifted_chebyshev_polynomial_t.n_scalar",
+      "display_name": "special_shifted_chebyshev_polynomial_t",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_shifted_chebyshev_polynomial_t.x_scalar",
+      "display_name": "special_shifted_chebyshev_polynomial_t",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_shifted_chebyshev_polynomial_u.default",
+      "display_name": "special_shifted_chebyshev_polynomial_u",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_shifted_chebyshev_polynomial_u.n_scalar",
+      "display_name": "special_shifted_chebyshev_polynomial_u",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_shifted_chebyshev_polynomial_u.x_scalar",
+      "display_name": "special_shifted_chebyshev_polynomial_u",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_shifted_chebyshev_polynomial_v.default",
+      "display_name": "special_shifted_chebyshev_polynomial_v",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_shifted_chebyshev_polynomial_v.n_scalar",
+      "display_name": "special_shifted_chebyshev_polynomial_v",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_shifted_chebyshev_polynomial_v.x_scalar",
+      "display_name": "special_shifted_chebyshev_polynomial_v",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_shifted_chebyshev_polynomial_w.default",
+      "display_name": "special_shifted_chebyshev_polynomial_w",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_shifted_chebyshev_polynomial_w.n_scalar",
+      "display_name": "special_shifted_chebyshev_polynomial_w",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_shifted_chebyshev_polynomial_w.x_scalar",
+      "display_name": "special_shifted_chebyshev_polynomial_w",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_spherical_bessel_j0.default",
+      "display_name": "special_spherical_bessel_j0",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_xlog1py.default",
+      "display_name": "special_xlog1py",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_xlog1py.other_scalar",
+      "display_name": "special_xlog1py",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_xlog1py.self_scalar",
+      "display_name": "special_xlog1py",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_zeta.default",
+      "display_name": "special_zeta",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_zeta.other_scalar",
+      "display_name": "special_zeta",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.special_zeta.self_scalar",
+      "display_name": "special_zeta",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.split.Tensor",
+      "display_name": "split",
+      "category": "Split"
+    },
+    {
+      "target": "aten.split.default",
+      "display_name": "split",
+      "category": "Split"
+    },
+    {
+      "target": "aten.split.sizes",
+      "display_name": "split",
+      "category": "Split"
+    },
+    {
+      "target": "aten.split_copy.Tensor",
+      "display_name": "split_copy",
+      "category": "Split"
+    },
+    {
+      "target": "aten.split_with_sizes.default",
+      "display_name": "split",
+      "category": "Split"
+    },
+    {
+      "target": "aten.split_with_sizes_copy.default",
+      "display_name": "split_with_sizes_copy",
+      "category": "Split"
+    },
+    {
+      "target": "aten.sqrt.Scalar",
+      "display_name": "sqrt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sqrt.complex",
+      "display_name": "sqrt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sqrt.default",
+      "display_name": "sqrt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sqrt.float",
+      "display_name": "sqrt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sqrt.int",
+      "display_name": "sqrt",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.square.default",
+      "display_name": "square",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.squeeze.default",
+      "display_name": "squeeze",
+      "category": "View"
+    },
+    {
+      "target": "aten.squeeze.dim",
+      "display_name": "squeeze",
+      "category": "View"
+    },
+    {
+      "target": "aten.squeeze.dims",
+      "display_name": "squeeze",
+      "category": "View"
+    },
+    {
+      "target": "aten.squeeze_copy.default",
+      "display_name": "squeeze",
+      "category": "Squeeze"
+    },
+    {
+      "target": "aten.squeeze_copy.dim",
+      "display_name": "squeeze",
+      "category": "Squeeze"
+    },
+    {
+      "target": "aten.squeeze_copy.dims",
+      "display_name": "squeeze",
+      "category": "Squeeze"
+    },
+    {
+      "target": "aten.stack.default",
+      "display_name": "stack",
+      "category": "Concat"
+    },
+    {
+      "target": "aten.std.correction",
+      "display_name": "std",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.std.default",
+      "display_name": "std",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.std.dim",
+      "display_name": "std",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.std_mean.correction",
+      "display_name": "std_mean",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.std_mean.default",
+      "display_name": "std_mean",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.std_mean.dim",
+      "display_name": "std_mean",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.sub.Scalar",
+      "display_name": "sub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sub.Tensor",
+      "display_name": "sub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sub.complex",
+      "display_name": "sub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sub.complex_float",
+      "display_name": "sub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sub.complex_int",
+      "display_name": "sub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sub.default",
+      "display_name": "sub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sub.float",
+      "display_name": "sub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sub.float_complex",
+      "display_name": "sub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sub.float_int",
+      "display_name": "sub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sub.int",
+      "display_name": "sub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sub.int_complex",
+      "display_name": "sub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sub.int_float",
+      "display_name": "sub",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.sum.bool",
+      "display_name": "sum",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.sum.complex",
+      "display_name": "sum",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.sum.default",
+      "display_name": "reducesum",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.sum.dim_IntList",
+      "display_name": "reducesum",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.sum.float",
+      "display_name": "sum",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.sum.int",
+      "display_name": "sum",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.sum_to_size.default",
+      "display_name": "sum_to_size",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.swapaxes.default",
+      "display_name": "permute",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.swapdims.default",
+      "display_name": "permute",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.t.default",
+      "display_name": "permute",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.t_copy.default",
+      "display_name": "permute",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.take.default",
+      "display_name": "take",
+      "category": "Gather"
+    },
+    {
+      "target": "aten.take_along_dim.default",
+      "display_name": "take_along_dim",
+      "category": "Gather"
+    },
+    {
+      "target": "aten.tan.Scalar",
+      "display_name": "tan",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.tan.complex",
+      "display_name": "tan",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.tan.default",
+      "display_name": "tan",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.tan.float",
+      "display_name": "tan",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.tan.int",
+      "display_name": "tan",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.tanh.Scalar",
+      "display_name": "tanh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.tanh.complex",
+      "display_name": "tanh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.tanh.default",
+      "display_name": "tanh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.tanh.float",
+      "display_name": "tanh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.tanh.int",
+      "display_name": "tanh",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.tanh_backward.default",
+      "display_name": "tanh_backward",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.tensor_split.indices",
+      "display_name": "tensor_split",
+      "category": "Split"
+    },
+    {
+      "target": "aten.tensor_split.sections",
+      "display_name": "tensor_split",
+      "category": "Split"
+    },
+    {
+      "target": "aten.tensor_split.tensor_indices_or_sections",
+      "display_name": "tensor_split",
+      "category": "Split"
+    },
+    {
+      "target": "aten.threshold.default",
+      "display_name": "threshold",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.threshold_backward.default",
+      "display_name": "threshold_backward",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.tile.default",
+      "display_name": "tile",
+      "category": "View"
+    },
+    {
+      "target": "aten.to.dtype",
+      "display_name": "to",
+      "category": "Storage"
+    },
+    {
+      "target": "aten.topk.default",
+      "display_name": "topk",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.transpose.int",
+      "display_name": "permute",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.transpose_copy.int",
+      "display_name": "permute",
+      "category": "Transpose"
+    },
+    {
+      "target": "aten.trapezoid.dx",
+      "display_name": "trapezoid",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.trapezoid.x",
+      "display_name": "trapezoid",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.trapz.dx",
+      "display_name": "trapz",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.trapz.x",
+      "display_name": "trapz",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.tril.default",
+      "display_name": "tril",
+      "category": "View"
+    },
+    {
+      "target": "aten.triu.default",
+      "display_name": "triu",
+      "category": "View"
+    },
+    {
+      "target": "aten.true_divide.Scalar",
+      "display_name": "div",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.true_divide.Tensor",
+      "display_name": "div",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.trunc.default",
+      "display_name": "trunc",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.unbind.int",
+      "display_name": "unbind",
+      "category": "Split"
+    },
+    {
+      "target": "aten.unbind_copy.int",
+      "display_name": "unbind_copy",
+      "category": "Split"
+    },
+    {
+      "target": "aten.unflatten.int",
+      "display_name": "unflatten",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.unfold.default",
+      "display_name": "unfold",
+      "category": "View"
+    },
+    {
+      "target": "aten.unfold_copy.default",
+      "display_name": "unfold_copy",
+      "category": "View"
+    },
+    {
+      "target": "aten.unique_consecutive.default",
+      "display_name": "unique_consecutive",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.unique_dim.default",
+      "display_name": "unique_dim",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.unique_dim_consecutive.default",
+      "display_name": "unique_dim_consecutive",
+      "category": "Sort"
+    },
+    {
+      "target": "aten.unsafe_chunk.default",
+      "display_name": "unsafe_chunk",
+      "category": "Split"
+    },
+    {
+      "target": "aten.unsafe_split.Tensor",
+      "display_name": "unsafe_split",
+      "category": "Split"
+    },
+    {
+      "target": "aten.unsafe_split_with_sizes.default",
+      "display_name": "unsafe_split_with_sizes",
+      "category": "Split"
+    },
+    {
+      "target": "aten.unsqueeze.default",
+      "display_name": "unsqueeze",
+      "category": "View"
+    },
+    {
+      "target": "aten.unsqueeze_copy.default",
+      "display_name": "unsqueeze_copy",
+      "category": "View"
+    },
+    {
+      "target": "aten.var.correction",
+      "display_name": "var",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.var.default",
+      "display_name": "var",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.var.dim",
+      "display_name": "var",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.var_mean.correction",
+      "display_name": "var_mean",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.var_mean.default",
+      "display_name": "var_mean",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.var_mean.dim",
+      "display_name": "var_mean",
+      "category": "Reduce"
+    },
+    {
+      "target": "aten.vdot.default",
+      "display_name": "vdot",
+      "category": "MatMul"
+    },
+    {
+      "target": "aten.view.default",
+      "display_name": "reshape",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.view.dtype",
+      "display_name": "view",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.view_as.default",
+      "display_name": "view_as",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.view_as_complex.default",
+      "display_name": "view_as_complex",
+      "category": "View"
+    },
+    {
+      "target": "aten.view_as_complex_copy.default",
+      "display_name": "view_as_complex_copy",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.view_as_real.default",
+      "display_name": "view_as_real",
+      "category": "View"
+    },
+    {
+      "target": "aten.view_as_real_copy.default",
+      "display_name": "view_as_real_copy",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.view_copy.default",
+      "display_name": "reshape",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.view_copy.dtype",
+      "display_name": "view_copy",
+      "category": "Reshape"
+    },
+    {
+      "target": "aten.vsplit.array",
+      "display_name": "vsplit",
+      "category": "Split"
+    },
+    {
+      "target": "aten.vsplit.int",
+      "display_name": "vsplit",
+      "category": "Split"
+    },
+    {
+      "target": "aten.vstack.default",
+      "display_name": "vstack",
+      "category": "Concat"
+    },
+    {
+      "target": "aten.where.Scalar",
+      "display_name": "where",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.where.ScalarOther",
+      "display_name": "where",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.where.ScalarSelf",
+      "display_name": "where",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.where.default",
+      "display_name": "where",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.where.self",
+      "display_name": "where",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.xlogy.Scalar_Other",
+      "display_name": "xlogy",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.xlogy.Scalar_Self",
+      "display_name": "xlogy",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.xlogy.Tensor",
+      "display_name": "xlogy",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.zero.default",
+      "display_name": "zero",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.zeros.default",
+      "display_name": "zeros",
+      "category": "Elementwise"
+    },
+    {
+      "target": "aten.zeros_like.default",
+      "display_name": "zeros_like",
+      "category": "Elementwise"
+    }
+  ],
+  "versions": {
+    "2": [
+      "aten.__and__.Scalar",
+      "aten.__and__.Tensor",
+      "aten.__and__.bool",
+      "aten.__and__.int",
+      "aten.__lshift__.Scalar",
+      "aten.__lshift__.Tensor",
+      "aten.__lshift__.int",
+      "aten.__not__.default",
+      "aten.__or__.Scalar",
+      "aten.__or__.Tensor",
+      "aten.__or__.bool",
+      "aten.__or__.int",
+      "aten.__round_to_zero_floordiv.int",
+      "aten.__rshift__.Scalar",
+      "aten.__rshift__.Tensor",
+      "aten.__rshift__.int",
+      "aten.__xor__.Scalar",
+      "aten.__xor__.Tensor",
+      "aten.__xor__.bool",
+      "aten.__xor__.int",
+      "aten._conj.default",
+      "aten._conj_physical.default",
+      "aten._foreach_abs.default",
+      "aten._foreach_acos.default",
+      "aten._foreach_add.List",
+      "aten._foreach_add.Scalar",
+      "aten._foreach_add.ScalarList",
+      "aten._foreach_add.Tensor",
+      "aten._foreach_addcdiv.Scalar",
+      "aten._foreach_addcdiv.ScalarList",
+      "aten._foreach_addcdiv.Tensor",
+      "aten._foreach_addcmul.Scalar",
+      "aten._foreach_addcmul.ScalarList",
+      "aten._foreach_addcmul.Tensor",
+      "aten._foreach_asin.default",
+      "aten._foreach_atan.default",
+      "aten._foreach_ceil.default",
+      "aten._foreach_clamp_max.List",
+      "aten._foreach_clamp_max.Scalar",
+      "aten._foreach_clamp_max.ScalarList",
+      "aten._foreach_clamp_min.List",
+      "aten._foreach_clamp_min.Scalar",
+      "aten._foreach_clamp_min.ScalarList",
+      "aten._foreach_cos.default",
+      "aten._foreach_cosh.default",
+      "aten._foreach_div.List",
+      "aten._foreach_div.Scalar",
+      "aten._foreach_div.ScalarList",
+      "aten._foreach_div.Tensor",
+      "aten._foreach_erf.default",
+      "aten._foreach_erfc.default",
+      "aten._foreach_exp.default",
+      "aten._foreach_expm1.default",
+      "aten._foreach_floor.default",
+      "aten._foreach_frac.default",
+      "aten._foreach_lerp.List",
+      "aten._foreach_lerp.Scalar",
+      "aten._foreach_lerp.ScalarList",
+      "aten._foreach_lgamma.default",
+      "aten._foreach_log.default",
+      "aten._foreach_log10.default",
+      "aten._foreach_log1p.default",
+      "aten._foreach_log2.default",
+      "aten._foreach_maximum.List",
+      "aten._foreach_maximum.Scalar",
+      "aten._foreach_maximum.ScalarList",
+      "aten._foreach_minimum.List",
+      "aten._foreach_minimum.Scalar",
+      "aten._foreach_minimum.ScalarList",
+      "aten._foreach_mul.List",
+      "aten._foreach_mul.Scalar",
+      "aten._foreach_mul.ScalarList",
+      "aten._foreach_mul.Tensor",
+      "aten._foreach_neg.default",
+      "aten._foreach_pow.List",
+      "aten._foreach_pow.Scalar",
+      "aten._foreach_pow.ScalarAndTensor",
+      "aten._foreach_pow.ScalarList",
+      "aten._foreach_reciprocal.default",
+      "aten._foreach_round.default",
+      "aten._foreach_rsqrt.default",
+      "aten._foreach_sigmoid.default",
+      "aten._foreach_sign.default",
+      "aten._foreach_sin.default",
+      "aten._foreach_sinh.default",
+      "aten._foreach_sqrt.default",
+      "aten._foreach_sub.List",
+      "aten._foreach_sub.Scalar",
+      "aten._foreach_sub.ScalarList",
+      "aten._foreach_tan.default",
+      "aten._foreach_tanh.default",
+      "aten._foreach_trunc.default",
+      "aten._foreach_zero.default",
+      "aten.abs.default",
+      "aten.acos.Scalar",
+      "aten.acos.complex",
+      "aten.acos.default",
+      "aten.acos.float",
+      "aten.acos.int",
+      "aten.acosh.Scalar",
+      "aten.acosh.complex",
+      "aten.acosh.default",
+      "aten.acosh.float",
+      "aten.acosh.int",
+      "aten.add.Scalar",
+      "aten.add.Tensor",
+      "aten.add.complex",
+      "aten.add.complex_float",
+      "aten.add.complex_int",
+      "aten.add.default",
+      "aten.add.float",
+      "aten.add.float_complex",
+      "aten.add.float_int",
+      "aten.add.int",
+      "aten.add.int_complex",
+      "aten.add.int_float",
+      "aten.addcdiv.default",
+      "aten.addcmul.default",
+      "aten.angle.Scalar",
+      "aten.angle.complex",
+      "aten.angle.default",
+      "aten.angle.float",
+      "aten.angle.int",
+      "aten.asin.Scalar",
+      "aten.asin.complex",
+      "aten.asin.default",
+      "aten.asin.float",
+      "aten.asin.int",
+      "aten.asinh.Scalar",
+      "aten.asinh.complex",
+      "aten.asinh.default",
+      "aten.asinh.float",
+      "aten.asinh.int",
+      "aten.atan.Scalar",
+      "aten.atan.complex",
+      "aten.atan.default",
+      "aten.atan.float",
+      "aten.atan.int",
+      "aten.atan2.Scalar_Scalar",
+      "aten.atan2.default",
+      "aten.atan2.float",
+      "aten.atan2.float_int",
+      "aten.atan2.int",
+      "aten.atan2.int_float",
+      "aten.atanh.Scalar",
+      "aten.atanh.complex",
+      "aten.atanh.default",
+      "aten.atanh.float",
+      "aten.atanh.int",
+      "aten.bitwise_and.Scalar",
+      "aten.bitwise_and.Scalar_Tensor",
+      "aten.bitwise_and.Tensor",
+      "aten.bitwise_left_shift.Scalar_Tensor",
+      "aten.bitwise_left_shift.Tensor",
+      "aten.bitwise_left_shift.Tensor_Scalar",
+      "aten.bitwise_not.default",
+      "aten.bitwise_or.Scalar",
+      "aten.bitwise_or.Scalar_Tensor",
+      "aten.bitwise_or.Tensor",
+      "aten.bitwise_right_shift.Scalar_Tensor",
+      "aten.bitwise_right_shift.Tensor",
+      "aten.bitwise_right_shift.Tensor_Scalar",
+      "aten.bitwise_xor.Scalar",
+      "aten.bitwise_xor.Scalar_Tensor",
+      "aten.bitwise_xor.Tensor",
+      "aten.ceil.Scalar",
+      "aten.ceil.default",
+      "aten.ceil.float",
+      "aten.ceil.int",
+      "aten.celu.default",
+      "aten.clamp.Tensor",
+      "aten.clamp.default",
+      "aten.clamp_max.Tensor",
+      "aten.clamp_max.default",
+      "aten.clamp_min.Tensor",
+      "aten.clamp_min.default",
+      "aten.complex.default",
+      "aten.conj.default",
+      "aten.conj_physical.default",
+      "aten.copysign.Scalar",
+      "aten.copysign.Tensor",
+      "aten.copysign.default",
+      "aten.copysign.float",
+      "aten.copysign.float_int",
+      "aten.copysign.int",
+      "aten.copysign.int_float",
+      "aten.cos.Scalar",
+      "aten.cos.complex",
+      "aten.cos.default",
+      "aten.cos.float",
+      "aten.cos.int",
+      "aten.cosh.Scalar",
+      "aten.cosh.complex",
+      "aten.cosh.default",
+      "aten.cosh.float",
+      "aten.cosh.int",
+      "aten.deg2rad.default",
+      "aten.digamma.default",
+      "aten.div.Scalar",
+      "aten.div.Scalar_mode",
+      "aten.div.Tensor",
+      "aten.div.Tensor_mode",
+      "aten.div.complex",
+      "aten.div.default",
+      "aten.div.float",
+      "aten.div.int",
+      "aten.elu.default",
+      "aten.eq.Scalar",
+      "aten.eq.Tensor",
+      "aten.eq.bool",
+      "aten.eq.complex",
+      "aten.eq.complex_float",
+      "aten.eq.default",
+      "aten.eq.float",
+      "aten.eq.float_complex",
+      "aten.eq.float_int",
+      "aten.eq.int",
+      "aten.eq.int_float",
+      "aten.erf.Scalar",
+      "aten.erf.default",
+      "aten.erf.float",
+      "aten.erf.int",
+      "aten.erfc.Scalar",
+      "aten.erfc.default",
+      "aten.erfc.float",
+      "aten.erfc.int",
+      "aten.erfinv.default",
+      "aten.exp.Scalar",
+      "aten.exp.complex",
+      "aten.exp.default",
+      "aten.exp.float",
+      "aten.exp.int",
+      "aten.exp2.default",
+      "aten.expm1.Scalar",
+      "aten.expm1.default",
+      "aten.expm1.float",
+      "aten.expm1.int",
+      "aten.fill.Scalar",
+      "aten.fill.Tensor",
+      "aten.float_power.Scalar",
+      "aten.float_power.Tensor_Scalar",
+      "aten.float_power.Tensor_Tensor",
+      "aten.floor.Scalar",
+      "aten.floor.default",
+      "aten.floor.float",
+      "aten.floor.int",
+      "aten.floor_divide.Scalar",
+      "aten.floor_divide.default",
+      "aten.fmax.default",
+      "aten.fmin.default",
+      "aten.fmod.Scalar",
+      "aten.fmod.Tensor",
+      "aten.fmod.default",
+      "aten.fmod.float",
+      "aten.fmod.float_int",
+      "aten.fmod.int",
+      "aten.fmod.int_float",
+      "aten.frac.default",
+      "aten.frexp.Tensor",
+      "aten.frexp.default",
+      "aten.gcd.default",
+      "aten.gcd.int",
+      "aten.ge.Scalar",
+      "aten.ge.Tensor",
+      "aten.ge.default",
+      "aten.ge.float",
+      "aten.ge.float_int",
+      "aten.ge.int",
+      "aten.ge.int_float",
+      "aten.gelu.default",
+      "aten.gelu_backward.default",
+      "aten.glu.default",
+      "aten.gt.Scalar",
+      "aten.gt.Tensor",
+      "aten.gt.default",
+      "aten.gt.float",
+      "aten.gt.float_int",
+      "aten.gt.int",
+      "aten.gt.int_float",
+      "aten.hardshrink.default",
+      "aten.hardsigmoid.default",
+      "aten.hardswish.default",
+      "aten.hardtanh.default",
+      "aten.heaviside.default",
+      "aten.hypot.default",
+      "aten.i0.default",
+      "aten.igamma.default",
+      "aten.igammac.default",
+      "aten.imag.default",
+      "aten.isclose.default",
+      "aten.isfinite.complex",
+      "aten.isfinite.default",
+      "aten.isfinite.float",
+      "aten.isinf.complex",
+      "aten.isinf.default",
+      "aten.isinf.float",
+      "aten.isnan.complex",
+      "aten.isnan.default",
+      "aten.isnan.float",
+      "aten.isneginf.default",
+      "aten.isposinf.default",
+      "aten.isreal.default",
+      "aten.lcm.default",
+      "aten.ldexp.Tensor",
+      "aten.ldexp.default",
+      "aten.le.Scalar",
+      "aten.le.Tensor",
+      "aten.le.default",
+      "aten.le.float",
+      "aten.le.float_int",
+      "aten.le.int",
+      "aten.le.int_float",
+      "aten.leaky_relu.default",
+      "aten.lerp.Scalar",
+      "aten.lerp.Tensor",
+      "aten.lgamma.Scalar",
+      "aten.lgamma.default",
+      "aten.lgamma.float",
+      "aten.lgamma.int",
+      "aten.log.Scalar",
+      "aten.log.Scalar_Scalar",
+      "aten.log.complex",
+      "aten.log.complex_complex",
+      "aten.log.complex_float",
+      "aten.log.complex_int",
+      "aten.log.default",
+      "aten.log.float",
+      "aten.log.float_complex",
+      "aten.log.float_float",
+      "aten.log.float_int",
+      "aten.log.int",
+      "aten.log.int_complex",
+      "aten.log.int_float",
+      "aten.log.int_int",
+      "aten.log10.Scalar",
+      "aten.log10.complex",
+      "aten.log10.default",
+      "aten.log10.float",
+      "aten.log10.int",
+      "aten.log1p.Scalar",
+      "aten.log1p.default",
+      "aten.log1p.float",
+      "aten.log1p.int",
+      "aten.log2.default",
+      "aten.log_sigmoid.default",
+      "aten.logaddexp.default",
+      "aten.logaddexp2.default",
+      "aten.logical_and.default",
+      "aten.logical_not.default",
+      "aten.logical_or.default",
+      "aten.logical_xor.default",
+      "aten.logit.default",
+      "aten.logit_backward.default",
+      "aten.lt.Scalar",
+      "aten.lt.Tensor",
+      "aten.lt.default",
+      "aten.lt.float",
+      "aten.lt.float_int",
+      "aten.lt.int",
+      "aten.lt.int_float",
+      "aten.masked_fill.Scalar",
+      "aten.masked_fill.Tensor",
+      "aten.max.other",
+      "aten.maximum.default",
+      "aten.min.other",
+      "aten.minimum.default",
+      "aten.mish.default",
+      "aten.mul.Scalar",
+      "aten.mul.Tensor",
+      "aten.mul.complex",
+      "aten.mul.complex_float",
+      "aten.mul.complex_int",
+      "aten.mul.default",
+      "aten.mul.float",
+      "aten.mul.float_complex",
+      "aten.mul.float_int",
+      "aten.mul.int",
+      "aten.mul.int_complex",
+      "aten.mul.int_float",
+      "aten.mvlgamma.default",
+      "aten.nan_to_num.default",
+      "aten.native_dropout_backward.default",
+      "aten.ne.Scalar",
+      "aten.ne.Tensor",
+      "aten.ne.bool",
+      "aten.ne.complex",
+      "aten.ne.complex_float",
+      "aten.ne.default",
+      "aten.ne.float",
+      "aten.ne.float_complex",
+      "aten.ne.float_int",
+      "aten.ne.int",
+      "aten.ne.int_float",
+      "aten.neg.Scalar",
+      "aten.neg.complex",
+      "aten.neg.default",
+      "aten.neg.float",
+      "aten.neg.int",
+      "aten.nextafter.default",
+      "aten.polar.Scalar_Scalar",
+      "aten.polar.default",
+      "aten.polar.float",
+      "aten.polar.float_int",
+      "aten.polar.int",
+      "aten.polar.int_float",
+      "aten.polygamma.default",
+      "aten.pow.Scalar",
+      "aten.pow.Scalar_Scalar",
+      "aten.pow.Tensor_Scalar",
+      "aten.pow.Tensor_Tensor",
+      "aten.pow.complex",
+      "aten.pow.complex_float",
+      "aten.pow.float",
+      "aten.pow.float_complex",
+      "aten.pow.float_int",
+      "aten.pow.int",
+      "aten.pow.int_float",
+      "aten.pow.int_to_int",
+      "aten.rad2deg.default",
+      "aten.real.default",
+      "aten.reciprocal.default",
+      "aten.relu.default",
+      "aten.relu6.default",
+      "aten.remainder.Scalar",
+      "aten.remainder.Scalar_Tensor",
+      "aten.remainder.Tensor",
+      "aten.remainder.default",
+      "aten.remainder.float",
+      "aten.remainder.float_int",
+      "aten.remainder.int",
+      "aten.remainder.int_float",
+      "aten.resolve_conj.default",
+      "aten.resolve_neg.default",
+      "aten.round.Scalar",
+      "aten.round.decimals",
+      "aten.round.default",
+      "aten.round.float",
+      "aten.round.int",
+      "aten.rrelu.default",
+      "aten.rsqrt.default",
+      "aten.rsub.Scalar",
+      "aten.rsub.Tensor",
+      "aten.selu.default",
+      "aten.sgn.default",
+      "aten.sigmoid.default",
+      "aten.sigmoid_backward.default",
+      "aten.sign.default",
+      "aten.signbit.default",
+      "aten.silu.default",
+      "aten.silu_backward.default",
+      "aten.sin.Scalar",
+      "aten.sin.complex",
+      "aten.sin.default",
+      "aten.sin.float",
+      "aten.sin.int",
+      "aten.sinc.default",
+      "aten.sinh.Scalar",
+      "aten.sinh.complex",
+      "aten.sinh.default",
+      "aten.sinh.float",
+      "aten.sinh.int",
+      "aten.softplus.default",
+      "aten.softshrink.default",
+      "aten.special_airy_ai.default",
+      "aten.special_bessel_j0.default",
+      "aten.special_bessel_j1.default",
+      "aten.special_bessel_y0.default",
+      "aten.special_bessel_y1.default",
+      "aten.special_chebyshev_polynomial_t.default",
+      "aten.special_chebyshev_polynomial_t.n_scalar",
+      "aten.special_chebyshev_polynomial_t.x_scalar",
+      "aten.special_chebyshev_polynomial_u.default",
+      "aten.special_chebyshev_polynomial_u.n_scalar",
+      "aten.special_chebyshev_polynomial_u.x_scalar",
+      "aten.special_chebyshev_polynomial_v.default",
+      "aten.special_chebyshev_polynomial_v.n_scalar",
+      "aten.special_chebyshev_polynomial_v.x_scalar",
+      "aten.special_chebyshev_polynomial_w.default",
+      "aten.special_chebyshev_polynomial_w.n_scalar",
+      "aten.special_chebyshev_polynomial_w.x_scalar",
+      "aten.special_entr.default",
+      "aten.special_erfcx.default",
+      "aten.special_hermite_polynomial_h.default",
+      "aten.special_hermite_polynomial_h.n_scalar",
+      "aten.special_hermite_polynomial_h.x_scalar",
+      "aten.special_hermite_polynomial_he.default",
+      "aten.special_hermite_polynomial_he.n_scalar",
+      "aten.special_hermite_polynomial_he.x_scalar",
+      "aten.special_i0e.default",
+      "aten.special_i1.default",
+      "aten.special_i1e.default",
+      "aten.special_laguerre_polynomial_l.default",
+      "aten.special_laguerre_polynomial_l.n_scalar",
+      "aten.special_laguerre_polynomial_l.x_scalar",
+      "aten.special_legendre_polynomial_p.default",
+      "aten.special_legendre_polynomial_p.n_scalar",
+      "aten.special_legendre_polynomial_p.x_scalar",
+      "aten.special_log_ndtr.default",
+      "aten.special_modified_bessel_i0.default",
+      "aten.special_modified_bessel_i1.default",
+      "aten.special_modified_bessel_k0.default",
+      "aten.special_modified_bessel_k1.default",
+      "aten.special_ndtr.default",
+      "aten.special_ndtri.default",
+      "aten.special_scaled_modified_bessel_k0.default",
+      "aten.special_scaled_modified_bessel_k1.default",
+      "aten.special_shifted_chebyshev_polynomial_t.default",
+      "aten.special_shifted_chebyshev_polynomial_t.n_scalar",
+      "aten.special_shifted_chebyshev_polynomial_t.x_scalar",
+      "aten.special_shifted_chebyshev_polynomial_u.default",
+      "aten.special_shifted_chebyshev_polynomial_u.n_scalar",
+      "aten.special_shifted_chebyshev_polynomial_u.x_scalar",
+      "aten.special_shifted_chebyshev_polynomial_v.default",
+      "aten.special_shifted_chebyshev_polynomial_v.n_scalar",
+      "aten.special_shifted_chebyshev_polynomial_v.x_scalar",
+      "aten.special_shifted_chebyshev_polynomial_w.default",
+      "aten.special_shifted_chebyshev_polynomial_w.n_scalar",
+      "aten.special_shifted_chebyshev_polynomial_w.x_scalar",
+      "aten.special_spherical_bessel_j0.default",
+      "aten.special_xlog1py.default",
+      "aten.special_xlog1py.other_scalar",
+      "aten.special_xlog1py.self_scalar",
+      "aten.special_zeta.default",
+      "aten.special_zeta.other_scalar",
+      "aten.special_zeta.self_scalar",
+      "aten.sqrt.Scalar",
+      "aten.sqrt.complex",
+      "aten.sqrt.default",
+      "aten.sqrt.float",
+      "aten.sqrt.int",
+      "aten.square.default",
+      "aten.sub.Scalar",
+      "aten.sub.Tensor",
+      "aten.sub.complex",
+      "aten.sub.complex_float",
+      "aten.sub.complex_int",
+      "aten.sub.default",
+      "aten.sub.float",
+      "aten.sub.float_complex",
+      "aten.sub.float_int",
+      "aten.sub.int",
+      "aten.sub.int_complex",
+      "aten.sub.int_float",
+      "aten.tan.Scalar",
+      "aten.tan.complex",
+      "aten.tan.default",
+      "aten.tan.float",
+      "aten.tan.int",
+      "aten.tanh.Scalar",
+      "aten.tanh.complex",
+      "aten.tanh.default",
+      "aten.tanh.float",
+      "aten.tanh.int",
+      "aten.tanh_backward.default",
+      "aten.threshold.default",
+      "aten.threshold_backward.default",
+      "aten.trunc.default",
+      "aten.where.Scalar",
+      "aten.where.ScalarOther",
+      "aten.where.ScalarSelf",
+      "aten.where.default",
+      "aten.where.self",
+      "aten.xlogy.Scalar_Other",
+      "aten.xlogy.Scalar_Self",
+      "aten.xlogy.Tensor",
+      "aten.zero.default",
+      "aten.broadcast_tensors.default",
+      "aten.broadcast_to.default",
+      "aten.cartesian_prod.default",
+      "aten.expand.default",
+      "aten.expand_as.default",
+      "aten.expand_copy.default",
+      "aten.meshgrid.default",
+      "aten.meshgrid.indexing",
+      "aten._aminmax.default",
+      "aten._aminmax.dim",
+      "aten._foreach_max.default",
+      "aten._foreach_norm.Scalar",
+      "aten._log_softmax.default",
+      "aten._logcumsumexp.default",
+      "aten._softmax.default",
+      "aten.all.bool",
+      "aten.all.default",
+      "aten.all.dim",
+      "aten.all.dims",
+      "aten.all.float",
+      "aten.all.int",
+      "aten.amax.default",
+      "aten.amin.default",
+      "aten.aminmax.default",
+      "aten.any.bool",
+      "aten.any.default",
+      "aten.any.dim",
+      "aten.any.dims",
+      "aten.any.float",
+      "aten.any.int",
+      "aten.argmax.default",
+      "aten.argmin.default",
+      "aten.count_nonzero.default",
+      "aten.count_nonzero.dim_IntList",
+      "aten.cummax.default",
+      "aten.cummin.default",
+      "aten.cumprod.default",
+      "aten.cumsum.default",
+      "aten.cumulative_trapezoid.dx",
+      "aten.cumulative_trapezoid.x",
+      "aten.dist.default",
+      "aten.kthvalue.default",
+      "aten.linalg_vector_norm.default",
+      "aten.log_softmax.int",
+      "aten.logcumsumexp.default",
+      "aten.logsumexp.default",
+      "aten.max.default",
+      "aten.max.dim",
+      "aten.mean.default",
+      "aten.mean.dim",
+      "aten.median.default",
+      "aten.median.dim",
+      "aten.min.default",
+      "aten.min.dim",
+      "aten.mode.default",
+      "aten.nanmean.default",
+      "aten.nanmedian.default",
+      "aten.nanmedian.dim",
+      "aten.nansum.default",
+      "aten.norm.Scalar",
+      "aten.norm.ScalarOpt_dim",
+      "aten.norm.ScalarOpt_dim_dtype",
+      "aten.norm.ScalarOpt_dtype",
+      "aten.prod.default",
+      "aten.prod.dim_int",
+      "aten.segment_reduce.default",
+      "aten.softmax.int",
+      "aten.std.correction",
+      "aten.std.default",
+      "aten.std.dim",
+      "aten.std_mean.correction",
+      "aten.std_mean.default",
+      "aten.std_mean.dim",
+      "aten.sum.bool",
+      "aten.sum.complex",
+      "aten.sum.default",
+      "aten.sum.dim_IntList",
+      "aten.sum.float",
+      "aten.sum.int",
+      "aten.sum_to_size.default",
+      "aten.topk.default",
+      "aten.trapezoid.dx",
+      "aten.trapezoid.x",
+      "aten.trapz.dx",
+      "aten.trapz.x",
+      "aten.var.correction",
+      "aten.var.default",
+      "aten.var.dim",
+      "aten.var_mean.correction",
+      "aten.var_mean.default",
+      "aten.var_mean.dim",
+      "aten._reshape_alias.default",
+      "aten._reshape_alias_copy.default",
+      "aten._unsafe_view.default",
+      "aten.atleast_1d.Sequence",
+      "aten.atleast_1d.default",
+      "aten.atleast_2d.Sequence",
+      "aten.atleast_2d.default",
+      "aten.atleast_3d.Sequence",
+      "aten.atleast_3d.default",
+      "aten.flatten.using_ints",
+      "aten.ravel.default",
+      "aten.reshape.default",
+      "aten.reshape_as.default",
+      "aten.unflatten.int",
+      "aten.view.default",
+      "aten.view.dtype",
+      "aten.view_as.default",
+      "aten.view_as_complex_copy.default",
+      "aten.view_as_real_copy.default",
+      "aten.view_copy.default",
+      "aten.view_copy.dtype",
+      "aten.mH.a",
+      "aten.mH.default",
+      "aten.mT.a",
+      "aten.mT.default",
+      "aten.matrix_H.a",
+      "aten.matrix_H.default",
+      "aten.movedim.int",
+      "aten.movedim.intlist",
+      "aten.numpy_T.a",
+      "aten.numpy_T.default",
+      "aten.permute.default",
+      "aten.permute_copy.default",
+      "aten.t.default",
+      "aten.t_copy.default",
+      "aten.transpose.int",
+      "aten.transpose_copy.int",
+      "aten._stack.default",
+      "aten.block_diag.default",
+      "aten.cat.default",
+      "aten.column_stack.default",
+      "aten.dstack.default",
+      "aten.hstack.default",
+      "aten.stack.default",
+      "aten.vstack.default",
+      "aten.chunk.default",
+      "aten.dsplit.array",
+      "aten.dsplit.int",
+      "aten.hsplit.array",
+      "aten.hsplit.int",
+      "aten.split.Tensor",
+      "aten.split.default",
+      "aten.split.sizes",
+      "aten.split_copy.Tensor",
+      "aten.split_with_sizes.default",
+      "aten.split_with_sizes_copy.default",
+      "aten.tensor_split.indices",
+      "aten.tensor_split.sections",
+      "aten.tensor_split.tensor_indices_or_sections",
+      "aten.unbind.int",
+      "aten.unbind_copy.int",
+      "aten.unsafe_chunk.default",
+      "aten.unsafe_split.Tensor",
+      "aten.unsafe_split_with_sizes.default",
+      "aten.vsplit.array",
+      "aten.vsplit.int",
+      "aten._embedding_bag.default",
+      "aten.embedding.default",
+      "aten.embedding_bag.default",
+      "aten.embedding_bag.padding_idx",
+      "aten.gather.default",
+      "aten.index.Tensor",
+      "aten.index.Tensor_hacked_twin",
+      "aten.index.list_Tensor",
+      "aten.index_select.default",
+      "aten.masked_select.default",
+      "aten.take.default",
+      "aten.take_along_dim.default",
+      "aten.as_strided_scatter.default",
+      "aten.index_add.default",
+      "aten.index_copy.default",
+      "aten.index_fill.int_Scalar",
+      "aten.index_fill.int_Tensor",
+      "aten.index_put.default",
+      "aten.index_put.hacked_twin",
+      "aten.index_reduce.default",
+      "aten.masked_scatter.default",
+      "aten.one_hot.default",
+      "aten.put.default",
+      "aten.scatter.reduce",
+      "aten.scatter.src",
+      "aten.scatter.value",
+      "aten.scatter.value_reduce",
+      "aten.scatter_add.default",
+      "aten.scatter_reduce.two",
+      "aten.select_scatter.default",
+      "aten.slice_scatter.default",
+      "aten.alias.default",
+      "aten.clone.default",
+      "aten.contiguous.default",
+      "aten.detach.default",
+      "aten.diag.default",
+      "aten.diag_embed.default",
+      "aten.diagflat.default",
+      "aten.diagonal.default",
+      "aten.diagonal_copy.default",
+      "aten.diff.default",
+      "aten.flip.default",
+      "aten.fliplr.default",
+      "aten.flipud.default",
+      "aten.narrow.Tensor",
+      "aten.narrow.default",
+      "aten.narrow_copy.default",
+      "aten.repeat.default",
+      "aten.repeat_interleave.Tensor",
+      "aten.repeat_interleave.self_Tensor",
+      "aten.repeat_interleave.self_int",
+      "aten.roll.default",
+      "aten.rot90.default",
+      "aten.select.int",
+      "aten.select_copy.int",
+      "aten.slice.Tensor",
+      "aten.slice_copy.Tensor",
+      "aten.slice_inverse.default",
+      "aten.squeeze.default",
+      "aten.squeeze.dim",
+      "aten.squeeze.dims",
+      "aten.squeeze_copy.default",
+      "aten.squeeze_copy.dim",
+      "aten.squeeze_copy.dims",
+      "aten.tile.default",
+      "aten.tril.default",
+      "aten.triu.default",
+      "aten.unfold.default",
+      "aten.unfold_copy.default",
+      "aten.unsqueeze.default",
+      "aten.unsqueeze_copy.default",
+      "aten.view_as_complex.default",
+      "aten.view_as_real.default",
+      "aten._unique.default",
+      "aten._unique2.default",
+      "aten.argsort.default",
+      "aten.argsort.stable",
+      "aten.argwhere.default",
+      "aten.isin.Scalar_Tensor",
+      "aten.isin.Tensor_Scalar",
+      "aten.isin.Tensor_Tensor",
+      "aten.msort.default",
+      "aten.nanquantile.default",
+      "aten.nanquantile.scalar",
+      "aten.nonzero.default",
+      "aten.nonzero_static.default",
+      "aten.quantile.default",
+      "aten.quantile.scalar",
+      "aten.searchsorted.Scalar",
+      "aten.searchsorted.Tensor",
+      "aten.sort.Tensor",
+      "aten.sort.bool",
+      "aten.sort.default",
+      "aten.sort.float",
+      "aten.sort.int",
+      "aten.sort.stable",
+      "aten.unique_consecutive.default",
+      "aten.unique_dim.default",
+      "aten.unique_dim_consecutive.default",
+      "aten._batch_norm_impl_index.default",
+      "aten._batch_norm_no_update.default",
+      "aten._batch_norm_with_update.default",
+      "aten._batch_norm_with_update_functional.default",
+      "aten._native_batch_norm_legit.default",
+      "aten._native_batch_norm_legit.no_stats",
+      "aten._native_batch_norm_legit_functional.default",
+      "aten._native_batch_norm_legit_no_training.default",
+      "aten._weight_norm.default",
+      "aten._weight_norm_interface.default",
+      "aten.batch_norm.default",
+      "aten.batch_norm_elemt.default",
+      "aten.batch_norm_gather_stats.default",
+      "aten.batch_norm_gather_stats_with_counts.default",
+      "aten.batch_norm_stats.default",
+      "aten.batch_norm_update_stats.default",
+      "aten.group_norm.default",
+      "aten.instance_norm.default",
+      "aten.layer_norm.default",
+      "aten.native_batch_norm.default",
+      "aten.native_group_norm.default",
+      "aten.native_layer_norm.default",
+      "aten.norm_except_dim.default",
+      "aten.quantized_batch_norm.default",
+      "aten.renorm.default",
+      "aten.rms_norm.default",
+      "aten._addmm_activation.default",
+      "aten._prelu_kernel.default",
+      "aten._scaled_mm.default",
+      "aten.addbmm.default",
+      "aten.addmm.default",
+      "aten.addmm.dtype",
+      "aten.addmv.default",
+      "aten.addr.default",
+      "aten.baddbmm.default",
+      "aten.baddbmm.dtype",
+      "aten.bilinear.default",
+      "aten.bmm.default",
+      "aten.bmm.dtype",
+      "aten.dot.default",
+      "aten.einsum.default",
+      "aten.einsum.sublist",
+      "aten.inner.default",
+      "aten.linear.default",
+      "aten.matmul.default",
+      "aten.mm.default",
+      "aten.mm.dtype",
+      "aten.mv.default",
+      "aten.outer.default",
+      "aten.prelu.default",
+      "aten.vdot.default",
+      "aten.native_dropout.default",
+      "aten.rand.default",
+      "aten.rand_like.default",
+      "aten.randint.default",
+      "aten.randn.default",
+      "aten.arange.default",
+      "aten.arange.start",
+      "aten.arange.start_step",
+      "aten.ones.default",
+      "aten.ones_like.default",
+      "aten.zeros.default",
+      "aten.zeros_like.default",
+      "aten._empty_affine_quantized.default",
+      "aten._empty_per_channel_affine_quantized.default",
+      "aten._fake_quantize_learnable_per_channel_affine.default",
+      "aten._fake_quantize_learnable_per_tensor_affine.default",
+      "aten._fake_quantize_per_tensor_affine_cachemask_tensor_qparams.default",
+      "aten._make_per_channel_quantized_tensor.default",
+      "aten._make_per_tensor_quantized_tensor.default",
+      "aten.dequantize.list",
+      "aten.dequantize.self",
+      "aten.dequantize.tensor",
+      "aten.dequantize.tensors",
+      "aten.empty_quantized.default",
+      "aten.fake_quantize_per_channel_affine.default",
+      "aten.fake_quantize_per_channel_affine_cachemask.default",
+      "aten.fake_quantize_per_tensor_affine.default",
+      "aten.fake_quantize_per_tensor_affine.tensor_qparams",
+      "aten.fake_quantize_per_tensor_affine_cachemask.default",
+      "aten.fused_moving_avg_obs_fake_quant.default",
+      "aten.int_repr.default",
+      "aten.q_per_channel_axis.default",
+      "aten.q_per_channel_scales.default",
+      "aten.q_per_channel_zero_points.default",
+      "aten.quantize_per_channel.default",
+      "aten.quantize_per_tensor.default",
+      "aten.quantize_per_tensor.tensor_qparams",
+      "aten.quantize_per_tensor.tensors",
+      "aten.quantize_per_tensor_dynamic.default",
+      "aten.indices.default",
+      "aten.indices_copy.default",
+      "aten._fused_rms_norm_backward.default",
+      "aten._softmax_backward_data.default",
+      "aten.elu_backward.default",
+      "aten.gather_backward.default",
+      "aten.glu_backward.default",
+      "aten.glu_backward_jvp.default",
+      "aten.glu_jvp.default",
+      "aten.native_batch_norm_backward.default",
+      "aten.native_layer_norm_backward.default",
+      "aten.copy.default",
+      "aten.to.dtype",
+      "aten.Bool.float",
+      "aten.Bool.int",
+      "aten.Float.Scalar",
+      "aten.Float.bool",
+      "aten.Float.int",
+      "aten.Int.Scalar",
+      "aten.Int.bool",
+      "aten.Int.float",
+      "aten.divmod.float",
+      "aten.divmod.float_int",
+      "aten.divmod.int",
+      "aten.divmod.int_float",
+      "aten.fabs.Scalar",
+      "aten.fabs.float",
+      "aten.fabs.int",
+      "aten.floordiv.default",
+      "aten.floordiv.float",
+      "aten.floordiv.float_int",
+      "aten.floordiv.int",
+      "aten.floordiv.int_float",
+      "aten.Bool.Tensor",
+      "aten.Float.Tensor",
+      "aten.FloatImplicit.default",
+      "aten.Int.Tensor",
+      "aten.IntImplicit.default",
+      "aten._add_relu.Scalar",
+      "aten._add_relu.Tensor",
+      "aten._cast_Byte.default",
+      "aten._cast_Char.default",
+      "aten._cast_Double.default",
+      "aten._cast_Float.default",
+      "aten._cast_Half.default",
+      "aten._cast_Int.default",
+      "aten._cast_Long.default",
+      "aten._cast_Short.default",
+      "aten._fused_adagrad.default",
+      "aten._fused_adagrad.tensor_lr",
+      "aten._fused_adam.default",
+      "aten._fused_adam.tensor_lr",
+      "aten._fused_adamw.default",
+      "aten._fused_adamw.tensor_lr",
+      "aten._fused_dropout.default",
+      "aten._fused_moving_avg_obs_fq_helper_functional.default",
+      "aten._fused_rms_norm.default",
+      "aten._fused_sgd.default",
+      "aten._fused_sgd.tensor_lr",
+      "aten._grad_sum_to_size.default",
+      "aten._grouped_mm.default",
+      "aten._safe_softmax.default",
+      "aten._to_copy.default"
+    ],
+    "1": [
+      "aten.__lshift__.Scalar",
+      "aten.__lshift__.Tensor",
+      "aten.__rshift__.Scalar",
+      "aten.__rshift__.Tensor",
+      "aten.__xor__.Scalar",
+      "aten.__xor__.Tensor",
+      "aten._log_softmax.default",
+      "aten._softmax.default",
+      "aten._unsafe_view.default",
+      "aten.abs.default",
+      "aten.absolute.default",
+      "aten.acos.default",
+      "aten.acosh.default",
+      "aten.add.Scalar",
+      "aten.add.Tensor",
+      "aten.addcdiv.default",
+      "aten.addcmul.default",
+      "aten.alias.default",
+      "aten.all.default",
+      "aten.all.dim",
+      "aten.all.dims",
+      "aten.amax.default",
+      "aten.amin.default",
+      "aten.aminmax.default",
+      "aten.angle.default",
+      "aten.any.default",
+      "aten.any.dim",
+      "aten.any.dims",
+      "aten.argmax.default",
+      "aten.argmin.default",
+      "aten.asin.default",
+      "aten.asinh.default",
+      "aten.atan.default",
+      "aten.atan2.default",
+      "aten.atanh.default",
+      "aten.bitwise_and.Scalar",
+      "aten.bitwise_and.Scalar_Tensor",
+      "aten.bitwise_and.Tensor",
+      "aten.bitwise_left_shift.Scalar_Tensor",
+      "aten.bitwise_left_shift.Tensor",
+      "aten.bitwise_left_shift.Tensor_Scalar",
+      "aten.bitwise_not.default",
+      "aten.bitwise_or.Scalar",
+      "aten.bitwise_or.Scalar_Tensor",
+      "aten.bitwise_or.Tensor",
+      "aten.bitwise_right_shift.Scalar_Tensor",
+      "aten.bitwise_right_shift.Tensor",
+      "aten.bitwise_right_shift.Tensor_Scalar",
+      "aten.bitwise_xor.Scalar",
+      "aten.bitwise_xor.Scalar_Tensor",
+      "aten.bitwise_xor.Tensor",
+      "aten.broadcast_tensors.default",
+      "aten.broadcast_to.default",
+      "aten.ceil.default",
+      "aten.celu.default",
+      "aten.chunk.default",
+      "aten.clamp.Tensor",
+      "aten.clamp.default",
+      "aten.clamp_max.Tensor",
+      "aten.clamp_max.default",
+      "aten.clamp_min.Tensor",
+      "aten.clamp_min.default",
+      "aten.clip.Tensor",
+      "aten.clip.default",
+      "aten.clone.default",
+      "aten.conj.default",
+      "aten.conj_physical.default",
+      "aten.contiguous.default",
+      "aten.copysign.Scalar",
+      "aten.copysign.Tensor",
+      "aten.cos.default",
+      "aten.cosh.default",
+      "aten.count_nonzero.default",
+      "aten.count_nonzero.dim_IntList",
+      "aten.cummax.default",
+      "aten.cummin.default",
+      "aten.cumprod.default",
+      "aten.cumsum.default",
+      "aten.deg2rad.default",
+      "aten.detach.default",
+      "aten.detach_copy.default",
+      "aten.diagonal.default",
+      "aten.diagonal_copy.default",
+      "aten.digamma.default",
+      "aten.dist.default",
+      "aten.div.Scalar",
+      "aten.div.Scalar_mode",
+      "aten.div.Tensor",
+      "aten.div.Tensor_mode",
+      "aten.divide.Scalar",
+      "aten.divide.Tensor",
+      "aten.elu.default",
+      "aten.eq.Scalar",
+      "aten.eq.Tensor",
+      "aten.erf.default",
+      "aten.erfc.default",
+      "aten.erfinv.default",
+      "aten.exp.default",
+      "aten.exp2.default",
+      "aten.expand.default",
+      "aten.expand_as.default",
+      "aten.expand_copy.default",
+      "aten.expm1.default",
+      "aten.flatten.using_ints",
+      "aten.float_power.Scalar",
+      "aten.float_power.Tensor_Scalar",
+      "aten.float_power.Tensor_Tensor",
+      "aten.floor.default",
+      "aten.floor_divide.Scalar",
+      "aten.floor_divide.default",
+      "aten.fmax.default",
+      "aten.fmin.default",
+      "aten.fmod.Scalar",
+      "aten.fmod.Tensor",
+      "aten.frac.default",
+      "aten.frexp.Tensor",
+      "aten.gcd.default",
+      "aten.ge.Scalar",
+      "aten.ge.Tensor",
+      "aten.gelu.default",
+      "aten.gelu_backward.default",
+      "aten.gt.Scalar",
+      "aten.gt.Tensor",
+      "aten.hardshrink.default",
+      "aten.hardsigmoid.default",
+      "aten.hardswish.default",
+      "aten.hardtanh.default",
+      "aten.heaviside.default",
+      "aten.hypot.default",
+      "aten.i0.default",
+      "aten.igamma.default",
+      "aten.igammac.default",
+      "aten.imag.default",
+      "aten.isclose.default",
+      "aten.isfinite.default",
+      "aten.isinf.default",
+      "aten.isnan.default",
+      "aten.isneginf.default",
+      "aten.isposinf.default",
+      "aten.isreal.default",
+      "aten.kthvalue.default",
+      "aten.lcm.default",
+      "aten.le.Scalar",
+      "aten.le.Tensor",
+      "aten.leaky_relu.default",
+      "aten.lerp.Scalar",
+      "aten.lerp.Tensor",
+      "aten.lgamma.default",
+      "aten.linalg_vector_norm.default",
+      "aten.log.default",
+      "aten.log10.default",
+      "aten.log1p.default",
+      "aten.log2.default",
+      "aten.log_sigmoid.default",
+      "aten.log_softmax.int",
+      "aten.logaddexp.default",
+      "aten.logaddexp2.default",
+      "aten.logcumsumexp.default",
+      "aten.logical_and.default",
+      "aten.logical_not.default",
+      "aten.logical_or.default",
+      "aten.logical_xor.default",
+      "aten.logit.default",
+      "aten.logit_backward.default",
+      "aten.logsumexp.default",
+      "aten.lt.Scalar",
+      "aten.lt.Tensor",
+      "aten.masked_fill.Scalar",
+      "aten.max.default",
+      "aten.max.dim",
+      "aten.max.other",
+      "aten.maximum.default",
+      "aten.mean.default",
+      "aten.mean.dim",
+      "aten.median.default",
+      "aten.median.dim",
+      "aten.min.default",
+      "aten.min.dim",
+      "aten.min.other",
+      "aten.minimum.default",
+      "aten.mish.default",
+      "aten.mode.default",
+      "aten.movedim.int",
+      "aten.movedim.intlist",
+      "aten.mul.Scalar",
+      "aten.mul.Tensor",
+      "aten.multiply.Scalar",
+      "aten.multiply.Tensor",
+      "aten.mvlgamma.default",
+      "aten.nan_to_num.default",
+      "aten.nanmean.default",
+      "aten.nanmedian.default",
+      "aten.nanmedian.dim",
+      "aten.nansum.default",
+      "aten.narrow.default",
+      "aten.native_dropout_backward.default",
+      "aten.ne.Scalar",
+      "aten.ne.Tensor",
+      "aten.neg.default",
+      "aten.negative.default",
+      "aten.nextafter.default",
+      "aten.norm.Scalar",
+      "aten.norm.ScalarOpt_dim",
+      "aten.permute.default",
+      "aten.permute_copy.default",
+      "aten.polygamma.default",
+      "aten.positive.default",
+      "aten.pow.Scalar",
+      "aten.pow.Tensor_Scalar",
+      "aten.pow.Tensor_Tensor",
+      "aten.prod.default",
+      "aten.prod.dim_int",
+      "aten.rad2deg.default",
+      "aten.ravel.default",
+      "aten.real.default",
+      "aten.reciprocal.default",
+      "aten.relu.default",
+      "aten.relu6.default",
+      "aten.remainder.Scalar",
+      "aten.remainder.Scalar_Tensor",
+      "aten.remainder.Tensor",
+      "aten.repeat.default",
+      "aten.reshape.default",
+      "aten.reshape_as.default",
+      "aten.resolve_conj.default",
+      "aten.resolve_neg.default",
+      "aten.round.decimals",
+      "aten.round.default",
+      "aten.rrelu.default",
+      "aten.rsqrt.default",
+      "aten.rsub.Scalar",
+      "aten.select.int",
+      "aten.select_copy.int",
+      "aten.selu.default",
+      "aten.sgn.default",
+      "aten.sigmoid.default",
+      "aten.sigmoid_backward.default",
+      "aten.sign.default",
+      "aten.signbit.default",
+      "aten.silu.default",
+      "aten.silu_backward.default",
+      "aten.sin.default",
+      "aten.sinc.default",
+      "aten.sinh.default",
+      "aten.slice.Tensor",
+      "aten.slice_copy.Tensor",
+      "aten.softmax.int",
+      "aten.softplus.default",
+      "aten.softshrink.default",
+      "aten.special_airy_ai.default",
+      "aten.special_bessel_j0.default",
+      "aten.special_bessel_j1.default",
+      "aten.special_bessel_y0.default",
+      "aten.special_bessel_y1.default",
+      "aten.special_chebyshev_polynomial_t.default",
+      "aten.special_chebyshev_polynomial_t.n_scalar",
+      "aten.special_chebyshev_polynomial_t.x_scalar",
+      "aten.special_chebyshev_polynomial_u.default",
+      "aten.special_chebyshev_polynomial_u.n_scalar",
+      "aten.special_chebyshev_polynomial_u.x_scalar",
+      "aten.special_chebyshev_polynomial_v.default",
+      "aten.special_chebyshev_polynomial_v.n_scalar",
+      "aten.special_chebyshev_polynomial_v.x_scalar",
+      "aten.special_chebyshev_polynomial_w.default",
+      "aten.special_chebyshev_polynomial_w.n_scalar",
+      "aten.special_chebyshev_polynomial_w.x_scalar",
+      "aten.special_entr.default",
+      "aten.special_erfcx.default",
+      "aten.special_hermite_polynomial_h.default",
+      "aten.special_hermite_polynomial_h.n_scalar",
+      "aten.special_hermite_polynomial_h.x_scalar",
+      "aten.special_hermite_polynomial_he.default",
+      "aten.special_hermite_polynomial_he.n_scalar",
+      "aten.special_hermite_polynomial_he.x_scalar",
+      "aten.special_i0e.default",
+      "aten.special_i1.default",
+      "aten.special_i1e.default",
+      "aten.special_laguerre_polynomial_l.default",
+      "aten.special_laguerre_polynomial_l.n_scalar",
+      "aten.special_laguerre_polynomial_l.x_scalar",
+      "aten.special_legendre_polynomial_p.default",
+      "aten.special_legendre_polynomial_p.n_scalar",
+      "aten.special_legendre_polynomial_p.x_scalar",
+      "aten.special_log_ndtr.default",
+      "aten.special_modified_bessel_i0.default",
+      "aten.special_modified_bessel_i1.default",
+      "aten.special_modified_bessel_k0.default",
+      "aten.special_modified_bessel_k1.default",
+      "aten.special_ndtr.default",
+      "aten.special_ndtri.default",
+      "aten.special_scaled_modified_bessel_k0.default",
+      "aten.special_scaled_modified_bessel_k1.default",
+      "aten.special_shifted_chebyshev_polynomial_t.default",
+      "aten.special_shifted_chebyshev_polynomial_t.n_scalar",
+      "aten.special_shifted_chebyshev_polynomial_t.x_scalar",
+      "aten.special_shifted_chebyshev_polynomial_u.default",
+      "aten.special_shifted_chebyshev_polynomial_u.n_scalar",
+      "aten.special_shifted_chebyshev_polynomial_u.x_scalar",
+      "aten.special_shifted_chebyshev_polynomial_v.default",
+      "aten.special_shifted_chebyshev_polynomial_v.n_scalar",
+      "aten.special_shifted_chebyshev_polynomial_v.x_scalar",
+      "aten.special_shifted_chebyshev_polynomial_w.default",
+      "aten.special_shifted_chebyshev_polynomial_w.n_scalar",
+      "aten.special_shifted_chebyshev_polynomial_w.x_scalar",
+      "aten.special_spherical_bessel_j0.default",
+      "aten.special_xlog1py.default",
+      "aten.special_xlog1py.other_scalar",
+      "aten.special_xlog1py.self_scalar",
+      "aten.special_zeta.default",
+      "aten.special_zeta.other_scalar",
+      "aten.special_zeta.self_scalar",
+      "aten.split.Tensor",
+      "aten.split_with_sizes.default",
+      "aten.sqrt.default",
+      "aten.square.default",
+      "aten.squeeze.default",
+      "aten.squeeze.dim",
+      "aten.squeeze.dims",
+      "aten.squeeze_copy.default",
+      "aten.squeeze_copy.dim",
+      "aten.squeeze_copy.dims",
+      "aten.std.correction",
+      "aten.std.default",
+      "aten.std.dim",
+      "aten.std_mean.correction",
+      "aten.std_mean.default",
+      "aten.std_mean.dim",
+      "aten.sub.Scalar",
+      "aten.sub.Tensor",
+      "aten.sum.default",
+      "aten.sum.dim_IntList",
+      "aten.swapaxes.default",
+      "aten.swapdims.default",
+      "aten.t.default",
+      "aten.t_copy.default",
+      "aten.tan.default",
+      "aten.tanh.default",
+      "aten.tanh_backward.default",
+      "aten.threshold.default",
+      "aten.threshold_backward.default",
+      "aten.tile.default",
+      "aten.topk.default",
+      "aten.transpose.int",
+      "aten.transpose_copy.int",
+      "aten.true_divide.Scalar",
+      "aten.true_divide.Tensor",
+      "aten.trunc.default",
+      "aten.unbind.int",
+      "aten.unflatten.int",
+      "aten.unfold.default",
+      "aten.unfold_copy.default",
+      "aten.unsqueeze.default",
+      "aten.unsqueeze_copy.default",
+      "aten.var.correction",
+      "aten.var.default",
+      "aten.var.dim",
+      "aten.var_mean.correction",
+      "aten.var_mean.default",
+      "aten.var_mean.dim",
+      "aten.view.default",
+      "aten.view_as.default",
+      "aten.view_as_complex.default",
+      "aten.view_as_real.default",
+      "aten.view_copy.default",
+      "aten.where.self",
+      "aten.xlogy.Scalar_Other",
+      "aten.xlogy.Scalar_Self",
+      "aten.xlogy.Tensor"
+    ]
+  }
+}

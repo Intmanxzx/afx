@@ -792,8 +792,9 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
 
     @route('/api/config/operators')
     def operators(principal=Depends(writer)):
-        from autofusex.workloads.fuzz.nnsmith.aten_catalog import RULES
-        return _success({'items': [{'id': r.target, 'name': r.display_name, 'category': r.category} for r in RULES]})
+        from autofusex.workloads.fuzz.nnsmith.operator_metadata import OPERATORS, CATALOG_VERSION
+        return _success({'catalog_version': CATALOG_VERSION, 'items': [
+            {'id': r.target, 'name': r.display_name, 'category': r.category} for r in OPERATORS]})
 
     @route('/api/config/me')
     def config_me(request: Request, principal=Depends(writer)):

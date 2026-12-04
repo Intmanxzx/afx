@@ -7,34 +7,7 @@ another generation protocol. Matrix/convolution operators are deliberately absen
 from dataclasses import dataclass
 
 
-_DISPLAY_OVERRIDES = {
-    '__lshift__': 'lshift', '__rshift__': 'rshift', '__xor__': 'xor',
-    'all': 'reduceall', 'any': 'reduceany',
-    'broadcast_tensors': 'broadcast', 'broadcast_to': 'broadcast',
-    'absolute': 'abs', 'negative': 'neg', 'multiply': 'mul',
-    'true_divide': 'div', 'log_sigmoid': 'logsigmoid',
-    'logical_and': 'logical_and', 'logical_or': 'logical_or',
-    'logical_xor': 'logical_xor', 'bitwise_left_shift': 'bitwise_lshift',
-    'bitwise_right_shift': 'bitwise_rshift', 'count_nonzero': 'count_nonzero',
-    'linalg_vector_norm': 'vector_norm', 'log_softmax': 'logsoftmax',
-    '_log_softmax': 'logsoftmax', '_softmax': 'softmax',
-}
-
-
-def _display_name(packet, family='', mode=''):
-    """Return a short stable operator name independent of overload spelling."""
-    if packet in _DISPLAY_OVERRIDES:
-        return _DISPLAY_OVERRIDES[packet]
-    if family.startswith('reduce'):
-        return {'sum': 'reducesum', 'mean': 'reducemean', 'amax': 'reducemax',
-                'amin': 'reducemin', 'argmax': 'argmax', 'argmin': 'argmin'}.get(packet, packet)
-    if mode in {'transpose', 'permute', 'movedim', 't'}:
-        return 'permute'
-    if mode == 'split':
-        return 'split'
-    if mode == 'flatten':
-        return 'reshape'
-    return packet
+from autofusex.workloads.fuzz.nnsmith.operator_metadata import BY_TARGET as METADATA
 
 
 @dataclass(frozen=True)
@@ -46,41 +19,21 @@ class Rule:
     arity: int = 1
     outputs: int = 1
     mode: str = ''
-    # Short, stable name used by reports and operator allow/deny lists.
-    # ``target`` remains the executable ATen overload identity.
-    display_name: str = ''
+    @property
+    def display_name(self):
+        return METADATA[self.target].display_name
 
     @property
     def category(self):
-        """Tool category; family remains the original generation type."""
-        if self.mode in {'transpose', 'permute', 'movedim', 't'}:
-            return 'Transpose'
-        if self.mode in {'flatten', 'unflatten', 'reshape'}:
-            return 'Reshape'
-        if self.mode in {'expand', 'broadcast'}:
-            return 'Broadcast'
-        if self.mode in {'split', 'unbind'}:
-            return 'Split'
-        if self.display_name in {'cat', 'concat', 'stack'}:
-            return 'Concat'
-        if self.display_name in {'gather', 'index_select'}:
-            return 'Gather'
-        if self.display_name in {'scatter', 'index_put'}:
-            return 'Scatter'
-        if self.family.startswith('reduce') or self.family in {'scan', 'topk', 'dist'}:
-            return 'Reduce'
-        if self.family.startswith('view'):
-            return 'View'
-        return 'Elementwise'
+        return METADATA[self.target].category
+
 
 
 def _build():
     rows = []
-    def add(names, family='unary', types='float', result='same', arity=1, outputs=1, mode='', display_name=None):
+    def add(names, family='unary', types='float', result='same', arity=1, outputs=1, mode=''):
         for name in names.split():
-            packet = name.split('.', 1)[0]
-            short = (display_name(packet) if callable(display_name) else display_name) or _display_name(packet, family, mode)
-            rows.append(Rule('aten.' + name, family, types, result, arity, outputs, mode, short))
+            rows.append(Rule('aten.' + name, family, types, result, arity, outputs, mode))
 
     add('abs.default absolute.default', types='number', result='abs')
     add('neg.default negative.default square.default', types='number')
