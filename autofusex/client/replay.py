@@ -1,149 +1,180 @@
-"""Resolve replay settings from history and enqueue atomically ahead of generation."""
-from autofusex.client.cleanup import reader
-import copy
+"""Explicit local retest batches owned by the client's shared retest executor."""
+from dataclasses import asdict, replace
 import json
-import sqlite3
+from pathlib import Path
+import time
 import uuid
-from contextlib import closing
 
-from autofusex.contracts.execution import ExecutionConfig, EvaluationConfig
+from autofusex.client.artifacts import atomic
+from autofusex.client.cleanup import reader
+from autofusex.client.paths import retest_directory
+from autofusex.execution.scheduling.budgets import read_policy, write_policy
 from autofusex.workloads.fuzz.contracts import Seed
 from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
-from autofusex.execution.scheduling.budgets import read_policy
-from autofusex.client.configuration import validate
 
 
 @reader
-def submit(store, seeds, processes, *, dump=False):
-    if type(dump) is not bool: raise ValueError('dump must be boolean')
-    seeds = [str(Seed.parse(seed)) for seed in seeds]
-    if not 1 <= len(seeds) <= 1000:
-        raise ValueError('replay requires 1..1000 seeds')
-    with store.connect() as db:
-        runs = list(db.execute('SELECT id,spec FROM runs ORDER BY rowid DESC'))
-    resolved = []
-    for seed in seeds:
-        for run in runs:
-            database = store.home / 'runs' / run['id'] / 'results.sqlite'
-            if not database.exists():
-                continue
-            with closing(sqlite3.connect(database.as_uri()+'?mode=ro', uri=True)) as db:
-                found = db.execute('SELECT 1 FROM attempts WHERE seed=? LIMIT 1', (seed,)).fetchone()
-            if found:
-                resolved.append((seed, json.loads(run['spec'])))
-                break
-        else:
-            raise LookupError('no saved execution configuration for seed '+seed)
-    active = list(processes)
-    if active:
-        if len(active) != 1:
-            raise ValueError('multiple active runs; cannot choose replay owner')
-        control=store.home/'runs'/active[0]/'control.json'
-        if control.exists() and json.loads(control.read_text()).get('action')!='run':
-            raise ValueError('active run is pausing or stopping; retry after it stops')
-        current = next(json.loads(r['spec']) for r in runs if r['id'] == active[0])
-        if any(old['environment']['id'] != current['environment']['id'] for _, old in resolved):
-            raise ValueError('replay environment differs from active run; stop it before replay')
-        ledger = TaskLedger(store.home/'runs'/active[0]/'tasks.sqlite')
-        budget = read_policy(ledger)
-        if budget is None:
-            raise ValueError('run is preparing; retry replay once running')
-        tasks=[]
-        batch=str(uuid.uuid4())
-        for seed, old in resolved:
-            ex=old['spec']['execution']; perf=old['spec']['evaluation']['performance']
-            if not set(ex['devices']).issubset(current['spec']['execution']['devices']):
-                raise ValueError('historical devices unavailable in active run')
-            evaluation=EvaluationConfig(performance=perf['enabled'],warmup_steps=perf['warmup_steps'],measured_steps=perf['measured_steps'])
-            for backend in ex['backends']:
-                execution=ExecutionConfig(backend, 'cpu' if backend=='cpu' else ex['devices'][0],
-                    budget.compile_threads, scheduling='staged', static_only=ex['static_only'],
-                    batch_id=batch, save_results=old['spec']['results']['save'], dump=dump)
-                tasks.append((seed,execution,evaluation,None))
-        ids=ledger.enqueue_many(tasks, priority=100)
-        from autofusex.workloads.fuzz.scheduling.debug import describe
-        return dict(run_id=active[0],task_ids=ids,priority=100,state='queued',
-                    **describe(ledger, ids, store.home))
-    specs=[]
-    debug_group = None
-    if dump:
-        from autofusex.workloads.fuzz.scheduling.debug import bind
-        with store.connect() as db:
-            debug_group = bind(db, dict(dump=True))['dump_group']
-    for seed, old in resolved:
-        spec=copy.deepcopy(old['spec'])
-        spec['execution']['dump']=dump
-        spec['workload']={'mode':'replay','seeds':[seed]};spec.pop('termination',None)
-        resources=spec['execution']['resources']
-        resources['policy']='auto';resources.pop('workers',None);resources.pop('compile_threads',None)
-        specs.append(validate(spec))
-    # Separate histories can have different environments/evaluation settings.
-    # Preserve each snapshot; the daemon serializes their task submissions.
-    operations=[]
-    for spec in specs:
-        operation_id = str(uuid.uuid4())
-        key = 'replay:' + operation_id
-        if debug_group:
-            store.put('debug-operation:' + operation_id, debug_group)
-        operations.append(store.submit('task.submit', spec, key, operation_id=operation_id))
-    return dict(operation_ids=[op['id'] for op in operations],priority=100,state='queued',
-                **(dict(replay_ids=[debug_group[:-16]], debug_directories=[str(store.home/'debug'/debug_group)]) if debug_group else {}))
+def submit(store, seeds, *, dump=False, backends=None, database=None, no_upload=False,
+           device=None, static_only=False, performance=None):
+    from autofusex.client.cleanup import retest_access
+    with retest_access(store.home):
+        return _submit(store, seeds, dump=dump, backends=backends, database=database,
+                       no_upload=no_upload, device=device, static_only=static_only, performance=performance)
 
 
-def submit_fuzz(store, options, processes):
-    """Admit arbitrary fuzz seeds through the daemon's active run owner."""
-    if not processes:
-        return None
-    if len(processes) != 1:
-        raise ValueError('multiple active runs; cannot choose replay owner')
-    identity = next(iter(processes))
-    directory = store.home / 'runs' / identity
-    control = directory / 'control.json'
-    if not control.exists() or json.loads(control.read_text()).get('action') != 'run':
-        raise ValueError('active run is stopping or reconfiguring')
-    with store.connect() as db:
-        row = db.execute('SELECT spec FROM runs WHERE id=?', (identity,)).fetchone()
-    current = json.loads(row['spec'])['spec']
-    if current['kind'] != 'fuzz_task':
-        raise ValueError('active run does not support fuzz replay')
-    path = directory / 'tasks.sqlite'
+def _submit(store, seeds, *, dump, backends, database, no_upload, device, static_only, performance):
+    if type(dump) is not bool or type(no_upload) is not bool:
+        raise ValueError('dump and no_upload must be boolean')
+    if not isinstance(seeds, list) or not 1 <= len(seeds) <= 1000:
+        raise ValueError('replay requires 1..1000 explicit seeds')
+    if backends is not None and (not isinstance(backends, list) or not backends):
+        raise ValueError('backends must be a nonempty list')
+    seeds = list(dict.fromkeys(str(Seed.parse(seed)) for seed in seeds))
+    path = store.home / 'task.json'
     if not path.exists():
-        raise ValueError('run is preparing; retry replay once running')
-    ledger = TaskLedger(path)
+        raise ValueError('run afx init first')
+    spec = json.loads(path.read_text())
+    from autofusex.execution.backends import BACKEND_NAMES
+    selected = list(dict.fromkeys(backends or spec['execution']['backends']))
+    if not selected or any(b not in BACKEND_NAMES for b in selected):
+        raise ValueError('unknown replay backend')
+    ex = spec['execution']
+    from autofusex.client.retest_queue import execution_devices
+    devices = execution_devices(ex['devices']) if any(b != 'cpu' for b in selected) else []
+    if device:
+        if device not in devices:
+            raise ValueError('replay device unavailable in client configuration')
+        devices = [device]
+    ex.update(backends=selected, devices=devices)
+    from autofusex.execution.task_policy import resolve_resources, budget_for, evaluation_for, execution_for
+    directory = retest_directory(store.home) / 'shared'
+    directory.mkdir(parents=True, exist_ok=True)
+    ledger = TaskLedger(directory / 'tasks.sqlite')
+    result_database = Path(database).expanduser().resolve() if database else directory / 'results.sqlite'
+    if result_database == ledger.path or result_database.name in {'manager.sqlite', 'tasks.sqlite'}:
+        raise ValueError('diagnostic database must be separate from client queues and state')
     budget = read_policy(ledger)
     if budget is None:
-        raise ValueError('run is preparing; retry replay once running')
-    threads = options.get('compile_threads')
-    if threads is None:
-        threads = budget.compile_threads
-    if type(threads) is not int or not 1 <= threads <= budget.compile_threads:
-        raise ValueError('CLI compile threads exceed active run budget')
-    from autofusex.execution.backends import BACKEND_NAMES
-    backend = options.get('backend')
-    if backend is not None and backend not in BACKEND_NAMES:
-        raise ValueError('unknown replay backend')
-    backends = [backend] if backend else ['cpu', 'af-mlir']
-    devices = current['execution']['devices']
-    device = options.get('device') or devices[0]
-    if any(b != 'cpu' for b in backends) and device not in devices:
-        raise ValueError('replay device unavailable in active run')
-    destination = options.get('database')
-    if destination:
-        from pathlib import Path
-        destination = Path(destination).expanduser().resolve()
-        if destination in {path.resolve(), (directory/'results.sqlite').resolve()}:
-            raise ValueError('diagnostic database must be separate from queue and campaign results')
-        options = dict(options, database=str(destination))
-    seed = Seed.parse(options['seed'])
-    evaluation = EvaluationConfig(performance=options.get('performance', False),
-        warmup_steps=options.get('warmup_steps', 3), measured_steps=options.get('measured_steps', 10))
-    batch = str(uuid.uuid4())
-    tasks = [(seed, ExecutionConfig(b, 'cpu' if b == 'cpu' else device, threads,
-                scheduling='staged', static_only=options.get('static_only', False) or not seed.dynamic,
-                batch_id=batch, save_results=True, dump=options.get('dump', False),
-                result_database=options.get('database') or '', no_upload=options.get('no_upload', False)), evaluation, None) for b in backends]
-    ids = ledger.enqueue_many(tasks, priority=100)
+        resolve_resources(store.home, spec)
+        budget = budget_for(spec)
+        write_policy(ledger, budget)
+    evaluation = evaluation_for(spec)
+    if performance is not None:
+        evaluation = replace(evaluation, performance=performance)
+    request_id = str(uuid.uuid4())
+    client_path = store.home / 'client.json'
+    client = json.loads(client_path.read_text()) if client_path.exists() else {}
+    exclude_upload = no_upload or client.get('mode') != 'managed' or not spec['results']['upload']
+    tasks = []
+    for seed in seeds:
+        for backend in selected:
+            config = execution_for(spec, backend, budget, request_id, seed=Seed.parse(seed))
+            config = replace(config, dump=dump, save_results=True,
+                             static_only=static_only or config.static_only,
+                             result_database=str(result_database), no_upload=exclude_upload)
+            tasks.append((seed, config, evaluation, str(uuid.uuid4())))
+    saved = dict(request_id=request_id, queue=str(ledger.path), database=str(result_database),
+                 standalone=True, local_replay=True, task_ids=[t[3] for t in tasks], devices=devices,
+                 timeout=ex['timeout'], priority=50, task_class='retest', no_upload=exclude_upload,
+                 created_at=time.time(),
+                 specifications=[(s, asdict(c), asdict(e), i) for s,c,e,i in tasks])
+    record = retest_directory(store.home) / ('local-' + request_id + '.json')
+    atomic(record, saved)
+    from autofusex.client.retest_queue import admit
+    try:
+        admit(record, saved)
+    except Exception:
+        record.unlink(missing_ok=True)
+        raise
+    return status(store.home, request_id)
+
+
+def records(home):
+    return sorted(retest_directory(home).glob('local-*.json'))
+
+
+def status(home, request_id):
+    request_id = str(uuid.UUID(request_id))
+    saved = json.loads((retest_directory(home) / ('local-' + request_id + '.json')).read_text())
+    ledger = TaskLedger(saved['queue'])
+    rows = [ledger.get(i) for i in saved['task_ids']]
     from autofusex.workloads.fuzz.scheduling.debug import describe
-    return dict(run_id=identity, task_ids=ids, priority=100, state='queued', queue=str(path),
-                database=options.get('database') or str(directory/'results.sqlite'), no_upload=options.get('no_upload', False),
-                **describe(ledger, ids, store.home))
+    return dict(request_id=request_id, queue=saved['queue'], database=saved['database'],
+                no_upload=saved['no_upload'], task_ids=saved['task_ids'],
+                attempt_ids=[r['attempt_id'] for r in rows], states=[r['state'] for r in rows], reasons=[r['reason'] for r in rows],
+                **describe(ledger, saved['task_ids'], Path(home)))
+
+
+def admit_local(home, executor):
+    """Recover local receipts in the same executor as platform retests."""
+    from autofusex.client.cleanup import retest_access
+    with retest_access(home):
+        return _admit_local(home, executor)
+
+
+def _admit_local(home, executor):
+    from autofusex.client.retest_queue import admit
+    pending = False
+    for record in records(home):
+        saved = json.loads(record.read_text())
+        if saved.get('finished'):
+            continue
+        saved = admit(record, saved)
+        rows = [TaskLedger(saved['queue']).get(i) for i in saved['task_ids']]
+        if all(r['state'] in {'completed', 'cancelled', 'interrupted'} for r in rows):
+            if not saved['no_upload']:
+                config = json.loads((Path(home) / 'client.json').read_text())
+                from autofusex.client.platform_transport import API, Client, Mapper, upload_new
+                client = Client(API(config['endpoint'], config['token']), saved['database'],
+                                retest_directory(home) / ('local-upload-' + saved['request_id'] + '.sqlite'))
+                mapper = None
+                try:
+                    ids = [r['attempt_id'] for r in rows if r['state'] == 'completed']
+                    mapper = Mapper(saved['database']) if ids else None
+                    result = upload_new(client.api, mapper, client.state, client.counters,
+                                        key_prefix='replay-' + saved['request_id'], attempt_ids=ids) if ids else {}
+                    if any(result.get(i) not in {'accepted', 'duplicate'} for i in ids):
+                        pending = True
+                        continue
+                finally:
+                    if mapper is not None:
+                        mapper.conn.close()
+                    client.state.conn.close()
+            saved['finished'] = True
+            atomic(record, saved)
+        else:
+            executor.submit_all([dict(saved, database=str(Path(saved['queue']).parent / 'results.sqlite'))])
+            pending = True
+    return pending
+
+
+def run_local(home):
+    """Called only by the client-owned retest subprocess, including offline mode."""
+    from autofusex.client.retest_pipeline import Executor
+    executor = Executor(home=home)
+    import signal
+    previous = signal.getsignal(signal.SIGTERM)
+    def terminate(signum, frame):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, terminate)
+    try:
+        while True:
+            try:
+                pending = admit_local(home, executor)
+            except Exception as exc:
+                from autofusex.client.retest_pipeline import transient
+                if not transient(exc):
+                    raise
+                pending = True
+            executor.check()
+            if not pending:
+                break
+            time.sleep(.2)
+    except (KeyboardInterrupt, SystemExit):
+        executor.cancel()
+        raise
+    finally:
+        try:
+            executor.close()
+        finally:
+            signal.signal(signal.SIGTERM, previous)

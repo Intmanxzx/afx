@@ -243,7 +243,7 @@ def _repro(conn, issue_id, backend):
         "WHERE ic.issue_id=? ORDER BY ic.exec_id DESC LIMIT ?", (issue_id, REPRO_LIMIT))
     cases = []
     for row in rows:
-        command = (f"afx fuzz replay {row['case_key']} --backend {row['backend']}" if row["case_source"] == "nnsmith"
+        command = (f"afx replay {row['case_key']} --backend {row['backend']}" if row["case_source"] == "nnsmith"
                    else None)
         cases.append({"case_key": row["case_key"], "case_source": row["case_source"], "npu_arch": row["npu_arch"],
                       "backend": row["backend"], "exec_uuid": row["exec_uuid"], "command": command})

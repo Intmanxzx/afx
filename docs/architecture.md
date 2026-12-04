@@ -69,11 +69,11 @@ worker 使用已登记的 Torch/CANN 解释器，通过 `PYTHONPATH` 优先加�
 
 | 命令组 | 用途 |
 |---|---|
-| `init/start/stop/restart/status/config/replay` | 日常客户端控制、配置和按本机历史重放 |
+| `init/start/stop/restart/status/config/replay` | 日常客户端控制、配置和定向复测 |
 | `env/task/operation/build/update/release` | 环境、任务、异步操作与版本管理 |
 | `fuzz` | 临时泛化、重放、队列状态与专项诊断 |
 | `case/model` | 固定用例、整网运行与模型归一化 |
 | `results/view/analyze/debug/doctor` | 结果维护、查看、精度分析和诊断 |
 | `server/sync/retest` | 中心服务管理、独立结果同步与复测执行 |
 
-顶层 `replay` 从本机历史恢复配置并排队；`fuzz replay` 接受任意 seed 和显式 backend，默认先通过 daemon 将任务以 priority=100 加入当前活动 fuzz run 的队列，使用该 run 的执行环境和资源预算。它优先于普通任务，但不抢占正在执行的 stage。没有活动 run 时独立执行；显式 `--database` 或 `--scheduling combined` 使用独立执行路径。内部 daemon 启动使用 `python -m autofusex.client`，不属于日常公开命令。HTTP 参数与鉴权以实际生成的 [OpenAPI](openapi.md) 为准。
+顶层 replay 接收显式 seed 列表，一次提交整批 case × 后端到 client 共享复测队列。使用当前 client 配置，不依赖本地历史或活动 fuzz run；结果可写入独立数据库并禁止上传，调度始终由 client 负责。旧 fuzz replay 已移除。

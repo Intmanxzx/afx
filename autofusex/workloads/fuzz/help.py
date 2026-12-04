@@ -8,12 +8,13 @@ class ScenarioParser(argparse.ArgumentParser):
 
 客户端 · 执行、采集、保存
   run [SEED ...] [--count N] [--dump]      后台测试；--save 保存结果，--dump 开启调试产物
-  replay SEED [--save] [--dump]             单 seed 重放；默认关闭 dump
   status                                 查看任务状态
   stop                                   停止当前测试
   resume                                 恢复中断任务
   seed TOKEN [--show-spec]                查看固定 seed 规格
   diagnose EXPECTED ACTUAL               比较生成轨迹
+
+定向复测 · afx replay SEED [SEED ...]（由 client 队列调度）
 
 云端上报 · 见 afx sync -h 和 afx retest -h
 

@@ -175,6 +175,14 @@ def run(client, home):
         while True:
             with retest_access(home):
                 executor.check()
+                from autofusex.client.replay import admit_local
+                try:
+                    local_pending = admit_local(home, executor)
+                except Exception as exc:
+                    if not transient(exc):
+                        raise
+                    local_pending = True
+                    logging.warning('local replay delivery deferred: %s', type(exc).__name__)
                 tasks = expire_pending(client, home, client.api.pending())
                 accepting = enabled(home)
                 if accepting:
@@ -211,7 +219,7 @@ def run(client, home):
                     claim_delay = min(RETRY_MAX, claim_delay * 2)
                     logging.warning('retest claim deferred: %s', exc)
                 if not tasks or not any(t.get('case_source', 'nnsmith') in {'nnsmith', 'baize_torch'} for t in tasks):
-                    if time.monotonic() >= next_claim:
+                    if not local_pending and time.monotonic() >= next_claim:
                         return
                 if not accepting:
                     executor.cancel()

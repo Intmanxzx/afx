@@ -119,7 +119,7 @@ class ResultQueries:
         from autofusex.execution.backend_names import display_backend
         result['seed_short'] = Seed.parse(result['seed']).short
         result['backend_display'] = display_backend(result['backend'])
-        result['replay_command'] = 'afx fuzz replay ' + result['seed_short']
+        result['replay_command'] = 'afx replay ' + result['seed_short']
         result['shape_count'] = len(result['shape_results'])
         diagnostics = json.loads(result['contexts']['execution'].get('diagnostics', '{}'))
         if shape_index is not None:

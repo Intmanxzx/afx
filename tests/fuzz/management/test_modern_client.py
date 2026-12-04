@@ -72,30 +72,6 @@ def test_shape_mode_is_encoded_in_generated_seeds(tmp_path):
         assert Seed.parse(ledger.claim()['seed']).dynamic is dynamic
 
 
-def test_replay_uses_history_and_enqueues_before_generation(tmp_path):
-    import sqlite3
-    from autofusex.client.store import Store
-    from autofusex.client.replay import submit
-    from autofusex.client.modern_cli import _default_task
-    from autofusex.execution.scheduling.budgets import Budget, write_policy
-    store=Store(tmp_path)
-    spec=_default_task();spec['execution']['backends']=['cpu']
-    prepared={'spec':spec,'environment':{'id':'local'}}
-    with store.connect() as db:
-        db.execute('INSERT INTO runs VALUES (?,?,?,?,?)',('run',json.dumps(prepared),'running',0,None))
-    directory=tmp_path/'runs/run';directory.mkdir(parents=True)
-    seed=str(SamplingConfig().seed(7))
-    with sqlite3.connect(directory/'results.sqlite') as db:
-        db.execute('CREATE TABLE attempts(seed TEXT)');db.execute('INSERT INTO attempts VALUES (?)',(seed,))
-    ledger=TaskLedger(directory/'tasks.sqlite');write_policy(ledger,Budget())
-    normal=ledger.enqueue(str(SamplingConfig().seed(8)),ExecutionConfig('cpu','cpu',1),EvaluationConfig())
-    first=submit(store,[seed],{'run':object()})
-    second=submit(store,[seed],{'run':object()})
-    assert set(first['task_ids']).isdisjoint(second['task_ids'])
-    assert ledger.claim()['id']==first['task_ids'][0]
-    assert ledger.claim()['id']==second['task_ids'][0]
-    assert ledger.claim()['id']==normal
-
 
 def test_config_roundtrip_and_reset(tmp_path):
     prefix = ['--data-dir', str(tmp_path / 'client')]

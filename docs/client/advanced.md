@@ -100,7 +100,7 @@ afx task replay SEED --from-run RUN_ID --wait --request-key replay-001
 | 命令（前缀 afx） | 返回或用途 |
 |---|---|
 | start [--dump] / restart [--dump] / status / stop | 启动、重启、查看或停止客户端；--dump 为本次任务开启编译调试产物 |
-| replay SEED... [--dump] | 按本地历史配置重放；默认关闭编译调试 dump |
+| replay SEED... [--dump] | 提交指定 case 的定向复测；默认关闭编译调试 dump |
 | env prepare FILE / apply PLAN_ID | 返回 operation；wait 后从 result.plan_id / 环境 manifest 取值 |
 | task submit FILE [--dump] [--wait] / task validate FILE [--wait] | 提交或校验规格；submit --dump 开启该任务的编译调试产物 |
 | task wait RUN_ID [--timeout SEC] / results RUN_ID | 等待执行；查询结果（--status、--seed、--limit、--after、--attempt） |
@@ -114,13 +114,13 @@ afx task replay SEED --from-run RUN_ID --wait --request-key replay-001
 
 ## 方式二：临时运行与重放（afx fuzz，本机直接调试）
 
-在已准备好的执行环境内运行，不经过 daemon 的任务队列：
+随机 fuzz 可直接运行，定向复测统一提交给 client 的共享复测队列：
 
 ~~~sh
 afx fuzz run --count 100 --save
 afx fuzz status
 afx fuzz stop
-afx fuzz replay SEED --save
+afx replay SEED
 ~~~
 
 将 SEED 替换为结果中的当前 E/F seed。不传 count 持续生成，`--fg` 前台运行，`--save` 才归档结果到本地库；上传到云端用独立的 `afx sync run`（见上文"快速开始"）。
@@ -128,16 +128,16 @@ afx fuzz replay SEED --save
 | 目的 | 命令 |
 |---|---|
 | 开启临时运行 dump | afx fuzz run --count 100 --dump --save |
-| 开启重放 dump | afx fuzz replay SEED --dump --save |
-| 单后端重放 | afx fuzz replay SEED --backend af-mlir --save |
-| 人工 eager-npu 复核 | afx fuzz replay SEED --backend eager-npu --save |
+| 开启重放 dump | afx replay SEED --dump |
+| 单后端重放 | afx replay SEED --backend af-mlir |
+| 人工 eager-npu 复核 | afx replay SEED --backend eager-npu |
 | 过滤算子 | afx fuzz run --ops add,ge,sum,reshape --save |
 | 双卡指定资源 | afx fuzz run --device npu:0 --device npu:1 --workers 4 --compile-threads 1 --save |
 | 检查环境 | afx doctor --workload fuzz |
 
 --dump 默认关闭，与 --save 独立；开启时在 debug/autofuse_compile/worker-* 保存编译诊断，目录受自动清理策略管理。任务文件字段为 execution.dump，默认 false。--continue 精确恢复保存的模式，不能同时指定 --dump。详见[手动开启 dump](configuration.md#手动开启编译调试-dump)。
 
-run --backend 增加被测后端，replay --backend 只执行指定后端；不要与同一 home 的活动托管任务同时运行。
+replay --backend 可重复指定多个后端；批量 seed 共用一个请求，由 client 统一协调 fuzz 与复测资源。
 
 ## 查询结果
 

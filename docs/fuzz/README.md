@@ -27,14 +27,14 @@
 
 ## 本地诊断结果
 
-复跑默认进入活动 client 队列，即使指定独立结果数据库，也复用同一个设备调度器：
+复跑进入 client 共享复测队列，即使指定独立结果数据库，也复用同一个设备调度器：
 
 ```bash
-afx fuzz replay <seed> --database /absolute/diagnostic/results.sqlite --no-upload --dump
+afx replay <seed> --database /absolute/diagnostic/results.sqlite --no-upload --dump
 ```
 
-`--database` 隐含保存结果，不需要再加 `--save`。结果、生命周期和 case 阶段记录
+`--database` 指定独立结果库并始终保存结果，不需要再加 `--save`。结果、生命周期和 case 阶段记录
 写入指定数据库；普通 fuzz 结果继续写入原来的数据库。`--no-upload` 随执行结果
 持久化，自动同步和显式同步均跳过这些记录。返回队列、task／attempt ID 和结果库位置。
 
-没有可用 client 队列时明确报错；若确实需要独立执行，显式增加 `--standalone`。
+daemon 自动启动并执行复测，无需活动 fuzz run，不提供独立执行回退。

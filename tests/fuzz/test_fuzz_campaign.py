@@ -124,15 +124,6 @@ def test_torch_cpu_reference_and_error_metrics():
         adapter.close()
 
 
-def test_default_replay_uses_both_mandatory_backends(monkeypatch):
-    from autofusex.workloads.fuzz import cli
-    from autofusex.execution.scheduling import devices
-    monkeypatch.setattr(devices, 'select_replay_device', lambda device: 'npu:0')
-    seen=[]
-    monkeypatch.setattr(cli,'execute_args',lambda args: seen.append((args.backend,args.device)) or 0)
-    assert cli.replay([CURRENT_SEED,'--scheduling','combined'])==0
-    assert seen==[('cpu','cpu'),('af-mlir','npu:0')]
-
 
 def test_secondary_disagreement_stays_failed_and_cpu_uses_actual_reference():
     from autofusex.workloads.fuzz.execution import execute

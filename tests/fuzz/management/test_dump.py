@@ -87,27 +87,6 @@ def test_pool_separates_dump_modes_and_creates_no_default_debug_tree(tmp_path,mo
     finally:pool.close()
 
 
-def test_replay_flag_applies_to_active_and_queued_runs(tmp_path):
-    import sqlite3
-    from autofusex.client.replay import submit
-    from autofusex.client.store import Store
-    from autofusex.execution.scheduling.budgets import Budget,write_policy
-    from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
-    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
-    store=Store(tmp_path);directory=tmp_path/'runs/one';directory.mkdir(parents=True)
-    spec=_default_task();spec['execution'].update(backends=['cpu'],dump=True)
-    prepared=dict(spec=spec,environment=dict(id='local'))
-    with store.connect() as db:db.execute('INSERT INTO runs VALUES (?,?,?,?,?)',('one',json.dumps(prepared),'running',0,None))
-    seed=str(SamplingConfig().seed(7))
-    with sqlite3.connect(directory/'results.sqlite') as db:
-        db.execute('CREATE TABLE attempts(seed TEXT)');db.execute('INSERT INTO attempts VALUES (?)',(seed,))
-    ledger=TaskLedger(directory/'tasks.sqlite');write_policy(ledger,Budget())
-    for enabled in (False,True):
-        result=submit(store,[seed],{'one':object()},dump=enabled)
-        assert json.loads(ledger.get(result['task_ids'][0])['execution'])['dump'] is enabled
-        queued=submit(store,[seed],{},dump=enabled)
-        assert store.operation(queued['operation_ids'][0])['payload']['execution']['dump'] is enabled
-
 
 def test_wire_compatibility_hides_dump_from_older_clients():
     from autofusex.server.task_config import for_client
@@ -155,12 +134,12 @@ def test_real_compilation_respects_dump_and_records_mode(tmp_path,monkeypatch,du
 def test_fuzz_and_task_cli_expose_dump():
     import argparse
     from autofusex.workloads.fuzz.scheduling.cli import register,_CONTINUE_CONFLICTS
-    from autofusex.workloads.fuzz.cli import replay_parser
+    from autofusex.client.modern_cli import parser as replay_parser
     from autofusex.client.cli import parser as task_parser
     root=argparse.ArgumentParser();sub=root.add_subparsers(dest='command');register(sub,sub)
     assert root.parse_args(['run','--dump']).dump is True
     assert root.parse_args(['run']).dump is False
-    assert replay_parser().parse_args(['seed','--dump']).dump is True
+    assert replay_parser().parse_args(['replay','seed','--dump']).dump is True
     assert task_parser().parse_args(['task','submit','task.yaml','--dump']).dump is True
     assert task_parser().parse_args(['task','replay','seed','--from-run','run','--dump']).dump is True
     assert _CONTINUE_CONFLICTS['dump'] is False

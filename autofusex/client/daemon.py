@@ -28,7 +28,7 @@ class Manager:
 
     def dispatch(self,body):
         action=body.get('action')
-        if action in {'start_session','replay','fuzz_replay','platform_retest'} and self.store.get('client_switch', {}).get('state') in {'draining','staging','requested','stage_failed'}:
+        if action in {'start_session','replay','platform_retest'} and self.store.get('client_switch', {}).get('state') in {'draining','staging','requested','stage_failed'}:
             raise ValueError('client upgrade blocks task admission')
         if action=='resume_upgrade':
             from autofusex.client.tasks import start
@@ -52,12 +52,13 @@ class Manager:
                 raise ValueError('retest execution is stopped')
             from autofusex.client.retest_queue import submit
             return submit(self.store.home, body['task'], independent=True)
-        if action=='fuzz_replay':
-            from autofusex.client.replay import submit_fuzz
-            return submit_fuzz(self.store, body['options'], self.processes)
         if action=='replay':
             from autofusex.client.replay import submit
-            return submit(self.store, body['seeds'], self.processes, dump=body.get('dump',False))
+            return submit(self.store, body['seeds'], **{k: body[k] for k in
+                ('dump', 'backends', 'database', 'no_upload', 'device', 'static_only', 'performance') if k in body})
+        if action=='replay_status':
+            from autofusex.client.replay import status
+            return status(self.store.home, body['request_id'])
         if action=='status': return self.snapshot()
         if action=='stop_session':
             from autofusex.client.tasks import action as task_action

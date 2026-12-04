@@ -12,8 +12,8 @@ export function replayCommand(caseKey, executions = []) {
   const target = executions.find(e => e.backend !== "cpu" &&
     (e.function_status === "fail" || e.accuracy_status === "fail" || e.status === "error"))
     || executions.find(e => e.backend !== "cpu") || executions[0];
-  return target && target.backend ? "afx fuzz replay " + caseKey + " --backend " + target.backend
-    : "afx fuzz replay " + caseKey;
+  return target && target.backend ? "afx replay " + caseKey + " --backend " + target.backend
+    : "afx replay " + caseKey;
 }
 
 export const COLUMNS = [
