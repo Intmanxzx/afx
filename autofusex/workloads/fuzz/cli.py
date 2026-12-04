@@ -93,6 +93,11 @@ def replay(argv):
     except (ValueError, TypeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+    if args.scheduling == "combined" and not args.standalone:
+        parser.error("combined replay requires --standalone")
+    if args.database:
+        args.database = str(Path(args.database).expanduser().resolve())
+        args.save = True
     if args.dump:
         import uuid
         from datetime import datetime, timezone, timedelta
@@ -126,8 +131,10 @@ def replay_parser():
     parser.add_argument("--static-only", action="store_true", help="execute base sample only; does not change case or workload ID")
     parser.add_argument("--backend", choices=BACKEND_NAMES, help="focused backend diagnostic; default replays CPU and AF-MLIR")
     parser.add_argument("--device")
-    parser.add_argument("--database", help=argparse.SUPPRESS)
+    parser.add_argument("--database", help="save results to this database while retaining client queue scheduling")
     parser.add_argument("--save", action="store_true", help="save results to the local database; default: neither")
+    parser.add_argument("--no-upload", action="store_true", help="persistently exclude results from all uploads")
+    parser.add_argument("--standalone", action="store_true", help="explicitly execute outside the client queue")
     parser.add_argument("--compile-threads", type=int, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--perf", dest="performance", action="store_true", help="request precise metrics where supported; unavailable metrics remain empty")
     parser.add_argument("--warmup-steps", type=int, default=3)
@@ -171,7 +178,7 @@ def _execute_args(args):
         from autofusex.execution.backends import create_backend
         from autofusex.execution.resources import adaptive_defaults
         threads = args.compile_threads or adaptive_defaults(data_home())["compile_threads"]
-        config = ExecutionConfig(args.backend, args.device or ("npu:0" if args.backend in {"eager-npu", "triton-npu", "af-legacy", "af-mlir"} else "cpu"), threads, static_only=args.static_only or not Seed.parse(args.seed).dynamic, save_results=args.save, dump=getattr(args,'dump',False))
+        config = ExecutionConfig(args.backend, args.device or ("npu:0" if args.backend in {"eager-npu", "triton-npu", "af-legacy", "af-mlir"} else "cpu"), threads, static_only=args.static_only or not Seed.parse(args.seed).dynamic, save_results=args.save, dump=getattr(args,'dump',False), result_database=args.database or '', no_upload=args.no_upload)
         evaluation = EvaluationConfig(performance=args.performance, warmup_steps=args.warmup_steps, measured_steps=args.measured_steps)
         import time
         generation_start = time.perf_counter_ns()

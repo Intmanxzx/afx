@@ -17,6 +17,7 @@ def run(queue, database, identity, claim):
     task = TaskLedger(queue).get(identity)
     if task['state'] not in {'running', 'stop_requested'} or task['claim'] != claim:
         raise ValueError('worker claim is stale')
+    database = json.loads(task['execution']).get('result_database') or database
     from autofusex.execution.storage.lifecycle import append
     if json.loads(task['execution'])['save_results']:
         append(database, task['attempt_id'], 'started')

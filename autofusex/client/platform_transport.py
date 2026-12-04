@@ -592,6 +592,10 @@ def prepare_upload(mapper, state, rows, *, key_prefix, run_override=None):
     statuses = {}
     groups: dict = {}
     for row in rows:
+        context = mapper.conn.execute('SELECT payload FROM contexts WHERE id=?', (row['execution_id'],)).fetchone() if 'execution_id' in row.keys() else None
+        if context and json.loads(context[0]).get('no_upload', False):
+            statuses[row['id']] = 'local_only'
+            continue
         # Hard local retention applies even before the cleanup sweep runs.
         # Expiry is neither server acceptance nor permanent upload rejection.
         if _ms(row['created_at']) <= (time.time() - 7 * 86400) * 1000:

@@ -1,6 +1,7 @@
 """Backend execution settings, evaluation policy and lightweight results."""
 from dataclasses import dataclass
 import re
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -14,8 +15,16 @@ class ExecutionConfig:
     save_results: bool = True
     dump: bool = False
     dump_group: str = ""
+    result_database: str = ""
+    no_upload: bool = False
 
     def __post_init__(self):
+        if type(self.no_upload) is not bool:
+            raise ValueError("no_upload must be boolean")
+        if not isinstance(self.result_database, str) or len(self.result_database) > 256:
+            raise ValueError("result database must be a path of at most 256 characters")
+        if self.result_database and not Path(self.result_database).is_absolute():
+            raise ValueError("result database must be absolute")
         if self.dump_group and not re.fullmatch(r"[0-9a-f-]{36}-[0-9]{8}-[0-9]{6}", self.dump_group):
             raise ValueError("invalid dump batch directory")
         if type(self.dump) is not bool:

@@ -77,3 +77,23 @@ def test_recovery_does_not_acknowledge_result_before_case_facts(tmp_path):
     case=Case(case_id,CURRENT_SEED,stamp(),[task],str(tmp_path),stages={record.identity:record})
     save_case(database,case,{},'window',case.admitted,SimpleNamespace(cpu_capacity=1,devices=[]))
     assert _has_result(database,task)
+
+
+def test_no_upload_survives_storage_and_blocks_explicit_sync(tmp_path):
+    from autofusex.client.platform_transport import prepare_upload
+    database = tmp_path/'private.sqlite'
+    identity = str(uuid.uuid4())
+    ResultRepository(database).save(dict(seed=CURRENT_SEED, workload_id='a'*64,
+        oracle_id='torch-eager-cpu/1', backend='cpu',
+        execution=dict(no_upload=True), evaluation={}, status='ok', shape_results=[]),
+        attempt_id=identity)
+    with sqlite3.connect(database) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute('SELECT * FROM attempts').fetchone()
+        context = json.loads(conn.execute('SELECT payload FROM contexts WHERE id=?', (row['execution_id'],)).fetchone()[0])
+        assert context['no_upload'] is True
+        mapper = SimpleNamespace(conn=conn)
+        for override in (None, {'run_uuid': 'explicit', 'kind': 'retest'}):
+            bodies, statuses = prepare_upload(mapper, None, [row], key_prefix='fuzz', run_override=override)
+            assert bodies == []
+            assert statuses == {identity: 'local_only'}

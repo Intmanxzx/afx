@@ -66,6 +66,7 @@ def _validate_task(task):
 
 
 def _has_result(database, task):
+    database = Path(json.loads(task["execution"]).get("result_database") or database)
     from autofusex.execution.storage.repository import _connect
     from autofusex.execution.storage.transfer import _record
     from autofusex.workloads.fuzz.generation import materialize, workload_id, oracle_id
@@ -109,6 +110,9 @@ def _has_result(database, task):
         task_execution.setdefault('save_results', True)
         saved_execution.setdefault('dump_group', '')
         task_execution.setdefault('dump_group', '')
+        for key, default in (('result_database', ''), ('no_upload', False)):
+            saved_execution.setdefault(key, default)
+            task_execution.setdefault(key, default)
         if (row['seed'] != task['seed'] or row['workload_id'] != expected_workload or
                 row['oracle_id'] not in expected_oracles or
                 row['backend'] != json.loads(task['execution'])['backend'] or
@@ -180,6 +184,7 @@ def _debug_env(base, scratch, debug_dir=None, backend=None, dump=False):
 
 def _save_worker_failure(ledger, database, task, reason, log):
     """Persist a terminated attempt, but keep its task explicitly resumable."""
+    database = Path(json.loads(task["execution"]).get("result_database") or database)
     if not json.loads(task['execution'])['save_results']:
         return
     from autofusex.execution.storage import ResultRepository
@@ -280,13 +285,14 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None):
                         scratch.cleanup(); continue
                     state={'task':task,'scratch':scratch,'child':None,'tail':None,'deadline':time.monotonic()+timeout}
                     active[task['id']]=state
-                    database.parent.mkdir(parents=True,exist_ok=True)
+                    task_database = Path(execution.get('result_database') or database)
+                    task_database.parent.mkdir(parents=True,exist_ok=True)
                     if execution['save_results']:
                         observed = admission(ledger, task['id'])
                         if observed is not None:
-                            append(database, task['attempt_id'], 'admitted', observed)
-                            append(database, task['attempt_id'], 'ready', observed)
-                        append(database, task['attempt_id'], 'dispatched')
+                            append(task_database, task['attempt_id'], 'admitted', observed)
+                            append(task_database, task['attempt_id'], 'ready', observed)
+                        append(task_database, task['attempt_id'], 'dispatched')
                     env=dict(os.environ,OMP_NUM_THREADS='1',MKL_NUM_THREADS='1',OPENBLAS_NUM_THREADS='1')
                     dump = execution.get('dump',False)
                     debug_dir = None
