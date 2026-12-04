@@ -1079,6 +1079,11 @@ WHEN OLD.case_revision IS NULL AND NEW.case_revision IS NOT NULL BEGIN
 END;
 """))
 CORE.append((58, None))
+CORE.append((59, """
+CREATE INDEX retest_tasks_reuse ON retest_tasks(
+ case_id,case_revision,npu_arch,required_backend,required_version,required_sha256,
+ execution_environment_key,task_id DESC) WHERE status IN ('done','invalid');
+"""))
 
 
 CONTENT = [
