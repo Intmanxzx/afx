@@ -278,6 +278,8 @@ def _debug(store, days, now, report):
         if group.is_symlink() or not group.is_dir():
             continue
         for directory in group.iterdir():
+            if directory.name in {'manifest.json', '.manifest.lock'}:
+                continue
             if directory.is_symlink():
                 continue
             try:
@@ -325,7 +327,8 @@ def _debug(store, days, now, report):
 def case_log_lease(directory):
     """Fence log creation and keep active case files out of retention."""
     directory = Path(directory)
-    home = directory.parents[2]
+    debug_parent = next((p for p in directory.parents if p.name == 'debug'), None)
+    home = debug_parent.parent if debug_parent is not None else directory.parents[2]
     home.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
         with access(home):

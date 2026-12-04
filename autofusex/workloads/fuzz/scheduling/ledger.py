@@ -7,6 +7,7 @@ This module never imports or executes a backend.
 from contextlib import contextmanager
 from dataclasses import asdict
 import os
+import json
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -110,6 +111,21 @@ class TaskLedger:
             prepared[identity] = value
             identities.append(identity)
         with self._connection() as conn:
+            from autofusex.workloads.fuzz.scheduling.debug import bind
+            debug_batch = str(uuid.uuid4())
+            for identity, (seed, execution, evaluation) in list(prepared.items()):
+                config = json.loads(execution)
+                if config.get('dump'):
+                    if not config.get('batch_id'):
+                        config['batch_id'] = debug_batch
+                    existing = conn.execute('SELECT execution FROM tasks WHERE id=?', (identity,)).fetchone()
+                    if existing:
+                        old = json.loads(existing[0])
+                        if not json.loads(execution).get('batch_id'):
+                            config['batch_id'] = old.get('batch_id', '')
+                        config['dump_group'] = old.get('dump_group', '')
+                    config = bind(conn, config)
+                prepared[identity] = (seed, canonical_json(config), evaluation)
             additions = []
             for identity, value in prepared.items():
                 row = conn.execute('SELECT seed,execution,evaluation FROM tasks WHERE id=?', (identity,)).fetchone()

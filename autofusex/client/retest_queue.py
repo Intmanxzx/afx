@@ -102,6 +102,12 @@ def _submit(home, task, *, independent=False):
             continue
         identity = str(uuid.uuid5(uuid.NAMESPACE_URL, batch + ':' + backend))
         execution = execution_for(spec, backend, budget, batch, seed=seed)
+        if execution.dump:
+            from dataclasses import replace
+            from autofusex.workloads.fuzz.scheduling.debug import bind
+            with ledger._connection() as conn:
+                group = bind(conn, dict(dump=True, batch_id=task['run_uuid']))['dump_group']
+            execution = replace(execution, dump_group=group)
         tasks.append((seed, execution, evaluation, identity))
     if not tasks:
         raise ValueError('retest has no executable backend')

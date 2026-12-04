@@ -164,3 +164,72 @@ def test_fuzz_and_task_cli_expose_dump():
     assert task_parser().parse_args(['task','submit','task.yaml','--dump']).dump is True
     assert task_parser().parse_args(['task','replay','seed','--from-run','run','--dump']).dump is True
     assert _CONTINUE_CONFLICTS['dump'] is False
+
+
+def test_diagnostic_batch_survives_reopen_and_groups_seeds(tmp_path):
+    from datetime import datetime
+    from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.contracts.execution import EvaluationConfig
+    from autofusex.workloads.fuzz.scheduling.debug import register_case, case_root
+    import uuid
+    ledger = TaskLedger(tmp_path/'tasks.sqlite')
+    seeds = [str(SamplingConfig().seed(i)) for i in (1, 2)]
+    specs = [(seed, ExecutionConfig(backend, 'cpu', dump=True), EvaluationConfig(), str(uuid.uuid4()))
+             for seed in seeds for backend in ('cpu', 'cpu-compile')]
+    ids = ledger.enqueue_many(specs)
+    groups = {json.loads(ledger.get(i)['execution'])['dump_group'] for i in ids}
+    assert len(groups) == 1
+    group = groups.pop()
+    datetime.strptime(group[-15:], '%Y%m%d-%H%M%S')
+    assert TaskLedger(ledger.path).enqueue_many(specs) == ids
+    rows = [ledger.claim(i) for i in ids]
+    for seed in seeds:
+        tasks = [r for r in rows if r['seed'] == seed]
+        lease = register_case(tmp_path, tasks, seed, str(uuid.uuid4()))
+        lease.close()
+        assert case_root(tmp_path, tasks, seed) == tmp_path/'debug'/group/seed
+    manifest = json.loads((tmp_path/'debug'/group/'manifest.json').read_text())
+    assert manifest['started_at'].endswith('+08:00')
+    assert len(manifest['cases']) == 2
+    assert {t['backend'] for c in manifest['cases'].values() for t in c['tasks']} == {'cpu', 'cpu-compile'}
+
+
+@pytest.mark.parametrize('device', ['npu:0', 'npu:1'])
+def test_real_npu_batch_groups_backends_and_preserves_outputs(tmp_path, monkeypatch, device):
+    import os
+    if os.environ.get('AFX_VALIDATE_NPU_DUMP') != '1':
+        pytest.skip('explicit real NPU validation')
+    from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
+    from autofusex.workloads.fuzz.scheduling.supervisor import drain
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.execution.scheduling.budgets import Budget, write_policy
+    from autofusex.contracts.execution import EvaluationConfig
+    from autofusex.client.paths import setup
+    home = tmp_path/'home'
+    setup(home)
+    monkeypatch.setenv('AFX_TASK_HOME', str(home))
+    ledger = TaskLedger(home/'tasks/tasks.sqlite')
+    batch = 'test-npu-dump'
+    seeds = (3,) if os.environ.get('AFX_DUMP_TEST_BACKEND') == 'af-mlir' else (3, 4)
+    specs = [(str(SamplingConfig.profile('small', max_nodes=1, dtype_mode='float32').seed(i)),
+              ExecutionConfig(backend, 'cpu' if backend == 'cpu' else device, 1,
+                              scheduling='staged', static_only=True, dump=True, batch_id=batch),
+              EvaluationConfig(), None)
+             for i in seeds for backend in ('cpu', os.environ.get('AFX_DUMP_TEST_BACKEND', 'eager-npu'))]
+    ids = ledger.enqueue_many(specs)
+    write_policy(ledger, Budget(cpu_workers=1, compile_threads=1))
+    result = drain(ledger, home/'results/results.sqlite', timeout=120)
+    assert result['completed'] == len(specs), result
+    groups = list((home/'debug').iterdir())
+    assert len(groups) == 1
+    manifest = json.loads((groups[0]/'manifest.json').read_text())
+    assert len(manifest['cases']) == len(seeds)
+    for identity in ids:
+        row = ledger.get(identity)
+        backend = json.loads(row['execution'])['backend']
+        path = groups[0]/row['seed']/backend/('attempt-'+row['attempt_id'])
+        saved = json.loads((path/'result.json').read_text())
+        assert saved['result']['status'] == 'ok', saved
+        assert (path/'outputs.npz').is_file()
+    assert len(list(groups[0].glob('*/inputs/*/inputs.bin'))) == len(seeds)

@@ -29,7 +29,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
     from autofusex.execution.scheduling.placement import candidates
     from autofusex.workloads.fuzz.scheduling.campaign import refill
     database = Path(database).resolve()
-    home = Path(home) if home is not None else ledger.path.parent.parent
+    home = Path(home or os.environ.get('AFX_TASK_HOME') or ledger.path.parent.parent)
     budget = read_policy(ledger) or Budget()
     ownership = own_queue(ledger) if _owned_fd is None else nullcontext(_owned_fd)
     with ownership as fd, tempfile.TemporaryDirectory(prefix='.stage-window-',dir=ledger.path.parent) as scratch:
@@ -108,8 +108,16 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                 'error_stage':kind if bundle else 'generation','error_summary':str(error)[-500:],'shape_results':[]}
 
         def make_record(case,session,result,dependencies):
-            result['execution']['round_id']=case.identity
-            result['execution']['expected_backends']=json.dumps(sorted({json.loads(t['execution'])['backend'] for t in case.tasks}))
+            result['execution']['round_id'] = case.identity
+            result['execution']['expected_backends'] = json.dumps(sorted({json.loads(t['execution'])['backend'] for t in case.tasks}))
+            from autofusex.workloads.fuzz.scheduling.debug import case_root, backend_root
+            debug = case_root(home, case.tasks, case.seed)
+            if debug is not None and json.loads(session.task['execution']).get('dump'):
+                result['execution']['dump_path'] = str(backend_root(debug, session.task))
+                atomic_path = backend_root(debug, session.task) / 'result.json'
+                atomic_path.parent.mkdir(parents=True, exist_ok=True)
+                from autofusex.client.artifacts import atomic
+                atomic(atomic_path, dict(task_id=session.task['id'], attempt_id=session.task['attempt_id'], result=result))
             s=stage(Kind.RECORD,case,dependencies,session)
             s.output={'result':result}
             s.facts['retry_index']=max(0,int(session.task.get('try_count',1))-1)
@@ -236,10 +244,18 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
             config=json.loads(session.task['execution']) if session else asdict(ExecutionConfig('cpu','cpu',budget.compile_threads,scheduling='staged'))
             config['compile_threads'] = budget.compile_threads
             ev=json.loads(session.task['evaluation']) if session else json.loads(case.tasks[0]['evaluation'])
+            from autofusex.workloads.fuzz.scheduling.debug import case_root, backend_root
+            debug = case_root(home, case.tasks, case.seed)
             job={'kind':s.kind.value,'directory':case.directory,'bundle':case.bundle,'config':config,'evaluation':ev}
             from autofusex.workloads.fuzz.contracts import Seed
             job['log_path'] = str(home / 'cases' / Seed.parse(case.seed).short / case.identity /
                                   (s.kind.value + '-' + config['backend'] + '-' + s.identity + '.log'))
+            if debug is not None:
+                target = backend_root(debug, session.task) if session else debug / 'cpu' / ('reference-' + case.identity)
+                target.mkdir(parents=True, exist_ok=True)
+                if s.kind == Kind.COMBINED and config.get('dump'):
+                    job['debug_directory'] = str(target)
+                job['log_path'] = str(target / (s.kind.value + '-' + s.identity + '.log'))
             if s.kind==Kind.GENERATE:
                 is_replay = any(ledger.classes().get(t['id'], 'retest' if ledger.priorities().get(t['id'], 0) else 'fuzz') != 'fuzz' for t in case.tasks)
                 job.update(seed=case.seed,exclude_ops=[] if is_replay else exclude_ops,ops=[] if is_replay else ops)
@@ -433,7 +449,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                         first = min(pending, key=lambda t: (-priorities.get(t["id"], 0), min(
                             (pressure.get(d, 0) for d in candidates(ledger, t)), default=0)))
                         ex=json.loads(first['execution'])
-                        peers=[t for t in pending if t['seed']==first['seed'] and json.loads(t['execution']).get('batch_id')==ex.get('batch_id') and t['evaluation']==first['evaluation']]
+                        peers=[t for t in pending if t['seed']==first['seed'] and json.loads(t['execution']).get('batch_id')==ex.get('batch_id') and t['evaluation']==first['evaluation'] and json.loads(t['execution']).get('dump_group') == ex.get('dump_group')]
                         # Repeated same-backend seed executions are distinct Cases.
                         selected=[];seen=set()
                         for t in peers:
@@ -442,11 +458,27 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                         claimed=[ledger.claim(t['id']) for t in selected];claimed=[t for t in claimed if t]
                         if not claimed:continue
                         with ledger._connection() as conn:
+                            from autofusex.workloads.fuzz.scheduling.debug import bind
+                            case_batch = str(uuid.uuid4())
+                            for t in claimed:
+                                config = json.loads(t['execution'])
+                                if config.get('dump') and not config.get('batch_id'):
+                                    config['batch_id'] = case_batch
+                                config = bind(conn, config)
+                                t['execution'] = json.dumps(config)
+                                conn.execute('UPDATE tasks SET execution=? WHERE id=?', (t['execution'], t['id']))
                             for t in claimed:t['try_count']=conn.execute('SELECT count FROM task_tries_v1 WHERE task_id=?',(t['id'],)).fetchone()[0]
                         identity=str(uuid.uuid4());directory=Path(scratch)/identity;directory.mkdir(mode=0o700)
                         admitted=stamp()
                         if not cases and not completed_attempts:window_start=admitted
+                        from autofusex.workloads.fuzz.scheduling.debug import register_case, case_root
+                        debug_lease = register_case(home, claimed, first['seed'], identity)
+                        if debug_lease is not None:
+                            directory.rmdir()
+                            directory = case_root(home, claimed, first['seed']) / 'inputs' / identity
+                            directory.mkdir(parents=True, exist_ok=True)
                         case=Case(identity,first['seed'],admitted,claimed,str(directory));cases[identity]=case
+                        case.debug_lease = debug_lease
                         for t in claimed:
                             ss=BackendSession(str(uuid.uuid4()),t);sessions[ss.identity]=ss
                         stage(Kind.GENERATE,case)
@@ -501,7 +533,20 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                                     raise
                                 summary['interrupted'] += current['state'] != 'completed'
                             task.pop('_record_pending_ack')
-                        shutil.rmtree(case.directory)
+                        from autofusex.workloads.fuzz.scheduling.debug import case_root, backend_root
+                        debug = case_root(home, case.tasks, case.seed)
+                        if debug is not None:
+                            for ss in sessions.values():
+                                if ss.task in case.tasks and ss.task.get('attempt_id'):
+                                    output = Path(case.directory) / ('reference.npz' if json.loads(ss.task['execution'])['backend'] == 'cpu' else ss.identity + '.npz')
+                                    if output.exists():
+                                        target = backend_root(debug, ss.task)
+                                        target.mkdir(parents=True, exist_ok=True)
+                                        shutil.copy2(output, target / 'outputs.npz')
+                        if debug is None:
+                            shutil.rmtree(case.directory)
+                        if getattr(case, 'debug_lease', None):
+                            case.debug_lease.close()
                         for sid in list(case.stages):stages.pop(sid,None)
                         for sid,ss in list(sessions.items()):
                             if ss.task in case.tasks or ss.identity in {x.session_id for x in case.stages.values()}:sessions.pop(sid)
@@ -556,6 +601,8 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
             pool.close()
             finalizer.shutdown(wait=True)
             for case in cases.values():
+                if getattr(case, 'debug_lease', None):
+                    case.debug_lease.close()
                 for t in case.tasks:
                     if not t.get('done') or t.get('_record_pending_ack'):
                         try:ledger.interrupt(t['id'],t['claim'],'stage_supervisor_interrupted')
@@ -624,7 +671,9 @@ def replay(args):
             config=ExecutionConfig(backend,'cpu' if backend=='cpu' else replay_device,budget.compile_threads,
                 scheduling='staged',static_only=args.static_only or not seed.dynamic,batch_id=batch,save_results=args.save,dump=getattr(args,'dump',False))
             ledger.enqueue(seed,config,EvaluationConfig(performance=args.performance,warmup_steps=args.warmup_steps,measured_steps=args.measured_steps))
-        result=drain(ledger,database,timeout=120)
+        result=drain(ledger,database,timeout=120,home=home)
+        from autofusex.workloads.fuzz.scheduling.debug import describe
+        result.update(describe(ledger, [t['id'] for t in ledger.page()['items']], home))
         print(json.dumps(result))
         if args.save:
             from autofusex.execution.storage.queries import ResultQueries
@@ -644,6 +693,10 @@ def _wait_replay(ledger, ids):
             result = {'queued': len(ids), 'priority': 100, 'task_ids': ids,
                       'states': [row['state'] for row in rows],
                       'queue': str(ledger.path)}
+            from autofusex.workloads.fuzz.scheduling.debug import describe
+            from autofusex.client.paths import data_home
+            result.update(describe(ledger, ids, data_home()))
+            result['attempt_ids'] = [row['attempt_id'] for row in rows]
             print(json.dumps(result))
             return 0 if all(row['state'] == 'completed' for row in rows) else 1
         time.sleep(0.25)
