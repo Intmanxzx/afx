@@ -57,10 +57,8 @@ def tick(manager):
         with store.connect() as db:
             db.execute("INSERT OR IGNORE INTO environments VALUES ('local','local',?,'ready')", (json.dumps(manifest),))
     env = os.environ.copy()
-    env.pop('PYTHONPATH', None)
-    env.update(manifest['env'])
     from autofusex.client.installation import execution_env
-    env = execution_env(env)
+    env = execution_env(env, manifest)
     env['AUTOFUSEX_HOME'] = str(store.home)
     env['AFX_TASK_HOME'] = str(store.home)
     with (retest_dir / 'runner.log').open('ab') as log:

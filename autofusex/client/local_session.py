@@ -1,92 +1,26 @@
 """Start a configured session using the current Python/CANN environment."""
 import json
-import sys
 import uuid
-import os
 from autofusex.contracts.configuration import canonical
 from autofusex.client.configuration import load
 
 
-_EXECUTION_ENV_KEYS = (
-    'ASCEND_HOME_PATH', 'ASCEND_OPP_PATH', 'ASCEND_TOOLKIT_HOME',
-    'LD_LIBRARY_PATH', 'PYTHONPATH', 'PATH',
-)
-
-# Colon-separated search paths are reconciled with the live environment.
-# PYTHONPATH is deliberately excluded: appending a live control-venv path could
-# shadow the registered execution packages, so imports keep "registered wins".
-_PATH_ENV_KEYS = ('LD_LIBRARY_PATH', 'PATH')
-# PATH keeps the registered compiler selection first: a daemon's login PATH
-# must not redirect the toolchain. The runtime loader path follows the live
-# environment instead, because the daemon itself resolves libraries with it: a
-# registered entry left behind by an older toolchain (for example a gcc-13
-# libstdc++ without CXXABI_1.3.15) must not sit in front of the live gcc-15
-# one and make the newly installed AF backend fail to import.
-_LIVE_FIRST_PATH_KEYS = ('LD_LIBRARY_PATH',)
-
-
-def _merge_path(registered, live, live_first=False):
-    """Join both sides without duplicates. The winning side keeps its order
-    (registered by default, live when live_first) and the other side's unseen
-    entries are appended."""
-    if live_first:
-        registered, live = live, registered
-    entries = [item for item in (registered or '').split(os.pathsep) if item]
-    seen = set(entries)
-    for item in (live or '').split(os.pathsep):
-        if item and item not in seen:
-            entries.append(item)
-            seen.add(item)
-    return os.pathsep.join(entries)
-
-
 def _local_manifest(existing=None):
     """Register the environment needed by isolated execution runners."""
-    manifest = dict(existing or {})
-    # A local session runs inside the control interpreter, but an existing
-    # registered environment may point at an isolated execution interpreter.
-    # Preserve that selection: replacing it with the control venv prevents
-    # NPU discovery and worker startup after a control-only upgrade.
-    manifest.setdefault('python', sys.executable)
-    manifest.update(id='local', name='local')
-    env = dict(manifest.get('env') or {})
-    # A daemon's login PATH must not replace the registered compiler paths, so
-    # registered entries keep their order and only missing entries are added.
-    # The loader path follows the live environment, see _LIVE_FIRST_PATH_KEYS.
-    for key in _EXECUTION_ENV_KEYS:
-        live = os.environ.get(key)
-        if not live:
-            continue
-        if key in _PATH_ENV_KEYS:
-            merged = _merge_path(env.get(key), live, live_first=key in _LIVE_FIRST_PATH_KEYS)
-            if merged:
-                env[key] = merged
-        else:
-            env.setdefault(key, live)
-    manifest['env'] = env
+    if existing is not None:
+        return dict(existing)
+    from autofusex.client.execution_environment import capture
+    manifest = capture()
     return manifest
 
 
 def refresh(store):
-    """Reconcile the registered local environment with the live one.
-
-    The manifest used to be written once and never revisited, so an incomplete
-    first registration (for example a daemon started from a shell without the
-    toolchain runtime library path) survived every later restart. Merging the
-    live environment repairs it without demoting registered entries.
-    """
+    """Read the registration without inheriting daemon paths."""
     with store.connect() as db:
         row = db.execute("SELECT manifest FROM environments WHERE id='local' AND state='ready'").fetchone()
     if row is None:
         return None
-    registered = json.loads(row['manifest'])
-    manifest = _local_manifest(registered)
-    if manifest != registered:
-        with store.connect() as db:
-            db.execute("UPDATE environments SET manifest=? WHERE id='local'", (canonical(manifest),))
-            # Cached facts were probed with the stale environment.
-            db.execute("DELETE FROM metadata WHERE key='execution_facts'")
-    return manifest
+    return json.loads(row['manifest'])
 
 
 def start(manager, dump=None, fuzz_only=False):

@@ -6,6 +6,8 @@ from autofusex.client.artifacts import atomic
 def select(store, switch):
     store.event(switch.get('operation_id'), 'activation.select target=%s python=%s' % (switch['target'].get('version'), switch['target'].get('python')))
     install_release(switch['target'])
+    with store.connect() as db:
+        db.execute("DELETE FROM metadata WHERE key='execution_facts'")
     switch.update(state='activating', started=time.time())
     store.put('client_switch', switch)
 
@@ -14,6 +16,8 @@ def finish(store, switch, success):
     switch['state'] = 'succeeded' if success else 'rolled_back'
     if not success:
         install_release(switch['previous'])
+        with store.connect() as db:
+            db.execute("DELETE FROM metadata WHERE key='execution_facts'")
     store.put('client_switch', switch)
     store.event(switch.get('operation_id'), 'activation.finish state=%s version=%s' % (switch['state'], switch['target'].get('version')))
     if switch.get('operation_id'):

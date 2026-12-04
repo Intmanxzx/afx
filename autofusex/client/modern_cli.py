@@ -75,7 +75,7 @@ def parser():
     replay.add_argument("seeds", nargs="+")
     replay.add_argument('--dump', action='store_true', help='enable compiler debug dumps for this replay (default: off)')
     env = sub.add_parser("env")
-    env.add_argument("action", choices=("list", "status", "inspect", "prepare", "apply"))
+    env.add_argument("action", choices=("list", "status", "inspect", "prepare", "apply", "replace-local"))
     env.add_argument("value", nargs="?")
     return root
 
@@ -218,6 +218,10 @@ def run(argv=None):
         from autofusex.client.daemon import request
         return request(home, {"action": "replay", "seeds": args.seeds, "dump": args.dump})
     if args.command == "env":
+        if args.action == 'replace-local':
+            if not args.value:
+                raise ValueError('env replace-local requires a complete environment JSON/YAML file or -')
+            return _legacy(['environment', 'replace-local', args.value, '--data-dir', str(home)])
         mapping = {"inspect": ["environment", "inspect"], "list": ["environment", "list"], "status": ["environment", "status", args.value or "local"],
                    "prepare": ["environment", "plan", args.value or "-"], "apply": ["environment", "apply", args.value or ""]}
         return _legacy([*mapping[args.action], "--data-dir", str(home)])

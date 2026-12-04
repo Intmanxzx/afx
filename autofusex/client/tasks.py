@@ -86,12 +86,10 @@ def start(store,spec,operation_id,processes,resume_run=None, configuration_fetch
     atomic(directory/'control.json',dict(action='run'))
     atomic(directory/'state.json',dict(state='preparing'))
     (directory/'worker-version.json').unlink(missing_ok=True)
-    manifest=prepared['environment'];env=os.environ.copy();env.update(manifest['env'])
+    manifest=prepared['environment'];env=os.environ.copy()
     env['AFX_TASK_HOME']=str(store.home)
-    if manifest['id'] != 'local':
-        env.pop('PYTHONPATH',None)
     from autofusex.client.installation import execution_env
-    env = execution_env(env)
+    env = execution_env(env, manifest)
     try:
         # Execution uses its registered environment, never the control venv.
         worker_python = manifest['python']

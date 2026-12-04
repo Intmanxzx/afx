@@ -26,93 +26,25 @@ def test_sync_directory_migrates_legacy_state(tmp_path):
     assert not legacy.exists()
 
 
-def test_local_manifest_preserves_execution_environment(monkeypatch):
-    monkeypatch.delenv('ASCEND_TOOLKIT_HOME', raising=False)
-    monkeypatch.delenv('ASCEND_OPP_PATH', raising=False)
-    monkeypatch.setenv('ASCEND_HOME_PATH', '/opt/cann')
-    monkeypatch.setenv('PYTHONPATH', '/opt/cann/python')
-    monkeypatch.setenv('LD_LIBRARY_PATH', '/opt/cann/lib64')
-    monkeypatch.setenv('PATH', '/opt/cann/bin')
-    manifest = local_session._local_manifest({'env': {'CUSTOM': 'kept'}})
-    assert manifest['env'] == {
-        'CUSTOM': 'kept',
-        'ASCEND_HOME_PATH': '/opt/cann',
-        'PYTHONPATH': '/opt/cann/python',
-        'LD_LIBRARY_PATH': '/opt/cann/lib64',
-        'PATH': '/opt/cann/bin',
-    }
-
-
-def test_local_manifest_preserves_registered_interpreter(monkeypatch):
-    monkeypatch.setattr(local_session.sys, 'executable', '/control/bin/python')
-    manifest = local_session._local_manifest({'python': '/execution/bin/python'})
-    assert manifest['python'] == '/execution/bin/python'
-
-
-def test_local_manifest_keeps_registered_compiler_path(monkeypatch):
-    monkeypatch.setenv('PATH', '/usr/bin:/bin')
-    manifest = local_session._local_manifest({'env': {'PATH': '/opt/cann/bin:/usr/bin'}})
-    # Registered entries keep their order and priority; unseen live entries are
-    # appended instead of replacing or duplicating them.
-    assert manifest['env']['PATH'] == '/opt/cann/bin:/usr/bin:/bin'
-
-
-def test_local_manifest_appends_newly_required_runtime_library(monkeypatch):
-    monkeypatch.setenv('LD_LIBRARY_PATH', '/cann/lib64:/opt/gcc/lib64')
-    manifest = local_session._local_manifest({'env': {'LD_LIBRARY_PATH': '/cann/lib64'}})
-    assert manifest['env']['LD_LIBRARY_PATH'] == '/cann/lib64:/opt/gcc/lib64'
-
-
-def test_local_manifest_prefers_live_runtime_library_path(monkeypatch):
-    # A libstdc++ left in the registration by an older toolchain must not be
-    # searched before the one the daemon itself loads (CXXABI_1.3.15 case).
-    monkeypatch.setenv('LD_LIBRARY_PATH', '/cann/lib64:/opt/gcc-15/lib64')
-    registered = {'env': {'LD_LIBRARY_PATH': '/cann/lib64:/opt/gcc-13/lib64:/opt/gcc-15/lib64'}}
-    manifest = local_session._local_manifest(registered)
-    assert manifest['env']['LD_LIBRARY_PATH'] == '/cann/lib64:/opt/gcc-15/lib64:/opt/gcc-13/lib64'
-
-
-def test_local_manifest_without_live_library_path_keeps_registration(monkeypatch):
-    monkeypatch.delenv('LD_LIBRARY_PATH', raising=False)
-    manifest = local_session._local_manifest({'env': {'LD_LIBRARY_PATH': '/cann/lib64:/opt/gcc/lib64'}})
-    assert manifest['env']['LD_LIBRARY_PATH'] == '/cann/lib64:/opt/gcc/lib64'
-
-
-def test_local_manifest_does_not_append_control_pythonpath(monkeypatch):
-    monkeypatch.setenv('PYTHONPATH', '/control/python')
-    manifest = local_session._local_manifest({'env': {'PYTHONPATH': '/cann/python'}})
-    assert manifest['env']['PYTHONPATH'] == '/cann/python'
-
-
-def test_refresh_repairs_stale_registered_environment(tmp_path, monkeypatch):
+def test_local_manifest_and_refresh_use_only_registration(tmp_path, monkeypatch):
     store = Store(tmp_path)
-    stale = {'id': 'local', 'name': 'local', 'python': '/execution/bin/python',
-             'env': {'LD_LIBRARY_PATH': '/cann/lib64', 'PATH': '/cann/bin'}}
+    selected = {'id': 'local', 'name': 'local', 'python': '/execution/python',
+                'env': {'PATH': '/selected/bin', 'LD_LIBRARY_PATH': '/selected/lib'}}
     with store.connect() as db:
-        db.execute("INSERT INTO environments VALUES ('local','local',?,'ready')", (json.dumps(stale),))
-        db.execute("INSERT INTO metadata VALUES ('execution_facts',?)", (json.dumps({'at': 1, 'value': {}}),))
-    monkeypatch.setenv('LD_LIBRARY_PATH', '/cann/lib64:/opt/gcc/lib64')
-    monkeypatch.setenv('PATH', '/cann/bin')
-    manifest = local_session.refresh(store)
-    assert manifest['env']['LD_LIBRARY_PATH'] == '/cann/lib64:/opt/gcc/lib64'
-    with store.connect() as db:
-        saved = json.loads(db.execute("SELECT manifest FROM environments WHERE id='local'").fetchone()[0])
-        assert db.execute("SELECT value FROM metadata WHERE key='execution_facts'").fetchone() is None
-    assert saved == manifest
-    # Idempotent: a second reconciliation changes nothing.
-    assert local_session.refresh(store) == manifest
+        db.execute("INSERT INTO environments VALUES ('local','local',?,'ready')", (json.dumps(selected),))
+    monkeypatch.setenv('PATH', '/control/bin')
+    monkeypatch.setenv('LD_LIBRARY_PATH', '/obsolete/lib')
+    monkeypatch.setenv('ASCEND_HOME_PATH', '/obsolete/cann')
+    assert local_session._local_manifest(selected) == selected
+    assert local_session.refresh(store) == selected
 
 
-def test_refresh_reorders_stale_runtime_library_after_live_one(tmp_path, monkeypatch):
-    store = Store(tmp_path)
-    stale = {'id': 'local', 'name': 'local', 'python': '/execution/bin/python',
-             'env': {'LD_LIBRARY_PATH': '/cann/lib64:/opt/gcc-13/lib64:/opt/gcc-15/lib64'}}
-    with store.connect() as db:
-        db.execute("INSERT INTO environments VALUES ('local','local',?,'ready')", (json.dumps(stale),))
-    monkeypatch.setenv('LD_LIBRARY_PATH', '/cann/lib64:/opt/gcc-15/lib64')
-    monkeypatch.delenv('PATH', raising=False)
-    manifest = local_session.refresh(store)
-    assert manifest['env']['LD_LIBRARY_PATH'] == '/cann/lib64:/opt/gcc-15/lib64:/opt/gcc-13/lib64'
+def test_initial_capture_uses_current_execution_environment(monkeypatch):
+    monkeypatch.setenv('ASCEND_HOME_PATH', '/selected/cann')
+    monkeypatch.setenv('PYTHONPATH', '/selected/python')
+    manifest = local_session._local_manifest()
+    assert manifest['env']['ASCEND_HOME_PATH'] == '/selected/cann'
+    assert manifest['env']['PYTHONPATH'] == '/selected/python'
 
 
 def test_refresh_registers_nothing_when_environment_absent(tmp_path):

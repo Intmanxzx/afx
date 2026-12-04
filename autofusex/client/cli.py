@@ -84,6 +84,7 @@ def _build_parser(*, public_daemon=False) -> argparse.ArgumentParser:
     environment = group("environment", "Inspect and prepare isolated CANN/Python execution environments.")
     action(environment, "inspect", "Detect Python, architecture, and locally installed managed environments.")
     action(environment, "list", "List locally managed environments.")
+    action(environment, "replace-local", "Replace the complete local execution environment while the client is stopped.", options=[lambda p: _add_file(p)])
     action(environment, "plan", "Validate an environment YAML and create an immutable install plan.", options=[lambda p: _add_file(p)])
     action(environment, "apply", "Execute a previously reviewed install plan.", options=[lambda p: p.add_argument("plan_id", metavar="PLAN_ID", nargs="?"), lambda p: p.add_argument("--plan", dest="plan_option", metavar="PLAN_ID")])
     action(environment, "status", "Show a managed environment by ID or name.", options=[lambda p: p.add_argument("environment_id", metavar="ENVIRONMENT_ID")])
@@ -270,6 +271,10 @@ def _run(args):
             return _submit(home, args, 'client.update', payload, wait=args.wait)
 
     if group == "environment":
+        if action == "replace-local":
+            from autofusex.client.execution_environment import replace_local
+            from autofusex.client.store import Store
+            return replace_local(Store(home), _read_file(args.file))
         if action in {"inspect", "list"}: return _local_query(home, "environments")
         if action == "status": return _local_query(home, "environment", args.environment_id)
         if action == "plan": return _submit(home, args, "environment.plan", _read_file(args.file))
