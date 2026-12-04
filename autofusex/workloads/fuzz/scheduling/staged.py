@@ -301,7 +301,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                         events[name] = dict(case.admitted, monotonic_ns=mono, wall_time=wall.isoformat())
                 job['provenance']={'device_uuid':session.uuid,'device_model':next((d.model for d in pool.devices if d.uuid==session.uuid),None)}
                 job.update(result=s.output['result'],save=json.loads(session.task['execution'])['save_results'],
-                           database=str(database),attempt_id=session.task['attempt_id'],task=session.task,events=events,home=str(home))
+                           database=str(json.loads(session.task['execution']).get('result_database') or database),attempt_id=session.task['attempt_id'],task=session.task,events=events,home=str(home))
             return job
 
         def finish(s,response):
@@ -449,7 +449,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                         first = min(pending, key=lambda t: (-priorities.get(t["id"], 0), min(
                             (pressure.get(d, 0) for d in candidates(ledger, t)), default=0)))
                         ex=json.loads(first['execution'])
-                        peers=[t for t in pending if t['seed']==first['seed'] and json.loads(t['execution']).get('batch_id')==ex.get('batch_id') and t['evaluation']==first['evaluation'] and json.loads(t['execution']).get('dump_group') == ex.get('dump_group')]
+                        peers=[t for t in pending if t['seed']==first['seed'] and json.loads(t['execution']).get('batch_id')==ex.get('batch_id') and t['evaluation']==first['evaluation'] and json.loads(t['execution']).get('dump_group') == ex.get('dump_group') and json.loads(t['execution']).get('result_database', '') == ex.get('result_database', '') and json.loads(t['execution']).get('no_upload', False) == ex.get('no_upload', False)]
                         # Repeated same-backend seed executions are distinct Cases.
                         selected=[];seen=set()
                         for t in peers:
@@ -510,7 +510,7 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
                         if case.identity not in finalized:
                             for unused in case.stages.values():
                                 if unused.state in {'ready','waiting_dependencies'}:unused.state='cancelled'
-                            finalized[case.identity]=finalizer.submit(save_case,database,case,dict(sessions),window_id,window_start,pool)
+                            finalized[case.identity]=finalizer.submit(save_case,Path(json.loads(case.tasks[0]['execution']).get('result_database') or database),case,dict(sessions),window_id,window_start,pool)
                         if not finalized[case.identity].done():continue
                         finalized.pop(case.identity).result()
                         # completed is visible to the upload coordinator. Only
@@ -610,58 +610,31 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
 
 
 def replay(args):
-    """Replay through the managed queue when one is running, else run standalone.
-
-    A managed campaign has one supervisor and one device admission domain;
-    replay tasks enter that ledger at priority 100.  Standalone replay keeps
-    the historical ephemeral queue for hosts with no running campaign.
-    """
+    """Use the client admission domain unless independent execution is explicit."""
     from autofusex.client.paths import data_home, load_config, results_database
     from autofusex.execution.resources import adaptive_defaults
     from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
     from autofusex.execution.scheduling.budgets import Budget, write_policy
     from autofusex.workloads.fuzz.contracts import Seed
     home=data_home();home.mkdir(parents=True,exist_ok=True)
-    # The daemon resolves its active run; do not guess its ledger path here.
-    if not args.database:
+    if args.database:
+        args.database = str(Path(args.database).expanduser().resolve())
+        args.save = True
+    if not args.standalone:
         from autofusex.contracts.ipc import request
         try:
             queued = request(home, {'action': 'fuzz_replay', 'options': {
                 key: getattr(args, key) for key in ('seed', 'backend', 'device',
-                    'compile_threads', 'static_only', 'performance', 'warmup_steps', 'measured_steps', 'dump')}})
+                    'compile_threads', 'static_only', 'performance', 'warmup_steps',
+                    'measured_steps', 'dump', 'database', 'no_upload')}})
         except (FileNotFoundError, ConnectionRefusedError):
             queued = None
-        if queued is not None:
-            return _wait_replay(TaskLedger(Path(queued['queue'])), queued['task_ids'])
+        if queued is None:
+            raise ValueError('no available client queue; use --standalone for independent execution')
+        return _wait_replay(TaskLedger(Path(queued['queue'])), queued['task_ids'])
     budget=Budget.configured(load_config(home) or adaptive_defaults(home),args.compile_threads)
     from autofusex.execution.scheduling.devices import select_replay_device
     replay_device = select_replay_device(args.device) if args.backend != 'cpu' else None
-    # A running managed campaign owns the real queue.  Replay joins that queue
-    # at priority 100 so the supervisor can dispatch it before normal fuzz work.
-    # This keeps device admission and the result database shared with campaign,
-    # while avoiding a second supervisor competing for the same cards.
-    managed_ledger = home / 'tasks' / 'tasks.sqlite'
-    managed_status = managed_ledger.with_name(managed_ledger.name + '.supervisor.json')
-    if managed_ledger.exists() and managed_status.exists() and not args.database:
-        try:
-            status = json.loads(managed_status.read_text()).get('state')
-        except (OSError, ValueError):
-            status = None
-        if status in {'starting', 'running'}:
-            from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
-            ledger = TaskLedger(managed_ledger)
-            batch = str(uuid.uuid4()); seed = Seed.parse(args.seed)
-            backends = [args.backend] if args.backend else ['cpu', 'af-mlir']
-            evaluation = EvaluationConfig(performance=args.performance,
-                warmup_steps=args.warmup_steps, measured_steps=args.measured_steps)
-            tasks = [(seed, ExecutionConfig(backend,
-                        'cpu' if backend == 'cpu' else replay_device,
-                        budget.compile_threads, scheduling='staged',
-                        static_only=args.static_only or not seed.dynamic,
-                        batch_id=batch, save_results=True, dump=getattr(args,'dump',False)), evaluation, None)
-                     for backend in backends]
-            ids = ledger.enqueue_many(tasks, priority=100)
-            return _wait_replay(ledger, ids)
     with tempfile.TemporaryDirectory(prefix='.replay-stages-',dir=home) as directory:
         ledger=TaskLedger(Path(directory)/'tasks.sqlite')
         database=results_database(home, args.database) if args.database or args.save else Path(directory)/'results.sqlite'
@@ -669,11 +642,14 @@ def replay(args):
         batch=str(uuid.uuid4());seed=Seed.parse(args.seed)
         for backend in ([args.backend] if args.backend else ['cpu','af-mlir']):
             config=ExecutionConfig(backend,'cpu' if backend=='cpu' else replay_device,budget.compile_threads,
-                scheduling='staged',static_only=args.static_only or not seed.dynamic,batch_id=batch,save_results=args.save,dump=getattr(args,'dump',False))
+                scheduling='staged',static_only=args.static_only or not seed.dynamic,batch_id=batch,save_results=args.save,dump=getattr(args,'dump',False),result_database=args.database or '',no_upload=args.no_upload)
             ledger.enqueue(seed,config,EvaluationConfig(performance=args.performance,warmup_steps=args.warmup_steps,measured_steps=args.measured_steps))
         result=drain(ledger,database,timeout=120,home=home)
         from autofusex.workloads.fuzz.scheduling.debug import describe
         result.update(describe(ledger, [t['id'] for t in ledger.page()['items']], home))
+        result.update(queue=str(ledger.path), database=str(database), no_upload=args.no_upload,
+                      task_ids=[t['id'] for t in ledger.page()['items']],
+                      attempt_ids=[t['attempt_id'] for t in ledger.page()['items']])
         print(json.dumps(result))
         if args.save:
             from autofusex.execution.storage.queries import ResultQueries
@@ -697,9 +673,14 @@ def _wait_replay(ledger, ids):
             from autofusex.client.paths import data_home
             result.update(describe(ledger, ids, data_home()))
             result['attempt_ids'] = [row['attempt_id'] for row in rows]
+            result['databases'] = sorted({json.loads(row['execution']).get('result_database') or str(ledger.path.parent/'results.sqlite') for row in rows})
+            result['no_upload'] = all(json.loads(row['execution']).get('no_upload', False) for row in rows)
             print(json.dumps(result))
             return 0 if all(row['state'] == 'completed' for row in rows) else 1
         time.sleep(0.25)
     print(json.dumps({'queued': len(ids), 'priority': 100, 'task_ids': ids,
-                      'state': 'running', 'queue': str(ledger.path)}))
+                      'state': 'running', 'queue': str(ledger.path),
+                      'attempt_ids': [row['attempt_id'] for row in rows],
+                      'databases': sorted({json.loads(row['execution']).get('result_database') or str(ledger.path.parent/'results.sqlite') for row in rows}),
+                      'no_upload': all(json.loads(row['execution']).get('no_upload', False) for row in rows)}))
     return 1

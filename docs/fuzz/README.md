@@ -24,3 +24,17 @@
 和参考输出；后端目录保存实际生成的编译 dump、阶段日志、`result.json` 和可用的
 `outputs.npz`。`manifest.json` 记录 seed、task ID、attempt ID 和后端目录的关联。
 不增加目录参数。未开启 `--dump` 时继续清理临时产物。
+
+## 本地诊断结果
+
+复跑默认进入活动 client 队列，即使指定独立结果数据库，也复用同一个设备调度器：
+
+```bash
+afx fuzz replay <seed> --database /absolute/diagnostic/results.sqlite --no-upload --dump
+```
+
+`--database` 隐含保存结果，不需要再加 `--save`。结果、生命周期和 case 阶段记录
+写入指定数据库；普通 fuzz 结果继续写入原来的数据库。`--no-upload` 随执行结果
+持久化，自动同步和显式同步均跳过这些记录。返回队列、task／attempt ID 和结果库位置。
+
+没有可用 client 队列时明确报错；若确实需要独立执行，显式增加 `--standalone`。

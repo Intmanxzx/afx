@@ -180,10 +180,14 @@ def test_standalone_replay_reaches_scheduler(tmp_path, monkeypatch):
     from autofusex.workloads.fuzz.contracts import Seed
     monkeypatch.setattr(config,'data_home',lambda *args:tmp_path)
     monkeypatch.setattr(Budget,'configured',lambda *args:Budget(cpu_workers=1,compile_threads=1))
-    drain=Mock(return_value={'interrupted':0,'failed':0})
+    def execute(queue, database, **kwargs):
+        from autofusex.execution.storage.repository import _connect
+        _connect(database, writable=True).close()
+        return {'interrupted': 0, 'failed': 0}
+    drain=Mock(side_effect=execute)
     monkeypatch.setattr(staged,'drain',drain)
     args=SimpleNamespace(seed='F0SQR0WLFHGE5JG59LC7NA60RQ1',backend='cpu',device='cpu',
-        database=str(tmp_path/'results.sqlite'),save=False,compile_threads=1,performance=False,
+        database=str(tmp_path/'results.sqlite'),save=False,compile_threads=1,performance=False,standalone=True,no_upload=True,
         warmup_steps=1,measured_steps=1,static_only=True)
-    assert staged.replay(args)==0
+    assert staged.replay(args)==1
     drain.assert_called_once()

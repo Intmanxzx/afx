@@ -127,14 +127,23 @@ def submit_fuzz(store, options, processes):
     device = options.get('device') or devices[0]
     if any(b != 'cpu' for b in backends) and device not in devices:
         raise ValueError('replay device unavailable in active run')
+    destination = options.get('database')
+    if destination:
+        from pathlib import Path
+        destination = Path(destination).expanduser().resolve()
+        if destination in {path.resolve(), (directory/'results.sqlite').resolve()}:
+            raise ValueError('diagnostic database must be separate from queue and campaign results')
+        options = dict(options, database=str(destination))
     seed = Seed.parse(options['seed'])
     evaluation = EvaluationConfig(performance=options.get('performance', False),
         warmup_steps=options.get('warmup_steps', 3), measured_steps=options.get('measured_steps', 10))
     batch = str(uuid.uuid4())
     tasks = [(seed, ExecutionConfig(b, 'cpu' if b == 'cpu' else device, threads,
                 scheduling='staged', static_only=options.get('static_only', False) or not seed.dynamic,
-                batch_id=batch, save_results=True, dump=options.get('dump', False)), evaluation, None) for b in backends]
+                batch_id=batch, save_results=True, dump=options.get('dump', False),
+                result_database=options.get('database') or '', no_upload=options.get('no_upload', False)), evaluation, None) for b in backends]
     ids = ledger.enqueue_many(tasks, priority=100)
     from autofusex.workloads.fuzz.scheduling.debug import describe
     return dict(run_id=identity, task_ids=ids, priority=100, state='queued', queue=str(path),
+                database=options.get('database') or str(directory/'results.sqlite'), no_upload=options.get('no_upload', False),
                 **describe(ledger, ids, store.home))
