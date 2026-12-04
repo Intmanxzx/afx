@@ -24,7 +24,7 @@ afx task submit --help
 | `afx config` | 查看、修改、校验、重置或导出配置 |
 | `afx daemon` | 单独启动、停止或查询后台管理服务 |
 | `afx env` | 执行环境检查、准备与安装 |
-| `afx replay` | 使用客户端历史配置重放 |
+| `afx replay` | 提交指定 case 的定向复测 |
 | `afx task` | 提交和控制托管任务 |
 | `afx operation` | 查询和控制异步操作 |
 | `afx build` | 构建 CANN RUN 包 |
@@ -57,7 +57,7 @@ afx task submit --help
 | `afx config validate <FILE>` | 校验配置 |
 | `afx config reset` | 重置为默认配置 |
 | `afx config export` | 输出配置内容，可用 shell 重定向保存 |
-| `afx replay <SEED> [SEED ...] [--dump]` | 按客户端历史配置重放一个或多个 seed |
+| `afx replay <SEED> [SEED ...] [--dump]` | 批量定向复测指定 seed |
 | `afx env list` | 列出本地托管环境 |
 | `afx env inspect` | 检测 Python、架构和已安装环境 |
 | `afx env status [ENVIRONMENT_ID]` | 查看指定环境；省略时为 `local` |
@@ -148,7 +148,6 @@ afx status
 | `afx fuzz status [TASK_ID]` | 查看任务或分页状态；支持 `--limit N`、`--after N` |
 | `afx fuzz stop [TASK_ID]` | 停止指定任务；省略 ID 时请求停止随机 campaign |
 | `afx fuzz resume <TASK_ID>` | 恢复一个调度任务 |
-| `afx fuzz replay <SEED>` | 直接重放自包含短 seed；默认 CPU 和 AF-MLIR |
 | `afx fuzz seed <TOKEN> [--show-spec]` | 解析 seed 并预览冻结规格 |
 | `afx fuzz diagnose <EXPECTED_JSON> <ACTUAL_JSON>` | 比较两份生成 trace，报告首个分歧 |
 
@@ -179,13 +178,13 @@ afx status
 | `--save` / `--dump` | 保存结果 / 开启编译调试产物，两者独立且默认关闭 |
 | `--timeout SECONDS` | 调度超时参数，默认 120 秒 |
 
-生成采样参数仅用于新随机用例，指定 seed 时使用 seed 内的配置。`fuzz replay` 支持 `--scheduling {staged,combined}`、单个 `--backend BACKEND`、`--device DEVICE`、`--static-only`、`--save`、`--dump`、`--perf`、`--warmup-steps N`（默认 3）、`--measured-steps N`（默认 10）。
+定向复测使用 afx replay SEED [SEED ...]，支持重复 --backend、--device、--static-only、--database、--no-upload、--dump、--perf、--wait 和 --timeout。查询已有请求使用 afx replay --request-id REQUEST_ID。旧 fuzz replay 子命令已移除。
 
 ```sh
 afx fuzz run --count 100 --save
 afx fuzz status
 afx fuzz run --continue
-afx fuzz replay <SEED> --device npu:0 --dump --save
+afx replay <SEED> --device npu:0 --dump
 ```
 
 ## 模型运行与脚本归一化

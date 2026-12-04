@@ -33,12 +33,9 @@ def doctor(home):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] == "replay":
-        return replay(argv[1:])
     from autofusex.workloads.fuzz.help import ScenarioParser
     parser = ScenarioParser(prog="afx fuzz")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=argparse.ArgumentParser)
-    sub.add_parser("replay", help="replay a self-contained short seed")
     maintenance = sub
     seed = maintenance.add_parser("seed", help="inspect a frozen short-seed case without execution")
     seed.add_argument("token")
@@ -80,128 +77,5 @@ def main(argv=None):
         print("Interrupted; active managed worker cleanup attempted. Resume interrupted tasks explicitly.", file=sys.stderr)
         return 130
     except (ValueError, OSError, sqlite3.Error) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 2
-
-
-def replay(argv):
-    parser = replay_parser()
-    args = parser.parse_args(argv)
-    try:
-        from autofusex.workloads.fuzz.contracts import Seed
-        Seed.parse(args.seed)
-    except (ValueError, TypeError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 2
-    if args.scheduling == "combined" and not args.standalone:
-        parser.error("combined replay requires --standalone")
-    if args.database:
-        args.database = str(Path(args.database).expanduser().resolve())
-        args.save = True
-    if args.dump:
-        import uuid
-        from datetime import datetime, timezone, timedelta
-        args.dump_group = str(uuid.uuid4()) + '-' + datetime.now(timezone(timedelta(hours=8))).strftime('%Y%m%d-%H%M%S')
-    if getattr(args,'scheduling','combined')=='staged':
-        from autofusex.workloads.fuzz.scheduling.staged import replay as staged_replay
-        return staged_replay(args)
-    if args.backend is None:
-        # Normal replay includes both mandatory standards. Explicit --backend
-        # remains useful for focused debugging of an already identified failure.
-        import copy
-        codes = []
-        for backend in ('cpu', 'af-mlir'):
-            selected = copy.copy(args)
-            selected.backend = backend
-            if backend == 'cpu':
-                selected.device = 'cpu'
-            else:
-                from autofusex.execution.scheduling.devices import select_replay_device
-                selected.device = select_replay_device(args.device)
-            codes.append(execute_args(selected))
-        return max(codes)
-    return execute_args(args)
-
-
-def replay_parser():
-    parser = argparse.ArgumentParser(prog="afx fuzz replay")
-    parser.add_argument("seed", help="self-contained short seed")
-    parser.add_argument("--scheduling",choices=("combined","staged"),default="staged")
-    parser.add_argument("--dump", action="store_true", help="enable compiler debug dumps (default: off); independent of --save")
-    parser.add_argument("--static-only", action="store_true", help="execute base sample only; does not change case or workload ID")
-    parser.add_argument("--backend", choices=BACKEND_NAMES, help="focused backend diagnostic; default replays CPU and AF-MLIR")
-    parser.add_argument("--device")
-    parser.add_argument("--database", help="save results to this database while retaining client queue scheduling")
-    parser.add_argument("--save", action="store_true", help="save results to the local database; default: neither")
-    parser.add_argument("--no-upload", action="store_true", help="persistently exclude results from all uploads")
-    parser.add_argument("--standalone", action="store_true", help="explicitly execute outside the client queue")
-    parser.add_argument("--compile-threads", type=int, default=None, help=argparse.SUPPRESS)
-    parser.add_argument("--perf", dest="performance", action="store_true", help="request precise metrics where supported; unavailable metrics remain empty")
-    parser.add_argument("--warmup-steps", type=int, default=3)
-    parser.add_argument("--measured-steps", type=int, default=10)
-    return parser
-
-
-def execute_args(args):
-    import os
-    import tempfile
-    from autofusex.workloads.fuzz.scheduling.supervisor import _debug_env
-    dump = getattr(args,'dump',False)
-    home = data_home(); home.mkdir(parents=True,exist_ok=True)
-    directory, lease = None, None
-    if dump:
-        import fcntl
-        import uuid
-        from autofusex.workloads.fuzz.contracts import Seed
-        directory = home / 'debug' / args.dump_group / str(Seed.parse(args.seed)) / args.backend / ('attempt-' + str(uuid.uuid4()))
-        directory.mkdir(parents=True, exist_ok=True)
-        lease = (directory / '.active.lock').open('a')
-        fcntl.flock(lease, fcntl.LOCK_SH)
-        args.dump_path = str(directory)
-    with tempfile.TemporaryDirectory(prefix='.replay-cache-',dir=home) as scratch:
-        before = dict(os.environ)
-        try:
-            configured = _debug_env(before,scratch,directory,args.backend,dump)
-            os.environ.clear(); os.environ.update(configured)
-            return _execute_args(args)
-        finally:
-            os.environ.clear(); os.environ.update(before)
-            if lease: lease.close()
-
-
-def _execute_args(args):
-    try:
-        from autofusex.contracts.execution import ExecutionConfig, EvaluationConfig
-        from autofusex.workloads.fuzz.contracts import Seed
-        from autofusex.workloads.fuzz.generation import materialize
-        from autofusex.workloads.fuzz.execution import execute
-        from autofusex.execution.backends import create_backend
-        from autofusex.execution.resources import adaptive_defaults
-        threads = args.compile_threads or adaptive_defaults(data_home())["compile_threads"]
-        config = ExecutionConfig(args.backend, args.device or ("npu:0" if args.backend in {"eager-npu", "triton-npu", "af-legacy", "af-mlir"} else "cpu"), threads, static_only=args.static_only or not Seed.parse(args.seed).dynamic, save_results=args.save, dump=getattr(args,'dump',False), result_database=args.database or '', no_upload=args.no_upload)
-        evaluation = EvaluationConfig(performance=args.performance, warmup_steps=args.warmup_steps, measured_steps=args.measured_steps)
-        import time
-        generation_start = time.perf_counter_ns()
-        bundle = materialize(args.seed)
-        generation_ns = time.perf_counter_ns() - generation_start
-        result = execute(bundle, create_backend(config), evaluation)
-        telemetry=json.loads(result['execution']['telemetry'])
-        telemetry['stages']['generation']=generation_ns
-        result['execution']['telemetry']=json.dumps(telemetry)
-        if args.save:
-            from autofusex.execution.storage import ResultRepository
-            database = args.database or data_home() / "results/results.sqlite"
-            from autofusex.execution.environment import collect
-            environment=collect()
-            repo = ResultRepository(database)
-            result["attempt_id"] = repo.save(result, environment=environment)
-            result["database"] = str(repo.path)
-        if getattr(args, 'dump_path', None):
-            from autofusex.client.artifacts import atomic
-            result['dump_path'] = args.dump_path
-            atomic(Path(args.dump_path) / 'result.json', result)
-        print(json.dumps(result, indent=2))
-        return 0 if result["status"] == "ok" else 1
-    except (ValueError, TypeError, OSError, sqlite3.Error) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

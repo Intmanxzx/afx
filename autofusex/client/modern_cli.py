@@ -72,8 +72,18 @@ def parser():
     cfg.add_argument("action", choices=("show", "edit", "reset", "validate", "export"), nargs="?", default="show")
     cfg.add_argument("file", nargs="?")
     replay = sub.add_parser("replay")
-    replay.add_argument("seeds", nargs="+")
+    replay.add_argument("seeds", nargs="*")
     replay.add_argument('--dump', action='store_true', help='enable compiler debug dumps for this replay (default: off)')
+    from autofusex.execution.backends import BACKEND_NAMES
+    replay.add_argument('--backend', dest='backends', action='append', choices=BACKEND_NAMES)
+    replay.add_argument('--database')
+    replay.add_argument('--no-upload', action='store_true')
+    replay.add_argument('--device')
+    replay.add_argument('--static-only', action='store_true')
+    replay.add_argument('--perf', dest='performance', action='store_true', default=None)
+    replay.add_argument('--wait', action='store_true')
+    replay.add_argument('--timeout', type=float, default=120)
+    replay.add_argument('--request-id', help='query an existing request instead of submitting seeds')
     env = sub.add_parser("env")
     env.add_argument("action", choices=("list", "status", "inspect", "prepare", "apply", "replace-local"))
     env.add_argument("value", nargs="?")
@@ -214,9 +224,30 @@ def run(argv=None):
         _legacy(["daemon", "stop", "--data-dir", str(home)])
         return run(["--data-dir", str(home), "start", *(["--dump"] if args.dump else [])])
     if args.command == "replay":
+        import math
+        if not math.isfinite(args.timeout) or args.timeout <= 0:
+            raise ValueError("timeout must be positive and finite")
+        if not args.request_id and not args.seeds:
+            raise ValueError("replay requires explicit seeds")
         _legacy(["daemon", "start", "--data-dir", str(home)])
         from autofusex.client.daemon import request
-        return request(home, {"action": "replay", "seeds": args.seeds, "dump": args.dump})
+        if args.request_id:
+            if args.seeds:
+                raise ValueError('--request-id cannot be combined with seeds')
+            result = request(home, {'action': 'replay_status', 'request_id': args.request_id})
+        else:
+            result = request(home, {"action": "replay", "seeds": args.seeds,
+                **{k: getattr(args, k) for k in ('dump', 'backends', 'database', 'no_upload', 'device', 'static_only', 'performance')}})
+        if args.wait:
+            import time
+            deadline = time.monotonic() + args.timeout
+            while any(s not in {'completed', 'cancelled', 'interrupted'} for s in result['states']):
+                if time.monotonic() >= deadline:
+                    result['wait_timed_out'] = True
+                    break
+                time.sleep(.25)
+                result = request(home, {'action': 'replay_status', 'request_id': result['request_id']})
+        return result
     if args.command == "env":
         if args.action == 'replace-local':
             if not args.value:

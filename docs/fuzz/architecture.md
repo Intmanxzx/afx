@@ -12,7 +12,7 @@ Fuzz 是 AFX 的自动泛化工作负载，生成逻辑和阶段队列位于 `au
 | `execution/scheduling`、`backends` | 公共预算、设备放置、设备租约与后端能力检查 |
 | `execution/storage`、`reporting` | 执行事实、结果查询、统计与派生索引 |
 
-`afx start` 由客户端 daemon 提交 fuzz 任务；`afx fuzz run/replay` 提供直接调试入口。生成 Case 后，CPU 参考与目标后端执行同一图和输入，保存比较结果、阶段事实及制品。带 token 的 daemon 上传启用同步的结果；直接调试可使用 `afx sync`。
+`afx start` 由客户端 daemon 提交 fuzz 任务；`afx fuzz run` 提供随机生成入口；afx replay SEED... 将定向复测提交到 client 共享复测队列。生成 Case 后，CPU 参考与目标后端执行同一图和输入，保存比较结果、阶段事实及制品。带 token 的 daemon 上传启用同步的结果；直接调试可使用 `afx sync`。
 
 队列 supervisor 属于 fuzz 调度器，与负责客户端安装和监护的 `client/supervisor` 是不同组件。本地结果通过 `afx view` 只读展示，页面资源来自 `server/static`。
 

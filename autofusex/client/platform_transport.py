@@ -1,7 +1,7 @@
 """Platform client: upload local fuzz results, heartbeat, run retest tasks (design 1, 2).
 
 It reads the existing client result database (attempts/shapes/contexts written
-by `afx fuzz run --save` or `afx fuzz replay --save`) and never writes to it.
+by `afx fuzz run --save` or `afx replay --save`) and never writes to it.
 Its own progress lives in a separate SQLite file next to it, so the old sync
 path and this uploader never share state.
 
@@ -160,7 +160,7 @@ def nnsmith_version() -> str | None:
 def case_payload(case_spec_json: str, seed: str) -> dict:
     """Case description from the stored CaseSpec; never re-generates the graph.
 
-    The case key is the short seed (E/F + base36), the same identity `afx fuzz replay` and
+    The case key is the short seed (E/F + base36), the same identity `afx replay` and
     the old pages use. `spec` is the old reporting metadata: graph nodes with operator
     display names, shape variants and weights, used to draw the case DAG.
     """

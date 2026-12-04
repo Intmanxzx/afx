@@ -628,7 +628,7 @@ def test_full_lifecycle(world):
     claim_body = {"request_key": "claim-1", "agent_id": "agent-1"}
     claimed = issues.claim(world.store, world.agent, dict(claim_body))
     assert claimed["issue_id"] == issue_id and claimed["status"] == "claimed"
-    assert claimed["repro"]["cases"][0]["command"].startswith("afx fuzz replay E")
+    assert claimed["repro"]["cases"][0]["command"].startswith("afx replay E")
     assert issues.claim(world.store, world.agent, dict(claim_body)) == claimed  # retry is idempotent
     with pytest.raises(IssueError) as busy:
         issues.claim(world.store, world.agent, {"request_key": "claim-2", "agent_id": "agent-1"})

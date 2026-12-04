@@ -29,8 +29,8 @@ from autofusex.cli import main
 assert main(['doctor']) == 0
 from autofusex.client.paths import setup
 setup(sys.argv[1])
-from autofusex.workloads.fuzz.cli import replay_parser
-replay_parser()
+from autofusex.client.modern_cli import parser
+parser()
 assert before == dict(os.environ)
 '''
     subprocess.run([sys.executable, "-c", code, str(tmp_path)], check=True)
@@ -122,10 +122,8 @@ def test_replay_dispatch_and_removed_legacy_entry(monkeypatch):
     from fuzz_fixtures import CURRENT_SEED
     import autofusex.cli as cli
     from autofusex.workloads.fuzz import cli as fuzz_cli
-    seen = []
-    monkeypatch.setattr(fuzz_cli, "execute_args", lambda args: seen.append(args.seed) or 0)
-    assert cli.main(["fuzz", "replay", CURRENT_SEED, "--scheduling", "combined"]) == 0
-    assert seen == [CURRENT_SEED, CURRENT_SEED]
+    with pytest.raises(SystemExit):
+        cli.main(["fuzz", "replay", CURRENT_SEED])
     with pytest.raises(SystemExit):
         fuzz_cli.main(["run", "--seed-token", "v1:preview-dynamic-v1:42"])
 

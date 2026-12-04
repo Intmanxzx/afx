@@ -27,10 +27,13 @@ def tick(manager):
     path = store.home / 'client.json'
     if not path.exists():
         return
+    from autofusex.client.replay import records
+    local_pending = any(not json.loads(p.read_text()).get('finished') for p in records(store.home))
     client = json.loads(path.read_text())
     from autofusex.client.workload_control import retest_enabled
     enabled = (client.get('mode') == 'managed' and retest_enabled(store)
                and store.get('client_switch', {}).get('state') not in {'draining', 'staging', 'requested', 'activating', 'stage_failed'})
+    enabled = enabled or (local_pending and store.get('client_switch', {}).get('state') not in {'draining','staging','requested','activating','stage_failed'})
     if not enabled:
         child = getattr(manager, '_retest_process', None)
         if store.get('retest_control', {}).get('state') == 'stopped' and child is not None and child.poll() is None:
@@ -168,8 +171,15 @@ def run(home):
         except BlockingIOError:
             return
         config = json.loads((home / 'client.json').read_text())
+        from autofusex.client.workload_control import retest_enabled
+        if config.get('mode') == 'local' or ('mode' in config and not retest_enabled(Store(home))):
+            from autofusex.client.replay import run_local
+            return run_local(home)
         from autofusex.client.startup_configuration import current
-        task = current(Store(home)) or json.loads((home / 'task.json').read_text())
+        from autofusex.client.replay import records
+        local_pending = any(not json.loads(p.read_text()).get('finished') for p in records(home))
+        task = (json.loads((home / 'task.json').read_text()) if local_pending else
+                current(Store(home)) or json.loads((home / 'task.json').read_text()))
         available = device_inventory_info()
         devices = task.get('execution', {}).get('devices') or available.get('devices') or []
         if 'all' in devices or not devices:

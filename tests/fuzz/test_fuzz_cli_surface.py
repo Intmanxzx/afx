@@ -9,7 +9,7 @@ def test_top_level_is_small(capsys):
     assert exc.value.code==0
     text=capsys.readouterr().out
     assert all(title in text for title in ['客户端','本地查看','维护'])
-    assert all(command in text for command in ['run [SEED','replay SEED','view RESULTS'])
+    assert all(command in text for command in ['run [SEED','afx replay SEED [SEED ...]','view RESULTS'])
     assert 'setup --token' not in text and 'admin user' not in text
     assert 'admin-user' not in text and 'check-db' not in text
 
@@ -25,7 +25,7 @@ def test_stop_defaults_to_all_tasks(tmp_path,monkeypatch):
 
 
 @pytest.mark.parametrize('args', [
-    ['run'], ['replay'], ['status'], ['stop'], ['resume'], ['seed'], ['diagnose'],
+    ['run'], ['status'], ['stop'], ['resume'], ['seed'], ['diagnose'],
 ])
 def test_documented_command_help_is_reachable(args, capsys):
     with pytest.raises(SystemExit) as exc:
@@ -35,10 +35,9 @@ def test_documented_command_help_is_reachable(args, capsys):
 
 
 def test_short_flags_and_explicit_save(capsys):
-    from autofusex.workloads.fuzz.cli import replay_parser
-    args = replay_parser().parse_args(['B16', '--perf'])
-    assert args.performance and not args.save
-    assert replay_parser().parse_args(['B16', '--save']).save
+    from autofusex.client.modern_cli import parser as replay_parser
+    args = replay_parser().parse_args(['replay', 'B16', '--perf'])
+    assert args.performance
     with pytest.raises(SystemExit): main(['run', '-h'])
     text = capsys.readouterr().out
     assert '--fg' in text and '--perf' in text and '--save' in text

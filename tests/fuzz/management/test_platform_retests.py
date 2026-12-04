@@ -171,23 +171,3 @@ def test_claim_journal_resumes_without_claiming_again(tmp_path):
     assert underlying.call.call_count==1
     restarted.call('POST','/api/client/retests/7/complete',{})
     assert [t['task_id'] for t in json.loads(path.read_text())['tasks']]==[8]
-
-
-def test_standalone_replay_reaches_scheduler(tmp_path, monkeypatch):
-    from autofusex.workloads.fuzz.scheduling import staged
-    from autofusex.client import paths as config
-    from autofusex.execution.scheduling.budgets import Budget
-    from autofusex.workloads.fuzz.contracts import Seed
-    monkeypatch.setattr(config,'data_home',lambda *args:tmp_path)
-    monkeypatch.setattr(Budget,'configured',lambda *args:Budget(cpu_workers=1,compile_threads=1))
-    def execute(queue, database, **kwargs):
-        from autofusex.execution.storage.repository import _connect
-        _connect(database, writable=True).close()
-        return {'interrupted': 0, 'failed': 0}
-    drain=Mock(side_effect=execute)
-    monkeypatch.setattr(staged,'drain',drain)
-    args=SimpleNamespace(seed='F0SQR0WLFHGE5JG59LC7NA60RQ1',backend='cpu',device='cpu',
-        database=str(tmp_path/'results.sqlite'),save=False,compile_threads=1,performance=False,standalone=True,no_upload=True,
-        warmup_steps=1,measured_steps=1,static_only=True)
-    assert staged.replay(args)==1
-    drain.assert_called_once()

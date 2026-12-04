@@ -84,11 +84,11 @@ def sweep_artifacts(store, days, now, report):
                 pending = json.loads(claims.read_text()).get('tasks', []) if claims.exists() else []
                 protected = {str(t['task_id']) for t in pending}
                 records = []
-                for path in root.glob('task-*.json'):
+                for path in list(root.glob('task-*.json')) + list(root.glob('local-*.json')):
                     if path.is_symlink():
                         raise ValueError('symlink retest receipt')
                     saved = json.loads(path.read_text())
-                    expired = (saved.get('delivered') is True and path.stat().st_mtime < cutoff
+                    expired = ((saved.get('delivered') is True or saved.get('finished') is True) and path.stat().st_mtime < cutoff
                                and path.stem.removeprefix('task-') not in protected)
                     records.append((path, saved, expired))
                 # Inspect every receipt first. An unreadable receipt must never

@@ -54,11 +54,19 @@ afx config edit task.yaml
 
     afx replay SEED [SEED ...]
 
-重放从本地已保存的 run 历史恢复执行配置，无需额外配置文件。请求里的所有 seed 都必须有历史记录。当前运行环境或设备与历史不兼容时明确报错。
+只复测显式指定的一个或多个 E/F seed，不扫描本地历史，不要求本地已有结果。默认使用 client 当前配置，可重复指定 --backend 选择多个后端。
 
-运行中请求以优先级 100 原子追加到持久化队列；普通生成优先级为 0。同优先级保持 FIFO。调度器先派发重放用例和重放阶段，不中断已经执行的编译/kernel。重放不受当前随机生成算子过滤条件影响。返回 task_ids 可用于查询是否实际完成。
+整批 seed × 后端一次进入 <client-home>/retest/shared/tasks.sqlite，类别为 retest，按客户端复测优先级调度（默认 50）。由 client 的复测执行器和共享 worker 池统一管理，不依赖活动 fuzz run。daemon 未运行时自动启动。
 
-无运行任务时，恢复历史配置创建独立 replay run；多个请求按队列顺序执行。daemon 未运行时命令自动启动它。
+~~~sh
+afx replay SEED1 SEED2 --backend af-mlir --backend af-legacy --wait
+afx replay SEED1 SEED2 --database /absolute/diagnostic/results.sqlite --no-upload --dump
+afx replay --request-id REQUEST_ID --wait
+~~~
+
+返回 request_id、task_ids、attempt_ids、任务状态、结果库和 dump 目录。--wait 等待整批调度结束，--timeout 指定等待秒数（默认 120）；超时不取消任务。completed 表示调度完成，实际通过与否须查看结果。
+
+结果始终保存为新的 attempt，默认写入共享复测结果库。--database 只改变结果位置；--no-upload 持久化禁止上传，不改变调度路径。本地模式始终不上传；托管模式按 results.upload 配置上传，由 client 负责同步。--dump 每次显式开启。旧 fuzz replay 子命令已移除。
 
 ## 更新
 
@@ -111,7 +119,7 @@ afx replay SEED --dump
 
 调试文件保存在客户端数据目录 debug/autofuse_compile/worker-*，受自动清理策略管理。--dump 与 --save（保存结果数据库）独立，关闭 dump 仍保留正常任务日志和已启用保存的执行结果。继承环境中的 TORCH_COMPILE_DEBUG、编译 debug_dir/codegen_compile_debug 和图 dump 环境项由本次开关统一控制。
 
-临时运行也支持 afx fuzz run --dump 和 afx fuzz replay SEED --dump；进阶命令列表见[进阶命令](advanced.md)。本开关用于 Fuzz 调试输出，模型分析命令生成报告所需的图和张量采集按模型分析流程执行。
+临时运行也支持 afx fuzz run --dump 和 afx replay SEED --dump；进阶命令列表见[进阶命令](advanced.md)。本开关用于 Fuzz 调试输出，模型分析命令生成报告所需的图和张量采集按模型分析流程执行。
 
 ## 自动清理客户端目录
 
@@ -123,7 +131,7 @@ Debug 目录按 worker 隔离并持有使用锁，仍运行的 worker 即使其�
 
 常规 Runs 清理只清理 completed、failed、stopped、cancelled 且结束时间超过保留期的目录；旧版本没有结束时间的任务从首次观察到已结束时开始计时。运行、暂停、待恢复、升级引用、未交付复测和未完成上传的任务均保留。上传游标尚未追上结果，或存在映射/服务端拒绝记录时跳过清理。环境不支持而被明确过滤的记录视为已处理。
 
-清理删除 runs 下的结果数据库、日志和产物，保留 manager.sqlite 中的任务规格、结束摘要、结果条数及 cleanup 标记。清理后无法从该本地目录查看报告，按 seed 自动检索本地结果的 replay 也无法使用该目录；显式使用 task replay --from-run 仍可读取保留的任务规格；已上传的中心数据仍可查询。afx daemon status --json 可查看最近检查的时间、策略、删除数量、回收字节和错误类别，afx task list/inspect 可查询历史摘要。超过七天的本地结果即使尚未上传也会分批删除；这不代表服务端已接收数据。普通 results/results.sqlite 和 runs 内结果按 attempts.created_at 判断年龄，删除前保留 rowid 高水位，避免上传游标跳过后续新记录。rejected 和 sent_windows 的过期上传状态也分批清理，固定 progress 上传游标保留。
+清理删除 runs 下的结果数据库、日志和产物，保留 manager.sqlite 中的任务规格、结束摘要、结果条数及 cleanup 标记。清理后无法从该本地目录查看报告，定向 replay 不依赖该目录的历史结果；显式使用 task replay --from-run 仍可读取保留的任务规格；已上传的中心数据仍可查询。afx daemon status --json 可查看最近检查的时间、策略、删除数量、回收字节和错误类别，afx task list/inspect 可查询历史摘要。超过七天的本地结果即使尚未上传也会分批删除；这不代表服务端已接收数据。普通 results/results.sqlite 和 runs 内结果按 attempts.created_at 判断年龄，删除前保留 rowid 高水位，避免上传游标跳过后续新记录。rejected 和 sent_windows 的过期上传状态也分批清理，固定 progress 上传游标保留。
 
 七天硬过期只访问客户端固定目录，不清理服务端数据、配置或安装身份。正常长跑任务不会因运行超过七天被停止。活跃 managed/queue 所有权锁会延后结果清理；释放锁后继续执行。整 run 目录还要求任务已结束超过七天、结果库已清空、其他输出未在七天内更新。缺失可靠时间、未知数据库扩展（包括当前未支持的物化报表缓存）或超出目录检查预算时保留并报告。批次未完成或锁冲突约 30 秒重试；这是安全约束下的分批过期，不保证第七天瞬间物理回收。SQLite 删除后复用空闲页，不自动 VACUUM。Debug 和 case 日志仍使用上述常规策略，本次没有把它们改为七天硬过期。
 

@@ -25,7 +25,7 @@ def test_report_short_query_detail_and_no_heavy_import(tmp_path):
         'shape_results':[{'shape_index':0,'correctness':'pass','performance':'not_requested'}]})
     query=ResultQueries(repo.path)
     assert query.page(seed='14615016373650978276328604632813839116929039597610')['items'][0]['seed_short']=='E0F8A5E5JE7A4QBAOWXZCIT10YY'
-    assert query.detail(identity)['replay_command']=='afx fuzz replay E0F8A5E5JE7A4QBAOWXZCIT10YY'
+    assert query.detail(identity)['replay_command']=='afx replay E0F8A5E5JE7A4QBAOWXZCIT10YY'
 
 
 def test_mlir_fails_closed_without_runtime_evidence(monkeypatch):
