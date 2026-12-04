@@ -26,7 +26,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='afx-cli-smoke-') as cwd:
         for command in ([str(executable)], [sys.executable, '-I', '-m', 'afx'],
                         [sys.executable, '-I', '-m', 'autofusex']):
-            for args in (['--help'], ['fuzz', '--help'], ['fuzz', 'replay', '--help'],
+            for args in (['--help'], ['fuzz', '--help'], ['replay', '--help'],
                          ['start', '--help'], ['server', '--help']):
                 result = subprocess.run([*command, *args], cwd=cwd, capture_output=True, text=True)
                 assert result.returncode == 0, result.stderr
