@@ -87,10 +87,31 @@ def _execute(bundle, adapter, evaluation, *, deferred=False, outputs=None, shape
             row['_timings']['input_binding']=time.perf_counter_ns()-started
             stage = "first_call_combined"
             started = time.perf_counter_ns()
+            invoke_entered = time.monotonic_ns()
+            observation_count = len(getattr(adapter, 'compile_observations', ()))
             from autofusex.execution.ascir import shape_scope
             with shape_scope(index):
                 output = adapter.invoke(prepared, inputs)
+            invoke_returned = time.monotonic_ns()
+            row['_timings']['invoke_wall'] = invoke_returned-invoke_entered
+            row['_timings']['sync_after_invoke'] = 0
+            sync_started = time.monotonic_ns()
             adapter.synchronize()
+            row['_timings']['sync_after_invoke'] = time.monotonic_ns()-sync_started
+            # The compiler hook is implemented entirely in AFX.  Fold its
+            # scalar observations into the shape telemetry so they survive
+            # normal result validation without exposing compiler objects.
+            observations = getattr(adapter, 'compile_observations', ())[observation_count:]
+            if observations:
+                observation = observations[-1]
+                for source, target in (
+                    ('compile_wait_ns', 'compile_wait'),
+                    ('compile_boundary_ns', 'compile_boundary'),
+                    ('device_queue_wait_ns', 'device_queue_wait'),
+                    ('device_reacquire_ns', 'device_reacquire')):
+                    value = observation.get(source)
+                    if type(value) is int and value >= 0:
+                        row['_timings'][target] = value
             row["first_call_combined_ns"] = time.perf_counter_ns() - started
             row['_timings']['first_call_combined']=row['first_call_combined_ns']
             if outputs is not None:

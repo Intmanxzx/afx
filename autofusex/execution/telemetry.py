@@ -2,7 +2,7 @@
 import json
 
 STAGES = {'generation','capability','prepare','input_binding','first_call_combined',
-          'correctness','warmup','measurement','execution_total','compile','kernel_mean','shape_processing','output_transfer','dependency_wait','resource_wait'}
+          'correctness','warmup','measurement','execution_total','compile','compile_wait','compile_boundary','device_queue_wait','device_reacquire','kernel_mean','shape_processing','output_transfer','invoke_wall','sync_after_invoke','dependency_wait','resource_wait'}
 
 
 def validate(raw):

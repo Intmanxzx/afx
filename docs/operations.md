@@ -141,3 +141,20 @@ are never silently retried. Dynamic/JIT scheduling and TopN selection remain
 unchanged. Internal upstream APIs are unstable: structural validation cannot
 eliminate all semantic compatibility risks. Additional version-specific
 adapters may be necessary as torch_npu evolves.
+
+### Compilation timing diagnostics
+
+Lightweight shape telemetry distinguishes invocation wall time, synchronization,
+compile-wait boundaries, device queue wait and device reacquisition. These are
+observed boundaries, not isolated compiler CPU time, and must not be summed as
+independent stages. compile_boundary includes synchronization and ownership
+release before waiting; compile_wait measures the wait itself.
+
+Detailed Linux process sampling is disabled by default. Set
+AFX_COMPILE_PROCESS_SAMPLING=1 explicitly for diagnosis. Each active compile
+wait scans /proc approximately every 100 ms, which adds overhead. Reports are
+observed process/thread peaks, process counts and first/last observations, not
+an exact lifecycle census. Sampling neither reports CPU consumption from
+surviving-process counter differences nor interprets first/last envelopes as
+actual Host/Device overlap. Observation/scalar data is local diagnostic detail;
+only supported scalar stage durations are folded into normal shape telemetry.

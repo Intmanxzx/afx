@@ -106,8 +106,12 @@ def test_only_known_cpu_futures_yield_and_failures_reacquire(monkeypatch):
     assert events==['sync','close','compile_wait','device_resume','acquire']
     assert len(adapter.compile_observations) == 1
     assert set(adapter.compile_observations[0]) == {
-        'compile_wait_ns', 'device_queue_wait_ns', 'device_reacquire_ns'}
-    assert all(v >= 0 for v in adapter.compile_observations[0].values())
+        'future_count', 'wait_enter_ns', 'compile_submitted_ns',
+        'compile_wait_ns', 'device_queue_wait_ns', 'device_reacquire_ns',
+        'compile_boundary_ns'}
+    assert adapter.compile_observations[0]['future_count'] == 1
+    assert all(v is None or (type(v) is int and v >= 0)
+               for v in adapter.compile_observations[0].values())
 
 
 def test_pgo_retains_exclusive_lease(monkeypatch):
@@ -178,3 +182,25 @@ def test_release_during_compile_closes_only_observed_interval(tmp_path):
         assert lease['compile_wait_intervals'][0][1] == lease['released']
     finally:
         pool.close()
+
+
+def test_process_sampling_drops_unreliable_derived_metrics(monkeypatch):
+    import threading
+    from autofusex.execution.backends import compile_overlap as module
+    stop = threading.Event()
+    stop.set()
+    monkeypatch.setattr(module, '_proc_snapshot',
+                        lambda *args, **kwargs: (2, 4, 100, {'host': {1}, 'device': {2}}))
+    result = module._sample_process_tree(1, stop)
+    assert result['sample_count'] == 1
+    assert result['max_descendant_processes'] == 2
+    assert result['host_process_count'] == 1
+    assert result['device_process_count'] == 1
+    assert 'descendant_cpu_ticks_delta' not in result
+    assert 'host_device_overlap_ns' not in result
+
+
+def test_process_snapshot_non_linux_shape(monkeypatch):
+    from autofusex.execution.backends import compile_overlap as module
+    monkeypatch.setattr(module.os.path, 'isdir', lambda path: False)
+    assert len(module._proc_snapshot(1, details=True)) == 4
