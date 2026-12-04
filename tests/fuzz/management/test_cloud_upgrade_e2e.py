@@ -14,6 +14,7 @@ import zipfile
 
 import pytest
 
+import autofusex
 from autofusex.client.store import Store
 from autofusex.contracts.ipc import request
 
@@ -27,7 +28,7 @@ def make_wheel(root, version, broken=False):
                 continue
             data = path.read_bytes()
             if path == source/'__init__.py':
-                data = data.replace(b'0.13.2', version.encode())
+                data = data.replace(autofusex.__version__.encode(), version.encode())
             if broken and path == source/'client/daemon.py':
                 data = data.replace(b'    def run(self):', b'    def run(self):\n        raise RuntimeError("fixture activation failure")')
             wheel.writestr('autofusex/' + str(path.relative_to(source)), data)
