@@ -79,6 +79,8 @@ def start(store,spec,operation_id,processes,resume_run=None, configuration_fetch
     if resume_run:
         old=json.loads((directory/'spec.json').read_text())
         prepared.update(resume_queue=True, epoch=old.get('epoch',0))
+    if store.get('debug-operation:' + operation_id):
+        prepared['debug_group'] = store.get('debug-operation:' + operation_id)
     prepared['run_id']=identity;prepared['directory']=str(directory)
     atomic(directory/'spec.json',prepared)
     atomic(directory/'control.json',dict(action='run'))

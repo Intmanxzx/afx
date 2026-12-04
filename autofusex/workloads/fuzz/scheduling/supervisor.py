@@ -107,10 +107,12 @@ def _has_result(database, task):
         task_execution = json.loads(task['execution'])
         saved_execution.setdefault('save_results', True)
         task_execution.setdefault('save_results', True)
+        saved_execution.setdefault('dump_group', '')
+        task_execution.setdefault('dump_group', '')
         if (row['seed'] != task['seed'] or row['workload_id'] != expected_workload or
                 row['oracle_id'] not in expected_oracles or
                 row['backend'] != json.loads(task['execution'])['backend'] or
-                {k:v for k,v in saved_execution.items() if k not in {'telemetry','diagnostics','case_spec','capture_version','round_id','expected_backends'}} != task_execution or
+                {k:v for k,v in saved_execution.items() if k not in {'telemetry','diagnostics','case_spec','capture_version','round_id','expected_backends','dump_path'}} != task_execution or
                 contexts['evaluation'] != json.loads(task['evaluation'])):
             raise ValueError('saved attempt conflicts with task; refusing acknowledgement')
         from autofusex.execution.storage.completion import upload_ready
@@ -286,11 +288,14 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None):
                             append(database, task['attempt_id'], 'ready', observed)
                         append(database, task['attempt_id'], 'dispatched')
                     env=dict(os.environ,OMP_NUM_THREADS='1',MKL_NUM_THREADS='1',OPENBLAS_NUM_THREADS='1')
-                    from autofusex.client.cleanup import debug_worker
                     dump = execution.get('dump',False)
                     debug_dir = None
                     if dump:
-                        debug_dir, state['debug_lease'] = debug_worker(os.environ.get('AFX_TASK_HOME', ledger.path.parent.parent))
+                        from autofusex.workloads.fuzz.scheduling.debug import case_root, backend_root, register_case
+                        debug_home = os.environ.get('AFX_TASK_HOME', ledger.path.parent.parent)
+                        state['debug_lease'] = register_case(debug_home, [task], task['seed'], task['attempt_id'])
+                        debug_dir = backend_root(case_root(debug_home, [task], task['seed']), task)
+                        debug_dir.mkdir(parents=True, exist_ok=True)
                     env.update(TMPDIR=scratch.name,
                                TRITON_CACHE_DIR=str(Path(scratch.name)/'triton'),
                                TORCHINDUCTOR_COMPILE_THREADS=str(execution['compile_threads']),

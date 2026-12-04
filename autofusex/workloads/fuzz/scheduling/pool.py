@@ -157,7 +157,14 @@ class Pool:
         a, b = socket.socketpair()
         from autofusex.client.cleanup import debug_worker
         dump = bool(len(key)>3 and key[3])
-        debug_dir, debug_lease = debug_worker(self.debug_home) if dump else (None,None)
+        if dump and len(key) > 5 and key[5]:
+            import fcntl
+            debug_dir = Path(key[5])
+            debug_dir.mkdir(parents=True, exist_ok=True)
+            debug_lease = (debug_dir / '.active.lock').open('a')
+            fcntl.flock(debug_lease, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        else:
+            debug_dir, debug_lease = debug_worker(self.debug_home) if dump else (None,None)
         env = dict(os.environ, OMP_NUM_THREADS='1', MKL_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1',
                    PYTHONFAULTHANDLER='1',
                    TORCHINDUCTOR_COMPILE_THREADS=str(self.budget.compile_threads),
@@ -166,7 +173,7 @@ class Pool:
         env = _debug_env(env, scratch.name, debug_dir, key[0] if isinstance(key, tuple) else None, dump)
         try:
             child = subprocess.Popen([sys.executable,'-m','autofusex.workloads.fuzz.scheduling.stage_worker',str(b.fileno())],
-                pass_fds=tuple(dict.fromkeys((self.fd,b.fileno()) + ((key[4],) if len(key)>4 else ())))+((debug_lease.fileno(),) if debug_lease else ()),start_new_session=True,stdin=subprocess.DEVNULL,
+                pass_fds=tuple(dict.fromkeys((self.fd,b.fileno()) + ((key[4],) if len(key)>4 and key[4] is not None else ())))+((debug_lease.fileno(),) if debug_lease else ()),start_new_session=True,stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=env)
         except BaseException:
             a.close(); b.close(); scratch.cleanup()
@@ -202,8 +209,7 @@ class Pool:
         key = (job.get('config',{}).get('backend','cpu') if job['kind']=='first_call_combined' else 'cpu',
                lease['device'], job.get('config',{}).get('compile_threads', self.budget.compile_threads),
                bool(job.get('config',{}).get('dump',False)) if job['kind']=='first_call_combined' else False)
-        if job.get('queue_fd') is not None:
-            key += (job['queue_fd'],)
+        key += (job.get('queue_fd'), job.get('debug_directory'))
         return self.executor.submit(self._run, stage.identity, key, job, timeout)
 
     def _run(self, identity, key, job, timeout):

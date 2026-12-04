@@ -1,5 +1,6 @@
 """Backend execution settings, evaluation policy and lightweight results."""
 from dataclasses import dataclass
+import re
 
 
 @dataclass(frozen=True)
@@ -12,8 +13,11 @@ class ExecutionConfig:
     batch_id: str = ""
     save_results: bool = True
     dump: bool = False
+    dump_group: str = ""
 
     def __post_init__(self):
+        if self.dump_group and not re.fullmatch(r"[0-9a-f-]{36}-[0-9]{8}-[0-9]{6}", self.dump_group):
+            raise ValueError("invalid dump batch directory")
         if type(self.dump) is not bool:
             raise ValueError("dump must be boolean")
         if type(self.save_results) is not bool:

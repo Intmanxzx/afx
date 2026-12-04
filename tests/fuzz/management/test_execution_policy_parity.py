@@ -26,7 +26,11 @@ def test_retest_uses_fuzz_policy_and_execution_contract(tmp_path, monkeypatch):
     ledger = TaskLedger(saved['queue'])
     assert read_policy(ledger) == budget
     row = ledger.get(saved['task_ids'][0])
-    assert json.loads(row['execution']) == asdict(execution_for(spec, 'af-mlir', budget, 'run', seed=Seed.parse(task['case_key'])))
+    actual = json.loads(row['execution'])
+    assert actual.pop('dump_group')
+    expected = asdict(execution_for(spec, 'af-mlir', budget, 'run', seed=Seed.parse(task['case_key'])))
+    expected.pop('dump_group')
+    assert actual == expected
     assert json.loads(row['evaluation']) == asdict(evaluation_for(spec))
     assert saved['timeout'] == '87s'
     assert budget.cpu_workers == 8 and budget.compile_threads == 4

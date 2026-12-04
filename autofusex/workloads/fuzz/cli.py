@@ -5,6 +5,7 @@ import json
 import platform
 import sqlite3
 import sys
+from pathlib import Path
 
 from autofusex.client.paths import data_home, setup, load_config, identity_status
 from autofusex.execution.resources import resource_inventory, budget_warnings
@@ -92,6 +93,10 @@ def replay(argv):
     except (ValueError, TypeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2
+    if args.dump:
+        import uuid
+        from datetime import datetime, timezone, timedelta
+        args.dump_group = str(uuid.uuid4()) + '-' + datetime.now(timezone(timedelta(hours=8))).strftime('%Y%m%d-%H%M%S')
     if getattr(args,'scheduling','combined')=='staged':
         from autofusex.workloads.fuzz.scheduling.staged import replay as staged_replay
         return staged_replay(args)
@@ -133,11 +138,19 @@ def replay_parser():
 def execute_args(args):
     import os
     import tempfile
-    from autofusex.client.cleanup import debug_worker
     from autofusex.workloads.fuzz.scheduling.supervisor import _debug_env
     dump = getattr(args,'dump',False)
     home = data_home(); home.mkdir(parents=True,exist_ok=True)
-    directory, lease = debug_worker(home) if dump else (None,None)
+    directory, lease = None, None
+    if dump:
+        import fcntl
+        import uuid
+        from autofusex.workloads.fuzz.contracts import Seed
+        directory = home / 'debug' / args.dump_group / str(Seed.parse(args.seed)) / args.backend / ('attempt-' + str(uuid.uuid4()))
+        directory.mkdir(parents=True, exist_ok=True)
+        lease = (directory / '.active.lock').open('a')
+        fcntl.flock(lease, fcntl.LOCK_SH)
+        args.dump_path = str(directory)
     with tempfile.TemporaryDirectory(prefix='.replay-cache-',dir=home) as scratch:
         before = dict(os.environ)
         try:
@@ -176,6 +189,10 @@ def _execute_args(args):
             repo = ResultRepository(database)
             result["attempt_id"] = repo.save(result, environment=environment)
             result["database"] = str(repo.path)
+        if getattr(args, 'dump_path', None):
+            from autofusex.client.artifacts import atomic
+            result['dump_path'] = args.dump_path
+            atomic(Path(args.dump_path) / 'result.json', result)
         print(json.dumps(result, indent=2))
         return 0 if result["status"] == "ok" else 1
     except (ValueError, TypeError, OSError, sqlite3.Error) as exc:

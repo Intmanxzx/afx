@@ -61,8 +61,15 @@ def submit(store, seeds, processes, *, dump=False):
                     batch_id=batch, save_results=old['spec']['results']['save'], dump=dump)
                 tasks.append((seed,execution,evaluation,None))
         ids=ledger.enqueue_many(tasks, priority=100)
-        return dict(run_id=active[0],task_ids=ids,priority=100,state='queued')
+        from autofusex.workloads.fuzz.scheduling.debug import describe
+        return dict(run_id=active[0],task_ids=ids,priority=100,state='queued',
+                    **describe(ledger, ids, store.home))
     specs=[]
+    debug_group = None
+    if dump:
+        from autofusex.workloads.fuzz.scheduling.debug import bind
+        with store.connect() as db:
+            debug_group = bind(db, dict(dump=True))['dump_group']
     for seed, old in resolved:
         spec=copy.deepcopy(old['spec'])
         spec['execution']['dump']=dump
@@ -72,8 +79,15 @@ def submit(store, seeds, processes, *, dump=False):
         specs.append(validate(spec))
     # Separate histories can have different environments/evaluation settings.
     # Preserve each snapshot; the daemon serializes their task submissions.
-    operations=[store.submit('task.submit',spec,'replay:'+str(uuid.uuid4())) for spec in specs]
-    return dict(operation_ids=[op['id'] for op in operations],priority=100,state='queued')
+    operations=[]
+    for spec in specs:
+        operation_id = str(uuid.uuid4())
+        key = 'replay:' + operation_id
+        if debug_group:
+            store.put('debug-operation:' + operation_id, debug_group)
+        operations.append(store.submit('task.submit', spec, key, operation_id=operation_id))
+    return dict(operation_ids=[op['id'] for op in operations],priority=100,state='queued',
+                **(dict(replay_ids=[debug_group[:-16]], debug_directories=[str(store.home/'debug'/debug_group)]) if debug_group else {}))
 
 
 def submit_fuzz(store, options, processes):
@@ -121,4 +135,6 @@ def submit_fuzz(store, options, processes):
                 scheduling='staged', static_only=options.get('static_only', False) or not seed.dynamic,
                 batch_id=batch, save_results=True, dump=options.get('dump', False)), evaluation, None) for b in backends]
     ids = ledger.enqueue_many(tasks, priority=100)
-    return dict(run_id=identity, task_ids=ids, priority=100, state='queued', queue=str(path))
+    from autofusex.workloads.fuzz.scheduling.debug import describe
+    return dict(run_id=identity, task_ids=ids, priority=100, state='queued', queue=str(path),
+                **describe(ledger, ids, store.home))

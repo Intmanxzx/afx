@@ -46,6 +46,8 @@ def main(path):
         configs = [execution_for(spec, backend, budget, prepared['run_id']+':'+str(prepared.get('epoch',0)))
                    for backend in ex['backends']]
         workload=spec['workload'];campaign=None;tasks=[]
+        if prepared.get('debug_group'):
+            configs = [replace(config, dump_group=prepared['debug_group']) for config in configs]
         if workload['mode']=='replay':
             tasks=[(str(Seed.parse(seed)),replace(config,static_only=ex['static_only'] or Seed.parse(seed).version in {3,5}),evaluation,None)
                    for seed in workload['seeds'] for config in configs]
