@@ -79,6 +79,8 @@ class TorchAdapter:
         if self.name in {'af-legacy', 'af-mlir'}:
             from autofusex.execution.backends.mlir_capability import verify_compile_adapter
             verify_compile_adapter()
+            from autofusex.execution.backends.static_topn import install
+            install()
         if self.name == 'af-mlir':
             from autofusex.execution.backends.mlir_capability import verify_runtime
             verify_runtime()

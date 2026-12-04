@@ -126,3 +126,18 @@ git push origin refs/tags/vVERSION
 发布流水线运行 `tests/test_release_wheel.py` 和独立安装 wheel 冒烟，不覆盖完整业务回归。执行相关验证在 `npussh mlir` 加载环境与项目运行时，检查两张 NPU 并保留已有任务；基础包安装检查不能替代实际 NPU 验证。
 
 PyPI 发布只由 GitHub 流水线执行，避免同一 Tag 重复上传。
+
+### Static TopN compilation overlap
+
+AFX enables AFX_STATIC_TOPN_OVERLAP=1 by default for AscendC execution through
+TorchAdapter (including imported-case adapters). Set it to 0 to disable.
+No installed torch_npu files are modified. A pickleable entry prepares the
+optimization inside Inductor compilation workers, without fork inheritance.
+
+Unknown versions attempt the structural AST adapter too. Source inspection or
+structural incompatibility logs once per process and retains the original
+compiler. Real compilation errors propagate after both branches finish; they
+are never silently retried. Dynamic/JIT scheduling and TopN selection remain
+unchanged. Internal upstream APIs are unstable: structural validation cannot
+eliminate all semantic compatibility risks. Additional version-specific
+adapters may be necessary as torch_npu evolves.
