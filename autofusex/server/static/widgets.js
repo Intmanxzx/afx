@@ -2,6 +2,16 @@
 // Small shared chart/table widgets used by several pages.
 import { el, fmt, pct, STAGE_LABEL } from "./core.js";
 
+// Match the Baize library's filename stem while keeping action keys stable.
+export function caseLabel(c) {
+  if (c.case_source === 'baize_torch' && c.external_ref) {
+    const filename = c.external_ref.split('/').pop();
+    const dot = filename.lastIndexOf('.');
+    return dot > 0 ? filename.slice(0, dot) : filename;
+  }
+  return c.case_key;
+}
+
 export function operatorSummary(display, raw) {
   const names = Array.isArray(display) ? display : (display || raw || '').split(',');
   const original = Array.isArray(raw) ? raw.join(',') : (raw || '');

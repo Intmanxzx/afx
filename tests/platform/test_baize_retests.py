@@ -37,6 +37,10 @@ def test_shared_first_retest_and_source_query(tmp_path):
     assert queries.case_page(w.store,q='source:baize',keys_only=True)['case_keys']==[key]
     assert queries.case_page(w.store,q='source:nnsmith',keys_only=True)['case_keys']==[]
     assert retests.list_manual(w.store,w.client)[0]['tasks']==1
+    batch = retests.list_manual_batch(w.store, w.client, 'baize-test')
+    assert batch['items'][0]['external_ref'] == 'nested/test.py'
+    assert batch['items'][0]['case_source'] == 'baize_torch'
+    assert batch['items'][0]['case_key'] == key
 
 
 def test_first_baize_retest_uses_participant_clients_and_source_capability(tmp_path):
