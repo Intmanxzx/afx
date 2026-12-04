@@ -54,6 +54,7 @@ export function comparisonQuery(params) {
 export const DEFAULT_BACKENDS = ["af-legacy", "af-mlir", "triton-npu"];
 export const DEFAULT_RESULTS = RESULT_ITEMS.map(([key]) => key).filter(key => ![
   "nnsmith", "gen_fail", "compile_unknown", "runtime_unknown", "unchecked", "aclnn", "aicpu",
+  "ascgraph_fail",
   "invalid", "other", "environment", "timeout", "unknown", "unknown_retest"
 ].includes(key));
 export const RESULT_COLORS = {"c-build":"var(--loss-build)","c-compile":"var(--loss-stage)","c-runtime":"#ef4444","c-env":"#f97316","c-acc":"var(--warn)","c-pass":"var(--ok)","c-uns":"var(--tie)"};
