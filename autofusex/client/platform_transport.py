@@ -1,7 +1,7 @@
 """Platform client: upload local fuzz results, heartbeat, run retest tasks (design 1, 2).
 
 It reads the existing client result database (attempts/shapes/contexts written
-by `afx fuzz run --save` or `afx replay --save`) and never writes to it.
+by `afx fuzz run --save` or `afx replay`) and never writes to it.
 Its own progress lives in a separate SQLite file next to it, so the old sync
 path and this uploader never share state.
 
@@ -925,8 +925,12 @@ class Client:
             for backend in task["backends"]:
                 if backend == "cpu":
                     continue  # replay always computes the shared CPU reference
-                command = [*self.afx, "fuzz", "replay", task["case_key"], "--backend", backend,
-                           "--database", self.retest_db, "--save", "--device", card]
+                # Retest owns the platform lease and upload receipt. The case
+                # execution goes through client replay admission; this
+                # coordinator remains responsible for upload/completion.
+                command = [*self.afx, "--data-dir", str(self.home()), "replay",
+                           task["case_key"], "--backend", backend, "--database", self.retest_db,
+                           "--no-upload", "--device", card, "--wait", "--timeout", "3600"]
                 done = subprocess.run(command, capture_output=True, text=True, timeout=3600)
                 if done.returncode not in (0, 1):
                     log.warning("replay %s exited %s: %s", task["case_key"], done.returncode, done.stderr[-2000:])

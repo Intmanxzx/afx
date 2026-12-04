@@ -118,14 +118,15 @@ def test_tensor_diagnostics_include_values_layout_and_alias():
     assert tensor_signature([("x", changed)])[0]["sha256"] != sig[0]["sha256"]
 
 
-def test_replay_dispatch_and_removed_legacy_entry(monkeypatch):
+def test_replay_uses_targeted_client_entry_and_legacy_entry_is_removed():
     from fuzz_fixtures import CURRENT_SEED
-    import autofusex.cli as cli
+    from autofusex.client.modern_cli import parser
     from autofusex.workloads.fuzz import cli as fuzz_cli
+    args = parser().parse_args(["replay", CURRENT_SEED, "--backend", "af-mlir", "--no-upload"])
+    assert args.command == "replay"
+    assert args.seeds == [CURRENT_SEED]
     with pytest.raises(SystemExit):
-        cli.main(["fuzz", "replay", CURRENT_SEED])
-    with pytest.raises(SystemExit):
-        fuzz_cli.main(["run", "--seed-token", "v1:preview-dynamic-v1:42"])
+        fuzz_cli.main(["replay", CURRENT_SEED])
 
 
 def test_input_size_and_order_report_first_binding_divergence():

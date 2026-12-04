@@ -2,6 +2,7 @@ import json
 import uuid
 import threading
 from dataclasses import asdict
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -177,6 +178,36 @@ def test_claim_age_survives_lost_response_and_restart(tmp_path, monkeypatch):
     JournalAPI(api,path).claim_more({'request_key':'second'})
     assert JournalAPI(api,path).pending()[0]['claimed_at']==10.0
     assert api.call.call_args.args[2]['request_key']=='first'
+
+
+def test_independent_retest_invokes_targeted_replay_queue(tmp_path, monkeypatch):
+    from autofusex.client.platform_transport import Client
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    import autofusex.client.platform_transport as transport
+    seed = SamplingConfig().seed(7).short
+    client = Client(Mock(), str(tmp_path / 'results.sqlite'), tmp_path / 'state.sqlite',
+                    devices=['npu:0'], afx_command=['afx-test'])
+    task = {'task_id': 1, 'lease_id': 'lease', 'case_source': 'nnsmith', 'case_key': seed,
+            'backends': ['af-mlir'], 'run_uuid': 'run', 'run_kind': 'retest'}
+    monkeypatch.setattr(client, '_reject_changed_task', lambda task, installed: False)
+    mapper = Mock(max_rowid=lambda: 0)
+    cursor = Mock()
+    cursor.fetchall.return_value = [('attempt', '')]
+    cursor.__iter__ = lambda self: iter([])
+    mapper.conn.execute.return_value = cursor
+    monkeypatch.setattr(transport, 'Mapper', lambda path: mapper)
+    def execute(command, **kwargs):
+        Path(client.retest_db).parent.mkdir(parents=True, exist_ok=True)
+        Path(client.retest_db).touch()
+        return Mock(returncode=0, stderr='')
+    run = Mock(side_effect=execute)
+    monkeypatch.setattr(transport.subprocess, 'run', run)
+    monkeypatch.setattr(transport, 'upload_new', lambda *args, **kwargs: {'attempt': 'accepted'})
+    client._run_task(task, 'npu:0', {'af-mlir': {}})
+    command = run.call_args.args[0]
+    assert command[:4] == ['afx-test', '--data-dir', str(client.home()), 'replay']
+    assert '--no-upload' in command and '--wait' in command
+    assert '--save' not in command and 'fuzz' not in command
 
 
 def test_expiry_stops_admission_and_keeps_only_terminal_retry(tmp_path, monkeypatch):
