@@ -352,7 +352,21 @@ async function taskConfigurationPanel() {
       const taskMode=field(common,"任务规模",term,"mode",["continuous","finite"],"continuous");
       const maxCases=field(common,"有限任务用例数",term,"max_cases",null,100);
       const updateMaxCases=()=>{maxCases.disabled=taskMode.value==="continuous";}; taskMode.addEventListener("change",updateMaxCases); updateMaxCases();
-      // 算子目录数量较大，暂不在任务配置页展开；已有 ops 配置继续原样保留。
+      const operatorCatalog = el("details", {}, el("summary", {}, `A/B 算子目录（${catalog.items.length}）`));
+      const lookup = el("input", {type:"search", placeholder:"搜索名称、类型或 ATen overload", "aria-label":"搜索算子目录"});
+      const results = el("tbody", {});
+      function renderOperators() {
+        const query = lookup.value.trim().toLowerCase();
+        const matches = catalog.items.filter(row => [row.name, row.category, row.id]
+          .some(value => value.toLowerCase().includes(query)));
+        results.replaceChildren(...matches.map(row => el("tr", {}, el("td", {}, row.name),
+          el("td", {}, row.category), el("td", {class:"mono"}, row.id))));
+      }
+      operatorCatalog.addEventListener("toggle", () => { if (operatorCatalog.open) renderOperators(); });
+      lookup.addEventListener("input", renderOperators);
+      operatorCatalog.append(lookup, el("table", {class:"grid"}, el("thead", {}, el("tr", {},
+        ["名称", "类型", "ATen overload"].map(title => el("th", {}, title)))), results));
+      advanced.append(operatorCatalog);
       for (const [title,obj,key,values,fallback] of [["性能测试",config.evaluation.performance,"enabled",[["false","不启用"],["true","启用"]],"false"],["上传结果",config.results,"upload",[["true","上传"],["false","不上传"]],"true"]]) {
         const select=el("select",{},values.map(([v,t])=>el("option",{value:v},t))); select.value=String(obj[key]??fallback); common.append(el("label",{class:"config-field"},el("span",{class:"config-label"},title),el("span",{class:"config-help"},help[title]),select)); controls.push(()=>obj[key]=select.value==="true");
       }

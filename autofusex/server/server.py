@@ -791,10 +791,13 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(refresh_jobs.get(job_id))
 
     @route('/api/config/operators')
-    def operators(principal=Depends(writer)):
-        from autofusex.workloads.fuzz.nnsmith.operator_metadata import OPERATORS, CATALOG_VERSION
-        return _success({'catalog_version': CATALOG_VERSION, 'items': [
-            {'id': r.target, 'name': r.display_name, 'category': r.category} for r in OPERATORS]})
+    def operators(catalog_version: Optional[int] = None, principal=Depends(writer)):
+        from autofusex.workloads.fuzz.nnsmith.operator_metadata import CATALOG_VERSION, VERSIONS
+        version = CATALOG_VERSION if catalog_version is None else catalog_version
+        if version not in VERSIONS:
+            raise HTTPError(422, 'unknown_catalog_version', '未知算子目录版本')
+        return _success({'catalog_version': version, 'items': [
+            {'id': r.target, 'name': r.display_name, 'category': r.category} for r in VERSIONS[version]]})
 
     @route('/api/config/me')
     def config_me(request: Request, principal=Depends(writer)):

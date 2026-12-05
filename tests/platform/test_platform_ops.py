@@ -666,7 +666,18 @@ def test_task_configuration_http(world):
         saved=api.call('POST','/api/config/me',{'config':spec})
         assert saved['source']=='personal'
         assert api.call('GET','/api/config/me')['config']['workload']['generation']['shape_mode']=='dynamic'
-        assert len(api.call('GET','/api/config/operators')['items'])>100
+        from autofusex.workloads.fuzz.nnsmith.operator_metadata import operators
+        from autofusex.client.platform_transport import APIError
+        for version, expected_count in ((1, 368), (2, 975)):
+            catalog = api.call('GET', f'/api/config/operators?catalog_version={version}')
+            assert catalog['catalog_version'] == version
+            assert len(catalog['items']) == expected_count
+            assert catalog['items'] == [dict(id=row.target, name=row.display_name, category=row.category)
+                                        for row in operators(version)]
+        assert api.call('GET','/api/config/operators') == catalog
+        with pytest.raises(APIError) as exc:
+            api.call('GET','/api/config/operators?catalog_version=0')
+        assert exc.value.status == 422
     finally:
         server.shutdown();server.server_close();thread.join()
 
