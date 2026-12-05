@@ -159,9 +159,8 @@ def make_case(seed, target, *, scalar_types=(), dynamic_sizes=False):
         elif name in {'max', 'max_val'}: arguments[name] = pick(name, (1, 2, 3))
         elif name == 'lower': arguments[name] = pick(name, (.01, .1))
         elif name == 'upper': arguments[name] = pick(name, (.2, .3))
-        elif name == 'training': arguments[name] = False
-        elif name == 'is_result': arguments[name] = False
-        elif name in {'p', 'n'}: arguments[name] = pick(name, (1, 2, 3)) if name != 'p' else 1
+        elif name in {'training', 'is_result'}: arguments[name] = pick(name, (False, True))
+        elif name in {'p', 'n'}: arguments[name] = pick(name, (1, 2, 3))
         elif name == 'decimals': arguments[name] = pick(name, (-2, -1, 0, 1, 2))
         elif name in {'eps', 'rtol', 'atol'}: arguments[name] = pick(name, (1e-5, 1e-3, .01))
         elif base == 'special_zeta' and typ in {'number', 'float'}:
@@ -189,4 +188,18 @@ def make_case(seed, target, *, scalar_types=(), dynamic_sizes=False):
     operands = {name for name in ('self', 'other', 'exponent')
                 if name in arguments and type(arguments[name]).__name__ in scalar_types
                 and type(arguments[name]) in (bool, int, float, complex)}
+    if packet == 'elu_backward':
+        # The final operand is either the preactivation or the actual ELU
+        # output for these parameters, not an arbitrary negative number.
+        x = sample_values(shape, generator=gen, dtype=dtype, mode=cfg['value_dist_mode'])
+        arguments['self_or_result'] = (torch.ops.aten.elu.default(x, arguments['alpha'], arguments['scale'],
+                                       arguments['input_scale']) if arguments['is_result'] else x)
+    if packet == 'rrelu':
+        arguments['self'] = sample_values(shape, generator=gen, dtype=dtype, mode=cfg['value_dist_mode'])
+    if packet == 'rrelu' and arguments['training']:
+        # Shape/type inference calls the real op. Do not advance the caller's
+        # CPU RNG or let unrelated random draws affect inference.
+        with torch.random.fork_rng(devices=[]):
+            torch.random.default_generator.manual_seed(seed.rng('execution/cpu').getrandbits(63))
+            return graph_from_arguments(target, arguments, scalar_operands=operands)
     return graph_from_arguments(target, arguments, scalar_operands=operands)
