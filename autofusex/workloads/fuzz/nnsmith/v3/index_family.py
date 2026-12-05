@@ -2,7 +2,7 @@
 import json
 import math
 from .value_sampling import tensor as sample_values
-from .parameters import generate, ParameterContext
+from .parameters import generate, ParameterContext, embedding_gradient_flags
 from .tensor_family import graph_from_arguments
 from .shape_sampling import shape as sample_shape
 from .dtype_sampling import choose as choose_dtype, REAL, COMPLEX, INTEGER
@@ -63,6 +63,20 @@ def make_case(seed, target, *, dynamic_sizes=False):
     def values(dims, *, weight=False):
         return sample_values(dims, generator=gen, dtype=dtype, mode=cfg['value_dist_mode'], weight=weight)
     x = values(shape, weight=packet == 'embedding')
+    def pick(kind, candidates):
+        return generate(kind, seed, target + '/' + kind, ParameterContext(rank), candidates=candidates)
+    if packet == 'embedding':
+        # Number of indices controls output rows independently of vocabulary
+        # size. Bound output rows * embedding width before allocation.
+        upper = cfg['max_elem_per_tensor'] // shape[1]
+        # In B the index vector length is itself a sampled input extent.
+        # An out-of-range initial length cannot be used for shape replay.
+        domain = (range(cfg['dim_min'], min(cfg['dim_max'], upper) + 1)
+                  if dynamic_sizes else range(1, upper + 1))
+        count = pick('index_count', domain)
+        args = {'weight': x, 'indices': torch.randint(shape[0], (count,), generator=gen),
+                'padding_idx': pick('padding_idx', range(-1, shape[0])), **embedding_gradient_flags(pick)}
+        return graph_from_arguments(target, args)
     dim = generate('axis', seed, target + '/dim', ParameterContext(rank))
     n = shape[dim]
     count = generate('index_count', seed, target + '/index_count', ParameterContext(rank), candidates=range(1, n + 1))
@@ -85,8 +99,6 @@ def make_case(seed, target, *, dynamic_sizes=False):
     src = values(src_shape)
     view = [1] * rank; view[dim] = count
     index_nd = index.reshape(view).expand(src_shape).clone()
-    def pick(kind, candidates):
-        return generate(kind, seed, target + '/' + kind, ParameterContext(rank), candidates=candidates)
     args = {'self': x}
     if packet in {'gather', 'gather_backward'}:
         args.update(dim=dim, index=index_nd)
@@ -121,17 +133,6 @@ def make_case(seed, target, *, dynamic_sizes=False):
         args['index'] = flat
         if packet == 'put': args.update(source=values(flat.shape), accumulate=pick('accumulate', (False, True)))
     elif packet == 'take_along_dim': args.update(indices=index_nd, dim=dim)
-    elif packet == 'embedding':
-        # Number of indices controls output rows independently of vocabulary
-        # size. Bound output rows * embedding width before allocation.
-        upper = cfg['max_elem_per_tensor'] // shape[1]
-        # In B the index vector length is itself a sampled input extent.
-        # An out-of-range initial length cannot be used for shape replay.
-        domain = (range(cfg['dim_min'], min(cfg['dim_max'], upper) + 1)
-                  if dynamic_sizes else range(1, upper + 1))
-        count = pick('index_count', domain)
-        args = {'weight': x, 'indices': torch.randint(shape[0], (count,), generator=gen), 'padding_idx': -1,
-                'scale_grad_by_freq': pick('scale_grad_by_freq', (False, True)), 'sparse': False}
     elif packet == 'one_hot':
         args = {'self': torch.randint(classes, shape, generator=gen), 'num_classes': classes}
     elif packet == 'select_scatter':

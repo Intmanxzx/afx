@@ -88,3 +88,39 @@ def test_weighted_bags_match_segmented_sum(target, cut, padding_idx):
             padding %= weight.size(0)
         terms[ids == padding] = 0
     torch.testing.assert_close(actual, torch.stack((terms[:cut].sum(0), terms[cut:].sum(0))))
+
+
+@pytest.mark.parametrize('target', ['aten.embedding.default', 'aten.embedding_bag.default',
+    'aten._embedding_bag.default', 'aten.embedding_bag.padding_idx'])
+@pytest.mark.parametrize('sparse', [False, True])
+def test_embedding_gradient_layout_and_padding(target, sparse):
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
+    from nnsmith.stateful_torch import materialize_fx
+    force = lambda k: Distribution('categorical', weights=(int(not k), int(k)))
+    seed = ABSeed.create(3, targets=[target], sampling=SamplingConfig(dim_min=4, dim_max=4,
+        max_elem_per_tensor=16, dtype_mode='float32'), distributions={'mode': Distribution('categorical', weights=(1,0,0)),
+        'weighted_bag': force(False), 'sparse': force(sparse), 'scale_grad_by_freq': force(False),
+        'index_count': Distribution('categorical', weights=(0,0,0,1)),
+        'padding_idx': Distribution('categorical', weights=(0,0,1,0,0))})
+    g, xs, outputs = make_case(seed, target)
+    weight, ids = xs[:2]
+    weight.requires_grad_()
+    ids.copy_(torch.tensor([0,1,1,3]))
+    materialize_fx(g, outputs)(*xs)[0].sum().backward()
+    grad = weight.grad
+    assert grad.is_sparse == sparse
+    expected = torch.zeros_like(weight)
+    for idx in ids.tolist():
+        if idx != 1 or target == 'aten.embedding_bag.default': expected[idx] += 1
+    torch.testing.assert_close(grad.to_dense(), expected)
+
+
+def test_embedding_count_policy_uses_query_domain_not_table_axis():
+    pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
+    seed = ABSeed.create(0, targets=['aten.embedding.default'], sampling=SamplingConfig(dim_min=4,
+        dim_max=4, max_elem_per_tensor=32, dtype_mode='float32'), distributions={
+        'index_count': Distribution('categorical', weights=(0,0,0,0,0,0,0,1))})
+    _, (_, ids), _ = make_case(seed, 'aten.embedding.default')
+    assert ids.shape == (8,)

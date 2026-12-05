@@ -2,7 +2,7 @@
 import json
 from .value_sampling import tensor as sample_values
 from .shape_sampling import shape as sample_shape
-from .parameters import generate, ParameterContext
+from .parameters import generate, ParameterContext, embedding_gradient_flags
 from .tensor_family import graph_from_arguments
 from .dtype_sampling import choose as choose_dtype, REAL, INTEGER, COMPLEX
 
@@ -54,8 +54,7 @@ def make_case(seed, target, *, dynamic_sizes=False):
         mode = pick('mode', (0, 1, 2))
         weighted = mode == 0 and pick('weighted_bag', (False, True))
         args = {'weight': x, 'indices': indices, 'offsets': torch.tensor(offsets),
-                'scale_grad_by_freq': pick('scale_grad_by_freq', (False, True)),
-                'mode': mode, 'sparse': False,
+                **embedding_gradient_flags(pick, max_pool=mode == 2), 'mode': mode,
                 'per_sample_weights': tensor((count,)) if weighted else None, 'include_last_offset': include}
         if packet == '_embedding_bag' or overload == 'padding_idx':
             args['padding_idx'] = pick('padding_idx', range(-1, shape[0]))

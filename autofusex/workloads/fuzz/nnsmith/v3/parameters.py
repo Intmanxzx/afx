@@ -9,6 +9,13 @@ class ParameterContext:
     insertion_axis: bool = False
 
 
+def embedding_gradient_flags(pick, *, max_pool=False):
+    """Legal weight-gradient representations for embedding and embedding_bag."""
+    sparse = not max_pool and pick('sparse', (False, True))
+    frequency_scaled = not (max_pool or sparse) and pick('scale_grad_by_freq', (False, True))
+    return {'sparse': sparse, 'scale_grad_by_freq': frequency_scaled}
+
+
 def generate(kind, seed, stream, context, *, candidates=None):
     rng = seed.rng(stream)
     policy = seed.policy(kind)
