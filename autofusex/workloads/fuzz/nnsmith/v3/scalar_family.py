@@ -68,9 +68,11 @@ def make_case(seed, target):
         bindings[arg.name] = {'input': index}
     outputs = []
     for index, ret in enumerate(schema.returns):
-        # A Scalar return does not imply float (e.g. polar returns complex).
-        # These pure scalar overloads have one result and no mutable operands.
-        dtype = type(op(*data)).__name__ if str(ret.type) == 'number' else SCALARS[str(ret.type)]
+        # Type graph edges as the actual overload returns them. Apart from
+        # union Scalar returns, Torch 2.9's exact pow.int_to_int overload
+        # returns a Python float despite declaring int. Never cast that value
+        # or wire it as an integer into the next ATen overload.
+        dtype = type(op(*data)).__name__ if str(ret.type) == 'number' or target == 'aten.pow.int_to_int' else SCALARS[str(ret.type)]
         outputs.append(Value('output_' + str(index), ValueType('scalar', dtype)))
     graph.append(target, graph.inputs, outputs, attributes={'bindings': bindings}, writes=writes)
     # Mutation-only operators expose the changed input as an observable output.
