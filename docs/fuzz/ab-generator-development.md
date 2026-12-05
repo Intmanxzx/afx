@@ -2,6 +2,33 @@
 
 Development branch: codex/nnsmith-parameter-generators (AFX and nnsmith).
 
+## Current local verification (2026-12-05)
+
+AFX `2f75ed7`, nnsmith `74f4b37`, PyTorch 2.9.1 on arm64 CPU. The
+operator identity and presentation source is
+`autofusex/workloads/fuzz/nnsmith/operators.json`: look up by exact ATen
+overload, render its display_name and group by category. Catalog 1 identifies
+the 368 legacy entries; catalog 2 selects the 975 approved A/B entries.
+
+| Single-target eager + seed reconstruction | Passed | Nonfinite | Unavailable locally | Other failures |
+| --- | ---: | ---: | ---: | ---: |
+| A, static | 962 | 1 | 12 | 0 |
+| B, two same-graph shape samples | 958 | 5 | 12 | 0 |
+
+These are two separate 975-overload audits, one seed per overload, not a
+Cartesian sweep of dtype, parameter and shape combinations. Both used
+dim_min=2, dim_max=8, max_elem_per_tensor=512, max_nodes=3, dtype_mode=all
+and value_dist_mode=uniform. Local result directories under work/ab-validation
+are static-all-2f75ed7 and dyn-all-2f75ed7. These are not Inductor or ASCIR
+results. No upload, push, deployment or device validation is part of this run.
+
+The A/B pytest suite at this snapshot had 2064 passes and one failure:
+log_normal / aten._fused_sgd.default returned a different momentum-buffer
+element on replay despite exact graph and input equality. A standalone torch
+probe also found low-precision CPU momentum outputs inconsistent with the SGD
+formula. The replay failure remains visible; low-precision inputs are not
+excluded and the equality check is not relaxed.
+
 ## Contract
 
 - E/F encoding and generation remain frozen. Do not add fields to legacy
@@ -32,7 +59,7 @@ Development branch: codex/nnsmith-parameter-generators (AFX and nnsmith).
 - Tests for replay, custom policy identity, independent RNG streams, invalid
   payloads and unchanged E/F identity.
 
-## Not yet implemented / not advertised as executable support
+## Historical foundation checklist (not current status)
 
 - Public CLI/ledger/CaseSpec routing for A/B. Legacy Seed intentionally rejects
   A/B until the new generator is executable end to end.
@@ -65,7 +92,7 @@ CPU RNG isolation, sparse indices, and bounded same-graph dynamic variants.
 The standalone local_fuzz module accepts --dynamic and --seed; dynamic runs
 reuse one compiled instance across their shape samples.
 
-### Remaining release gates
+### Release gates recorded at the foundation stage (historical)
 
 - CaseSpec/ledger/service/UI integration and dependency packaging remain open.
 - Most family recipes still cap dimensions for smoke tests and constrain
