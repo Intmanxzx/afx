@@ -343,6 +343,27 @@ fix_version 与 fix_sha256 每次必须显式提供，补验相同候选包也�
 验证结果复用、异常补跑及无 AF 覆盖观测的包指纹统一只包含：CANN 包版本（当前 cann 字段）、pyautofuse.so 的完整 SHA256、torch-npu 版本和可选 triton-ascend 版本。Python、Torch 版本、源码/动态库摘要、编译变量、架构及安装实例仅作诊断，不参与包指纹。用例版本、目标后端与芯片仍用于匹配具体任务。
 
 
+### 等待原环境与取消排队任务
+
+补跑任务固定 retry_environment_key，只有当前环境指纹相同的客户端才能领取。客户端升级（例如
+torch_npu 变化）后，领取查询会静默过滤这些任务。平台现在会显示这一状态：
+
+- 客户端每次领取时把当前 execution key、legacy key 和环境写入 clients；在线判定沿用心跳时间，
+  没有心跳时退回 last_seen_at。
+- GET /api/issues/{id}/rounds/{n}/tasks 对这类任务返回 waiting_environment、environment_clients
+  （执行用户的在线客户端及其指纹）和 environment_diff（原观察环境与当前客户端环境的字段差异，
+  仅在存在无 AF 融合观察记录时提供）。issue 详情的 rounds 返回 waiting_environment 计数，
+  轮次标题显示“等待原环境 N”，任务状态不再显示“待执行”。
+- GET /api/retests 除手动批次外，还按 issue 轮次返回记录（kind=issue，含 issue_id、round_no、
+  round_kind、责任人、执行用户和 waiting_environment）；复测记录页同样显示“等待原环境 N”。
+- 平台运维页客户端行显示“环境已变化，N 个任务无法领取”。
+
+POST /api/issues/{issue_id}/rounds/{round_no}/cancel：request_key、round_no、task_ids。仅问题责任人
+或管理员可调用，只能取消当前未完成轮次中 pending/leased 的任务。补跑产生的任务会恢复补跑前的
+状态、结论、执行关联和执行用户（reverted）；从未执行的任务记为 cancelled。被取消的任务不算通过：
+轮次已有失败则结算为 failed，否则结算为 invalid，不会进入总结。操作记录 cancel_tasks 事件，
+同一 request_key 重试幂等。复测记录页展开轮次后勾选任务点击“取消选中任务”即可。
+
 ### 异常任务补跑权限
 
 所有可执行任务的登录用户均可在当前验证/回归轮次选择异常任务，点击“补跑选中异常（原环境）”。普通用户点击后只由自己的客户端领取选中任务，管理员可指定一个或多个执行用户。分配仅影响选中的异常任务，不改变问题责任人及同轮其他任务的执行用户。保留原候选包、包指纹及具体后端/芯片约束；已通过任务、历史轮次及已关闭/总结中的问题不能补跑。

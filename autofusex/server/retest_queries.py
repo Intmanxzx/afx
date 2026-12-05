@@ -12,8 +12,11 @@ from autofusex.server.issues import IssueError
 
 
 def round_tasks(store: Store, issue_id: str, round_no: int) -> list:
-    return [dict(row) for row in db.fetch_all(store.reader(), 'retests.round_tasks',
+    from autofusex.server import environment_wait
+    conn = store.reader()
+    tasks = [dict(row) for row in db.fetch_all(conn, 'retests.round_tasks',
         "SELECT t.task_id, c.case_key, c.case_source, c.external_ref, t.npu_arch, t.required_backend AS backend, t.status, t.result, t.detail, t.attempts, t.finished_at, "
+        "t.assigned_user, t.retry_environment_key, t.issue_id, t.round_no, "
         "e.exec_uuid, e.function_status, e.fail_stage, e.accuracy_status, e.accuracy_ref, e.invalid_reason "
         "FROM retest_tasks t JOIN cases c ON c.case_id=t.case_id "
         "LEFT JOIN executions e ON e.exec_id=(SELECT x.exec_id FROM retest_task_execs x "
@@ -21,6 +24,7 @@ def round_tasks(store: Store, issue_id: str, round_no: int) -> list:
         "WHERE x.task_id=t.task_id AND result.backend=t.required_backend ORDER BY x.exec_id DESC LIMIT 1) "
         "WHERE t.issue_id=? AND t.round_no=? "
         "ORDER BY t.task_id", (issue_id, round_no))]
+    return environment_wait.annotate(conn, tasks)
 
 
 def failed_selection(store: Store) -> dict:
@@ -80,7 +84,7 @@ def list_manual(store: Store, principal: Principal, limit: int = 50) -> list:
     conn = store.reader()
     with db.snapshot(conn):
         batches = [dict(r) for r in db.fetch_all(conn, 'retests.batches',
-            "SELECT requested_by, batch, MIN(created_at) AS created_at, COUNT(*) AS tasks, "
+            "SELECT requested_by, batch, MIN(created_at) AS created_at, MIN(task_id) AS first_task, COUNT(*) AS tasks, "
             "SUM(status IN ('pending','leased')) AS running, SUM(result='pass') AS passed, "
             "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, SUM(result='skip') AS skipped, "
             "SUM(result='invalid' OR status='invalid') AS invalid "
@@ -108,7 +112,48 @@ def list_manual(store: Store, principal: Principal, limit: int = 50) -> list:
             batch["assignments"] = assignments[key]
             batch["items"] = []
             batch["items_truncated"] = batch["tasks"] > 100
-        return batches
+            batch.update(waiting_environment=0, kind='manual', round_no=None, issue_id=None, round_kind=None, issue_status=None)
+        rounds = issue_rounds(conn, limit)
+        return sorted([*batches, *rounds], key=lambda row: -row.pop('first_task'))[:limit]
+
+
+def issue_rounds(conn, limit: int) -> list:
+    """Verify/regression rounds as retest records, one entry per issue round."""
+    from autofusex.server import environment_wait
+    rounds = [dict(r) for r in db.fetch_all(conn, 'retests.issue_rounds',
+        "SELECT t.issue_id, t.round_no, r.kind AS round_kind, i.owner_user, i.status AS issue_status, i.title, "
+        "MIN(t.created_at) AS created_at, MIN(t.task_id) AS first_task, COUNT(*) AS tasks, "
+        "SUM(t.status IN ('pending','leased')) AS running, SUM(t.result='pass') AS passed, SUM(t.result='fail') AS failed, "
+        "SUM(t.result='unknown') AS unknown, SUM(t.result='skip') AS skipped, "
+        "SUM(t.result='invalid' OR t.status='invalid') AS invalid, SUM(t.status='cancelled') AS cancelled "
+        "FROM retest_tasks t INDEXED BY retest_tasks_round JOIN issues i USING(issue_id) "
+        "LEFT JOIN issue_rounds r ON r.issue_id=t.issue_id AND r.round_no=t.round_no "
+        "WHERE t.issue_id<>'' GROUP BY t.issue_id, t.round_no ORDER BY MIN(t.task_id) DESC LIMIT ?", (limit,))]
+    if not rounds:
+        return rounds
+    keys = [(r['issue_id'], r['round_no']) for r in rounds]
+    flat = [v for key in keys for v in key]
+    values = ','.join('(?,?)' for _ in keys)
+    users = {key: [] for key in keys}
+    assignments = {key: [] for key in keys}
+    for row in db.fetch_all(conn, 'retests.issue_round_users',
+        f"SELECT issue_id, round_no, user_id FROM issue_round_users WHERE (issue_id, round_no) IN (VALUES {values}) ORDER BY user_id", flat):
+        users[(row['issue_id'], row['round_no'])].append(row['user_id'])
+    for row in db.fetch_all(conn, 'retests.issue_round_assignments',
+        f"SELECT issue_id, round_no, assigned_user AS user_id, COUNT(*) AS tasks FROM retest_tasks INDEXED BY retest_tasks_round "
+        f"WHERE (issue_id, round_no) IN (VALUES {values}) GROUP BY issue_id, round_no, assigned_user ORDER BY assigned_user", flat):
+        assignments[(row['issue_id'], row['round_no'])].append(dict(row))
+    waiting = [dict(r) for r in db.fetch_all(conn, 'retests.issue_round_waiting',
+        f"SELECT t.task_id, t.issue_id, t.round_no, t.status, t.assigned_user, t.retry_environment_key FROM retest_tasks t INDEXED BY retest_tasks_round "
+        f"WHERE (t.issue_id, t.round_no) IN (VALUES {values}) "
+        "AND t.status IN ('pending','leased') AND t.retry_environment_key IS NOT NULL", flat)]
+    environment_wait.annotate(conn, waiting)
+    for rnd in rounds:
+        key = (rnd['issue_id'], rnd['round_no'])
+        rnd.update(kind='issue', batch=None, requested_by=rnd['owner_user'], participants=users[key],
+                   assignments=assignments[key], items=[], items_truncated=rnd['tasks'] > 100,
+                   waiting_environment=sum(1 for t in waiting if (t['issue_id'], t['round_no']) == key and t['waiting_environment']))
+    return rounds
 
 
 def list_manual_batch(store: Store, principal: Principal, batch: str, page: int = 1, limit: int = 100, requested_by: str | None = None) -> dict:

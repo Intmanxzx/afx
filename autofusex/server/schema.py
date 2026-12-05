@@ -1084,6 +1084,11 @@ CREATE INDEX retest_tasks_reuse ON retest_tasks(
  case_id,case_revision,npu_arch,required_backend,required_version,required_sha256,
  execution_environment_key,task_id DESC) WHERE status IN ('done','invalid');
 """))
+CORE.append((60, """
+ALTER TABLE clients ADD COLUMN execution_environment_key TEXT;
+ALTER TABLE clients ADD COLUMN legacy_environment_key TEXT;
+ALTER TABLE clients ADD COLUMN execution_environment TEXT;
+"""))
 
 
 CONTENT = [
