@@ -22,7 +22,7 @@ def supports(target):
     return all(a.type_name in SCALARS or a.type_name.startswith('List[') and a.type_name[5:-1] in SCALARS for a in args)
 
 
-def make_case(seed, target):
+def make_case(seed, target, *, dynamic_sizes=False):
     from nnsmith.stateful import StatefulGraph, Value, ValueType
     import torch
     import json
@@ -66,6 +66,18 @@ def make_case(seed, target):
             graph.inputs.append(name)
             if arg.alias_info and arg.alias_info.is_write:
                 writes.append(alias)
+        elif dynamic_sizes and packet == 'sort' and arg.name == 'reverse':
+            # The list remains an external mutable input. A runtime predicate
+            # controls its order, so the dynamic tensor genuinely affects it.
+            from .shape_sampling import shape
+            cfg = json.loads(seed.payload)['sampling']
+            dims = shape(cfg, seed.rng(target + '/predicate_shape'), rank=1)
+            value = torch.zeros(dims, dtype=torch.uint8)
+            threshold = dims[0] - int(value_for('bool', target + '/reverse', 'reverse'))
+            graph.add_input(name, ValueType('tensor', 'uint8', dims), (name + '_storage',))
+            bindings[arg.name] = {'size_of': index, 'axis': 0, 'greater_than': threshold}
+            data.append(value)
+            continue
         else:
             kind = SCALARS[typ]
             if typ == 'number':
@@ -86,5 +98,6 @@ def make_case(seed, target):
         outputs.append(Value('output_' + str(index), ValueType('scalar', dtype)))
     graph.append(target, graph.inputs, outputs, attributes={'bindings': bindings}, writes=writes)
     # Mutation-only operators expose the changed input as an observable output.
-    observed = tuple(v.name for v in outputs) or tuple(graph.inputs)
+    observed = tuple(v.name for v in outputs) or tuple(n for n in graph.inputs if
+        not (dynamic_sizes and packet == 'sort' and graph.values[n].type.kind == 'tensor'))
     return graph, tuple(data), observed

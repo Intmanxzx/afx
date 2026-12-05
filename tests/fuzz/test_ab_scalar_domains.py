@@ -60,3 +60,23 @@ def test_scalar_kind_policy_reaches_exact_add_overload(kind,weights):
     assert any(n.target is torch.ops.aten.add.default for n in fn.graph.nodes)
     y, = fn(*x)
     assert type(y).__name__ == kind and y == x[0]+x[1]
+
+
+@pytest.mark.parametrize('overload',['bool','int','float'])
+def test_dynamic_list_sort_retains_external_mutation_and_observes_runtime_size(overload):
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    t = 'aten.sort.' + overload
+    cfg = SamplingConfig(max_nodes=1,dim_min=3,dim_max=8,max_elem_per_tensor=128,dynamic_variants=2)
+    seed = ABSeed.create(2,dynamic=True,sampling=cfg,targets=[t])
+    case = generate(seed); rebuilt = generate(str(seed)); node, = case.graph.nodes
+    assert node.target == t and node.effects and case.graph.to_dict() == rebuilt.graph.to_dict()
+    cut = node.attributes['bindings']['reverse']['greater_than']
+    fn = case.materialize()
+    for n in (cut,cut+1):
+        original = {'int':[1,3,2], 'float':[1.,3.,2.], 'bool':[False,True,False]}[overload]
+        expected = sorted(original,reverse=n>cut)
+        result, = fn(original,torch.zeros(n,dtype=torch.uint8))
+        assert result is original and original == expected
