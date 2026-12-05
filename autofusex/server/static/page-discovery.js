@@ -321,7 +321,7 @@ function loadIssueRoundTasks(container, r, done) {
             el("td", { class: "small" }, archLabel(t.npu_arch)),
             el("td", {}, label(t.backend)),
             el("td", {}, t.assigned_user || "—"),
-            el("td", {}, roundTaskStatus(t)), el("td", { class: "small" }, roundTaskDetail(t, id => import("./page-repair.js").then(m => m.issueDrawer(id)))))))))
+            el("td", {}, roundTaskStatus(t)), el("td", { class: "small" }, roundTaskDetail(t, id => import("./page-repair.js").then(m => m.issueDrawer(id))))))))
           : el("div", { class: "empty" }, "暂无任务"));
     } catch (err) {
       if (!container.isConnected || request !== requestNo) return;
