@@ -4,6 +4,31 @@ Development branch: codex/nnsmith-parameter-generators (AFX and nnsmith).
 
 ## Current local verification (2026-12-05)
 
+Final generator snapshot: AFX f7ea3c2 with nnsmith 74f4b37, PyTorch 2.9.1
+on arm64 CPU. A and B each exercised all 975 approved targets. The full
+Inductor run used fullgraph with dynamic-output capture off. Eager and
+Inductor campaigns use distinct, recorded seeds; compare counts within each
+campaign, not individual eager and compiled columns as if inputs matched.
+
+| Per-target run | Passed | Failed | Nonfinite | Unavailable |
+| --- | ---: | ---: | ---: | ---: |
+| A CPU eager | 960 | 0 | 3 | 12 |
+| B CPU eager | 958 | 0 | 5 | 12 |
+| A CPU Inductor | 762 | 196 | 5 | 12 |
+| B CPU Inductor | 715 | 243 | 5 | 12 |
+
+Of the compiled failures, A had 185 execution and 11 comparison failures;
+B had 227 and 16. Seed-only cross-process replay matched for all 1,926
+executable eager cases. Untargeted five-node-budget fuzz exercised another
+512 seeds: 481 passed, 9 nonfinite, 22 unavailable, zero other failures.
+The AFX regression selection passed 2,648 tests. See the local
+work/ab-validation/coverage-f7ea3c2/operators.html for per-overload records
+and final-audit-f7ea3c2/summary.json under the same validation directory.
+This is a completed CPU audit, **not** a backend support claim for 975 ops.
+NPU, TorchAir and ASCIR execution were not validated. No data was uploaded.
+
+### Prior observations
+
 At AFX eeeb62b / nnsmith 74f4b37, the canonical seed replay entry point
 was exercised locally on PyTorch 2.9.1 arm64 CPU. Catalog 2 contains 975
 approved ATen overloads and catalog 1 retains the 368 legacy entries.
