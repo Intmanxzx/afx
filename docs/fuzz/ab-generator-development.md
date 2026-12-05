@@ -1512,3 +1512,13 @@ offsets, rechecked on actual values after any graph connection or B shape
 change. take_along_dim can choose dim=None via flatten_indices; its offsets
 must remain nonnegative, unlike take. With an explicit dim, its usual
 axis-aware recipe remains available.
+
+### Explicit split sections
+
+For the five overloads with a literal list of split lengths, split_section_count
+selects 1 through min(8, axis extent + 1) output sections. split_cut samples
+one boundary per internal cut from 0 through the axis extent. Sorted cuts
+produce nonnegative lengths whose sum is the extent; repeated or endpoint
+cuts produce empty sections. The first fixed-length split of a B graph keeps
+a non-split axis available even if other overloads are eligible. Copy overloads
+allocate their parts; ordinary split overloads expose views.

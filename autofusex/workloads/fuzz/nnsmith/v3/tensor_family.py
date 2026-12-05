@@ -239,7 +239,7 @@ def make_case(seed, target, *, reserve_dynamic_axis=False):
         shape = list(sample_shape(config, rng, rank=required_rank))
         # A fixed list of section lengths consumes the only free axis of a
         # rank-one input. Reserve an axis on the first fixed-section split
-        # of a single-node or single-target B graph. Subsequent splits
+        # of a B graph even when more than one overload is eligible. Later splits
         # may still use rank one, since the first input can already vary.
         if reserve_dynamic_axis and len(shape) == 1 and target in {
                 'aten.split.default', 'aten.split.sizes', 'aten.split_with_sizes.default',
@@ -276,8 +276,13 @@ def make_case(seed, target, *, reserve_dynamic_axis=False):
         elif overload == 'Tensor':
             args['split_size'] = generate('split_size', seed, target + '/split_size', ParameterContext(rank, n))
         else:
-            cut = rng.randint(0, n)
-            args['split_size' if overload == 'sizes' else 'split_sizes'] = [cut, n - cut]
+            # A list of lengths must sum to the selected axis. Repeated cuts
+            # are legal (empty sections); cap list arity, not tensor extents.
+            count = pick('split_section_count', range(1, min(8, n + 1) + 1))
+            cuts = sorted(generate('split_cut', seed, f'{target}/cut/{i}', ParameterContext(rank, n),
+                                   candidates=range(n + 1)) for i in range(count - 1))
+            bounds = [0, *cuts, n]
+            args['split_size' if overload == 'sizes' else 'split_sizes'] = [b - a for a, b in zip(bounds, bounds[1:])]
     elif packet == 'matmul':
         layouts = (('k', 'k', ''), ('k', 'kn', 'n'), ('mk', 'k', 'm'),
                    ('mk', 'kn', 'mn'), ('bmk', 'bkn', 'bmn'),
