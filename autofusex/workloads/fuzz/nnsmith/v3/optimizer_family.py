@@ -27,7 +27,10 @@ def make_case(seed, target):
     args = {}
     for a in inspect(target):
         name, typ = a.name, a.type_name
-        if name == 'state_steps': args[name] = [torch.tensor(1., dtype=torch.float32) for _ in range(count)]
+        if name == 'state_steps':
+            args[name] = [torch.tensor(float(generate('optimizer_step', seed, f'{target}/step/{i}',
+                          ParameterContext(0), candidates=(1, 2, 8, 64))), dtype=torch.float32)
+                          for i in range(count)]
         elif typ == 'List[Tensor]':
             args[name] = [sample_values(shape, generator=gen, dtype=dtype,
                                         mode=cfg['value_dist_mode'], weight=name == 'self')
@@ -46,6 +49,10 @@ def make_case(seed, target):
         elif typ == 'bool': args[name] = pick(name, (False, True))
         elif a.has_default: args[name] = a.default
         else: raise ValueError('unbound optimizer parameter: ' + name)
+    # The fused AMP contract uses scalar float tensors, not Python literals.
+    if pick('optimizer_amp', (False, True)):
+        args['grad_scale'] = torch.tensor(pick('grad_scale', (1., 2., 16., 256.)), dtype=torch.float32)
+        args['found_inf'] = torch.tensor(float(pick('found_inf', (False, True))), dtype=torch.float32)
     if args.get('amsgrad') is False: args['max_exp_avg_sqs'] = []
     elif args.get('amsgrad') is True:
         args['max_exp_avg_sqs'] = [torch.maximum(current, maximum) for current, maximum

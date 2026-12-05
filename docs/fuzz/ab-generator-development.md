@@ -1492,3 +1492,12 @@ floating inputs, complex64/complex128 for complex inputs, or
 int32/int64/float32/float64 for integral and bool inputs. These are generator
 candidate sets, not backend capability claims. The input dtype policy remains
 independent; both choices are reconstructed from the seed.
+
+### Functional fused optimizer state
+
+For fused SGD, Adagrad, Adam and AdamW, `optimizer_amp` chooses between
+absent AMP arguments and a pair of float32 scalar tensor inputs. In AMP mode,
+`grad_scale` samples 1, 2, 16 or 256, and `found_inf` selects the ordinary
+update or overflow skip. For optimizers taking a step list, `optimizer_step`
+samples 1, 2, 8 or 64 independently per parameter. These are seed-controlled
+input domains; they do not imply that a backend implements every branch.

@@ -18,7 +18,7 @@ def test_sgd_state_transition_and_seed_roundtrip(first, nesterov, maximize):
     def flag(value):
         return Distribution('categorical', weights=(int(not value), int(value)))
     policies = {'is_first_step': flag(first), 'nesterov': flag(nesterov),
-                'maximize': flag(maximize),
+                'maximize': flag(maximize), 'optimizer_amp': flag(False),
                 'momentum': Distribution('categorical', weights=(0, 0, 1)),
                 'dampening': Distribution('categorical', weights=(0, 1)),
                 'dtype': Distribution('categorical', weights=(0, 0, 1, 0))}
@@ -63,3 +63,35 @@ def test_no_momentum_disables_state_only_options():
     assert inputs[b['momentum_buffer_list']['input']] == []
     assert b['nesterov']['literal'] is False
     assert b['is_first_step']['literal'] is False
+
+
+@pytest.mark.parametrize('packet', ['_fused_sgd', '_fused_adagrad', '_fused_adam', '_fused_adamw'])
+@pytest.mark.parametrize('skip', [False, True])
+def test_amp_state_transition(packet, skip):
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
+    from autofusex.workloads.fuzz.nnsmith.v3.execution import run
+    from nnsmith.stateful_torch import materialize_fx
+    target = f'aten.{packet}.default'
+    def force(*weights):
+        return Distribution('categorical', weights=weights)
+    seed = ABSeed.create(7, targets=[target], sampling=SamplingConfig(dtype_mode='float32'),
+        distributions={'optimizer_amp': force(0, 1), 'grad_scale': force(0, 0, 1, 0),
+                       'found_inf': force(int(not skip), int(skip)), 'optimizer_step': force(0, 0, 0, 1)})
+    graph, inputs, outputs = make_case(seed, target)
+    bindings = graph.nodes[0].attributes['bindings']
+    def arg(name):
+        return inputs[bindings[name]['input']]
+    assert arg('grad_scale').item() == 16 and arg('found_inf').item() == float(skip)
+    if 'state_steps' in bindings:
+        assert all(x.shape == () and x.item() == 64 for x in arg('state_steps'))
+    out = run(seed, materialize_fx(graph, outputs), inputs)
+    if skip:
+        names = [a.name for a in getattr(torch.ops.aten, packet).default._schema.returns]
+        torch.testing.assert_close(out, tuple(arg(n.removesuffix('_out')) for n in names), rtol=0, atol=0)
+    else:
+        torch.testing.assert_close(out[1], [g / 16 for g in arg('grads')], rtol=0, atol=0)
+    rebuilt, values, results = make_case(ABSeed.parse(str(seed)), target)
+    assert rebuilt.to_dict() == graph.to_dict()
+    torch.testing.assert_close(values, inputs, rtol=0, atol=0)
+    torch.testing.assert_close(run(seed, materialize_fx(rebuilt, results), values), out, rtol=0, atol=0)
