@@ -14,18 +14,22 @@ def supports(target):
             and target != 'aten.quantized_batch_norm.default') or target == 'aten._fused_rms_norm.default'
 
 
-def make_case(seed, target):
+def make_case(seed, target, *, dynamic_sizes=False):
     import torch
     config = json.loads(seed.payload)
     if target not in config['targets'] or not supports(target): raise ValueError('norm not selected')
     cfg = config['sampling']; rng = seed.rng(target + '/shape')
-    shape = sample_shape(cfg, rng, rank=3)
-    dtype = choose_dtype(seed, target, REAL)
-    gen = torch.Generator().manual_seed(seed.rng(target + '/values').getrandbits(63))
-    x = sample_values(shape, dtype=dtype, generator=gen, mode=cfg['value_dist_mode'])
     packet = target.split('.')[1]
     def pick(name, values):
         return generate(name, seed, target + '/' + name, ParameterContext(3), candidates=values)
+    normalized_rank = (pick('normalized_rank', (1, 2, 3))
+                       if 'layer_norm' in packet or 'rms_norm' in packet else None)
+    # A literal normalized_shape fixes the suffix. Keep a free batch axis
+    # for B even when the selected suffix spans three dimensions.
+    shape = sample_shape(cfg, rng, rank=4 if dynamic_sizes and normalized_rank == 3 else 3)
+    dtype = choose_dtype(seed, target, REAL)
+    gen = torch.Generator().manual_seed(seed.rng(target + '/values').getrandbits(63))
+    x = sample_values(shape, dtype=dtype, generator=gen, mode=cfg['value_dist_mode'])
     eps = pick('eps', (1e-5, 1e-3, .01))
     channel = shape[1]
     weight = torch.ones(channel, dtype=dtype); bias = torch.zeros(channel, dtype=dtype)
@@ -44,7 +48,6 @@ def make_case(seed, target):
             gshape = [1, 1, 1]; gshape[dim] = shape[dim]
             args['g'] = torch.ones(gshape, dtype=dtype)
     elif 'layer_norm' in packet or 'rms_norm' in packet:
-        normalized_rank = pick('normalized_rank', (1, 2, 3))
         normalized = list(shape[-normalized_rank:])
         weight = torch.ones(normalized, dtype=dtype); bias = torch.zeros(normalized, dtype=dtype)
         args = {'input': x, 'normalized_shape': normalized, 'weight': weight, 'bias': bias, 'eps': eps}

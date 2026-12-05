@@ -57,3 +57,24 @@ def test_dynamic_two_axis_norm_preserves_affine_shapes():
         assert list(sample[x].shape[-2:]) == b['normalized_shape']['literal']
         assert sample[w].shape == generated.inputs[w].shape
         generated.materialize()(*sample)
+
+
+def test_dynamic_full_normalized_suffix_has_independent_batch():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    target = 'aten.native_layer_norm.default'
+    seed = ABSeed.create(0, dynamic=True, targets=[target],
+        sampling=SamplingConfig(dim_min=2, dim_max=8, max_elem_per_tensor=512,
+                                dtype_mode='float32', value_dist_mode='uniform', dynamic_variants=2, max_nodes=1),
+        distributions={'normalized_rank': Distribution('categorical', weights=(0, 0, 1))})
+    generated = generate(seed)
+    bindings = generated.graph.nodes[0].attributes['bindings']
+    normalized = bindings['normalized_shape']['literal']
+    batches = set()
+    for sample in generated.shape_samples:
+        x, w, b = (sample[bindings[key]['input']] for key in ('input', 'weight', 'bias'))
+        batches.add(x.shape[0])
+        assert list(x.shape[1:]) == normalized and len(normalized) == 3
+        torch.testing.assert_close(generated.materialize()(*sample)[0],
+                                   torch.nn.functional.layer_norm(x, normalized, w, b, bindings['eps']['literal']))
+    assert len(batches) == 2
