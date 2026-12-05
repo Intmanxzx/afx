@@ -7,6 +7,7 @@ import pytest
 from autofusex.client.modern_cli import parser,run,_default_task
 from autofusex.contracts.execution import ExecutionConfig
 from autofusex.workloads.fuzz.scheduling.supervisor import _debug_env
+from autofusex.workloads.fuzz.contracts import Seed
 
 
 def test_dump_contract_and_inherited_environment(tmp_path):
@@ -167,8 +168,12 @@ def test_diagnostic_batch_survives_reopen_and_groups_seeds(tmp_path):
         tasks = [r for r in rows if r['seed'] == seed]
         lease = register_case(tmp_path, tasks, seed, str(uuid.uuid4()))
         lease.close()
-        assert case_root(tmp_path, tasks, seed) == tmp_path/'debug'/group/seed
+        short = Seed.parse(seed).short
+        assert case_root(tmp_path, tasks, seed) == tmp_path/'debug'/group/short
+        assert (tmp_path/'debug'/group/short).is_dir()
     manifest = json.loads((tmp_path/'debug'/group/'manifest.json').read_text())
+    assert all(c['seed_short'] == Seed.parse(c['seed']).short and Seed.parse(c['seed_short']) == Seed.parse(c['seed'])
+               for c in manifest['cases'].values())
     assert manifest['started_at'].endswith('+08:00')
     assert len(manifest['cases']) == 2
     assert {t['backend'] for c in manifest['cases'].values() for t in c['tasks']} == {'cpu', 'cpu-compile'}
