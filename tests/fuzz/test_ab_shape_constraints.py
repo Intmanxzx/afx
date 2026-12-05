@@ -64,3 +64,30 @@ def test_broadcast_tracks_permuted_axis_even_when_extents_match():
         graph.append('aten.add.Tensor', ('view', 'b'), (Value('out', matrix),))
         a, b = torch.ones(8, 8), torch.ones(8)
         assert close_axes({(id(b), 0)}, set(), broadcast_groups(graph, (a, b))) == {(id(b), 0), (id(a), 0)}
+
+
+def test_split_cat_propagates_unchanged_axes_through_tensor_list():
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.tensor_family import graph_from_arguments
+    from autofusex.workloads.fuzz.nnsmith.v3.shape_constraints import broadcast_groups, close_axes
+    a, b = torch.ones(4, 8), torch.ones(8)
+    graph, inputs, split = graph_from_arguments('aten.split.Tensor', {'self': a, 'split_size': 2, 'dim': -2})
+    cat, _, joined = graph_from_arguments('aten.cat.default', {'tensors': list(a.split(2)), 'dim': 0})
+    names = graph.extend(cat, 'cat_', {cat.inputs[0]: split[0]})
+    add, _, _ = graph_from_arguments('aten.add.Tensor', {'self': a, 'other': b})
+    graph.extend(add, 'add_', {add.inputs[0]: names[joined[0]]})
+    groups = broadcast_groups(graph, (*inputs, b))
+    assert close_axes({(id(b), 0)}, set(), groups) == {(id(b), 0), (id(a), 1)}
+
+
+def test_stack_broadcast_tracks_input_list_axes_after_insertion():
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.tensor_family import graph_from_arguments
+    from autofusex.workloads.fuzz.nnsmith.v3.shape_constraints import broadcast_groups, close_axes
+    a, b, bias = torch.ones(4, 8), torch.ones(4, 8), torch.ones(8, 2)
+    graph, inputs, outputs = graph_from_arguments('aten.stack.default', {'tensors': [a, b], 'dim': -1})
+    add, _, _ = graph_from_arguments('aten.add.Tensor', {'self': torch.stack([a, b], -1), 'other': bias})
+    graph.extend(add, 'add_', {add.inputs[0]: outputs[0]})
+    groups = broadcast_groups(graph, (*inputs, bias))
+    assert close_axes({(id(bias), 0)}, set(), groups) == {(id(a), 1), (id(b), 1), (id(bias), 0)}
+    assert close_axes({(id(bias), 1)}, set(), groups) == {(id(bias), 1)}

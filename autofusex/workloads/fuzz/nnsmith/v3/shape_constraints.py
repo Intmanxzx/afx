@@ -19,6 +19,32 @@ SHAPE_PRESERVING_UNARY = {
 
 PERMUTATION_OPS = {'transpose', 'transpose_copy', 'permute', 'permute_copy', 't', 't_copy'}
 
+LIST_SPLITS = {'split', 'split_copy', 'split_with_sizes', 'split_with_sizes_copy',
+               'unsafe_split', 'unsafe_split_with_sizes', 'chunk', 'unsafe_chunk', 'tensor_split'}
+
+
+def _list_axis_pairs(node, values, packet):
+    """Relate tensor-list member axes across cat/stack/split boundaries."""
+    splitting = packet in LIST_SPLITS
+    list_name, tensor_name = ((node.outputs[0], node.inputs[0]) if splitting else
+                              (node.inputs[0], node.outputs[0]))
+    members, tensor = values[list_name].type, values[tensor_name].type
+    if members.kind != 'list' or tensor.kind != 'tensor':
+        return
+    dim = node.attributes.get('bindings', {}).get('dim', {}).get('literal', 0)
+    rank = len(tensor.shape)
+    if type(dim) is not int or not -rank <= dim < rank:
+        return
+    dim %= rank
+    stacking = packet in {'stack', '_stack'}
+    for i, member in enumerate(members.elements):
+        if member.kind != 'tensor' or len(member.shape) != rank - int(stacking):
+            continue
+        for axis, size in enumerate(member.shape):
+            other_axis = axis + int(stacking and axis >= dim)
+            if (stacking or axis != dim) and size != 1 and size == tensor.shape[other_axis]:
+                yield ((list_name, i), axis), (tensor_name, other_axis)
+
 
 def _output_axes(packet, rank, bindings):
     """Return the source axis for each output axis, when statically known."""
@@ -60,6 +86,10 @@ def broadcast_groups(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if packet in LIST_SPLITS or packet in {'cat', 'stack', '_stack'}:
+            for left, right in _list_axis_pairs(node, values, packet):
+                union(left, right)
+            continue
         if packet in SHAPE_PRESERVING_UNARY or packet in PERMUTATION_OPS:
             tensor_inputs = [name for name in node.inputs if values[name].type.kind == 'tensor']
             tensor_outputs = [name for name in node.outputs if values[name].type.kind == 'tensor']
@@ -93,10 +123,11 @@ def broadcast_groups(graph, inputs):
 
     grouped = {}
     for name, value in zip(graph.inputs, inputs):
-        if not isinstance(value, torch.Tensor):
-            continue
-        for axis in range(value.ndim):
-            grouped.setdefault(find((name, axis)), set()).add((id(value), axis))
+        members = (((name, i), part) for i, part in enumerate(value)) if isinstance(value, list) else [(name, value)]
+        for key, part in members:
+            if isinstance(part, torch.Tensor):
+                for axis in range(part.ndim):
+                    grouped.setdefault(find((key, axis)), set()).add((id(part), axis))
     return tuple(group for group in grouped.values() if len(group) > 1)
 
 
