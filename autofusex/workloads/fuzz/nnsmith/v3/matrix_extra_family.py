@@ -20,13 +20,15 @@ def make_case(seed, target):
     packet = target.split('.')[1]
     batched = packet in {'bmm', 'baddbmm', '_grouped_mm'}
     axes = ('bmk', 'bkn', 'bmn') if batched else ('mk', 'kn', 'mn')
-    aligned = None
+    storage_alignment = None
     if packet == '_grouped_mm':
         from .dtype_sampling import choose
         dtype = choose(seed, target, ('float16', 'bfloat16', 'float32'))
-        # Both operands have leading stride K. Alignment is in bytes.
-        aligned = {'k': 16 // torch.empty((), dtype=dtype).element_size()}
-    dims = joint_dimensions(cfg, rng, axes, multiples=aligned)
+        # Align physical row pitches, not logical K. Include the native
+        # output's padded N pitch when budgeting all three backing tensors.
+        unit = 16 // torch.empty((), dtype=dtype).element_size()
+        storage_alignment = {(tuple(a), d): unit for a, d in zip(axes, 'kkn')}
+    dims = joint_dimensions(cfg, rng, axes, storage_alignment=storage_alignment)
     m, k, n = (dims[name] for name in 'mkn')
     batch = (dims['b'],) if batched else ()
     left, right, output = batch + (m, k), batch + (k, n), batch + (m, n)
@@ -47,7 +49,12 @@ def make_case(seed, target):
         args = {'self': lhs, 'mat2': rhs.t(), 'scale_a': scale_a,
                 'scale_b': scale_b, 'out_dtype': torch.float32}
     elif packet == '_grouped_mm':
-        args = {'self': tensor(left, dtype), 'mat2': tensor(batch + (n, k), dtype).transpose(-1, -2),
+        def operand(shape):
+            x = tensor(shape, dtype)
+            if k % unit == 0: return x
+            backing = x.new_zeros((*shape[:-1], (k + unit - 1) // unit * unit))
+            return backing[..., :k].copy_(x)
+        args = {'self': operand(left), 'mat2': operand(batch + (n, k)).transpose(-1, -2),
                 'out_dtype': dtype}
     elif packet in {'mm', 'bmm'}:
         args = {'self': tensor(left), 'mat2': tensor(right), 'out_dtype': torch.float32}

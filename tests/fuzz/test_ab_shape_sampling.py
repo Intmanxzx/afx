@@ -401,7 +401,8 @@ def test_special_matrix_aligned_random_shapes(target):
         graph, inputs, outputs = make_case(seed, target)
         a, b = inputs[:2]
         if target == 'aten._grouped_mm.default':
-            assert a.shape[-1] * a.element_size() % 16 == 0
+            assert a.stride(-2) * a.element_size() % 16 == 0
+            assert b.stride(-1) * b.element_size() % 16 == 0
             assert a.shape[-1] == b.shape[-2]
         else:
             assert a.shape[1] == b.shape[0] and b.stride(0) == 1

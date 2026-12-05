@@ -27,9 +27,15 @@ def variants(generated):
     # Normalization literals fix trailing input axes and all affine axes.
     # Use bindings, not equal dimension sizes, to identify these constraints.
     fixed_axes = {}
+    grouped_layouts = {}
     concrete = dict(zip(generated.graph.inputs, generated.inputs))
     for node in generated.graph.nodes:
         bindings = node.attributes.get('bindings', {})
+        if node.target == 'aten._grouped_mm.default':
+            for key in ('self', 'mat2'):
+                name = node.inputs[bindings[key]['input']]
+                if name in concrete:
+                    grouped_layouts[id(concrete[name])] = key
         normalized = bindings.get('normalized_shape', {}).get('literal')
         if not isinstance(normalized, list):
             continue
@@ -221,6 +227,17 @@ def variants(generated):
                             for i, (old, new) in enumerate(zip(value.shape, shape)):
                                 if old != new:
                                     result = result.index_select(i, torch.arange(new, device=value.device) % old)
+                if id(value) in grouped_layouts and not shared_view:
+                    right = grouped_layouts[id(value)] == 'mat2'
+                    logical = result.transpose(-1, -2) if right else result
+                    b, rows, k = logical.shape
+                    unit = 16 // value.element_size()
+                    pitch = (k + unit - 1) // unit * unit
+                    if b * rows * pitch > config['max_elem_per_tensor']:
+                        raise ValueError('dynamic grouped matrix pitch exceeds budget')
+                    backing = logical.new_zeros((b, rows, pitch))
+                    aligned = backing[..., :k].copy_(logical)
+                    result = aligned.transpose(-1, -2) if right else aligned
                 if shared_view:
                     # Preserve byte storage identity, offset and strides. A
                     # shrink is a subview, not a new contiguous allocation.

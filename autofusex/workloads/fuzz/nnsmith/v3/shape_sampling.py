@@ -83,7 +83,7 @@ def diagonal_shape(config, rng, *, offset, flatten=False, ranks=(1, 2, 3)):
     return prefix + (last,)
 
 
-def joint_dimensions(config, rng, tensor_axes, *, multiples=None):
+def joint_dimensions(config, rng, tensor_axes, *, multiples=None, storage_alignment=None):
     """Sample shared symbolic extents under every tensor's element budget.
 
     Axis names may repeat (e.g. a square matrix); unsampled axes reserve their
@@ -95,10 +95,18 @@ def joint_dimensions(config, rng, tensor_axes, *, multiples=None):
     multiples = dict(multiples or {})
     if any(n not in names or type(m) is not int or m < 1 for n, m in multiples.items()):
         raise ValueError('invalid joint dimension multiple')
+    storage_alignment = dict(storage_alignment or {})
+    def storage_size(axes, name=None, trial=None):
+        result = 1
+        for axis in axes:
+            extent = trial if axis == name else values[axis]
+            unit = storage_alignment.get((axes, axis), 1)
+            result *= (extent + unit - 1) // unit * unit
+        return result
     values = {n: ((low + multiples.get(n, 1) - 1) // multiples.get(n, 1)) * multiples.get(n, 1) for n in names}
     if any(v > high for v in values.values()):
         raise ValueError('joint alignment incompatible with seed bounds')
-    if any(math.prod(values[n] for n in axes) > budget for axes in constraints):
+    if any(storage_size(axes) > budget for axes in constraints):
         raise ValueError('joint tensor shapes incompatible with seed budget')
     rng.shuffle(names)
     for name in names:
@@ -107,7 +115,7 @@ def joint_dimensions(config, rng, tensor_axes, *, multiples=None):
         relevant = [axes for axes in constraints if name in axes]
         while left < right:
             middle = (left + right + 1) // 2
-            if all(math.prod(middle * multiple if n == name else values[n] for n in axes) <= budget for axes in relevant):
+            if all(storage_size(axes, name, middle * multiple) <= budget for axes in relevant):
                 left = middle
             else:
                 right = middle - 1

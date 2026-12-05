@@ -38,3 +38,19 @@ def test_unaligned_b_scaled_mm_agrees_with_float_reference_across_samples():
             y, = fn(a,b,sa,sb)
             assert y.shape == (a.shape[0],b.shape[1])
             torch.testing.assert_close(y, (a.float()*sa) @ (b.float()*sb), rtol=2e-5, atol=1e-3)
+
+
+def test_grouped_short_k_uses_bounded_row_pitch_in_each_dynamic_sample():
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    target = 'aten._grouped_mm.default'
+    cfg = SamplingConfig(dim_min=2, dim_max=3, max_nodes=1, max_elem_per_tensor=96,
+                         dynamic_variants=3, value_dist_mode='uniform')
+    for n in range(5):
+        g = generate(ABSeed.create(n, dynamic=True, targets=[target], sampling=cfg))
+        fn = g.materialize()
+        for x, y in g.shape_samples:
+            assert x.shape[-1] <= 3 and x.stride(-2)*x.element_size() % 16 == 0
+            assert y.stride(-1)*y.element_size() % 16 == 0
+            z, = fn(x,y)
+            torch.testing.assert_close(z, torch.bmm(x,y))
+            for t in (x,y,z): assert t.untyped_storage().nbytes() <= 96*t.element_size()

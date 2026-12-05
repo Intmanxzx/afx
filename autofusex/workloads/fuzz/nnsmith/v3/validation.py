@@ -337,6 +337,8 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
                 spec = _grouped_output(target, args, kwargs)
                 if spec is not None:
                     x, shape, strides = spec
+                    if shape[0] * strides[0] > max_elements:
+                        raise ValueError('intermediate tensor exceeds budget: grouped matrix padded output')
                     return x.new_empty_strided(shape, strides)
             if terminal_bounds and str(target) in FOREACH_COEFFICIENTS:
                 target, args, kwargs = _foreach_shape_call(target, args, kwargs)
@@ -671,7 +673,7 @@ def preflight_operator(op, args, kwargs):
     if str(op) == 'aten._grouped_mm.default':
         spec = _grouped_output(op, args, kwargs)
         if spec is not None:
-            check_generation_shape(spec[1])
+            check_generation_shape((spec[1][0], spec[2][0]))
             return {'status': 'checked', 'reason': 'batched_grouped_matrix_extent'}
     if op == torch.ops.aten.tensor_split.tensor_indices_or_sections:
         cuts = args[1] if len(args) > 1 else kwargs['tensor_indices_or_sections']
