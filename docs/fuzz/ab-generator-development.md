@@ -1481,3 +1481,14 @@ and max_nodes count sampled operations, not these deterministic supporting
 nodes. This tests a scalar in a dynamic tensor graph; it does not claim that a
 scalar has a dynamic tensor shape. A does not add this consumer. Nonfinite
 results from composed scalar operations remain nonfinite in the audit.
+
+### Reduction output dtype policies
+
+For sum/prod, cumsum/cumprod, mean/nanmean/nansum and the dtype-taking
+softmax overloads, `explicit_dtype` selects between ATen's default promotion
+and an explicit dtype argument (categorical order: false, true).
+`reduce_dtype` samples that argument: float16/bfloat16/float32/float64 for
+floating inputs, complex64/complex128 for complex inputs, or
+int32/int64/float32/float64 for integral and bool inputs. These are generator
+candidate sets, not backend capability claims. The input dtype policy remains
+independent; both choices are reconstructed from the seed.

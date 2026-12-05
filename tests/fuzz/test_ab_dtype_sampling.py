@@ -120,7 +120,7 @@ def test_reduce_dtype_and_promotion(target,name):
     from nnsmith.stateful_torch import materialize_fx
     domain=reduce_dtype_domain(target)
     policy=Distribution('categorical',weights=tuple(int(n==name) for n in domain))
-    seed=ABSeed.create(3,sampling=SamplingConfig(dim_min=2,dim_max=8,max_elem_per_tensor=512,value_dist_mode='uniform'),targets=[target],distributions={'dtype':policy})
+    seed=ABSeed.create(3,sampling=SamplingConfig(dim_min=2,dim_max=8,max_elem_per_tensor=512,value_dist_mode='uniform'),targets=[target],distributions={'dtype':policy, 'explicit_dtype': Distribution('categorical', weights=(1, 0))})
     graph,inputs,outputs=make_case(seed,target)
     assert inputs[0].dtype==getattr(torch,name)
     actual=materialize_fx(graph,outputs)(*inputs)
@@ -207,3 +207,23 @@ def test_optimizer_default_dtype_domain_without_policy_override(mode, expected):
         assert len(params) == 2 and params[0].dtype == params[1].dtype
         seen.add(str(params[0].dtype).split('.')[-1])
     assert seen == expected
+
+
+@pytest.mark.parametrize('target', ['aten.sum.dim_IntList','aten.prod.dim_int','aten.cumsum.default',
+    'aten.cumprod.default','aten.mean.dim','aten.nanmean.default','aten.nansum.default',
+    'aten.softmax.int','aten.log_softmax.int','aten._safe_softmax.default'])
+def test_explicit_reduce_dtype_is_cast_before_operation(target):
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
+    from nnsmith.stateful_torch import materialize_fx
+    seed = ABSeed.create(8, targets=[target], sampling=SamplingConfig(dim_min=2,dim_max=4,
+        dtype_mode='float32', value_dist_mode='uniform'), distributions={'explicit_dtype':
+        Distribution('categorical', weights=(0,1)), 'reduce_dtype':Distribution('categorical', weights=(0,0,0,1))})
+    g,xs,outs = make_case(ABSeed.parse(str(seed)),target)
+    bindings = g.nodes[0].attributes['bindings']; x, = xs
+    assert x.dtype == torch.float32 and bindings['dtype']['literal'] == 7
+    result, = materialize_fx(g,outs)(*xs)
+    _,packet,overload = target.split('.')
+    params = {k:b['literal'] for k,b in bindings.items() if k not in ('self','dtype')}
+    expected = getattr(getattr(torch.ops.aten,packet),overload)(x.double(),**params)
+    torch.testing.assert_close(result,expected,rtol=0,atol=0)

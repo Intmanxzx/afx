@@ -80,6 +80,18 @@ def make_case(seed, target, *, dynamic_sizes=False):
             args[name] = [1 if i in {axis % rank for axis in dims} else d for i, d in enumerate(shape)]
         elif name == 'dtype':
             args[name] = None
+            if packet in {'sum', 'prod', 'cumsum', 'cumprod', 'mean', 'nanmean', 'nansum',
+                          'log_softmax', 'softmax', '_safe_softmax'} and pick('explicit_dtype', (False, True)):
+                # Cast before reduction. Keep complex inputs complex and use
+                # floating outputs for softmax/mean. The implicit branch
+                # independently exercises ATen's ordinary dtype promotion.
+                if dtype.is_complex:
+                    domain = COMPLEX
+                elif dtype.is_floating_point:
+                    domain = REAL
+                else:
+                    domain = ('int32', 'int64', 'float32', 'float64')
+                args[name] = getattr(torch, pick('reduce_dtype', domain))
         elif packet == 'segment_reduce':
             if name == 'axis': args[name] = segment_axis
             elif name == 'reduce': args[name] = pick('reduce', ('sum', 'mean', 'max', 'min', 'prod'))
