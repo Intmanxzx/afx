@@ -420,3 +420,31 @@ def test_slice_inverse_preflight_preserves_source_layout_on_self_storage():
     assert preflight_budget(torch.fx.GraphModule({},graph),(x,src),30)['status']=='checked'
     with pytest.raises(ValueError, match='exceeds self storage'):
         preflight_budget(torch.fx.GraphModule({},graph),(torch.zeros(2),src),30)
+
+
+def test_quantize_proxy_is_only_for_terminal_budget_checks():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget
+    def module(consume):
+        graph = torch.fx.Graph()
+        x = graph.placeholder('x')
+        result = graph.call_function(torch.ops.aten.quantize_per_tensor.default, (x, .25, 0, torch.qint8))
+        if consume:
+            result = graph.call_function(torch.ops.aten.int_repr.default, (result,))
+        graph.output(result)
+        return torch.fx.GraphModule({}, graph)
+    inputs = (torch.arange(6, dtype=torch.float32).reshape(2, 3),)
+    assert preflight_budget(module(False), inputs, 6)['status'] == 'checked'
+    assert module(False)(*inputs).is_quantized
+    assert preflight_budget(module(True), inputs, 6)['status'] == 'unavailable'
+    assert module(True)(*inputs).dtype == torch.int8
+
+
+def test_per_channel_quantize_preflight_rejects_wrong_qparam_extent():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget
+    g = torch.fx.Graph()
+    x, s, z = (g.placeholder(k) for k in ('x','s','z'))
+    g.output(g.call_function(torch.ops.aten.quantize_per_channel.default, (x,s,z,1,torch.qint8)))
+    with pytest.raises(ValueError, match='parameter extent mismatch'):
+        preflight_budget(torch.fx.GraphModule({},g), (torch.ones(2,3), torch.ones(2), torch.zeros(2,dtype=torch.int64)), 6)

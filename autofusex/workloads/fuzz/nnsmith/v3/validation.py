@@ -7,6 +7,28 @@ META_GAPS = {
 
 FOREACH_COEFFICIENTS = {'aten._foreach_addcdiv.Tensor', 'aten._foreach_addcmul.Tensor'}
 
+QUANTIZE_TARGETS = {'aten.quantize_per_tensor.default', 'aten.quantize_per_tensor.tensor_qparams',
+                    'aten.quantize_per_tensor.tensors', 'aten.quantize_per_tensor_dynamic.default',
+                    'aten.quantize_per_channel.default', 'aten._make_per_tensor_quantized_tensor.default',
+                    'aten._make_per_channel_quantized_tensor.default'}
+
+
+def _quantize_extent_source(op, args, kwargs):
+    # Each quantized result has exactly its source shape. No fake quantized
+    # dtype, value or alias may be inferred from this extent-only proxy.
+    b = dict(zip((a.name for a in op._schema.arguments), args), **kwargs)
+    if 'tensors' in b:
+        count = len(b['tensors'])
+        if any(tuple(b[k].shape) != (count,) for k in ('scales', 'zero_points')):
+            raise ValueError('quantize list requires one scale and zero point per tensor')
+        return b['tensors']
+    x = b['self']
+    if 'axis' in b:
+        channels = x.size(b['axis'])
+        if any(tuple(b[k].shape) != (channels,) for k in ('scales','zero_points','scale','zero_point') if k in b):
+            raise ValueError('per-channel quantization parameter extent mismatch')
+    return x
+
 
 def _foreach_shape_call(op, args, kwargs):
     """Fake-only shape evaluation: coefficients cannot affect broadcast extents."""
@@ -211,6 +233,12 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
             return super().call_function(target, args, kwargs)
 
         def run_node(self, node):
+            if (terminal_bounds and node.op == 'call_function' and str(node.target) in QUANTIZE_TARGETS
+                    and all(u.op == 'output' for u in node.users)):
+                args, kwargs = self.fetch_args_kwargs_from_env(node)
+                proxy = _quantize_extent_source(node.target, args, kwargs)
+                check_value_budget(proxy, max_elements, location=node.name)
+                return proxy
             if repeat_extents and node in repeat_extents:
                 args, kwargs = self.fetch_args_kwargs_from_env(node)
                 count, extent = repeat_extents[node]
@@ -358,6 +386,9 @@ def preflight_operator(op, args, kwargs):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_generation_value((args, kwargs))
+    if str(op) in QUANTIZE_TARGETS:
+        check_generation_value(_quantize_extent_source(op, args, kwargs))
+        return {'status': 'checked', 'reason': 'shape_preserving_quantization'}
     if str(op) == 'aten.slice_inverse.default':
         check_generation_value(_inverse_view(args, kwargs))
         return {'status': 'checked', 'reason': 'inverse_view_source_layout'}

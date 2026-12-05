@@ -191,6 +191,21 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if packet in {'quantize_per_channel', '_make_per_channel_quantized_tensor'}:
+            bindings = node.attributes['bindings']
+            x = node.inputs[bindings['self']['input']]
+            axis = bindings['axis']['literal'] % len(values[x].type.shape)
+            for k in ('scales', 'zero_points', 'scale', 'zero_point'):
+                if k in bindings:
+                    union((x, axis), (node.inputs[bindings[k]['input']], 0))
+            for d in range(len(values[x].type.shape)):
+                union((x, d), (node.outputs[0], d))
+            continue
+        if node.target == 'aten.quantize_per_tensor.tensors':
+            bindings = node.attributes['bindings']
+            for k in ('scales', 'zero_points'):
+                fixed.append((node.inputs[bindings[k]['input']], 0))
+            continue
         carrier = node.attributes.get('bindings', {}).get('size', {}).get('shape_of')
         if carrier is not None and packet == 'as_strided_scatter':
             source = node.inputs[node.attributes['bindings']['src']['input']]
