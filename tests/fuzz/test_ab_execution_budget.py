@@ -64,7 +64,7 @@ def test_generation_preflight_blocks_huge_recipe_and_restores_context():
     assert graph.values[outputs[0]].type.shape==(32,)
 
 
-@pytest.mark.parametrize('target,status', [('aten.relu.default','checked'),('aten.nonzero.default','unavailable'),('aten._empty_affine_quantized.default','unavailable')])
+@pytest.mark.parametrize('target,status', [('aten.relu.default','checked'),('aten.nonzero.default','checked'),('aten._empty_affine_quantized.default','unavailable')])
 def test_generation_records_preflight_coverage(target,status):
     from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
     from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
@@ -206,3 +206,29 @@ def test_stats_interpreter_checks_intermediate_channel_before_dispatch():
     execute = budgeted_interpreter(torch.fx.GraphModule({}, g), 128)
     with pytest.raises(ValueError, match='channel/stat shape mismatch: running_var'):
         execute(torch.ones(2, 3, 4), torch.zeros(2), torch.ones(3))
+
+
+@pytest.mark.parametrize('name', ['argwhere', 'nonzero', 'masked_select'])
+def test_terminal_selection_bound_is_not_a_downstream_shape(name):
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget, budgeted_interpreter
+    g = torch.fx.Graph()
+    source = g.placeholder('source')
+    inputs = (torch.tensor([[0., 0.], [1., 0.]]),)
+    args = (source,)
+    if name == 'masked_select':
+        args += (g.placeholder('mask'),)
+        inputs = (torch.zeros(4, 1), torch.tensor([[True, False]]))
+    selected = g.call_function(getattr(torch.ops.aten, name).default, args)
+    g.output(selected)
+    mod = torch.fx.GraphModule({}, g)
+    assert preflight_budget(mod, inputs, 8)['status'] == 'checked'
+    with pytest.raises(ValueError, match='selection output bound'):
+        preflight_budget(mod, inputs, 7)
+    result = budgeted_interpreter(mod, 8)(*inputs)
+    assert result.numel() < 8
+    out = next(n for n in g.nodes if n.op == 'output')
+    with g.inserting_before(out):
+        consumer = g.call_function(torch.ops.aten.clone.default, (selected,))
+    out.args = (consumer,)
+    assert preflight_budget(torch.fx.GraphModule({}, g), inputs, 8)['status'] == 'unavailable'

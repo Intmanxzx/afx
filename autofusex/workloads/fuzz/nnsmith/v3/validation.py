@@ -27,7 +27,20 @@ def check_value_budget(value, max_elements, *, location='input'):
             check_value_budget(child, max_elements, location=f'{location}[{key!r}]')
 
 
-def budgeted_interpreter(module, max_elements):
+def _selection_bound(target, args, kwargs):
+    """Maximum output shape, independent of the selected values."""
+    import torch
+    if target in (torch.ops.aten.nonzero.default, torch.ops.aten.argwhere.default):
+        x = args[0] if args else kwargs['self']
+        return x, (x.numel(), x.ndim), torch.int64
+    if target == torch.ops.aten.masked_select.default:
+        import math
+        x = args[0] if args else kwargs['self']
+        mask = args[1] if len(args) > 1 else kwargs['mask']
+        return x, (math.prod(torch.broadcast_shapes(x.shape, mask.shape)),), x.dtype
+
+
+def budgeted_interpreter(module, max_elements, *, terminal_bounds=False):
     import torch
     check_value_budget((), max_elements)
 
@@ -45,6 +58,17 @@ def budgeted_interpreter(module, max_elements):
             return super().call_function(target, args, kwargs)
 
         def run_node(self, node):
+            # The bound is not an exact shape. Never pass it to consumers:
+            # subsequent shape arithmetic need not be monotone.
+            if terminal_bounds and node.op == 'call_function' and all(u.op == 'output' for u in node.users):
+                args, kwargs = self.fetch_args_kwargs_from_env(node)
+                bound = _selection_bound(node.target, args, kwargs)
+                if bound is not None:
+                    x, shape, dtype = bound
+                    import math
+                    if math.prod(shape) > max_elements:
+                        raise ValueError(f'selection output bound exceeds seed element budget at {node.name}')
+                    return x.new_empty(shape, dtype=dtype)
             result = super().run_node(node)
             check_value_budget(result, max_elements, location=node.name)
             return result
@@ -79,7 +103,7 @@ def preflight_budget(module, inputs, max_elements):
     try:
         with mode:
             fake_inputs = tree_map(lambda x: mode.from_tensor(x) if isinstance(x, torch.Tensor) else x, inputs)
-            budgeted_interpreter(module, max_elements)(*fake_inputs)
+            budgeted_interpreter(module, max_elements, terminal_bounds=True)(*fake_inputs)
         return {'status': 'checked'}
     except (UnsupportedFakeTensorException, UnsupportedOperatorException,
             DynamicOutputShapeException, DataDependentOutputException) as exc:
@@ -136,6 +160,10 @@ def preflight_operator(op, args, kwargs):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_generation_value((args, kwargs))
+    bound = _selection_bound(op, args, kwargs)
+    if bound is not None:
+        check_generation_shape(bound[1])
+        return {'status': 'checked', 'reason': 'value_independent_output_bound'}
     # Torch 2.9.1 Meta dispatch is absent for quantized allocation and its
     # grouped-mm Meta rule rejects fp16 although the CPU kernel accepts it.
     # Do not treat these known preflight gaps as real execution failures.
