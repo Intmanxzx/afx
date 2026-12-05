@@ -68,7 +68,7 @@ def main():
                            rejected_connections=getattr(original, 'rejected_connections', []))
                 phase = 'reconstruction'
                 restored = generate(str(seed))
-                from .alias_signature import signature
+                from .alias_signature import signature, check_compiled_aliases
                 if signature(original.shape_samples) != signature(restored.shape_samples):
                     raise ValueError('input alias topology reconstruction mismatch')
                 assert original.graph.to_dict() == restored.graph.to_dict()
@@ -110,6 +110,7 @@ def main():
                         phase = 'compiled_comparison'
                         torch.testing.assert_close(compiled_result, expected, equal_nan=True)
                         torch.testing.assert_close(compiled_state['inputs_after'], reference_state['inputs_after'], equal_nan=True)
+                        check_compiled_aliases(reference_state['topology'], compiled_state['topology'])
                         all_finite &= finite(compiled_result) and finite(compiled_state['inputs_after'])
                     all_finite &= finite(inputs) and finite(expected) and finite(actual)
                     all_finite &= finite(reference_state['inputs_after']) and finite(replay_state['inputs_after'])

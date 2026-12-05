@@ -47,3 +47,28 @@ def signature(value):
             result['items'] = [visit(child) for child in item]
         return result
     return visit(value)
+
+
+def check_compiled_aliases(expected, actual):
+    """Compare the observable sharing relation, not private result layouts."""
+    from collections import Counter
+
+    def relations(tree):
+        storage_counts = Counter()
+        def visit(x, project):
+            if isinstance(x, (list, tuple)):
+                return [visit(v, project) for v in x]
+            if not isinstance(x, dict):
+                return x
+            shared = False
+            if 'storage' in x:
+                if not project:
+                    storage_counts[x['storage']] += 1
+                shared = storage_counts[x['storage']] > 1
+            return {k: visit(v, project) for k, v in x.items()
+                    if shared or k not in {'offset', 'stride'}}
+        visit(tree, False)
+        return visit(tree, True)
+
+    if relations(expected) != relations(actual):
+        raise ValueError('compiled input-output alias topology mismatch')

@@ -16,7 +16,7 @@ def replay(token, *, compiler='none', capture_dynamic_outputs=False):
     from .local_audit import finite
     from .evidence import runtime_evidence
     original, rebuilt = generate(seed), generate(str(seed))
-    from .alias_signature import signature
+    from .alias_signature import signature, check_compiled_aliases
     if signature(original.shape_samples) != signature(rebuilt.shape_samples):
         raise ValueError('input alias topology reconstruction mismatch')
     if original.graph.to_dict() != rebuilt.graph.to_dict() or original.outputs != rebuilt.outputs:
@@ -54,6 +54,7 @@ def replay(token, *, compiler='none', capture_dynamic_outputs=False):
             check_value_budget(compiled_result, budget)
             torch.testing.assert_close(compiled_result, expected, equal_nan=True)
             torch.testing.assert_close(compiled_state['inputs_after'], reference_state['inputs_after'], equal_nan=True)
+            check_compiled_aliases(reference_state['topology'], compiled_state['topology'])
             is_finite &= finite(compiled_result) and finite(compiled_state['inputs_after'])
             compiled_verified = True
         results.append({'sample': index, 'passed': is_finite, 'replay_verified': True,

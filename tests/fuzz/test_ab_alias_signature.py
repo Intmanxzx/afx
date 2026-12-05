@@ -163,3 +163,16 @@ def test_compiled_replay_cannot_drop_a_mutation_with_identical_return(monkeypatc
     with pytest.raises(AssertionError, match='not close'):
         replay(ABSeed.create(1), compiler='eager')
     torch.testing.assert_close(sample, torch.ones(2))
+
+
+def test_compiled_alias_relation_rejects_copies_but_allows_private_result_layout():
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.alias_signature import signature, check_compiled_aliases
+    x = torch.ones(4, 4)
+    def topology(result):
+        return signature(((x,), (result,)))
+    with pytest.raises(ValueError, match='alias topology'):
+        check_compiled_aliases(topology(x.t()), topology(x.t().clone()))
+    with pytest.raises(ValueError, match='alias topology'):
+        check_compiled_aliases(topology(x[::2]), topology(x[1::2]))
+    check_compiled_aliases(topology(x.t().clone()), topology(x.clone()))
