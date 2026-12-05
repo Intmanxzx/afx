@@ -1,0 +1,66 @@
+"""Advanced indices, embedding bags, slice variants and mutable Tensor lists."""
+import json
+from .value_sampling import tensor as sample_values
+from .shape_sampling import shape as sample_shape
+from .parameters import generate, ParameterContext
+from .tensor_family import graph_from_arguments
+
+PACKETS = {'_embedding_bag', 'embedding_bag', 'index', 'index_put',
+           'as_strided_scatter', 'select_copy', 'slice_copy', 'slice_inverse'}
+
+
+def supports(target):
+    return target.split('.')[1] in PACKETS or target == 'aten.sort.Tensor'
+
+
+def make_case(seed, target):
+    import torch
+    data = json.loads(seed.payload)
+    if target not in data['targets']: raise ValueError('index extra not selected')
+    cfg = data['sampling']; rng = seed.rng(target + '/shape')
+    shape = sample_shape(cfg, rng, rank=2)
+    dtype = torch.float16 if cfg['dtype_mode'] == 'float16' else torch.float32
+    gen = torch.Generator().manual_seed(seed.rng(target + '/data').getrandbits(63))
+    def tensor(dims, *, weight=False):
+        return sample_values(dims, generator=gen, dtype=dtype, mode=cfg['value_dist_mode'], weight=weight)
+    def pick(name, choices):
+        return generate(name, seed, target + '/' + name, ParameterContext(2), candidates=choices)
+    packet, overload = target.split('.')[1:]
+    x = tensor(shape, weight=packet in {'embedding_bag', '_embedding_bag'})
+    if packet == 'sort':
+        args = {'self': [tensor(()) for _ in range(rng.randint(2, 5))], 'reverse': pick('reverse', (False, True))}
+        return graph_from_arguments(target, args, allow_mutation=True)
+    if packet in {'_embedding_bag', 'embedding_bag'}:
+        count = rng.randint(1, shape[0])
+        indices = torch.randint(shape[0], (count,), generator=gen)
+        include = pick('include_last_offset', (False, True))
+        offsets = [0, count // 2] + ([count] if include else [])
+        args = {'weight': x, 'indices': indices, 'offsets': torch.tensor(offsets),
+                'scale_grad_by_freq': pick('scale_grad_by_freq', (False, True)),
+                'mode': pick('mode', (0, 1, 2)), 'sparse': False,
+                'per_sample_weights': None, 'include_last_offset': include}
+        if packet == '_embedding_bag' or overload == 'padding_idx': args['padding_idx'] = -1
+    elif packet in {'index', 'index_put'}:
+        if overload == 'list_Tensor':
+            items = [tensor(()) for _ in range(3)]
+            args = {'self': items, 'el': items[rng.randrange(3)]}
+        else:
+            count = rng.randint(1, shape[0])
+            index = torch.tensor(rng.sample(range(shape[0]), count), dtype=torch.int64)
+            args = {'self': x, 'indices': [index]}
+            if packet == 'index_put':
+                args.update(values=tensor((count, shape[1])), accumulate=pick('accumulate', (False, True)))
+    elif packet == 'as_strided_scatter':
+        args = {'self': x, 'src': tensor(shape), 'size': shape, 'stride': [shape[1], 1], 'storage_offset': 0}
+    else:
+        dim = generate('axis', seed, target + '/dim', ParameterContext(2)); n = shape[dim]
+        args = {'self': x, 'dim': dim}
+        if packet == 'select_copy': args['index'] = rng.randrange(n)
+        else:
+            start = rng.randrange(n); end = rng.randint(start + 1, n)
+            step = pick('slice_step', (1, 2, 3))
+            args.update(start=start, end=end, step=step)
+            if packet == 'slice_inverse':
+                src_shape = list(shape); src_shape[dim] = len(range(start, end, step))
+                args['src'] = tensor(src_shape)
+    return graph_from_arguments(target, args)

@@ -1,0 +1,74 @@
+"""Typed scalar/list family using nnsmith's effect-aware graph.
+
+Values are graph inputs, not Python constants folded into operator definitions.
+These fixtures exercise the actual overload; they are not tensor replacements.
+"""
+from .schema import inspect
+from .parameters import ParameterContext, generate
+
+SCALARS = {'int': 'int', 'float': 'float', 'bool': 'bool',
+           'complex': 'complex', 'number': 'float'}
+
+
+def supports(target):
+    args = inspect(target)
+    return all(a.type_name in SCALARS or a.type_name.startswith('List[') and a.type_name[5:-1] in SCALARS for a in args)
+
+
+def make_case(seed, target):
+    from nnsmith.stateful import StatefulGraph, Value, ValueType
+    import torch
+    import json
+    if target not in json.loads(seed.payload)['targets']:
+        raise ValueError('target must be encoded in seed')
+    if not supports(target):
+        raise ValueError('not a scalar family operator')
+    _, packet, overload = target.split('.')
+    schema = getattr(getattr(torch.ops.aten, packet), overload)._schema
+    graph = StatefulGraph()
+    data, bindings, writes = [], {}, []
+
+    def value_for(typ, stream, argument):
+        scalar_type = SCALARS[typ]
+        if scalar_type == 'bool':
+            return generate('scalar', seed, stream, ParameterContext(0), candidates=(False, True))
+        # Domain restrictions are mathematical family rules, not runtime
+        # retries. Integers cannot sample fractions near inverse-trig poles.
+        if scalar_type == 'int':
+            choices = (0,) if packet == 'atanh' else (0, 1) if packet in {'asin', 'acos'} else (1, 2, 3)
+            if packet == 'log' and argument == 'b':
+                choices = (2, 3, 4)  # A logarithm base cannot be one.
+        elif scalar_type == 'complex':
+            choices = (.25+.25j, .5+.5j, 1+.5j)
+        else:
+            choices = (1., 1.5, 2.) if packet == 'acosh' else (.25, .5, .75)
+        return generate('scalar', seed, stream, ParameterContext(0), candidates=choices)
+
+    for index, arg in enumerate(schema.arguments):
+        typ = str(arg.type)
+        name = 'input_' + str(index)
+        if typ.startswith('List['):
+            inner = typ[5:-1]
+            count = generate('list_length', seed, target + '/' + arg.name + '/length',
+                             ParameterContext(0), candidates=range(0, 6))
+            element_type = ValueType('scalar', SCALARS[inner])
+            vt = ValueType('list', elements=(element_type,) * count, element_type=element_type)
+            value = [value_for(inner, target + '/' + arg.name + '/' + str(i), arg.name) for i in range(count)]
+            alias = name + '_container'
+            graph._add_value(Value(name, vt, (alias,), alias))
+            graph.inputs.append(name)
+            if arg.alias_info and arg.alias_info.is_write:
+                writes.append(alias)
+        else:
+            vt = ValueType('scalar', SCALARS[typ])
+            value = value_for(typ, target + '/' + arg.name, arg.name)
+            graph.add_input(name, vt)
+        data.append(value)
+        bindings[arg.name] = {'input': index}
+    outputs = []
+    for index, ret in enumerate(schema.returns):
+        outputs.append(Value('output_' + str(index), ValueType('scalar', SCALARS[str(ret.type)])))
+    graph.append(target, graph.inputs, outputs, attributes={'bindings': bindings}, writes=writes)
+    # Mutation-only operators expose the changed input as an observable output.
+    observed = tuple(v.name for v in outputs) or tuple(graph.inputs)
+    return graph, tuple(data), observed

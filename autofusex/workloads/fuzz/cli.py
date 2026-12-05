@@ -33,6 +33,11 @@ def doctor(home):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == 'ab':
+        from autofusex.workloads.fuzz.nnsmith.v3.cli import main as ab_main
+        return ab_main(argv[1:])
+    if argv and argv[0] == "replay":
+        return replay(argv[1:])
     from autofusex.workloads.fuzz.help import ScenarioParser
     parser = ScenarioParser(prog="afx fuzz")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=argparse.ArgumentParser)

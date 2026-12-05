@@ -1,0 +1,44 @@
+"""Explicit low-precision matrix recipes; backend absence stays a failure."""
+import json
+import math
+from .tensor_family import graph_from_arguments
+from .shape_sampling import joint_dimensions
+from .value_sampling import tensor as sample_values
+
+
+def supports(target):
+    return target in {'aten.mm.dtype', 'aten.bmm.dtype', 'aten.addmm.dtype',
+                      'aten.baddbmm.dtype', 'aten._scaled_mm.default', 'aten._grouped_mm.default'}
+
+
+def make_case(seed, target):
+    import torch
+    data = json.loads(seed.payload)
+    if target not in data['targets']: raise ValueError('matrix target not selected')
+    cfg = data['sampling']; rng = seed.rng(target + '/shape')
+    gen = torch.Generator().manual_seed(seed.rng(target + '/data').getrandbits(63))
+    packet = target.split('.')[1]
+    batched = packet in {'bmm', 'baddbmm', '_grouped_mm'}
+    axes = ('bmk', 'bkn', 'bmn') if batched else ('mk', 'kn', 'mn')
+    aligned = {name: 16 for name in 'mkn'} if packet in {'_scaled_mm', '_grouped_mm'} else None
+    dims = joint_dimensions(cfg, rng, axes, multiples=aligned)
+    m, k, n = (dims[name] for name in 'mkn')
+    batch = (dims['b'],) if batched else ()
+    left, right, output = batch + (m, k), batch + (k, n), batch + (m, n)
+    def tensor(shape, dtype=torch.float16):
+        if math.prod(shape) > cfg['max_elem_per_tensor']: raise ValueError('matrix exceeds budget')
+        return sample_values(shape, dtype=dtype, generator=gen, mode=cfg['value_dist_mode'])
+    if packet == '_scaled_mm':
+        args = {'self': tensor(left, torch.float8_e4m3fn),
+                'mat2': tensor((n, k), torch.float8_e4m3fn).t(),
+                'scale_a': torch.tensor(1.), 'scale_b': torch.tensor(1.), 'out_dtype': torch.float32}
+    elif packet == '_grouped_mm':
+        args = {'self': tensor(left), 'mat2': tensor(batch + (n, k)).transpose(-1, -2), 'out_dtype': torch.float16}
+    elif packet in {'mm', 'bmm'}:
+        args = {'self': tensor(left), 'mat2': tensor(right), 'out_dtype': torch.float32}
+    else:
+        args = {'self': tensor(output, torch.float32),
+                'batch1' if packet == 'baddbmm' else 'mat1': tensor(left),
+                'batch2' if packet == 'baddbmm' else 'mat2': tensor(right),
+                'out_dtype': torch.float32}
+    return graph_from_arguments(target, args)

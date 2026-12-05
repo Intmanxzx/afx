@@ -1,0 +1,195 @@
+import pytest
+
+
+def test_intermediate_budget_cannot_hide_behind_small_output():
+    torch=pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import budgeted_interpreter
+    class Module(torch.nn.Module):
+        def forward(self,x):
+            return x.repeat(8).sum()
+    graph=torch.fx.symbolic_trace(Module())
+    x=torch.ones(4)
+    assert graph(x).numel()==1
+    with pytest.raises(ValueError,match='intermediate tensor.*repeat'):
+        budgeted_interpreter(graph,16)(x)
+    assert budgeted_interpreter(graph,32)(x)==32
+
+
+def test_nested_intermediates_and_input_budget():
+    torch=pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import budgeted_interpreter
+    class Module(torch.nn.Module):
+        def forward(self,x):
+            return torch.chunk(x,2)
+    graph=torch.fx.symbolic_trace(Module())
+    torch.testing.assert_close(budgeted_interpreter(graph,8)(torch.arange(8)),graph(torch.arange(8)))
+    with pytest.raises(ValueError,match='budget at x'):
+        budgeted_interpreter(graph,4)(torch.arange(8))
+
+
+def test_fake_preflight_rejects_large_repeat_before_real_execution():
+    torch=pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget
+    class Module(torch.nn.Module):
+        def forward(self,x):
+            return x.repeat(10**9).sum()
+    module=torch.fx.symbolic_trace(Module())
+    x=torch.ones(4)
+    with pytest.raises(ValueError,match='intermediate tensor.*repeat'):
+        preflight_budget(module,(x,),16)
+    assert torch.equal(x,torch.ones(4))
+
+
+def test_fake_preflight_checked_and_data_dependent_unavailable():
+    torch=pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget
+    class Fixed(torch.nn.Module):
+        def forward(self,x):return x+1
+    class Variable(torch.nn.Module):
+        def forward(self,x):return x.nonzero()
+    x=torch.ones(4)
+    assert preflight_budget(torch.fx.symbolic_trace(Fixed()),(x,),8)['status']=='checked'
+    assert preflight_budget(torch.fx.symbolic_trace(Variable()),(x,),8)['status']=='unavailable'
+
+
+def test_generation_preflight_blocks_huge_recipe_and_restores_context():
+    torch=pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import generation_budget
+    from autofusex.workloads.fuzz.nnsmith.v3.tensor_family import graph_from_arguments
+    with generation_budget(16):
+        with pytest.raises(ValueError,match='generation tensor exceeds'):
+            graph_from_arguments('aten.repeat.default',{'self':torch.ones(4),'repeats':[10**9]})
+    # The context must unwind even after an error.
+    graph,inputs,outputs=graph_from_arguments('aten.repeat.default',{'self':torch.ones(4),'repeats':[8]})
+    assert graph.values[outputs[0]].type.shape==(32,)
+
+
+@pytest.mark.parametrize('target,status', [('aten.relu.default','checked'),('aten.nonzero.default','unavailable'),('aten._empty_affine_quantized.default','unavailable')])
+def test_generation_records_preflight_coverage(target,status):
+    from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    seed=ABSeed.create(1,sampling=SamplingConfig(dim_max=4),targets=[target])
+    graph,_,_=make_case(seed,target)
+    assert graph.nodes[0].attributes['budget_preflight']['status']==status
+
+
+@pytest.mark.parametrize('target', ['aten._foreach_addcdiv.Tensor','aten._foreach_addcmul.Tensor','aten.tensor_split.tensor_indices_or_sections','aten.slice_inverse.default'])
+def test_known_meta_gaps_still_execute_real_kernel(target):
+    from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from nnsmith.stateful_torch import materialize_fx
+    seed=ABSeed.create(3,sampling=SamplingConfig(dim_max=8,max_elem_per_tensor=512),targets=[target])
+    graph,inputs,outputs=make_case(seed,target)
+    assert graph.nodes[0].attributes['budget_preflight']['status']=='unavailable'
+    materialize_fx(graph,outputs)(*inputs)
+
+
+def test_grouped_mm_graph_reports_known_meta_gap():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget, budgeted_interpreter
+    g = torch.fx.Graph()
+    x, y = g.placeholder('x'), g.placeholder('y')
+    result = g.call_function(torch.ops.aten._grouped_mm.default, (x, y), {'out_dtype': torch.float16})
+    g.output(result)
+    module = torch.fx.GraphModule({}, g)
+    inputs = (torch.ones(2, 16, 16, dtype=torch.float16),
+              torch.ones(2, 16, 16, dtype=torch.float16).transpose(-1, -2))
+    report = preflight_budget(module, inputs, 1024)
+    assert report == {'status': 'unavailable', 'reason': 'meta_rejects_cpu_supported_fp16'}
+    output = budgeted_interpreter(module, 1024)(*inputs)
+    torch.testing.assert_close(output, torch.full_like(output, 16))
+
+
+def test_unique_incorrect_meta_extent_is_not_a_safety_proof():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget, preflight_operator, generation_budget
+    x = torch.tensor([0, 1, 2, 3, 4], dtype=torch.uint8)
+    op = torch.ops.aten._unique.default
+    assert op(x, False, True)[0].numel() == 5
+    with generation_budget(16):
+        report = preflight_operator(op, (x, False, True), {})
+    assert report['status'] == 'unavailable'
+    assert 'constant_one' in report['reason']
+    graph = torch.fx.Graph()
+    value = graph.placeholder('value')
+    result = graph.call_function(op, (value, False, True))
+    graph.output(result)
+    module = torch.fx.GraphModule({}, graph)
+    assert preflight_budget(module, (x,), 16) == report
+
+
+def test_known_meta_gap_does_not_hide_oversized_inputs():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget
+    graph = torch.fx.Graph()
+    value = graph.placeholder('value')
+    result = graph.call_function(torch.ops.aten._unique.default, (value, False, True))
+    graph.output(result)
+    module = torch.fx.GraphModule({}, graph)
+    with pytest.raises(ValueError, match='budget'):
+        preflight_budget(module, (torch.ones(17),), 16)
+
+
+def test_all_inputs_checked_before_first_operator_executes():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import budgeted_interpreter
+    graph = torch.fx.Graph()
+    a = graph.placeholder('a')
+    node = graph.call_function(torch.ops.aten.add_.Tensor, (a, a))
+    b = graph.placeholder('b')
+    graph.output((node, b))
+    module = torch.fx.GraphModule({}, graph)
+    original = torch.ones(2)
+    with pytest.raises(ValueError, match='budget'):
+        budgeted_interpreter(module, 4)(original, {'nested': [torch.ones(5)]})
+    torch.testing.assert_close(original, torch.ones(2), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('mode', ['uniform', 'log_scale', 'llm', 'recommendation'])
+def test_value_sampler_rejects_before_allocation(mode, monkeypatch):
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.value_sampling import tensor
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import generation_budget
+    def forbidden(*args, **kwargs):
+        raise AssertionError('allocation reached before budget rejection')
+    monkeypatch.setattr(torch, 'rand', forbidden)
+    monkeypatch.setattr(torch, 'randn', forbidden)
+    with generation_budget(16), pytest.raises(ValueError, match='shape exceeds'):
+        tensor((10**9, 10**9), dtype=torch.float32, generator=torch.Generator(), mode=mode)
+
+
+def test_shape_budget_context_restoration_and_scalar_empty():
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import generation_budget, check_generation_shape
+    with generation_budget(4):
+        assert check_generation_shape(()) == ()
+        assert check_generation_shape((0, 100)) == (0, 100)
+        with generation_budget(1):
+            with pytest.raises(ValueError, match='budget'): check_generation_shape((2,))
+        assert check_generation_shape((4,)) == (4,)
+        with pytest.raises(ValueError, match='nonnegative'): check_generation_shape((-1,))
+    assert check_generation_shape((5,)) == (5,)
+
+
+def test_public_runner_preflight_prevents_real_execution(monkeypatch):
+    torch = pytest.importorskip('torch')
+    from types import SimpleNamespace
+    from autofusex.workloads.fuzz.nnsmith.v3 import graph_gen, execution
+    from autofusex.workloads.fuzz.nnsmith.v3.runner import replay
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    class Huge(torch.nn.Module):
+        def forward(self, x):
+            return x.repeat(10**9).sum()
+    module = torch.fx.symbolic_trace(Huge())
+    fake = SimpleNamespace(graph=SimpleNamespace(to_dict=lambda: {}, nodes=[]),
+        outputs=(), shape_samples=((torch.ones(4),),), reused_inputs=0,
+        materialize=lambda: module)
+    monkeypatch.setattr(graph_gen, 'generate', lambda seed: fake)
+    def forbidden(*args, **kwargs):
+        raise AssertionError('real execution occurred before budget rejection')
+    monkeypatch.setattr(execution, 'run', forbidden)
+    seed = ABSeed.create(1, sampling=SamplingConfig(max_elem_per_tensor=16))
+    with pytest.raises(ValueError, match='budget.*repeat'):
+        replay(str(seed))

@@ -1,0 +1,23 @@
+"""Single executable-family registry, separate from presentation categories."""
+from . import scalar_family, tensor_family, reduce_family, index_family
+from . import elementwise_family, view_family, sort_family, norm_family, factory_family
+from . import index_extra_family, optimizer_family, quantized_family
+from . import observer_family, matrix_extra_family
+from . import sparse_family, empty_family, einsum_family
+
+FAMILIES = (einsum_family, scalar_family, tensor_family, reduce_family, index_family,
+            elementwise_family, view_family, sort_family, norm_family, factory_family, index_extra_family, optimizer_family, quantized_family, observer_family, matrix_extra_family, sparse_family, empty_family)
+
+
+def family_for(target):
+    return next((family for family in FAMILIES if family.supports(target)), None)
+
+
+def make_case(seed, target):
+    family = family_for(target)
+    if family is None:
+        raise ValueError('missing executable family: ' + target)
+    import json
+    from .validation import generation_budget
+    with generation_budget(json.loads(seed.payload)['sampling']['max_elem_per_tensor']):
+        return family.make_case(seed, target)

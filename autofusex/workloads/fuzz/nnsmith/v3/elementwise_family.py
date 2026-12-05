@@ -1,0 +1,139 @@
+"""Schema-bound pointwise and foreach recipes with dtype/domain refinements."""
+import json
+import math
+from .schema import inspect
+from .parameters import generate, ParameterContext
+from .tensor_family import graph_from_arguments
+from .shape_sampling import shape as sample_shape
+from .value_sampling import tensor as sample_values
+
+# These operations accept arbitrary finite real values without probability,
+# index or special-function input-domain restrictions. Other rules retain
+# explicit domain construction until their constraints are modeled.
+UNRESTRICTED_VALUES = {
+    'add', 'sub', 'mul', 'neg', 'abs', 'relu', 'sigmoid', 'tanh', 'silu', 'gelu',
+    'sin', 'cos', 'atan', 'asinh', 'erf', 'erfc', 'sign', 'sgn', 'signbit',
+    'floor', 'ceil', 'round', 'trunc', 'frac', 'square', 'clamp', 'clamp_min',
+    'clamp_max', 'maximum', 'minimum', 'fmax', 'fmin', 'eq', 'ne', 'lt', 'le',
+    'gt', 'ge', 'logical_and', 'logical_or', 'logical_xor', 'logical_not',
+    'where', 'isfinite', 'isinf', 'isnan', 'isposinf', 'isneginf', 'isclose',
+    'allclose', 'lerp', 'addcmul', 'threshold', 'leaky_relu', 'hardtanh',
+    'hardsigmoid', 'hardswish', 'softplus', 'softshrink', 'hardshrink',
+    'tanhshrink', 'mish', 'elu', 'selu', 'celu',
+}
+
+# Only ordinary broadcastable binary Tensor operands. Foreach has separate
+# list/shape constraints, and gradients must follow their forward shape rules.
+BROADCAST_BINARY = {
+    'add', 'sub', 'mul', 'div', 'pow', 'atan2', 'hypot', 'remainder',
+    'fmod', 'maximum', 'minimum', 'fmax', 'fmin', 'eq', 'ne', 'lt', 'le',
+    'gt', 'ge', 'logical_and', 'logical_or', 'logical_xor',
+    'bitwise_and', 'bitwise_or', 'bitwise_xor', 'gcd', 'lcm',
+}
+
+
+def supports(target):
+    from autofusex.workloads.fuzz.nnsmith.operator_metadata import CURRENT_BY_TARGET
+    return CURRENT_BY_TARGET[target].category == 'Elementwise' and any('Tensor' in a.type_name for a in inspect(target))
+
+
+def make_case(seed, target):
+    import torch
+    data = json.loads(seed.payload)
+    if target not in data['targets'] or not supports(target):
+        raise ValueError('elementwise target not selected')
+    cfg = data['sampling']; rng = seed.rng(target + '/shape')
+    shape = list(sample_shape(cfg, rng))
+    rank = len(shape)
+    packet = target.split('.')[1]
+    base = packet.removeprefix('_foreach_')
+    integer = base.startswith('bitwise') or base in {'gcd', 'lcm', '__and__', '__or__', '__xor__', '__lshift__', '__rshift__'}
+    from .dtype_sampling import choose, REAL, INTEGER, COMPLEX
+    if integer:
+        dtype = choose(seed, target, INTEGER)
+    elif base in {'imag', 'real', 'conj', '_conj'}:
+        # Unlike public conj, the internal view primitive requires complex
+        # storage: setting a conjugate bit on a real Tensor is invalid.
+        dtype = choose(seed, target, COMPLEX if base in {'imag', '_conj'} else REAL + COMPLEX)
+    elif base in {'complex', 'polar'}:
+        # There is no complex counterpart to bfloat16. Half remains in the
+        # semantic domain even where the local CPU kernel is unavailable.
+        dtype = choose(seed, target, tuple(name for name in REAL if name != 'bfloat16'))
+    else:
+        dtype = choose(seed, target, REAL)
+    gen = torch.Generator().manual_seed(seed.rng(target + '/values').getrandbits(63))
+    count = (generate('foreach_length', seed, target + '/length', ParameterContext(rank), candidates=range(1, 5))
+             if packet.startswith('_foreach_') else 1)
+    dim = generate('axis', seed, target + '/dim', ParameterContext(rank))
+    if 'glu' in packet:
+        shape = list(sample_shape(cfg, rng, rank=rank, multiples={dim % rank: 2}))
+    if math.prod(shape) > cfg['max_elem_per_tensor']:
+        raise ValueError('pointwise shape exceeds budget')
+    def pick(name, values):
+        return generate(name, seed, target + '/' + name, ParameterContext(rank), candidates=values)
+    def tensor(name, scalar=False):
+        dims = [] if scalar else list(shape)
+        if (not scalar and not packet.startswith('_foreach_')
+                and base in BROADCAST_BINARY and name in {'other', 'exponent'}):
+            pattern = generate('broadcast_pattern', seed, target + '/' + name + '/broadcast',
+                               ParameterContext(rank), candidates=('same', 'scalar', 'suffix', 'singleton'))
+            if pattern == 'scalar':
+                dims = []
+            elif pattern == 'suffix':
+                suffix_rank = generate('broadcast_rank', seed, target + '/' + name + '/rank',
+                                       ParameterContext(rank), candidates=range(1, rank + 1))
+                dims = dims[-suffix_rank:]
+            elif pattern == 'singleton':
+                axis = generate('broadcast_axis', seed, target + '/' + name + '/axis',
+                                ParameterContext(rank), candidates=range(rank))
+                dims[axis] = 1
+        if 'glu' in packet and name in {'grad_output', 'grad_glu', 'dgrad_glu', 'glu'}:
+            dims[dim] //= 2
+        # Conservative finite mathematical domains. Broader edge/nonfinite
+        # distributions remain independently testable, not execution retries.
+        if name in {'mask', 'condition'}: return torch.rand(dims, generator=gen) > .5
+        if integer:
+            return torch.randint(1, 4, dims, generator=gen, dtype=dtype)
+        if name == 'n' or base == 'ldexp' and name == 'other':
+            return torch.randint(1, 4, dims, generator=gen, dtype=torch.int64)
+        if base in UNRESTRICTED_VALUES and name not in {'min', 'max', 'min_val', 'max_val'}:
+            return sample_values(dims, generator=gen, dtype=dtype, mode=cfg['value_dist_mode'])
+        value = torch.rand(dims, generator=gen, dtype=dtype) * .5 + .25
+        if base in {'acosh', 'mvlgamma', 'special_zeta'}: value = value + 2
+        if name in {'min', 'min_val'}: value = -value
+        return value
+    arguments = {}
+    for a in inspect(target):
+        name, typ = a.name, a.type_name
+        if 'Tensor' in typ:
+            if typ.startswith('List['):
+                arguments[name] = [tensor(name) for _ in range(count)]
+            elif packet.startswith('_foreach_') and name == 'scalars':
+                arguments[name] = torch.tensor([generate('scalar', seed, target + '/scalar/' + str(i), ParameterContext(rank), candidates=(.5, 1., 2.)) for i in range(count)], dtype=dtype)
+            else:
+                scalar = name == 'value' or packet.startswith('_foreach_') and target.endswith('.Tensor') and name == 'other'
+                arguments[name] = tensor(name, scalar)
+        elif name == 'dim': arguments[name] = dim
+        elif name == 'approximate': arguments[name] = pick(name, ('none', 'tanh'))
+        elif name == 'rounding_mode': arguments[name] = pick(name, (None, 'trunc', 'floor'))
+        elif name in {'min', 'min_val'}: arguments[name] = pick(name, (-2, -1, 0))
+        elif name in {'max', 'max_val'}: arguments[name] = pick(name, (1, 2, 3))
+        elif name == 'lower': arguments[name] = pick(name, (.01, .1))
+        elif name == 'upper': arguments[name] = pick(name, (.2, .3))
+        elif name == 'training': arguments[name] = False
+        elif name == 'is_result': arguments[name] = False
+        elif name in {'p', 'n'}: arguments[name] = pick(name, (1, 2, 3)) if name != 'p' else 1
+        elif name == 'decimals': arguments[name] = pick(name, (-2, -1, 0, 1, 2))
+        elif name in {'eps', 'rtol', 'atol'}: arguments[name] = pick(name, (1e-5, 1e-3, .01))
+        elif base == 'special_zeta' and typ in {'number', 'float'}:
+            # Hurwitz zeta requires s > 1 and q > 0 for the real finite
+            # domain. Generic scalars (.5, 1, 2) include a pole at s=1.
+            arguments[name] = pick(name, (1.5, 2., 3.) if name == 'self' else (.5, 1., 2.))
+        elif typ == 'bool': arguments[name] = pick(name, (False, True))
+        elif typ in {'number', 'float', 'Optional[number]', 'Optional[float]'}:
+            arguments[name] = pick(name, (1, 2, 3) if integer else (.5, 1., 2.))
+        elif typ == 'List[number]':
+            arguments[name] = [generate(name, seed, target + '/' + name + '/' + str(i), ParameterContext(rank), candidates=(.5, 1., 2.)) for i in range(count)]
+        elif a.has_default: arguments[name] = a.default
+        else: raise ValueError('missing pointwise parameter: ' + name + ': ' + typ)
+    return graph_from_arguments(target, arguments)

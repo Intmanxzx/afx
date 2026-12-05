@@ -1,0 +1,148 @@
+import copy
+import pytest
+torch = pytest.importorskip('torch')
+from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+
+
+def test_multinode_seed_reconstruction_and_real_connections():
+    config = SamplingConfig(dim_min=2, dim_max=2, max_nodes=6, dtype_mode='float32')
+    connected = 0
+    for i in range(20):
+        seed = ABSeed.create(i, sampling=config, targets=['aten.add.Tensor', 'aten.relu.default'])
+        a, b = generate(seed), generate(str(seed))
+        assert a.graph.to_dict() == b.graph.to_dict()
+        assert a.outputs == b.outputs
+        torch.testing.assert_close(a.inputs, b.inputs, rtol=0, atol=0)
+        torch.testing.assert_close(a.materialize()(*copy.deepcopy(a.inputs)), b.materialize()(*copy.deepcopy(b.inputs)))
+        connected += a.reused_inputs
+    assert connected > 0
+
+
+def test_dynamic_same_graph_distinct_shapes_and_reconstruction():
+    config = SamplingConfig(dim_min=1, dim_max=32, max_nodes=3,
+                            max_elem_per_tensor=65536, dynamic_variants=3)
+    seed = ABSeed.create(1, dynamic=True, sampling=config, targets=['aten.add.Tensor', 'aten.relu.default'])
+    a, b = generate(seed), generate(str(seed))
+    assert a.graph.to_dict() == b.graph.to_dict()
+    assert len(a.shape_samples) == 3
+    torch.testing.assert_close(a.shape_samples, b.shape_samples, rtol=0, atol=0)
+    shapes = {tuple(tuple(x.shape) for x in sample) for sample in a.shape_samples}
+    assert len(shapes) == 3
+    fn = torch.compile(a.materialize(), backend='eager', dynamic=True, fullgraph=True)
+    for sample in a.shape_samples:
+        torch.testing.assert_close(fn(*sample), a.materialize()(*sample))
+
+
+def test_dynamic_cannot_silently_use_identical_shapes():
+    config = SamplingConfig(dim_min=2, dim_max=2, max_nodes=1)
+    seed = ABSeed.create(3, dynamic=True, sampling=config, targets=['aten.relu.default'], max_attempts=5)
+    with pytest.raises(ValueError, match='valid same-graph'):
+        generate(seed)
+
+
+def test_dynamic_layer_norm_keeps_normalized_axes_and_weights():
+    cfg=SamplingConfig(dim_min=2,dim_max=32,max_elem_per_tensor=8192,max_nodes=1,dtype_mode='float32',value_dist_mode='uniform')
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    seed=ABSeed.create(4,dynamic=True,sampling=cfg,targets=['aten.native_layer_norm.default'],
+                       distributions={'normalized_rank': Distribution('categorical', weights=(1,0,0))})
+    a,b=generate(seed),generate(str(seed))
+    assert len(a.shape_samples)==3
+    torch.testing.assert_close(a.shape_samples,b.shape_samples,rtol=0,atol=0)
+    bindings=a.graph.nodes[0].attributes['bindings']
+    input_pos=bindings['input']['input']
+    weight_pos=bindings['weight']['input']
+    first=a.shape_samples[0]
+    shapes=set()
+    fn=torch.compile(a.materialize(),backend='eager',dynamic=True,fullgraph=True)
+    for sample in a.shape_samples:
+        assert sample[input_pos].shape[-1]==first[input_pos].shape[-1]
+        assert sample[weight_pos].shape==first[weight_pos].shape
+        shapes.add(tuple(sample[input_pos].shape))
+        torch.testing.assert_close(fn(*sample),a.materialize()(*sample))
+    assert len(shapes)==3
+
+
+def test_topology_distribution_policies_are_seeded():
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    config = SamplingConfig(dim_min=2, dim_max=2, max_nodes=4, dtype_mode='float32')
+    targets = ['aten.add.Tensor', 'aten.relu.default']
+    for selected, target in enumerate(sorted(targets)):
+        for connected in (False, True):
+            policies = {
+                'node_count': Distribution('categorical', weights=(0, 0, 0, 1)),
+                'operator': Distribution('categorical', weights=tuple(int(i == selected) for i in range(2))),
+                'connect': Distribution('categorical', weights=(int(not connected), int(connected))),
+            }
+            counts = []
+            for number in range(8):
+                seed = ABSeed.create(number, sampling=config, targets=targets, distributions=policies)
+                original, replay = generate(seed), generate(str(seed))
+                assert len(original.graph.nodes) == 4
+                assert all(node.target == target for node in original.graph.nodes)
+                assert original.graph.to_dict() == replay.graph.to_dict()
+                torch.testing.assert_close(original.inputs, replay.inputs, rtol=0, atol=0)
+                counts.append(original.reused_inputs)
+            assert (sum(counts) > 0) is connected
+
+
+def test_node_count_categorical_domain_mismatch_is_not_ignored():
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    seed = ABSeed.create(1, sampling=SamplingConfig(max_nodes=3),
+        targets=['aten.relu.default'],
+        distributions={'node_count': Distribution('categorical', weights=(1, 1))})
+    with pytest.raises(ValueError, match='weight count mismatch'):
+        generate(seed)
+
+
+def test_invalid_index_connection_is_rejected_and_replayable(monkeypatch):
+    from autofusex.workloads.fuzz.nnsmith.v3 import graph_gen
+    from autofusex.workloads.fuzz.nnsmith.v3.tensor_family import graph_from_arguments
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    def fragment(seed, target):
+        # Both data and indices have the same type; the result is not a legal
+        # index. Exact type matching alone used to connect these unsafely.
+        return graph_from_arguments('aten.gather.default', {
+            'self': torch.tensor([99, 99]), 'dim': 0,
+            'index': torch.tensor([0, 1]), 'sparse_grad': False})
+    monkeypatch.setattr(graph_gen, 'make_case', fragment)
+    seed = ABSeed.create(2, targets=['aten.gather.default'],
+        sampling=SamplingConfig(max_nodes=2), distributions={
+            'node_count': Distribution('categorical', weights=(0, 1)),
+            'connect': Distribution('categorical', weights=(0, 1))})
+    a, b = generate(seed), generate(str(seed))
+    assert a.rejected_connections == b.rejected_connections
+    assert len(a.rejected_connections) == 1
+    assert a.rejected_connections[0]['target'] == 'aten.gather.default'
+    assert a.reused_inputs == 0
+    assert a.graph.to_dict() == b.graph.to_dict()
+    torch.testing.assert_close(a.materialize()(*a.inputs), b.materialize()(*b.inputs))
+
+
+def test_composition_does_not_hide_invalid_base_graph(monkeypatch):
+    from autofusex.workloads.fuzz.nnsmith.v3 import graph_gen
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    from autofusex.workloads.fuzz.nnsmith.v3.tensor_family import graph_from_arguments
+    monkeypatch.setattr(graph_gen, 'make_case', lambda *args:
+        graph_from_arguments('aten.relu.default', {'self': torch.ones(2)}))
+    def fail(*args):
+        raise ValueError('invalid base recipe')
+    monkeypatch.setattr(graph_gen, '_validate_composition', fail)
+    seed = ABSeed.create(2, targets=['aten.relu.default'],
+        sampling=SamplingConfig(max_nodes=2), distributions={
+            'node_count': Distribution('categorical', weights=(0, 1)),
+            'connect': Distribution('categorical', weights=(0, 1))})
+    with pytest.raises(ValueError, match='invalid base recipe'):
+        generate(seed)
+
+
+def test_value_dependent_output_extent_cannot_stale_graph_types():
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import _validate_composition
+    from autofusex.workloads.fuzz.nnsmith.v3.tensor_family import graph_from_arguments
+    graph, inputs, outputs = graph_from_arguments('aten.nonzero.default',
+                                                  {'self': torch.ones(3)})
+    seed = ABSeed.create(3)
+    _validate_composition(seed, graph, dict(zip(graph.inputs, inputs)), outputs)
+    with pytest.raises(ValueError, match='declared output type'):
+        _validate_composition(seed, graph, {graph.inputs[0]: torch.zeros(3)}, outputs)

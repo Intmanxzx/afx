@@ -1,0 +1,141 @@
+"""Local execution validators; never substitute for preallocation constraints."""
+
+META_GAPS = {
+    'aten._unique.default': 'meta_reports_constant_one_for_data_dependent_extent',
+    'aten._empty_affine_quantized.default': 'quantized_meta_dispatch_missing',
+    'aten._grouped_mm.default': 'meta_rejects_cpu_supported_fp16',
+    'aten._foreach_addcdiv.Tensor': 'meta_requires_real_cpu_scalars',
+    'aten._foreach_addcmul.Tensor': 'meta_requires_real_cpu_scalars',
+    'aten.tensor_split.tensor_indices_or_sections': 'meta_reads_indices_storage',
+    'aten.slice_inverse.default': 'fake_alias_cache_assertion',
+}
+
+
+def check_value_budget(value, max_elements, *, location='input'):
+    import torch
+    if type(max_elements) is not int or max_elements < 1:
+        raise ValueError('positive element budget required')
+    if isinstance(value, torch.Tensor):
+        if value.numel() > max_elements:
+            raise ValueError(f'intermediate tensor exceeds seed element budget at {location}: '
+                             f'{value.numel()} > {max_elements}')
+    elif isinstance(value, (tuple, list)):
+        for index, child in enumerate(value):
+            check_value_budget(child, max_elements, location=f'{location}[{index}]')
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            check_value_budget(child, max_elements, location=f'{location}[{key!r}]')
+
+
+def budgeted_interpreter(module, max_elements):
+    import torch
+    check_value_budget((), max_elements)
+
+    class BudgetInterpreter(torch.fx.Interpreter):
+        def run_node(self, node):
+            result = super().run_node(node)
+            check_value_budget(result, max_elements, location=node.name)
+            return result
+
+    interpreter = BudgetInterpreter(module)
+    def execute(*inputs):
+        # Check every input before any graph node can execute or allocate.
+        placeholders = [node.name for node in module.graph.nodes if node.op == 'placeholder']
+        for index, value in enumerate(inputs):
+            location = placeholders[index] if index < len(placeholders) else f'input[{index}]'
+            check_value_budget(value, max_elements, location=location)
+        return interpreter.run(*inputs)
+    return execute
+
+
+def preflight_budget(module, inputs, max_elements):
+    """Return checked/unavailable; propagate proven budget violations.
+
+    Fake execution is isolated from real input storage/state. Unsupported fake
+    kernels and data-dependent extents cannot prove safety and are reported.
+    """
+    import torch
+    from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
+    from torch.utils._pytree import tree_map
+    check_value_budget(inputs, max_elements)
+    for node in module.graph.nodes:
+        if node.op == 'call_function' and str(node.target) in META_GAPS:
+            # Explicitly unavailable, never a safety proof. Runtime budget
+            # checks remain active; dynamic shape generation requires checked.
+            return {'status': 'unavailable', 'reason': META_GAPS[str(node.target)]}
+    mode = FakeTensorMode(allow_non_fake_inputs=False)
+    try:
+        with mode:
+            fake_inputs = tree_map(lambda x: mode.from_tensor(x) if isinstance(x, torch.Tensor) else x, inputs)
+            budgeted_interpreter(module, max_elements)(*fake_inputs)
+        return {'status': 'checked'}
+    except (UnsupportedFakeTensorException, UnsupportedOperatorException,
+            DynamicOutputShapeException, DataDependentOutputException) as exc:
+        return {'status': 'unavailable', 'reason': type(exc).__name__ + ': ' + str(exc)[:300]}
+
+
+from contextvars import ContextVar
+from contextlib import contextmanager
+
+_active_budget = ContextVar('ab_element_budget', default=None)
+
+
+@contextmanager
+def generation_budget(max_elements):
+    token = _active_budget.set(max_elements)
+    try:
+        yield
+    finally:
+        _active_budget.reset(token)
+
+
+def check_generation_shape(shape):
+    """Validate concrete dimensions before shared value samplers allocate."""
+    import math
+    shape = tuple(shape)
+    if any(type(d) is not int or d < 0 for d in shape):
+        raise ValueError('generation shape requires nonnegative integer dimensions')
+    budget = _active_budget.get()
+    if budget is not None and math.prod(shape) > budget:
+        raise ValueError(f'generation shape exceeds seed element budget: {math.prod(shape)} > {budget}')
+    return shape
+
+
+def check_generation_value(value):
+    import torch
+    budget = _active_budget.get()
+    if budget is None:
+        return
+    if isinstance(value, torch.Tensor):
+        if value.numel() > budget:
+            raise ValueError(f'generation tensor exceeds seed element budget: {value.numel()} > {budget}')
+    elif isinstance(value, (tuple, list)):
+        for child in value:
+            check_generation_value(child)
+    elif isinstance(value, dict):
+        for child in value.values():
+            check_generation_value(child)
+
+
+def preflight_operator(op, args, kwargs):
+    import torch
+    if _active_budget.get() is None:
+        return {'status': 'not_requested'}
+    from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
+    from torch.utils._pytree import tree_map
+    check_generation_value((args, kwargs))
+    # Torch 2.9.1 Meta dispatch is absent for quantized allocation and its
+    # grouped-mm Meta rule rejects fp16 although the CPU kernel accepts it.
+    # Do not treat these known preflight gaps as real execution failures.
+    if str(op) in META_GAPS:
+        return {'status': 'unavailable', 'reason': META_GAPS[str(op)]}
+    mode = FakeTensorMode(allow_non_fake_inputs=False)
+    try:
+        with mode:
+            fake_args, fake_kwargs = tree_map(lambda x: mode.from_tensor(x) if isinstance(x, torch.Tensor) else x, (args, kwargs))
+            check_generation_value(op(*fake_args, **fake_kwargs))
+        return {'status': 'checked'}
+    except (UnsupportedFakeTensorException, UnsupportedOperatorException,
+            DynamicOutputShapeException, DataDependentOutputException) as exc:
+        # Not a safety proof; real-result validation remains mandatory.
+        return {'status': 'unavailable', 'reason': type(exc).__name__}

@@ -1,0 +1,109 @@
+"""Seed-only deterministic typed graph composition; never skip missing rules."""
+import json
+import copy
+from dataclasses import dataclass, field
+from .seed import ABSeed, canonical
+from .registry import make_case
+
+
+@dataclass
+class GeneratedGraph:
+    seed: ABSeed
+    graph: object
+    inputs: tuple
+    outputs: tuple
+    reused_inputs: int
+    shape_samples: tuple = ()
+    rejected_connections: list = field(default_factory=list)
+
+    def materialize(self):
+        from nnsmith.stateful_torch import materialize_fx
+        return materialize_fx(self.graph, self.outputs)
+
+
+def generate(token):
+    from nnsmith.stateful import StatefulGraph
+    from autofusex.workloads.fuzz.nnsmith.operator_metadata import operators
+    seed = ABSeed.parse(token)
+    data = json.loads(seed.payload)
+    targets = data['targets'] or [op.target for op in operators(data['catalog'])]
+    rng = seed.rng('graph/topology')
+    maximum = data['sampling']['max_nodes']
+    count = seed.policy('node_count').choose(rng, range(1, maximum + 1), boundaries=(1, maximum))
+    graph = StatefulGraph()
+    input_values, leaves = {}, []
+    reused = 0
+    rejected = []
+    for index in range(count):
+        target = seed.policy('operator').choose(rng, targets, boundaries=(targets[0], targets[-1]))
+        child = dict(data, random_seed=seed.rng(f'node/{index}/seed').getrandbits(64), targets=[target])
+        fragment, inputs, outputs = make_case(ABSeed(False, canonical(child)), target)
+        bindings = {}
+        for name in fragment.inputs:
+            value = fragment.values[name]
+            candidates = [n for n in leaves if graph.values[n].type == value.type
+                          and len(graph.values[n].aliases) == len(value.aliases)
+                          and (graph.values[n].container_alias is None) == (value.container_alias is None)]
+            shared = any(set(value.aliases) & set(fragment.values[other].aliases)
+                         for other in fragment.inputs if other != name)
+            if candidates and not shared and seed.policy('connect').choose(
+                    rng, (False, True), boundaries=(False, True)):
+                bindings[name] = rng.choice(candidates)
+        if bindings:
+            # Type equality does not establish value-domain legality (indices,
+            # split sizes, probabilities, etc.). Validate on isolated storage.
+            candidate = copy.deepcopy(graph)
+            candidate_names = candidate.extend(fragment, f'n{index}_', bindings)
+            candidate_inputs = dict(input_values)
+            for name, value in zip(fragment.inputs, inputs):
+                if name not in bindings:
+                    candidate_inputs[candidate_names[name]] = value
+            candidate_outputs = [n for n in leaves if n not in set(bindings.values())]
+            candidate_outputs.extend(candidate_names[n] for n in outputs)
+            try:
+                _validate_composition(seed, candidate, candidate_inputs, candidate_outputs)
+            except (RuntimeError, ValueError, IndexError) as exc:
+                # Prove the unconnected graph succeeds before attributing an
+                # error to composition. Do not swallow a broken base recipe.
+                baseline = copy.deepcopy(graph)
+                baseline_names = baseline.extend(fragment, f'n{index}_')
+                baseline_inputs = dict(input_values)
+                baseline_inputs.update((baseline_names[n], v) for n, v in zip(fragment.inputs, inputs))
+                _validate_composition(seed, baseline, baseline_inputs,
+                                      leaves + [baseline_names[n] for n in outputs])
+                rejected.append({'node': index, 'target': target,
+                                 'bindings': dict(bindings), 'error_type': type(exc).__name__})
+                bindings = {}
+        names = graph.extend(fragment, f'n{index}_', bindings)
+        for name, value in zip(fragment.inputs, inputs):
+            if name not in bindings: input_values[names[name]] = value
+        reused += len(bindings)
+        leaves = [name for name in leaves if name not in set(bindings.values())]
+        leaves.extend(names[name] for name in outputs)
+    result = GeneratedGraph(seed, graph, tuple(input_values[n] for n in graph.inputs), tuple(leaves), reused)
+    result.rejected_connections = rejected
+    if seed.dynamic:
+        from .dynamic import variants
+        result.shape_samples = variants(result)
+    else:
+        result.shape_samples = (result.inputs,)
+    return result
+
+
+def _validate_composition(seed, graph, input_values, outputs):
+    from nnsmith.stateful_torch import materialize_fx
+    from .execution import run
+    from .validation import budgeted_interpreter, preflight_budget
+    budget = json.loads(seed.payload)['sampling']['max_elem_per_tensor']
+    module = materialize_fx(graph, tuple(outputs))
+    inputs = tuple(input_values[n] for n in graph.inputs)
+    preflight_budget(module, inputs, budget)
+    actual = run(seed, budgeted_interpreter(module, budget), inputs)
+    from .tensor_family import value_type
+    for name, value in zip(outputs, actual):
+        declared = graph.values[name].type
+        # Empty containers retain schema element types unavailable from values.
+        if isinstance(value, (list, tuple)) and not value:
+            continue
+        if value_type(value) != declared:
+            raise ValueError('composition changed declared output type: ' + name)

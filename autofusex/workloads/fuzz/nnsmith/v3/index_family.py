@@ -1,0 +1,122 @@
+"""Indexing recipes enforce index bounds and source/target shape relations."""
+import json
+import math
+from .value_sampling import tensor as sample_values
+from .parameters import generate, ParameterContext
+from .tensor_family import graph_from_arguments
+from .shape_sampling import shape as sample_shape
+from .dtype_sampling import choose as choose_dtype, REAL, COMPLEX, INTEGER
+
+
+def dtype_domain(target):
+    packet = target.split('.')[1]
+    if packet in {'gather', 'index_select', 'index_copy', 'masked_select',
+                  'masked_scatter', 'take', 'take_along_dim', 'embedding',
+                  'select_scatter', 'slice_scatter'}:
+        return REAL + COMPLEX + INTEGER + ('bool',)
+    return ('float16', 'float32', 'float64')
+
+PACKETS = {'gather', 'gather_backward', 'index_select', 'masked_select', 'take',
+           'take_along_dim', 'embedding', 'index_add', 'index_copy', 'index_fill',
+           'index_reduce', 'masked_scatter', 'one_hot', 'put', 'scatter',
+           'scatter_add', 'scatter_reduce', 'select_scatter', 'slice_scatter'}
+
+
+def supports(target):
+    return target.split('.')[1] in PACKETS
+
+
+def make_case(seed, target):
+    import torch
+    config = json.loads(seed.payload)
+    if target not in config['targets'] or not supports(target):
+        raise ValueError('index target not selected')
+    cfg = config['sampling']
+    rng = seed.rng(target + '/shape')
+    packet, overload = target.split('.')[1:]
+    if packet == 'one_hot':
+        classes = generate('num_classes', seed, target + '/classes', ParameterContext(0),
+                           candidates=range(1, cfg['max_elem_per_tensor'] // cfg['dim_min'] + 1))
+        shape = sample_shape(dict(cfg, max_elem_per_tensor=cfg['max_elem_per_tensor'] // classes), rng)
+    else:
+        shape = sample_shape(cfg, rng, rank=2 if packet == 'embedding' else None)
+    rank = len(shape)
+    if math.prod(shape) > cfg['max_elem_per_tensor']:
+        raise ValueError('index shape exceeds element budget')
+    dtype = choose_dtype(seed, target, dtype_domain(target))
+    gen = torch.Generator().manual_seed(seed.rng(target + '/values').getrandbits(63))
+    def values(dims, *, weight=False):
+        return sample_values(dims, generator=gen, dtype=dtype, mode=cfg['value_dist_mode'], weight=weight)
+    x = values(shape, weight=packet == 'embedding')
+    dim = generate('axis', seed, target + '/dim', ParameterContext(rank))
+    n = shape[dim]
+    count = generate('index_count', seed, target + '/index_count', ParameterContext(rank), candidates=range(1, n + 1))
+    # Repeated reads and additive reductions are defined; repeated overwrite
+    # writes are deliberately excluded. Parallel floating reductions may differ
+    # numerically on another backend and must be checked, not assumed bitwise.
+    repeated_allowed = packet in {'gather', 'gather_backward', 'index_select',
+                                  'take_along_dim', 'index_add', 'scatter_add',
+                                  'index_reduce', 'scatter_reduce'}
+    index_mode = generate('index_pattern', seed, target + '/index_pattern',
+                          ParameterContext(rank), candidates=('unique', 'repeated', 'constant') if repeated_allowed else ('unique',))
+    if index_mode == 'unique':
+        positions = rng.sample(range(n), count)
+    elif index_mode == 'repeated':
+        positions = [rng.randrange(n) for _ in range(count)]
+    else:
+        positions = [rng.randrange(n)] * count
+    index = torch.tensor(positions, dtype=torch.int64)
+    src_shape = list(shape); src_shape[dim] = count
+    src = values(src_shape)
+    view = [1] * rank; view[dim] = count
+    index_nd = index.reshape(view).expand(src_shape).clone()
+    def pick(kind, candidates):
+        return generate(kind, seed, target + '/' + kind, ParameterContext(rank), candidates=candidates)
+    args = {'self': x}
+    if packet in {'gather', 'gather_backward'}:
+        args.update(dim=dim, index=index_nd)
+        if packet == 'gather_backward': args.update(grad=src, sparse_grad=False)
+    elif packet in {'index_select', 'index_add', 'index_copy', 'index_fill', 'index_reduce'}:
+        args.update(dim=dim, index=index)
+        if packet in {'index_add', 'index_copy', 'index_reduce'}: args['source'] = src
+        if packet == 'index_add': args['alpha'] = pick('alpha', (-1., .5, 1., 2.))
+        if packet == 'index_fill':
+            value = pick('value', (-1., 0., .5, 2.))
+            args['value'] = torch.tensor(value, dtype=dtype) if overload.endswith('Tensor') else value
+        if packet == 'index_reduce': args.update(reduce=pick('reduce', ('prod', 'mean', 'amax', 'amin')), include_self=pick('include_self', (False, True)))
+    elif packet in {'scatter', 'scatter_add', 'scatter_reduce'}:
+        args.update(dim=dim, index=index_nd)
+        if overload.startswith('value'): args['value'] = pick('value', (-1., 0., .5, 2.))
+        else: args['src'] = src
+        if packet == 'scatter_reduce':
+            args.update(reduce=pick('reduce', ('sum', 'prod', 'mean', 'amax', 'amin')), include_self=pick('include_self', (False, True)))
+        elif 'reduce' in overload: args['reduce'] = pick('reduce', ('add', 'multiply'))
+    elif packet in {'masked_select', 'masked_scatter'}:
+        mask_mode = pick('mask_pattern', ('random', 'all_false', 'all_true'))
+        mask = (torch.rand(shape, generator=gen) > .5 if mask_mode == 'random'
+                else torch.full(shape, mask_mode == 'all_true', dtype=torch.bool))
+        args['mask'] = mask
+        if packet == 'masked_scatter': args['source'] = values((int(mask.sum()),))
+    elif packet in {'take', 'put'}:
+        flat = torch.tensor(rng.sample(range(x.numel()), min(count, x.numel())), dtype=torch.int64)
+        args['index'] = flat
+        if packet == 'put': args.update(source=values(flat.shape), accumulate=pick('accumulate', (False, True)))
+    elif packet == 'take_along_dim': args.update(indices=index_nd, dim=dim)
+    elif packet == 'embedding':
+        # Number of indices controls output rows independently of vocabulary
+        # size. Bound output rows * embedding width before allocation.
+        count = pick('index_count', range(1, cfg['max_elem_per_tensor'] // shape[1] + 1))
+        args = {'weight': x, 'indices': torch.randint(shape[0], (count,), generator=gen), 'padding_idx': -1,
+                'scale_grad_by_freq': pick('scale_grad_by_freq', (False, True)), 'sparse': False}
+    elif packet == 'one_hot':
+        args = {'self': torch.randint(classes, shape, generator=gen), 'num_classes': classes}
+    elif packet == 'select_scatter':
+        outshape = list(shape); outshape.pop(dim % rank)
+        args.update(src=values(outshape), dim=dim, index=rng.randrange(n))
+    elif packet == 'slice_scatter':
+        step = generate('step', seed, target + '/step', ParameterContext(rank, n))
+        start = rng.randrange(n)
+        end = rng.randint(start + 1, n)
+        outshape = list(shape); outshape[dim] = len(range(start, end, step))
+        args.update(src=values(outshape), dim=dim, start=start, end=end, step=step)
+    return graph_from_arguments(target, args)

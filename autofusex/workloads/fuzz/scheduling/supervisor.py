@@ -139,18 +139,32 @@ def _reconcile(ledger, database):
 def _terminate_group(child):
     # Even a reaped group leader can have descendants; kill the entire new session
     # group before acknowledging/releasing ownership. Worker helpers must not detach.
-    try:
-        os.killpg(child.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
+    def signal_group(sig):
+        try:
+            os.killpg(child.pid, sig)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            if sys.platform != 'darwin':
+                raise
+            # Darwin exiting processes can reject signals with EPERM. Reap
+            # the leader first, then prove the entire group disappeared. A
+            # dead leader alone does not prove its descendants are gone.
+            try:
+                child.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                raise
+            inventory = subprocess.run(['ps', '-axo', 'pgid='],
+                                       capture_output=True, text=True, timeout=5)
+            groups = {int(line) for line in inventory.stdout.splitlines() if line.strip()}
+            if inventory.returncode or not groups or child.pid in groups:
+                raise
+    signal_group(signal.SIGTERM)
     try:
         child.wait(timeout=1)
     except subprocess.TimeoutExpired:
         pass
-    try:
-        os.killpg(child.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    signal_group(signal.SIGKILL)
     child.wait(timeout=5)
 
 
