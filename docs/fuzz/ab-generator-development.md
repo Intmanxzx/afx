@@ -6,10 +6,13 @@ Development branch: codex/nnsmith-parameter-generators (AFX and nnsmith).
 
 - E/F encoding and generation remain frozen. Do not add fields to legacy
   SamplingConfig or change its asdict representation.
-- New static/dynamic protocols use A/B respectively. The experimental codec
-  emits A-/B- followed by canonical JSON encoded as base64url. The payload
-  carries the protocol version. Earlier A1-/B1- tokens identify the same
-  random streams and case IDs.
+- New static/dynamic protocols use A/B respectively. The canonical experimental
+  codec emits A-/B- followed by canonical JSON encoded as base64url. A1-/B1-
+  are compatibility aliases for the earlier spelling of the same protocol;
+  they are accepted on input but never emitted for newly created seeds. Both
+  spellings identify the same random streams and case IDs. The payload carries
+  the protocol version, so a future protocol revision does not need to be
+  encoded by changing the A/B prefix.
 - All configuration is embedded, including custom distribution parameters.
   No database, profile lookup, configuration hash lookup or saved graph is
   required to decode the seed.
