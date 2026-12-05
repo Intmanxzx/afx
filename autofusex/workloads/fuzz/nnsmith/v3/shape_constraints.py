@@ -227,6 +227,19 @@ def dynamic_axis_constraints(graph, inputs):
                     if values[source].type.shape == shape:
                         union((x, axis), (source, axis))
             continue
+        if node.target == 'aten.repeat_interleave.self_Tensor':
+            b = node.attributes['bindings']
+            x, counts = (node.inputs[b[k]['input']] for k in ('self', 'repeats'))
+            rank = len(values[x].type.shape)
+            dim = b.get('dim', {}).get('literal')
+            if rank and type(dim) is int:
+                dim %= rank
+                if values[counts].type.shape == (values[x].type.shape[dim],):
+                    union((x, dim), (counts, 0))
+                for axis in range(rank):
+                    if axis != dim:
+                        union((x, axis), (node.outputs[0], axis))
+            continue
         if packet == 'segment_reduce':
             b = node.attributes['bindings']
             i = b.get('lengths', {}).get('input')

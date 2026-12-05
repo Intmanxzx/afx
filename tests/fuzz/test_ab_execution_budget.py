@@ -353,3 +353,30 @@ def test_tensor_split_view_bound_only_for_terminal_index_vector():
         consume = graph.call_function(torch.ops.aten.clone.default, (part,))
     out.args = (consume,)
     assert preflight_budget(torch.fx.GraphModule({}, graph), (sample, cuts), 6)['status'] == 'unavailable'
+
+
+def test_repeat_counts_preflight_uses_exact_values_across_functional_nodes():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget
+    class Module(torch.nn.Module):
+        def forward(self, counts, other):
+            x = torch.ops.aten.repeat_interleave.Tensor(counts)
+            return torch.ops.aten.repeat_interleave.self_Tensor(x, other, 0)
+    module = torch.fx.symbolic_trace(Module())
+    inputs = (torch.tensor([1, 2]), torch.tensor([2]))
+    assert module(*inputs).tolist() == [0, 0, 1, 1, 1, 1]
+    assert preflight_budget(module, inputs, 6)['status'] == 'checked'
+    with pytest.raises(ValueError, match='exceeds seed element budget'):
+        preflight_budget(module, inputs, 5)
+
+
+def test_repeat_counts_preflight_never_uses_stale_input_after_write():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget
+    class Module(torch.nn.Module):
+        def forward(self, counts):
+            torch.ops.aten.add_.Scalar(counts, 1)
+            return torch.ops.aten.repeat_interleave.Tensor(counts)
+    counts = torch.zeros(3, dtype=torch.int64)
+    assert preflight_budget(torch.fx.symbolic_trace(Module()), (counts,), 4)['status'] == 'unavailable'
+    assert counts.tolist() == [0, 0, 0]

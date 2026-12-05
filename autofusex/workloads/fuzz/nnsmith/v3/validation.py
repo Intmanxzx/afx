@@ -121,7 +121,35 @@ def _segment_shape(args, kwargs):
     return data, (*data.shape[:axis], lengths.shape[-1], *data.shape[axis+1:])
 
 
-def budgeted_interpreter(module, max_elements, *, terminal_bounds=False):
+def _input_repeat_counts(module, inputs):
+    """Read direct input counts only while no earlier op could have mutated them."""
+    import torch
+    args = dict(zip((n for n in module.graph.nodes if n.op == 'placeholder'), inputs))
+    known = {}
+    for node in module.graph.nodes:
+        if node.op == 'placeholder':
+            continue
+        if node.op != 'call_function' or not isinstance(node.target, torch._ops.OpOverload):
+            break
+        if node.target._schema.is_mutable:
+            break
+        if str(node.target) not in {'aten.repeat_interleave.Tensor', 'aten.repeat_interleave.self_Tensor'}:
+            continue
+        bound = dict(zip((a.name for a in node.target._schema.arguments), node.args))
+        bound.update(node.kwargs)
+        if bound.get('output_size') is not None or bound['repeats'] not in args:
+            continue
+        counts = args[bound['repeats']]
+        if counts.ndim > 1 or counts.dtype not in (torch.int32, torch.int64):
+            raise ValueError('invalid repeat counts')
+        entries = counts.reshape(-1).tolist()
+        if any(n < 0 for n in entries):
+            raise ValueError('negative repeat count')
+        known[node] = len(entries), sum(entries)  # Python integers avoid int64 overflow.
+    return known
+
+
+def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_extents=None):
     import torch
     check_value_budget((), max_elements)
 
@@ -146,6 +174,22 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False):
             return super().call_function(target, args, kwargs)
 
         def run_node(self, node):
+            if repeat_extents and node in repeat_extents:
+                args, kwargs = self.fetch_args_kwargs_from_env(node)
+                count, extent = repeat_extents[node]
+                bound = dict(zip((a.name for a in node.target._schema.arguments), args), **kwargs)
+                if 'self' in bound:
+                    x, dim = bound['self'], bound.get('dim')
+                    size = x.numel() if dim is None else x.shape[dim] if x.ndim else 1
+                    if count not in (1, size):
+                        raise ValueError('repeat counts must match selected axis')
+                    if count == 1:
+                        extent *= size
+                if extent > max_elements:
+                    raise ValueError('repeat output exceeds seed element budget')
+                result = node.target(*args, **dict(kwargs, output_size=extent))
+                check_value_budget(result, max_elements, location=node.name)
+                return result
             if terminal_bounds and node.op == 'call_function' and node.target == torch.ops.aten.tensor_split.tensor_indices_or_sections:
                 args, kwargs = self.fetch_args_kwargs_from_env(node)
                 x = args[0] if args else kwargs['self']
@@ -215,11 +259,12 @@ def preflight_budget(module, inputs, max_elements):
             # Explicitly unavailable, never a safety proof. Runtime budget
             # checks remain active; dynamic shape generation requires checked.
             return {'status': 'unavailable', 'reason': META_GAPS[str(node.target)]}
+    repeat_extents = _input_repeat_counts(module, inputs)
     mode = FakeTensorMode(allow_non_fake_inputs=False)
     try:
         with mode:
             fake_inputs = tree_map(lambda x: mode.from_tensor(x) if isinstance(x, torch.Tensor) else x, inputs)
-            budgeted_interpreter(module, max_elements, terminal_bounds=True)(*fake_inputs)
+            budgeted_interpreter(module, max_elements, terminal_bounds=True, repeat_extents=repeat_extents)(*fake_inputs)
         return {'status': 'checked'}
     except (UnsupportedFakeTensorException, UnsupportedOperatorException,
             DynamicOutputShapeException, DataDependentOutputException) as exc:
