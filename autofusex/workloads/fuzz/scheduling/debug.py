@@ -5,6 +5,7 @@ from pathlib import Path
 import uuid
 
 from autofusex.client.artifacts import atomic
+from autofusex.workloads.fuzz.contracts import Seed
 
 
 def bind(conn, execution):
@@ -40,7 +41,9 @@ def case_root(home, tasks, seed):
             atomic(manifest, dict(replay_id=group[:-16], directory=str(root),
                                  started_at=datetime.strptime(group[-15:], '%Y%m%d-%H%M%S').replace(
                                      tzinfo=timezone(timedelta(hours=8))).isoformat(), timezone='Asia/Shanghai'))
-    path = root / str(seed)
+    # Directory names use the same short seed as `cases/<seed>/` logs and
+    # `afx replay <seed>`; the manifest keeps the canonical decimal identity.
+    path = root / Seed.parse(seed).short
     path.mkdir(exist_ok=True)
     return path
 
@@ -60,7 +63,7 @@ def register_case(home, tasks, seed, case_id):
         fcntl.flock(lock, fcntl.LOCK_EX)
         manifest_path = root.parent / 'manifest.json'
         manifest = json.loads(manifest_path.read_text())
-        manifest.setdefault('cases', {})[case_id] = dict(seed=seed, tasks=[
+        manifest.setdefault('cases', {})[case_id] = dict(seed=seed, seed_short=Seed.parse(seed).short, tasks=[
             dict(task_id=t['id'], attempt_id=t['attempt_id'],
                  backend=json.loads(t['execution'])['backend'],
                  directory=str(backend_root(root, t))) for t in tasks])
