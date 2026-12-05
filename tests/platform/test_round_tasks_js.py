@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import shutil
 import subprocess
 
@@ -15,7 +16,7 @@ import assert from 'node:assert/strict';
 class E { constructor(tag, attrs, ...children) { this.tag=tag;this.attrs=attrs || {};this.children=children.flat(Infinity).filter(v=>v!=null); } }
 const el=(tag,attrs,...children)=>new E(tag,attrs,children);
 const archLabel=String,statusChip=()=>'';
-""" + source.replace('import { el, archLabel, statusChip } from "./core.js";', '') + r"""
+""" + re.sub(r'^import [^\n]*from "[^"]+";\n', '', source, flags=re.M) + r"""
 (async()=>{
   const waiting=roundTaskStatus({status:'pending',result:null,retry_environment_key:'abcdef1234567890',waiting_environment:true,
     environment_clients:[{name:'yunpeng-npu4',environment_key:'ef9c0bb6fa1d'}],environment_diff:[{field:'torch_npu',original:'a',current:'b'}]});
