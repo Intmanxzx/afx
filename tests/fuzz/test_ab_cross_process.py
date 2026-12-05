@@ -10,7 +10,7 @@ from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
 SCRIPT = '''
 import hashlib,json,sys,torch
 from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
-from autofusex.workloads.fuzz.nnsmith.v3.execution import run
+from autofusex.workloads.fuzz.nnsmith.v3.execution import observe,run
 from autofusex.workloads.fuzz.nnsmith.v3.alias_signature import signature
 torch.rand(113)
 g=generate(sys.argv[1])
@@ -25,7 +25,7 @@ def visit(v):
             visit(v._indices());visit(v._values())
             return
         h.update(str((str(v.dtype),tuple(v.shape),tuple(v.stride()))).encode())
-        h.update(v.detach().resolve_conj().resolve_neg().contiguous().reshape(-1).view(torch.uint8).numpy().tobytes())
+        h.update(v.detach().resolve_conj().resolve_neg().reshape(-1).clone(memory_format=torch.contiguous_format).view(torch.uint8).numpy().tobytes())
     elif isinstance(v,(list,tuple)):
         h.update(str(type(v)).encode())
         for x in v: visit(x)
@@ -33,7 +33,10 @@ def visit(v):
 for sample in g.shape_samples:
     h.update(json.dumps(signature(sample),sort_keys=True).encode())
     visit(sample)
-    visit(run(g.seed,g.materialize(),sample))
+    state = {}
+    visit(run(g.seed,observe(g.materialize(), state),sample))
+    h.update(json.dumps(state['topology'],sort_keys=True).encode())
+    visit(state['inputs_after'])
 print(h.hexdigest())
 '''
 
@@ -76,3 +79,19 @@ def test_family_state_and_randomness_cross_process(target):
         assert result.returncode == 0, result.stderr
         digests.append(result.stdout.strip())
     assert digests[0] == digests[1]
+
+
+def test_replay_from_frozen_v1_tokens():
+    import platform
+    from pathlib import Path
+    torch = pytest.importorskip('torch')
+    reference = json.loads((Path(__file__).parent / 'fixtures' / 'ab-v1-replay.json').read_text())
+    runtime = dict(torch=torch.__version__, python=platform.python_version(),
+                   machine=platform.machine(), system=platform.system())
+    if any(reference[key] != value for key, value in runtime.items()):
+        pytest.skip(f'no byte-exact A1/B1 fixture for {runtime}')
+    for case in reference['cases']:
+        result = subprocess.run([sys.executable, '-c', SCRIPT, case['seed']],
+            env=dict(os.environ, PYTHONHASHSEED='317'), capture_output=True, text=True, timeout=60)
+        assert result.returncode == 0, (case['name'], result.stderr)
+        assert result.stdout.strip() == case['sha256'], case['name']

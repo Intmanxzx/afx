@@ -19,7 +19,7 @@ def test_encode_inspect_and_local_replay(capsys):
     assert main(['seed', '--random-seed', '7', '--targets', 'aten.relu.default',
                  '--sampling', '{"max_nodes":2,"dim_max":4,"dtype_mode":"float32"}']) == 0
     seed = capsys.readouterr().out.strip()
-    assert seed.startswith('A1-')
+    assert seed.startswith('A-')
     assert main(['inspect', seed]) == 0
     assert json.loads(capsys.readouterr().out)['targets'] == ['aten.relu.default']
     assert main(['replay', seed]) == 0
@@ -96,7 +96,7 @@ def test_fuzz_reports_generation_failure_phase(tmp_path, monkeypatch):
     assert fuzz()==1
     row=json.loads(path.read_text())
     assert row['phase']=='generation' and row['sample_index'] is None
-    assert row['seed'].startswith('A1-')
+    assert row['seed'].startswith('A-')
 
 
 def test_replay_cli_nonfinite_is_not_success(monkeypatch, capsys):

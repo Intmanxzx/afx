@@ -69,7 +69,12 @@ class ABSeed:
     @cached_property
     def short(self):
         payload = base64.urlsafe_b64encode(self.payload.encode()).decode().rstrip('=')
-        return ('B' if self.dynamic else 'A') + '1-' + payload
+        return ('B' if self.dynamic else 'A') + '-' + payload
+
+    @cached_property
+    def identity_token(self):
+        """Stable protocol-1 hash input used by archived case IDs and RNGs."""
+        return self.short[0] + '1' + self.short[1:]
 
     def __str__(self):
         return self.short
@@ -78,15 +83,15 @@ class ABSeed:
     def parse(cls, token):
         if isinstance(token, cls):
             return token
-        if not isinstance(token, str) or len(token) > 3 + (MAX_PAYLOAD_BYTES + 2) // 3 * 4 or not re.fullmatch(r'[AB]1-[A-Za-z0-9_-]+', token):
+        if not isinstance(token, str) or len(token) > 3 + (MAX_PAYLOAD_BYTES + 2) // 3 * 4 or not re.fullmatch(r'[AB]1?-[A-Za-z0-9_-]+', token):
             raise ValueError('invalid A/B seed')
-        encoded = token[3:]
+        encoded = token.split('-', 1)[1]
         try:
             raw = base64.b64decode(encoded + '=' * (-len(encoded) % 4), altchars=b'-_', validate=True)
             result = cls(token[0] == 'B', raw.decode('utf-8'))
         except (ValueError, TypeError, KeyError, UnicodeError) as exc:
             raise ValueError('invalid A/B seed payload') from exc
-        if result.short != token:
+        if token not in (result.short, result.identity_token):
             raise ValueError('noncanonical A/B encoding')
         return result
 
@@ -94,7 +99,7 @@ class ABSeed:
         """Stable per-node/per-parameter stream, never Python hash/global RNG."""
         if not isinstance(stream, str) or not stream:
             raise ValueError('explicit stream name required')
-        digest = hashlib.sha256((self.short + ':' + stream).encode()).digest()
+        digest = hashlib.sha256((self.identity_token + ':' + stream).encode()).digest()
         return random.Random(int.from_bytes(digest, 'big'))
 
     @cached_property

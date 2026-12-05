@@ -1,0 +1,34 @@
+{
+  "nnsmith": "02829895a18e8610c8e9a8d220eea1162cc8a5f4",
+  "torch": "2.9.1",
+  "python": "3.10.19",
+  "machine": "arm64",
+  "system": "Darwin",
+  "cases": [
+    {
+      "name": "activation",
+      "seed": "A1-eyJjYXRhbG9nIjoyLCJkaXN0cmlidXRpb25zIjp7fSwibWF4X2F0dGVtcHRzIjoxMDAsInByb3RvY29sIjoxLCJyYW5kb21fc2VlZCI6Nywic2FtcGxpbmciOnsiZGltX2Rpc3RfbW9kZSI6ImhhbGZfbm9ybWFsIiwiZGltX21heCI6OCwiZGltX21pbiI6MSwiZHR5cGVfbW9kZSI6ImZsb2F0MzIiLCJkeW5hbWljX3ZhcmlhbnRzIjozLCJtYXhfZWxlbV9wZXJfdGVuc29yIjo1MTIsIm1heF9ub2RlcyI6MywibWV0aG9kIjoic3ltYm9saWMtY2luaXQiLCJ0aW1lb3V0X3NlY29uZHMiOjYwLCJ2YWx1ZV9kaXN0X21vZGUiOiJ1bmlmb3JtIn0sInRhcmdldHMiOlsiYXRlbi5yZWx1LmRlZmF1bHQiXX0",
+      "sha256": "07117eb6782441aad6b87c1f1b06e63759709c05ff3df8aec4019e4317b9b636"
+    },
+    {
+      "name": "broadcast",
+      "seed": "B1-eyJjYXRhbG9nIjoyLCJkaXN0cmlidXRpb25zIjp7fSwibWF4X2F0dGVtcHRzIjoxMDAsInByb3RvY29sIjoxLCJyYW5kb21fc2VlZCI6Nywic2FtcGxpbmciOnsiZGltX2Rpc3RfbW9kZSI6ImhhbGZfbm9ybWFsIiwiZGltX21heCI6OCwiZGltX21pbiI6MSwiZHR5cGVfbW9kZSI6ImZsb2F0MzIiLCJkeW5hbWljX3ZhcmlhbnRzIjozLCJtYXhfZWxlbV9wZXJfdGVuc29yIjo1MTIsIm1heF9ub2RlcyI6MywibWV0aG9kIjoic3ltYm9saWMtY2luaXQiLCJ0aW1lb3V0X3NlY29uZHMiOjYwLCJ2YWx1ZV9kaXN0X21vZGUiOiJ1bmlmb3JtIn0sInRhcmdldHMiOlsiYXRlbi5hZGQuVGVuc29yIl19",
+      "sha256": "8cd7754504a330511c671252342142c7d7d97864268ea75bf55ac2d8ece10b9d"
+    },
+    {
+      "name": "list-mutation",
+      "seed": "A1-eyJjYXRhbG9nIjoyLCJkaXN0cmlidXRpb25zIjp7fSwibWF4X2F0dGVtcHRzIjoxMDAsInByb3RvY29sIjoxLCJyYW5kb21fc2VlZCI6Nywic2FtcGxpbmciOnsiZGltX2Rpc3RfbW9kZSI6ImhhbGZfbm9ybWFsIiwiZGltX21heCI6OCwiZGltX21pbiI6MSwiZHR5cGVfbW9kZSI6ImZsb2F0MzIiLCJkeW5hbWljX3ZhcmlhbnRzIjozLCJtYXhfZWxlbV9wZXJfdGVuc29yIjo1MTIsIm1heF9ub2RlcyI6MywibWV0aG9kIjoic3ltYm9saWMtY2luaXQiLCJ0aW1lb3V0X3NlY29uZHMiOjYwLCJ2YWx1ZV9kaXN0X21vZGUiOiJ1bmlmb3JtIn0sInRhcmdldHMiOlsiYXRlbi5zb3J0LmludCJdfQ",
+      "sha256": "861542e2e247dd54114173f0b403b762ae276cf1ba29f1e1b5d4c469e08f28b5"
+    },
+    {
+      "name": "view",
+      "seed": "B1-eyJjYXRhbG9nIjoyLCJkaXN0cmlidXRpb25zIjp7fSwibWF4X2F0dGVtcHRzIjoxMDAsInByb3RvY29sIjoxLCJyYW5kb21fc2VlZCI6Nywic2FtcGxpbmciOnsiZGltX2Rpc3RfbW9kZSI6ImhhbGZfbm9ybWFsIiwiZGltX21heCI6OCwiZGltX21pbiI6MSwiZHR5cGVfbW9kZSI6ImZsb2F0MzIiLCJkeW5hbWljX3ZhcmlhbnRzIjozLCJtYXhfZWxlbV9wZXJfdGVuc29yIjo1MTIsIm1heF9ub2RlcyI6MywibWV0aG9kIjoic3ltYm9saWMtY2luaXQiLCJ0aW1lb3V0X3NlY29uZHMiOjYwLCJ2YWx1ZV9kaXN0X21vZGUiOiJ1bmlmb3JtIn0sInRhcmdldHMiOlsiYXRlbi50cmFuc3Bvc2UuaW50Il19",
+      "sha256": "eaa266b05a1b38d00882e8ae290b0f573dbab8dad9a598c18f52e40818f28dda"
+    },
+    {
+      "name": "random",
+      "seed": "A1-eyJjYXRhbG9nIjoyLCJkaXN0cmlidXRpb25zIjp7fSwibWF4X2F0dGVtcHRzIjoxMDAsInByb3RvY29sIjoxLCJyYW5kb21fc2VlZCI6Nywic2FtcGxpbmciOnsiZGltX2Rpc3RfbW9kZSI6ImhhbGZfbm9ybWFsIiwiZGltX21heCI6OCwiZGltX21pbiI6MSwiZHR5cGVfbW9kZSI6ImZsb2F0MzIiLCJkeW5hbWljX3ZhcmlhbnRzIjozLCJtYXhfZWxlbV9wZXJfdGVuc29yIjo1MTIsIm1heF9ub2RlcyI6MywibWV0aG9kIjoic3ltYm9saWMtY2luaXQiLCJ0aW1lb3V0X3NlY29uZHMiOjYwLCJ2YWx1ZV9kaXN0X21vZGUiOiJ1bmlmb3JtIn0sInRhcmdldHMiOlsiYXRlbi5yYW5kLmRlZmF1bHQiXX0",
+      "sha256": "6e9f18af0a514fade2c05054d79523441f082c6fde383795e55e1f7f6fca731e"
+    }
+  ]
+}

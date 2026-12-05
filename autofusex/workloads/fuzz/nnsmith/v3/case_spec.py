@@ -18,17 +18,21 @@ class ABCaseSpec:
     @property
     def case_id(self):
         # Seed identity, not a cross-runtime numerical equivalence claim.
-        return hashlib.sha256(encode(self).encode()).hexdigest()
+        return hashlib.sha256(_envelope(self.seed.identity_token).encode()).hexdigest()
 
     def rebuild(self):
         from .graph_gen import generate
         return generate(self.seed)
 
 
+def _envelope(token):
+    return canonical(dict(dialect='nnsmith-aten/ab', version=1, seed=token))
+
+
 def encode(spec):
     if not isinstance(spec, ABCaseSpec):
         raise TypeError('expected A/B case specification')
-    raw = canonical(dict(dialect='nnsmith-aten/ab', version=1, seed=str(spec.seed)))
+    raw = _envelope(str(spec.seed))
     if len(raw.encode()) > MAX_CASE_BYTES:
         raise ValueError('A/B case specification exceeds limit')
     return raw

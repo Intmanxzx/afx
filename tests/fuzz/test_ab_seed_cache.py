@@ -12,7 +12,8 @@ def test_cached_seed_matches_original_encoding_streams_and_policies():
             'default':Distribution('boundary_weighted',boundary_probability=.9),
             'scale':Distribution('categorical',weights=(1,2,3))})
         original=('B' if dynamic else 'A')+'1-'+base64.urlsafe_b64encode(seed.payload.encode()).decode().rstrip('=')
-        assert seed.short == original
+        assert seed.short == original.replace('1-', '-', 1)
+        assert ABSeed.parse(original) == seed
         assert seed.short is seed.short
         for i in range(100):
             stream='quant/scale/channel/'+str(i)
@@ -35,3 +36,15 @@ def test_cached_seed_remains_copyable():
     rebuilt=copy.deepcopy(seed)
     assert rebuilt==seed and str(rebuilt)==str(seed)
     assert rebuilt.policy('scale')==seed.policy('scale')
+
+
+def test_old_case_envelope_roundtrips_to_public_seed_with_stable_id():
+    from autofusex.workloads.fuzz.nnsmith.v3.case_spec import decode, encode
+    for dynamic in (False, True):
+        seed = ABSeed.create(5, dynamic=dynamic)
+        old_token = seed.short[0] + '1' + seed.short[1:]
+        old = json.dumps(dict(dialect='nnsmith-aten/ab', version=1, seed=old_token),
+                         sort_keys=True, separators=(',', ':'))
+        spec = decode(old)
+        assert json.loads(encode(spec))['seed'] == seed.short
+        assert spec.case_id == hashlib.sha256(old.encode()).hexdigest()

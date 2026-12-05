@@ -102,8 +102,11 @@ def _validate_composition(seed, graph, input_values, outputs):
     from .tensor_family import value_type
     for name, value in zip(outputs, actual):
         declared = graph.values[name].type
-        # Empty containers retain schema element types unavailable from values.
-        if isinstance(value, (list, tuple)) and not value:
-            continue
-        if value_type(value) != declared:
+        observed = value_type(value)
+        # Python lists carry no schema annotation. Keep the declared element
+        # annotation while comparing the actual kind, arity and member types.
+        if observed.kind == declared.kind == 'list':
+            from dataclasses import replace
+            observed = replace(observed, element_type=declared.element_type)
+        if observed != declared:
             raise ValueError('composition changed declared output type: ' + name)
