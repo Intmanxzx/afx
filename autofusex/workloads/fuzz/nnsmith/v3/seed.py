@@ -14,7 +14,9 @@ from functools import cached_property
 from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
 from .distributions import Distribution
 
-MAX_PAYLOAD_BYTES = 16384
+# Explicit selections can contain all 975 overload names (~24 KiB), plus
+# per-operator weights. Old seeds retain their exact encodings and hashes.
+MAX_PAYLOAD_BYTES = 64 * 1024
 
 
 def canonical(value):

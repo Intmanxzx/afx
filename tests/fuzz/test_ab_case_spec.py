@@ -63,3 +63,26 @@ def test_cli_exports_only_seed_contract(capsys):
     seed = ABSeed.create(42)
     assert main(['case', str(seed)]) == 0
     assert decode(capsys.readouterr().out) == ABCaseSpec(seed)
+
+
+@pytest.mark.parametrize('dynamic', [False, True])
+def test_full_operator_selection_and_weights_fit_seed(dynamic, tmp_path):
+    from autofusex.workloads.fuzz.nnsmith.operator_metadata import CURRENT_BY_TARGET
+    from autofusex.workloads.fuzz.nnsmith.v3.batch import read_seeds
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    from autofusex.workloads.fuzz.nnsmith.v3.runner import replay
+    targets = sorted(CURRENT_BY_TARGET)
+    weights = tuple(int(t == 'aten.relu.default') for t in targets)
+    seed = ABSeed.create(7, dynamic=dynamic, targets=targets,
+        distributions={'operator': Distribution('categorical', weights=weights)},
+        sampling=SamplingConfig(dim_min=2, dim_max=8, max_nodes=1, dtype_mode='float32'))
+    assert len(json.loads(seed.payload)['targets']) == len(weights) == 975
+    spec = ABCaseSpec(seed)
+    assert decode(encode(spec)) == spec
+    source = tmp_path/'seeds'
+    source.write_text(str(seed) + chr(10))
+    restored, = read_seeds(source)
+    result = replay(restored)
+    assert result['status'] == 'passed'
+    assert [node['target'] for node in result['graph']['nodes']] == ['aten.relu.default']
+    assert len(result['shape_results']) == (json.loads(seed.payload)['sampling']['dynamic_variants'] if dynamic else 1)

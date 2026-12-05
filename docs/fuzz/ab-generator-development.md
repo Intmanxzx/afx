@@ -4,30 +4,29 @@ Development branch: codex/nnsmith-parameter-generators (AFX and nnsmith).
 
 ## Current local verification (2026-12-05)
 
-AFX `2f75ed7`, nnsmith `74f4b37`, PyTorch 2.9.1 on arm64 CPU. The
-operator identity and presentation source is
-`autofusex/workloads/fuzz/nnsmith/operators.json`: look up by exact ATen
-overload, render its display_name and group by category. Catalog 1 identifies
-the 368 legacy entries; catalog 2 selects the 975 approved A/B entries.
+At AFX 0994ff4 / nnsmith 74f4b37, the canonical seed replay entry point
+was exercised locally on PyTorch 2.9.1 arm64 CPU. Catalog 2 contains 975
+approved ATen overloads and catalog 1 retains the 368 legacy entries.
+Both use operators.json for ATen identity, display_name and category.
 
-| Single-target eager + seed reconstruction | Passed | Nonfinite | Unavailable locally | Other failures |
+| Canonical CPU eager replay | Passed | Nonfinite | Unavailable locally | Other failures |
 | --- | ---: | ---: | ---: | ---: |
-| A, static | 962 | 1 | 12 | 0 |
+| A, static | 960 | 3 | 12 | 0 |
 | B, two same-graph shape samples | 958 | 5 | 12 | 0 |
 
-These are two separate 975-overload audits, one seed per overload, not a
-Cartesian sweep of dtype, parameter and shape combinations. Both used
-dim_min=2, dim_max=8, max_elem_per_tensor=512, max_nodes=3, dtype_mode=all
-and value_dist_mode=uniform. Local result directories under work/ab-validation
-are static-all-2f75ed7 and dyn-all-2f75ed7. These are not Inductor or ASCIR
-results. No upload, push, deployment or device validation is part of this run.
+One seed per target and mode: dim_min=2, dim_max=8, max_elem_per_tensor=512,
+max_nodes=3, dtype_mode=all, value_dist_mode=uniform. This is not a Cartesian
+sweep or a claim of backend support. Two fresh interpreters replayed these
+same 1,950 seeds in opposite orders with different Python hash seeds. The
+1,926 executable cases matched across processes on graph, input, output,
+alias and post-call state digests (8 were nonfinite, not passes). The other
+24 reported local runtime gaps in both processes. Local evidence lives in
+work/ab-validation/canonical-eager-3966ca9-archive-v2 and cross-process-0994ff4.
 
-The A/B pytest suite at this snapshot had 2064 passes and one failure:
-log_normal / aten._fused_sgd.default returned a different momentum-buffer
-element on replay despite exact graph and input equality. A standalone torch
-probe also found low-precision CPU momentum outputs inconsistent with the SGD
-formula. The replay failure remains visible; low-precision inputs are not
-excluded and the equality check is not relaxed.
+The full A/B tests at 3966ca9 had 2,137 passes. An earlier independent CPU
+probe found low-precision fused-SGD momentum outputs inconsistent with the
+formula; this suite result does not resolve that backend discrepancy. None
+of these eager runs validate Inductor or ASCIR. Nothing was uploaded.
 
 ## Contract
 
@@ -43,7 +42,8 @@ excluded and the equality check is not relaxed.
 - All configuration is embedded, including custom distribution parameters.
   No database, profile lookup, configuration hash lookup or saved graph is
   required to decode the seed.
-- The payload is bounded to 16 KiB. Compact encoding can be finalized before
+- The payload is bounded to 64 KiB, including explicit full-catalog selections
+  and distribution policies. Compact encoding can be finalized before
   public release; this development format is not a released replay contract.
 - Per-node/parameter RNG streams use SHA256 rather than Python hash or global
   RNG state. Family rules supply legal domains; policies supply probabilities.
