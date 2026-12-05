@@ -518,7 +518,8 @@ def test_terminal_quantized_allocation_keeps_independent_branch_budget():
             out = torch.ops.aten.empty_quantized.default(x.size(), q)
             filled = torch.ops.aten.fill.Scalar(out, 1)
             reduced = torch.ops.aten.sum.default(torch.ops.aten.repeat.default(x, [4]))
-            return filled, reduced
+            values, indices = torch.ops.aten.max.dim(x, 0, False)
+            return filled, reduced, values, indices
     graph = torch.fx.symbolic_trace(Module())
     x = torch.ones(3)
     inputs = x, torch.quantize_per_tensor(x, .25, 0, torch.qint8)

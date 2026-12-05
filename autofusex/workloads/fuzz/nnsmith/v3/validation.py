@@ -459,9 +459,25 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
     return execute
 
 
+def _pure_aten_or_tuple_projection(n):
+    import operator
+    import torch
+    if n.op != 'call_function':
+        return False
+    if isinstance(n.target, torch._ops.OpOverload):
+        return not n.target._schema.is_mutable
+    # FX unpacks multi-result ATen calls via integer tuple projections.
+    # Do not generalize to Tensor indexing or arbitrary __getitem__.
+    if n.target is operator.getitem and len(n.args) == 2 and type(n.args[1]) is int:
+        src = n.args[0]
+        return (isinstance(src, torch.fx.Node) and src.op == 'call_function'
+                and isinstance(src.target, torch._ops.OpOverload)
+                and len(src.target._schema.returns) > 1)
+    return False
+
+
 def _terminal_quantized_reads(module, inputs, max_elements):
     """Prove extents without converting quantized inputs into fake tensors."""
-    import operator
     import torch
     placeholders = dict(zip((n for n in module.graph.nodes if n.op == 'placeholder'), inputs))
     reads = {'aten.dequantize.list', 'aten.dequantize.tensors', 'aten.dequantize.self',
@@ -470,20 +486,7 @@ def _terminal_quantized_reads(module, inputs, max_elements):
              'aten.quantized_batch_norm.default'}
     nodes = [n for n in module.graph.nodes if n.op not in ('output', 'placeholder')]
     # A write through an alias could invalidate the original input metadata.
-    def pure(n):
-        if n.op != 'call_function':
-            return False
-        if isinstance(n.target, torch._ops.OpOverload):
-            return not n.target._schema.is_mutable
-        # FX unpacks multi-result ATen calls via integer tuple projections.
-        # Do not generalize to Tensor indexing or arbitrary __getitem__.
-        if n.target is operator.getitem and len(n.args) == 2 and type(n.args[1]) is int:
-            src = n.args[0]
-            return (isinstance(src, torch.fx.Node) and src.op == 'call_function'
-                    and isinstance(src.target, torch._ops.OpOverload)
-                    and len(src.target._schema.returns) > 1)
-        return False
-    if not all(pure(n) for n in nodes):
+    if not all(_pure_aten_or_tuple_projection(n) for n in nodes):
         return set()
     proven = set()
     for n in nodes:
@@ -524,7 +527,7 @@ def _initialized_allocation_budget(module, inputs, max_elements):
     for n in nodes:
         if n.op in ('placeholder', 'output') or (n.op == 'call_method' and n.target == 'size'):
             continue
-        if n.op != 'call_function' or not isinstance(n.target, torch._ops.OpOverload) or n.target._schema.is_mutable:
+        if not _pure_aten_or_tuple_projection(n):
             return set()
     placeholders = dict(zip((n for n in nodes if n.op == 'placeholder'), inputs))
     sizes, allocations, fills = {}, set(), set()
