@@ -215,3 +215,35 @@ def test_dynamic_view_and_expand_use_runtime_sizes_only_for_b():
                     assert y.numel() == x.numel() and 1 in y.shape
                 else:
                     assert tuple(y.shape) == (size[0], *x.shape)
+
+
+def test_dim_reductions_propagate_only_surviving_axes_to_broadcast_consumers():
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.tensor_family import graph_from_arguments
+    from autofusex.workloads.fuzz.nnsmith.v3.shape_constraints import broadcast_groups, close_axes
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import GeneratedGraph
+    from autofusex.workloads.fuzz.nnsmith.v3.dynamic import variants
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    seed = ABSeed.create(1, dynamic=True, sampling=SamplingConfig(dim_min=1, dim_max=16, max_elem_per_tensor=4096))
+    x = torch.ones(4, 4, 4)
+    for keep in (False, True):
+        for target, dim in [('aten.sum.dim_IntList', [0, -2]), ('aten.max.dim', -2)]:
+            op = torch.ops.aten.sum.dim_IntList if isinstance(dim, list) else torch.ops.aten.max.dim
+            def reduce(v):
+                result = op(v, dim, keep)
+                return result if isinstance(dim, list) else result[1]
+            graph, inputs, outputs = graph_from_arguments(target, {'self': x, 'dim': dim, 'keepdim': keep})
+            part = reduce(x)
+            bias = torch.ones_like(part)
+            add, _, observed = graph_from_arguments('aten.add.Tensor', {'self': part, 'other': bias})
+            names = graph.extend(add, 'sum_', {add.inputs[0]: outputs[-1]})
+            actual_inputs = (*inputs, bias)
+            groups = broadcast_groups(graph, actual_inputs)
+            assert close_axes({(id(bias), bias.ndim-1)}, set(), groups) == {(id(x), 2), (id(bias), bias.ndim-1)}
+            assert close_axes({(id(x), 1)}, set(), groups) == {(id(x), 1)}
+            case = GeneratedGraph(seed, graph, actual_inputs, (names[observed[0]],), 1)
+            samples = variants(case)
+            assert len({tuple(v.shape) for v, _ in samples}) == 3
+            for v, b in samples:
+                torch.testing.assert_close(case.materialize()(v, b)[0], reduce(v) + b)

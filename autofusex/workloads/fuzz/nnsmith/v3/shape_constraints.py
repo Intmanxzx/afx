@@ -140,6 +140,38 @@ def _output_axes(packet, rank, bindings):
     return axes if len(set(axes)) == rank else None
 
 
+DIM_REDUCTIONS = {'sum', 'prod', 'mean', 'amin', 'amax', 'aminmax', 'min', 'max',
+                  'all', 'any', 'argmin', 'argmax', 'std', 'var', 'std_mean', 'var_mean',
+                  'logsumexp', 'count_nonzero'}
+
+
+def _reduction_axis_pairs(node, values):
+    bindings = node.attributes.get('bindings', {})
+    source_index = bindings.get('self', {}).get('input')
+    dim = bindings.get('dim', {}).get('literal')
+    if source_index is None or dim is None:
+        return  # Includes scalar/list overloads and binary min/max.
+    source = node.inputs[source_index]
+    spec = values[source].type
+    if spec.kind != 'tensor':
+        return
+    rank = len(spec.shape)
+    dims = (dim,) if type(dim) is int else dim
+    if not isinstance(dims, (tuple, list)) or not dims or any(
+            type(d) is not int or not -rank <= d < rank for d in dims):
+        return
+    reduced = {d % rank for d in dims}
+    keep = bindings.get('keepdim', {}).get('literal', False)
+    axes = [i for i in range(rank) if keep or i not in reduced]
+    shape = tuple(1 if i in reduced else spec.shape[i] for i in axes)
+    for output in node.outputs:
+        out = values[output].type
+        if out.kind == 'tensor' and out.shape == shape:
+            for dst, src in enumerate(axes):
+                if src not in reduced and shape[dst] != 1:
+                    yield (source, src), (output, dst)
+
+
 def dynamic_axis_constraints(graph, inputs):
     import torch
     from .elementwise_family import BROADCAST_BINARY
@@ -159,6 +191,10 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if packet in DIM_REDUCTIONS:
+            for left, right in _reduction_axis_pairs(node, values):
+                union(left, right)
+            continue
         if packet == 'batch_norm_update_stats':
             bindings = node.attributes['bindings']
             x = node.inputs[bindings['input']['input']]
