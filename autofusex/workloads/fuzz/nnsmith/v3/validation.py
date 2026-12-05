@@ -436,9 +436,16 @@ def _initialized_allocation_budget(module, inputs, max_elements):
     from .empty_family import TARGETS
     nodes = list(module.graph.nodes)
     if not any(str(n.target) in TARGETS for n in nodes):
-        return False
+        return set()
+    # Only read original placeholder extents in a functional graph. Leave
+    # mutations and unknown Python calls to the ordinary interpreter.
+    for n in nodes:
+        if n.op in ('placeholder', 'output') or (n.op == 'call_method' and n.target == 'size'):
+            continue
+        if n.op != 'call_function' or not isinstance(n.target, torch._ops.OpOverload) or n.target._schema.is_mutable:
+            return set()
     placeholders = dict(zip((n for n in nodes if n.op == 'placeholder'), inputs))
-    sizes, allocations = {}, set()
+    sizes, allocations, fills = {}, set(), set()
     for n in nodes:
         if n.op in ('placeholder', 'output'):
             continue
@@ -449,25 +456,25 @@ def _initialized_allocation_budget(module, inputs, max_elements):
             shape = b['size']
             if isinstance(shape, torch.fx.Node):
                 if shape not in sizes:
-                    return False
+                    return set()
                 shape = sizes[shape]
             if any(type(d) is not int or d < 0 for d in shape) or math.prod(shape) > max_elements:
                 raise ValueError('quantized allocation exceeds seed element budget')
             if 'scales' in b:
                 for key in ('scales', 'zero_points'):
                     if b[key] not in placeholders:
-                        return False
+                        return set()
                     if tuple(placeholders[b[key]].shape) != (shape[b['axis']],):
                         raise ValueError('quantized allocation channel extent mismatch')
             if any(str(u.target) != 'aten.fill.Scalar' for u in n.users):
-                return False
+                return set()
             allocations.add(n)
         elif (n.op == 'call_function' and str(n.target) == 'aten.fill.Scalar' and
               n.args[0] in allocations and all(u.op == 'output' for u in n.users)):
-            continue  # Full initialization returns exactly the allocation shape.
-        else:
-            return False
-    return True
+            fills.add(n)  # Full initialization returns exactly the allocation shape.
+    if not all(n.users and set(n.users) <= fills for n in allocations):
+        return set()
+    return allocations | fills | {n for n in sizes if n.users and set(n.users) <= allocations}
 
 
 def preflight_budget(module, inputs, max_elements):
@@ -480,9 +487,8 @@ def preflight_budget(module, inputs, max_elements):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_value_budget(inputs, max_elements)
-    if _initialized_allocation_budget(module, inputs, max_elements):
-        return {'status': 'checked'}
-    terminal_reads = _terminal_quantized_reads(module, inputs, max_elements)
+    terminal_reads = (_terminal_quantized_reads(module, inputs, max_elements) |
+                      _initialized_allocation_budget(module, inputs, max_elements))
     placeholders = [n for n in module.graph.nodes if n.op == 'placeholder']
     if len(placeholders) != len(inputs):
         raise ValueError('preflight input arity mismatch')
