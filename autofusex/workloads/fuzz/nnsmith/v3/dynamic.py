@@ -133,15 +133,21 @@ def variants(generated):
                     # Preserve byte storage identity, offset and strides. A
                     # shrink is a subview, not a new contiguous allocation.
                     group = storage_groups[storage].values()
-                    if any(v.dtype != value.dtype for v in group):
-                        raise ValueError('dynamic mixed-dtype aliases need byte-layout constraints')
                     if storage not in storage_copies:
-                        elements = value.untyped_storage().nbytes() // value.element_size()
-                        if elements > config['max_elem_per_tensor']:
+                        raw = value.untyped_storage()
+                        # Budget in units of the narrowest member before copying.
+                        if raw.nbytes() > config['max_elem_per_tensor'] * min(v.element_size() for v in group):
                             raise ValueError('dynamic shared storage exceeds seed bounds')
-                        storage_copies[storage] = value.as_strided((elements,), (1,), 0).clone()
-                    result = storage_copies[storage].as_strided(
-                        result.shape, value.stride(), value.storage_offset())
+                        storage_copies[storage] = raw.clone()
+                    # Offsets and strides are in units of this member's dtype,
+                    # not those of the first tensor encountered in the group.
+                    result = torch.empty(0, dtype=value.dtype, device=value.device).set_(
+                        storage_copies[storage], value.storage_offset(), result.shape, value.stride())
+                    if value.is_conj():
+                        result = result.conj()
+                    if value.is_neg():
+                        result = torch._neg_view(result)
+                    result.requires_grad_(value.requires_grad)
                 memo[id(value)] = result
                 return result
             if isinstance(value, list):

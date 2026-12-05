@@ -126,3 +126,33 @@ def test_dynamic_alias_storage_budget_is_checked_before_clone():
         materialize=lambda: module)
     with pytest.raises(ValueError, match='shared storage exceeds seed bounds'):
         variants(generated)
+
+
+def test_dynamic_reinterpret_views_share_bytes_across_dtypes():
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.nnsmith.v3.dynamic import variants
+    from autofusex.workloads.fuzz.nnsmith.v3.execution import run
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    base = torch.arange(32, dtype=torch.float32)
+    # Nonzero storage offset in *byte* elements, with a non-unit stride.
+    narrow = base.view(torch.uint8)[4::4]
+    ir = torch.fx.Graph()
+    a, b = ir.placeholder('a'), ir.placeholder('b')
+    ir.output((a, b))
+    module = torch.fx.GraphModule({}, ir)
+    seed = ABSeed.create(5, dynamic=True, sampling=SamplingConfig(dim_min=1, dim_max=64,
+                         max_elem_per_tensor=128))
+    g = SimpleNamespace(seed=seed, inputs=(base, narrow), graph=SimpleNamespace(inputs=['a','b'], nodes=[]),
+                        materialize=lambda: module)
+    sizes = variants(g)
+    assert len({x.shape for x, _ in sizes}) == 3
+    for x, y in sizes[1:]:
+        assert y.storage_offset() == 4 and y.stride() == (4,)
+        assert x.untyped_storage()._cdata == y.untyped_storage()._cdata != base.untyped_storage()._cdata
+        torch.testing.assert_close(y, narrow[:y.numel()])
+        def write_byte(left, right):
+            right[0] = 37
+            return left.view(torch.uint8)[4].item()
+        assert run(seed, write_byte, (x, y)) == 37
+        assert y[0].item() != 37
