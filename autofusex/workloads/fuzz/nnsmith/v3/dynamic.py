@@ -47,16 +47,31 @@ def variants(generated):
 
     seen.add(signature(generated.inputs))
     storage_groups = {}
+    sparse_inputs = {}
     def collect(value):
         if isinstance(value, torch.Tensor) and value.layout == torch.strided and not value.is_quantized:
             storage_groups.setdefault(value.untyped_storage()._cdata, {})[id(value)] = value
+        elif isinstance(value, torch.Tensor) and value.layout == torch.sparse_coo:
+            sparse_inputs[id(value)] = value
         elif isinstance(value, (list, tuple)):
             for child in value:
                 collect(child)
     collect(generated.inputs)
+    sparse_storages = set()
+    for value in sparse_inputs.values():
+        if not value.is_coalesced() or value.dense_dim() != 0:
+            raise ValueError('dynamic COO requires coalesced scalar entries')
+        for component in (value.indices(), value.values()):
+            if component.numel() > config['max_elem_per_tensor']:
+                raise ValueError('dynamic COO component exceeds seed element budget')
+            key = component.untyped_storage()._cdata
+            if key in storage_groups or key in sparse_storages:
+                raise ValueError('dynamic shared COO component storage needs joint reconstruction')
+            sparse_storages.add(key)
+    axis_groups = [*storage_groups.values(), sparse_inputs]
     from .shape_constraints import dynamic_axis_constraints, close_axes
     equality_groups, sums, pinned = dynamic_axis_constraints(generated.graph, generated.inputs)
-    base_sizes = {(id(value), axis): size for group in storage_groups.values()
+    base_sizes = {(id(value), axis): size for group in axis_groups
                   for value in group.values() for axis, size in enumerate(value.shape)}
     rng = seed.rng('dynamic/shape_candidates')
     reasons = []
@@ -78,7 +93,7 @@ def variants(generated):
             shrink = False
         memo, storage_copies = {}, {}
         selected, fixed = set(), set(pinned)
-        for group in storage_groups.values():
+        for group in axis_groups:
             for value in group.values():
                 if strategy == 0:
                     axes = range(value.ndim)
@@ -111,6 +126,17 @@ def variants(generated):
         def transform(value):
             if isinstance(value, torch.Tensor):
                 if id(value) in memo: return memo[id(value)]
+                if value.layout == torch.sparse_coo:
+                    shape = tuple(sizes[id(value), i] for i in range(value.ndim))
+                    if (any(not config['dim_min'] <= d <= config['dim_max'] for d in shape)
+                            or math.prod(shape) > config['max_elem_per_tensor']):
+                        raise ValueError('dynamic COO extent exceeds seed bounds')
+                    indices, vals = value.indices(), value.values()
+                    keep = (indices < indices.new_tensor(shape)[:, None]).all(dim=0)
+                    # Filtering preserves lexical coordinate order and uniqueness.
+                    result = torch.sparse_coo_tensor(indices[:, keep], vals[keep], shape, is_coalesced=True)
+                    memo[id(value)] = result
+                    return result
                 if value.layout != torch.strided or value.is_quantized:
                     raise ValueError('dynamic sparse/quantized inputs need dedicated constraints')
                 storage = value.untyped_storage()._cdata

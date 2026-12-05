@@ -38,3 +38,21 @@ def test_sparse_nnz_distribution_bounds_and_seed_replay():
         torch.testing.assert_close(materialize_fx(graph, outputs)(*inputs),
                                    materialize_fx(g2, o2)(*x2), rtol=0, atol=0)
     assert counts == {0, 200}
+
+
+def test_dynamic_coo_preserves_in_bounds_coordinates_and_index_alias():
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    cfg = SamplingConfig(dim_min=2, dim_max=8, dynamic_variants=3, max_nodes=1,
+                         max_elem_per_tensor=512, value_dist_mode='uniform')
+    g = generate(ABSeed.create(0, dynamic=True, targets=['aten.indices.default'], sampling=cfg))
+    base, = g.inputs
+    coords = base.indices()
+    assert len({tuple(x.shape) for x, in g.shape_samples}) == 3
+    for x, in g.shape_samples:
+        keep = (coords < coords.new_tensor(x.shape)[:, None]).all(0)
+        torch.testing.assert_close(x.indices(), coords[:, keep])
+        torch.testing.assert_close(x.values(), base.values()[keep])
+        y, = g.materialize()(x)
+        assert y.untyped_storage()._cdata == x.indices().untyped_storage()._cdata
+        assert x.is_coalesced()
