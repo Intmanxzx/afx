@@ -1,6 +1,7 @@
 "use strict";
 // Shared rendering of verify/regression round tasks (issue page and retest records).
-import { el, archLabel, statusChip } from "./core.js";
+import { el, archLabel } from "./core.js";
+import { statusChip } from "./widgets.js";
 
 export function environmentWaitText(task) {
   const clients = (task.environment_clients || []).map(c => `${c.name || c.client_id}（${c.environment_key || "未上报"}）`).join("、");
