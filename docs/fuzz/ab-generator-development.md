@@ -25,6 +25,21 @@ cases, the actual graph contained the requested overload, with display name
 and category matching the catalog. Evidence is in the canonical-eager-eeeb62b
 and cross-process-eeeb62b directories under work/ab-validation.
 
+In each mode, 958 of these seeds have an exact OpOverload call in the
+materialized FX graph. Five use frontend adapters: the four mutable list
+sorts use list.sort (boxed Python lists would lose the update), and
+einsum.sublist uses the variadic torch.einsum frontend. In a separate run,
+FX and the exact JIT overload agreed on the returned values including the
+updated sorted lists, for 12 seeds per target per mode (120 cases). This
+distinction matters when assessing coverage after Inductor lowering.
+
+Unavailable is per seed, not necessarily per operator. A follow-up ran
+16 alternate single-node seeds per non-passing target/mode with dtype_mode
+still set to all. For the two affected _add_relu target/mode combinations,
+seven seeds each passed and nine each reported unavailable. All 128 seeds
+for the eight originally nonfinite target/mode combinations passed. The
+original nonfinite and unavailable observations remain unchanged.
+
 A separate untargeted CPU eager fuzz run (128 seeds per mode, up to five
 sampled nodes) yielded A: 119 passed / 9 unavailable; B: 122 passed /
 5 nonfinite / 1 unavailable. None failed graph construction or replay.
