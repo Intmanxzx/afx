@@ -90,6 +90,19 @@ and composition changes are not available in the released 0.1.2.post1 wheel):
     afx fuzz ab inspect <A-or-B-seed>
     afx fuzz ab replay <A-or-B-seed> --compile inductor
 
+Alternatively, in a disposable environment with the runtime dependencies
+already installed, build both feature-branch wheels locally. Run the wheels
+outside the source checkouts, without PYTHONPATH pointing back to them:
+
+    python -m pip wheel --no-index --no-deps --no-build-isolation -w ./wheels /path/to/afx /path/to/nnsmith
+    python -m pip install --no-index --no-deps ./wheels/autofusex-*.whl ./wheels/nnsmith_autofusex-*.whl
+
+Use a fresh wheel directory. The second wheel is the 0.2.0.dev1 fork, not
+the released fork pinned by the legacy execution extra. Do not install that
+extra on top of the experimental pair. The local wheel smoke test verified
+both loaded package paths, both catalog sizes, and CPU replay of an A and a
+B seed for aten.add.Tensor; it did not validate a published package or NPU.
+
 Seed creation accepts --dynamic, --sampling JSON and --distributions JSON.
 Replay uses only the supplied seed, imports no upload/client workflow and
 reports local CPU results. Existing E/F commands remain unchanged. These are
