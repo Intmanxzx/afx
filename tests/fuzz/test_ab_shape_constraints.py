@@ -286,3 +286,24 @@ def test_embedding_dynamic_indices_and_width_map_to_result_axes():
     groups = broadcast_groups(g, (w, idx, bias))
     for axis, source in enumerate(((idx, 0), (idx, 1), (w, 1))):
         assert close_axes({(id(bias), axis)}, set(), groups) == {(id(bias), axis), (id(source[0]), source[1])}
+
+
+def test_one_hot_dynamic_variants_fit_class_expansion_at_boundary():
+    import torch
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    # Budget permits at most 3 input elements with 4 classes: to vary
+    # from extent 2 the generator must add one, not double the extent.
+    cfg = SamplingConfig(dim_min=2, dim_max=8, max_elem_per_tensor=12,
+                         max_nodes=1, dynamic_variants=2, dtype_mode='all')
+    seed = ABSeed.create(0, dynamic=True, targets=['aten.one_hot.default'], sampling=cfg,
+                         distributions={'num_classes': Distribution('categorical', weights=(0,0,0,1))})
+    case = generate(seed)
+    assert {tuple(x.shape) for x, in case.shape_samples} == {(2,), (3,)}
+    for x, in case.shape_samples:
+        y, = case.materialize()(x)
+        assert y.shape == (*x.shape, 4) and y.numel() <= 12
+        torch.testing.assert_close(y.argmax(-1), x)
+        torch.testing.assert_close(y.sum(-1), torch.ones_like(x))

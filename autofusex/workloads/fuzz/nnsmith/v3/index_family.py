@@ -35,9 +35,24 @@ def make_case(seed, target, *, dynamic_sizes=False):
     rng = seed.rng(target + '/shape')
     packet, overload = target.split('.')[1:]
     if packet == 'one_hot':
+        # num_classes is a literal shared by every B shape. When a single
+        # input axis has room for the requested variants, reserve that room
+        # before choosing classes and rank (not after constructing output).
+        low = cfg['dim_min']
+        room = max(2, low) + cfg['dynamic_variants'] - 1
+        reserve = dynamic_sizes and room <= min(cfg['dim_max'], cfg['max_elem_per_tensor'])
         classes = generate('num_classes', seed, target + '/classes', ParameterContext(0),
-                           candidates=range(1, cfg['max_elem_per_tensor'] // cfg['dim_min'] + 1))
-        shape = sample_shape(dict(cfg, max_elem_per_tensor=cfg['max_elem_per_tensor'] // classes), rng)
+                           candidates=range(1, cfg['max_elem_per_tensor'] // (room if reserve else low) + 1))
+        budget = cfg['max_elem_per_tensor'] // classes
+        if reserve:
+            from .shape_sampling import dimension
+            rank = rng.choice([r for r in (1, 2, 3) if low ** (r - 1) * room <= budget])
+            rest = sample_shape(dict(cfg, max_elem_per_tensor=budget // room), rng, rank=rank - 1)
+            extent = dimension(rng, max(2, low), min(cfg['dim_max'], budget // math.prod(rest)), cfg['dim_dist_mode'])
+            axis = rng.randrange(rank)
+            shape = rest[:axis] + (extent,) + rest[axis:]
+        else:
+            shape = sample_shape(dict(cfg, max_elem_per_tensor=budget), rng)
     else:
         shape = sample_shape(cfg, rng, rank=2 if packet == 'embedding' else None)
     rank = len(shape)

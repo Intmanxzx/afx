@@ -71,6 +71,11 @@ def variants(generated):
         decrement = 1 + attempt % 3 if (attempt // 15) % 2 else None
         if decrement is not None:
             shrink = True
+        # Between the minimum extent and an output-budget ceiling (e.g.
+        # one_hot), +1 may be legal when even doubling is not.
+        increment = 1 + attempt % 3 if (attempt // 15) % 4 == 2 else None
+        if increment is not None:
+            shrink = False
         memo, storage_copies = {}, {}
         selected, fixed = set(), set(pinned)
         for group in storage_groups.values():
@@ -90,6 +95,8 @@ def variants(generated):
             d = sizes[key]
             if decrement is not None:
                 sizes[key] = max(1, d - decrement)
+            elif increment is not None:
+                sizes[key] = d + increment
             elif shrink:
                 sizes[key] = max(1, d // factor)
             else:
