@@ -143,3 +143,14 @@ def test_batched_matrix_axes_propagate_batch_and_contraction():
     groups, _ = axis_constraints(graph, (left, right))
     assert close_axes({(id(left), 0)}, set(), groups) == {(id(left), 0), (id(right), 0)}
     assert close_axes({(id(left), 2)}, set(), groups) == {(id(left), 2), (id(right), 1)}
+
+
+def test_linear_square_weight_distinguishes_input_and_output_features():
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.tensor_family import graph_from_arguments
+    from autofusex.workloads.fuzz.nnsmith.v3.shape_constraints import broadcast_groups, close_axes
+    x, w, bias = torch.ones(8, 8), torch.ones(8, 8), torch.ones(8)
+    graph, inputs, _ = graph_from_arguments('aten.linear.default', {'input': x, 'weight': w, 'bias': bias})
+    groups = broadcast_groups(graph, inputs)
+    assert close_axes({(id(x), 1)}, set(), groups) == {(id(x), 1), (id(w), 1)}
+    assert close_axes({(id(bias), 0)}, set(), groups) == {(id(bias), 0), (id(w), 0)}

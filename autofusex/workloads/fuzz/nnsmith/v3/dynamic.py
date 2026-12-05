@@ -94,6 +94,10 @@ def variants(generated):
                 sizes[key] = max(1, d // factor)
             else:
                 sizes[key] = d * factor
+            # After trying the original schedules, keep boundary axes in
+            # range while other axes in the same graph can still change.
+            if attempt >= 30 and config['dim_min'] <= d <= config['dim_max']:
+                sizes[key] = min(config['dim_max'], max(config['dim_min'], sizes[key]))
 
         def transform(value):
             if isinstance(value, torch.Tensor):
@@ -112,7 +116,7 @@ def variants(generated):
                     # even when sampled non-singleton extents start above one.
                     if any((d < config['dim_min'] and not (d == 1 and value.shape[i] == 1))
                            or d > config['dim_max'] for i, d in enumerate(shape)) or math.prod(shape) > config['max_elem_per_tensor']:
-                        raise ValueError('dynamic candidate exceeds seed bounds')
+                        raise ValueError('dynamic candidate exceeds seed bounds: ' + repr(tuple(shape)))
                     if shrink:
                         result = value[tuple(slice(0, d) for d in shape)]
                         if not shared_view:

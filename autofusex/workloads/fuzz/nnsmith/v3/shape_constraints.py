@@ -23,7 +23,7 @@ LIST_SPLITS = {'split', 'split_copy', 'split_with_sizes', 'split_with_sizes_copy
                'unsafe_split', 'unsafe_split_with_sizes', 'chunk', 'unsafe_chunk', 'tensor_split'}
 
 MATRIX_PACKETS = {'matmul', 'mm', 'bmm', 'addmm', 'addbmm', 'baddbmm',
-                  'mv', 'addmv', 'addr', 'linear', 'bilinear', 'einsum'}
+                  'mv', 'addmv', 'addr', 'linear', 'bilinear'}
 
 
 def _matrix_axis_pairs(node, values, packet):
@@ -41,42 +41,57 @@ def _matrix_axis_pairs(node, values, packet):
     elif packet == 'addr':
         left, right = tensors[-2:]
     elif packet == 'linear':
-        left, right = tensors[:2]
+        x, weight = tensors[:2]
+        rank = len(values[x].type.shape)
+        yield (x, rank - 1), (weight, 1)
+        yield (weight, 0), (output, rank - 1)
+        for axis in range(rank - 1):
+            yield (x, axis), (output, axis)
+        if len(tensors) == 3:
+            yield (weight, 0), (tensors[2], 0)
+        return
     elif packet == 'bilinear':
-        left, right = tensors[:2]
+        left, right, weight = tensors[:3]
+        rank = len(out_shape)
+        yield (left, rank - 1), (weight, 1)
+        yield (right, rank - 1), (weight, 2)
+        for axis in range(rank - 1):
+            yield (left, axis), (right, axis)
+            yield (left, axis), (output, axis)
+        yield (weight, 0), (output, rank - 1)
+        if len(tensors) == 4:
+            yield (weight, 0), (tensors[3], 0)
+        return
     else:
         return
     left_shape = values[left].type.shape
     right_shape = values[right].type.shape
-    if packet in {'mv', 'addmv'} and len(left_shape) == 2 and len(right_shape) == 1:
-        if len(out_shape) == 1:
-            yield (left, 0), (output, 0)
-        yield (left, 1), (right, 0)
-        return
-    if packet == 'addr' and len(left_shape) == 1 and len(right_shape) == 1:
+    if packet in {'addmm', 'baddbmm', 'addbmm', 'addmv', 'addr'}:
+        bias = tensors[0]
+        bias_shape = values[bias].type.shape
+        for axis, size in enumerate(bias_shape):
+            if size != 1:
+                yield (bias, axis), (output, len(out_shape) - len(bias_shape) + axis)
+    if packet == 'addr':
         yield (left, 0), (output, 0)
         yield (right, 0), (output, 1)
         return
-    if len(left_shape) < 2 or len(right_shape) < 2:
+    # A vector matmul contracts its only axis. Its implicit row or column
+    # dimension disappears from the result.
+    left_rank, right_rank = len(left_shape), len(right_shape)
+    yield (left, left_rank - 1), (right, max(0, right_rank - 2))
+    if left_rank >= 2:
+        yield (left, left_rank - 2), (output, len(out_shape) - 1 - int(right_rank >= 2))
+    if right_rank >= 2:
+        yield (right, right_rank - 1), (output, len(out_shape) - 1)
+    if packet == 'addbmm':
+        yield (left, 0), (right, 0)
         return
-    left_k, right_k = len(left_shape) - 1, len(right_shape) - 2
-    if left_shape[left_k] == right_shape[right_k]:
-        yield (left, left_k), (right, right_k)
-    if len(out_shape) >= 1 and left_shape[-2] == out_shape[-2 if len(out_shape) >= 2 else -1]:
-        yield (left, len(left_shape) - 2), (output, len(out_shape) - 2 if len(out_shape) >= 2 else 0)
-    if len(out_shape) >= 1 and right_shape[-1] == out_shape[-1]:
-        yield (right, len(right_shape) - 1), (output, len(out_shape) - 1)
-    batch_rank = min(len(left_shape), len(right_shape), len(out_shape)) - 2
-    for offset in range(1, batch_rank + 1):
-        left_axis = len(left_shape) - 2 - offset
-        right_axis = len(right_shape) - 2 - offset
-        out_axis = len(out_shape) - 2 - offset
-        if left_shape[left_axis] != 1 and right_shape[right_axis] != 1:
-            yield (left, left_axis), (right, right_axis)
-        if left_shape[left_axis] != 1 and left_shape[left_axis] == out_shape[out_axis]:
-            yield (left, left_axis), (output, out_axis)
-        if right_shape[right_axis] != 1 and right_shape[right_axis] == out_shape[out_axis]:
-            yield (right, right_axis), (output, out_axis)
+    batch_rank = max(0, left_rank - 2, right_rank - 2)
+    for name, shape in ((left, left_shape), (right, right_shape)):
+        for axis in range(len(shape) - 2):
+            if shape[axis] != 1:
+                yield (name, axis), (output, batch_rank - (len(shape) - 2) + axis)
 
 
 def _list_axis_pairs(node, values, packet):
