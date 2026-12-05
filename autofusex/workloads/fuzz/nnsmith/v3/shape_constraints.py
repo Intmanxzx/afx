@@ -191,6 +191,18 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if packet == 'native_group_norm':
+            bindings = node.attributes['bindings']
+            x = node.inputs[bindings['input']['input']]
+            for key in ('weight', 'bias'):
+                idx = bindings[key].get('input')
+                if idx is not None:
+                    union((x, 1), (node.inputs[idx], 0))
+            for axis in range(len(values[x].type.shape)):
+                union((x, axis), (node.outputs[0], axis))
+            for stats in node.outputs[1:]:
+                union((x, 0), (stats, 0))
+            continue
         if packet in DIM_REDUCTIONS:
             for left, right in _reduction_axis_pairs(node, values):
                 union(left, right)

@@ -87,4 +87,10 @@ def make_case(seed, target, *, dynamic_sizes=False):
                                for i in range(len(args['output_mask']))]
     schema_args = inspect(target)
     args = {a.name: args[a.name] for a in schema_args if a.name in args}
-    return graph_from_arguments(target, args, allow_mutation=True)
+    result = graph_from_arguments(target, args, allow_mutation=True)
+    if dynamic_sizes and packet == 'native_group_norm':
+        # Rank-three recipe: HxW is exactly the sole spatial extent.
+        bindings = result[0].nodes[0].attributes['bindings']
+        for axis, key in enumerate(('N', 'C', 'HxW')):
+            bindings[key] = {'size_of': bindings['input']['input'], 'axis': axis}
+    return result

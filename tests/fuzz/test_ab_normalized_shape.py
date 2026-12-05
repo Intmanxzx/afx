@@ -78,3 +78,21 @@ def test_dynamic_full_normalized_suffix_has_independent_batch():
         torch.testing.assert_close(generated.materialize()(*sample)[0],
                                    torch.nn.functional.layer_norm(x, normalized, w, b, bindings['eps']['literal']))
     assert len(batches) == 2
+
+
+def test_native_group_norm_jit_fx_runtime_extents():
+    torch = pytest.importorskip('torch')
+    from nnsmith.stateful_torch import materialize, materialize_fx
+    from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
+    target = 'aten.native_group_norm.default'
+    seed = ABSeed.create(3, targets=[target], sampling=SamplingConfig(
+        dim_min=2, dim_max=5, dtype_mode='float32', max_elem_per_tensor=256))
+    graph, (x, w, b), outputs = make_case(seed, target, dynamic_sizes=True)
+    bindings = graph.nodes[0].attributes['bindings']
+    group, eps = (bindings[key]['literal'] for key in ('group', 'eps'))
+    modules = [fn(graph, outputs) for fn in (materialize, materialize_fx)]
+    for inputs in [(x, w, b), (x.repeat(2, 2, 2), w.repeat(2), b.repeat(2))]:
+        n, c, spatial = inputs[0].shape
+        ref = torch.ops.aten.native_group_norm.default(*inputs, n, c, spatial, group, eps)
+        for module in modules:
+            torch.testing.assert_close(module(*inputs), ref)
