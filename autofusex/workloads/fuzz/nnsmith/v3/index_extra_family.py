@@ -33,13 +33,20 @@ def make_case(seed, target, *, dynamic_sizes=False):
         return sample_values(dims, generator=gen, dtype=dtype, mode=cfg['value_dist_mode'], weight=weight)
     def pick(name, choices):
         return generate(name, seed, target + '/' + name, ParameterContext(2), candidates=choices)
+    def index_parameter(name, domain):
+        # Preserve the historical uniform draw (and subsequent shape-stream
+        # position) unless the seed explicitly requests another policy.
+        original = rng.choice(domain)
+        if name in data['distributions'] or 'default' in data['distributions']:
+            return pick(name, domain)
+        return original
     x = tensor(shape, weight=packet in {'embedding_bag', '_embedding_bag'})
     if packet == 'sort':
         args = {'self': [tensor(()) for _ in range(pick('list_length', range(2, 6)))], 'reverse': pick('reverse', (False, True))}
         return graph_from_arguments(target, args, allow_mutation=True, extent_sources={
             'reverse': (x, 0, None, x.size(0) - int(args['reverse']))} if dynamic_sizes else None)
     if packet in {'_embedding_bag', 'embedding_bag'}:
-        count = rng.randint(1, shape[0])
+        count = index_parameter('index_count', range(1, shape[0] + 1))
         indices = torch.randint(shape[0], (count,), generator=gen)
         include = pick('include_last_offset', (False, True))
         offsets = [0, count // 2] + ([count] if include else [])
@@ -71,9 +78,9 @@ def make_case(seed, target, *, dynamic_sizes=False):
                 names = graph.extend(lookup, 'lookup_', {source: xs.name, needle: (first, last)[which]})
                 return graph, inputs, tuple(names[n] for n in outputs)
             items = [tensor(()) for _ in range(3)]
-            args = {'self': items, 'el': items[rng.randrange(3)]}
+            args = {'self': items, 'el': items[index_parameter('lookup_index', range(len(items)))]}
         else:
-            count = rng.randint(1, shape[0])
+            count = index_parameter('index_count', range(1, shape[0] + 1))
             index = torch.tensor(rng.sample(range(shape[0]), count), dtype=torch.int64)
             args = {'self': x, 'indices': [index]}
             if packet == 'index_put':
@@ -86,9 +93,10 @@ def make_case(seed, target, *, dynamic_sizes=False):
     else:
         dim = generate('axis', seed, target + '/dim', ParameterContext(2)); n = shape[dim]
         args = {'self': x, 'dim': dim}
-        if packet == 'select_copy': args['index'] = rng.randrange(n)
+        if packet == 'select_copy': args['index'] = index_parameter('select_index', range(n))
         else:
-            start = rng.randrange(n); end = rng.randint(start + 1, n)
+            start = index_parameter('slice_start', range(n))
+            end = index_parameter('slice_end', range(start + 1, n + 1))
             step = pick('slice_step', (1, 2, 3))
             args.update(start=start, end=end, step=step)
             if packet == 'slice_inverse':

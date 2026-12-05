@@ -31,3 +31,31 @@ def test_index_patterns_and_replay(target,pattern):
         selector[dim]=int(index.flatten()[0])
         expected[tuple(selector)]+=src.sum(dim)
         torch.testing.assert_close(actual[0],expected)
+
+
+@pytest.mark.parametrize('target,policies', [
+    ('aten.select_copy.int', {'select_index': (0, 0, 1, 0)}),
+    ('aten.slice_copy.Tensor', {'slice_start': (0, 1, 0, 0), 'slice_end': (0, 1, 0)}),
+    ('aten.slice_inverse.default', {'slice_start': (0, 1, 0, 0), 'slice_end': (0, 1, 0)}),
+    ('aten.index.Tensor', {'index_count': (0, 0, 1, 0)}),
+    ('aten.index_put.default', {'index_count': (0, 0, 1, 0)}),
+    ('aten.embedding_bag.default', {'index_count': (0, 0, 1, 0)}),
+    ('aten.index.list_Tensor', {'lookup_index': (0, 0, 1)}),
+])
+def test_advanced_index_parameter_policies(target, policies):
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
+    from nnsmith.stateful_torch import materialize_fx
+    seed = ABSeed.create(1, targets=[target], sampling=SamplingConfig(dim_min=4, dim_max=4,
+        dtype_mode='float32'), distributions={k: Distribution('categorical', weights=v) for k,v in policies.items()})
+    g, xs, outs = make_case(seed, target)
+    b = g.nodes[0].attributes['bindings']
+    if 'select_index' in policies: assert b['index']['literal'] == 2
+    if 'slice_start' in policies: assert (b['start']['literal'], b['end']['literal']) == (1, 3)
+    if 'index_count' in policies:
+        indices = xs[b['indices']['input']]
+        assert (indices[0] if isinstance(indices, list) else indices).numel() == 3
+    if 'lookup_index' in policies: assert xs[0][2] is xs[1]
+    g2, xs2, outs2 = make_case(ABSeed.parse(str(seed)), target)
+    assert g.to_dict() == g2.to_dict()
+    torch.testing.assert_close(materialize_fx(g, outs)(*xs), materialize_fx(g2, outs2)(*xs2), rtol=0, atol=0)
