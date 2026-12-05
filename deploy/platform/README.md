@@ -66,7 +66,8 @@ afx server --data /tmp/unused verify-backup /opt/afx/afx-platform-最新.tar
 bash deploy/platform/install_server.sh --wheel autofusex-0.2.0-py3-none-any.whl --root /home/ubuntu/afx-platform --port 8100
 ```
 
-- 每个 wheel 安装到独立 venv（`ROOT/deployments/platform-<摘要>`）。脚本先用新代码打开（并迁移）数据目录做启动检查，再写 systemd 单元 `afx-platform`（只读系统、仅 `ROOT/data` 可写、内存上限 600M），重启服务，最后检查 `/healthz`。
+- 每个 wheel 安装到独立 venv（`ROOT/deployments/platform-<摘要>`）。脚本先用新代码打开（并迁移）数据目录做启动检查，再写 systemd 单元 `afx-platform`（只读系统、仅 `ROOT/data` 可写、内存上限 600M），重启服务，检查 `/healthz`，并核对 systemd 实际生效的 `ExecStart` 指向本次 venv、`/healthz` 返回的版本等于 wheel 版本。核对失败会恢复部署前的单元文件并退出 1；通过后把版本、wheel 哈希、venv 和时间写入 `ROOT/CURRENT`。
+- 服务单元不允许有 systemd drop-in。drop-in 可以覆盖脚本写入的 `ExecStart`，让服务在“部署成功”后继续运行旧版本，所以脚本发现 drop-in 会拒绝部署并列出它们。内存上限和只读进程数用 `--memory-max`、`--read-processes` 传入，不要用 drop-in 调整。生产主机 `afx` 的固定参数：`--memory-max 3200M --read-processes 3`。
 - `ROOT/bin/afx` 指向当前版本。用户与 token 离线发放：
 
 ```bash

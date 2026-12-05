@@ -1,5 +1,6 @@
 """FastAPI HTTP transport for the AutofuseX platform."""
 from __future__ import annotations
+from autofusex import __version__
 from autofusex.server import db as read_db
 
 import re
@@ -873,7 +874,9 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
 
     @route('/healthz', include_in_schema=False)
     def health():
-        return _success({'status': 'up'})
+        # The deployed version lets installers and operators confirm what is
+        # actually serving, rather than trusting the unit file on disk.
+        return _success({'status': 'up', 'version': __version__})
 
     @app.get('/', include_in_schema=False)
     @app.get('/{path}', include_in_schema=False)
