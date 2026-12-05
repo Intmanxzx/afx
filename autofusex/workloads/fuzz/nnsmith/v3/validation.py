@@ -2,7 +2,6 @@
 
 META_GAPS = {
     'aten._unique.default': 'meta_reports_constant_one_for_data_dependent_extent',
-    'aten._empty_affine_quantized.default': 'quantized_meta_dispatch_missing',
 }
 
 FOREACH_COEFFICIENTS = {'aten._foreach_addcdiv.Tensor', 'aten._foreach_addcmul.Tensor'}
@@ -340,6 +339,47 @@ def _terminal_quantized_reads(module, inputs, max_elements):
     return True
 
 
+def _initialized_allocation_budget(module, inputs, max_elements):
+    """Interpret only size -> allocator -> full fill edges, without allocating."""
+    import math
+    import torch
+    from .empty_family import TARGETS
+    nodes = list(module.graph.nodes)
+    if not any(str(n.target) in TARGETS for n in nodes):
+        return False
+    placeholders = dict(zip((n for n in nodes if n.op == 'placeholder'), inputs))
+    sizes, allocations = {}, set()
+    for n in nodes:
+        if n.op in ('placeholder', 'output'):
+            continue
+        if n.op == 'call_method' and n.target == 'size' and len(n.args) == 1 and n.args[0] in placeholders:
+            sizes[n] = tuple(placeholders[n.args[0]].shape)
+        elif n.op == 'call_function' and str(n.target) in TARGETS:
+            b = dict(zip((a.name for a in n.target._schema.arguments), n.args), **n.kwargs)
+            shape = b['size']
+            if isinstance(shape, torch.fx.Node):
+                if shape not in sizes:
+                    return False
+                shape = sizes[shape]
+            if any(type(d) is not int or d < 0 for d in shape) or math.prod(shape) > max_elements:
+                raise ValueError('quantized allocation exceeds seed element budget')
+            if 'scales' in b:
+                for key in ('scales', 'zero_points'):
+                    if b[key] not in placeholders:
+                        return False
+                    if tuple(placeholders[b[key]].shape) != (shape[b['axis']],):
+                        raise ValueError('quantized allocation channel extent mismatch')
+            if any(str(u.target) != 'aten.fill.Scalar' for u in n.users):
+                return False
+            allocations.add(n)
+        elif (n.op == 'call_function' and str(n.target) == 'aten.fill.Scalar' and
+              n.args[0] in allocations and all(u.op == 'output' for u in n.users)):
+            continue  # Full initialization returns exactly the allocation shape.
+        else:
+            return False
+    return True
+
+
 def preflight_budget(module, inputs, max_elements):
     """Return checked/unavailable; propagate proven budget violations.
 
@@ -350,6 +390,8 @@ def preflight_budget(module, inputs, max_elements):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_value_budget(inputs, max_elements)
+    if _initialized_allocation_budget(module, inputs, max_elements):
+        return {'status': 'checked'}
     if _terminal_quantized_reads(module, inputs, max_elements):
         return {'status': 'checked'}
     for node in module.graph.nodes:
@@ -421,6 +463,10 @@ def preflight_operator(op, args, kwargs):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_generation_value((args, kwargs))
+    from .empty_family import TARGETS as QUANTIZED_ALLOCATIONS
+    if str(op) in QUANTIZED_ALLOCATIONS:
+        check_generation_shape(args[0] if args else kwargs['size'])
+        return {'status': 'checked', 'reason': 'explicit_quantized_allocation_extent'}
     if str(op) in QUANTIZE_TARGETS:
         check_generation_value(_quantize_extent_source(op, args, kwargs))
         return {'status': 'checked', 'reason': 'shape_preserving_quantization'}

@@ -64,7 +64,7 @@ def test_generation_preflight_blocks_huge_recipe_and_restores_context():
     assert graph.values[outputs[0]].type.shape==(32,)
 
 
-@pytest.mark.parametrize('target,status', [('aten.relu.default','checked'),('aten.nonzero.default','checked'),('aten._empty_affine_quantized.default','unavailable')])
+@pytest.mark.parametrize('target,status', [('aten.relu.default','checked'),('aten.nonzero.default','checked'),('aten._empty_affine_quantized.default','checked')])
 def test_generation_records_preflight_coverage(target,status):
     from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
     from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed

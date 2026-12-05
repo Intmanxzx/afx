@@ -230,8 +230,13 @@ def dynamic_axis_constraints(graph, inputs):
                 union((source, axis), (base, axis))
                 union((base, axis), (node.outputs[0], axis))
             continue
-        if carrier is not None and packet in {'rand', 'randn', 'randint', 'ones', 'zeros'}:
+        if carrier is not None and packet in {'rand', 'randn', 'randint', 'ones', 'zeros',
+                                              '_empty_affine_quantized', '_empty_per_channel_affine_quantized', 'empty_quantized'}:
             name = node.inputs[carrier]
+            if packet == '_empty_per_channel_affine_quantized':
+                b = node.attributes['bindings']
+                for key in ('scales', 'zero_points'):
+                    union((name, b['axis']['literal']), (node.inputs[b[key]['input']], 0))
             for axis in range(len(values[name].type.shape)):
                 union((name, axis), (node.outputs[0], axis))
             continue
