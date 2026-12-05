@@ -4,7 +4,7 @@ Development branch: codex/nnsmith-parameter-generators (AFX and nnsmith).
 
 ## Current local verification (2026-12-05)
 
-At AFX 0994ff4 / nnsmith 74f4b37, the canonical seed replay entry point
+At AFX eeeb62b / nnsmith 74f4b37, the canonical seed replay entry point
 was exercised locally on PyTorch 2.9.1 arm64 CPU. Catalog 2 contains 975
 approved ATen overloads and catalog 1 retains the 368 legacy entries.
 Both use operators.json for ATen identity, display_name and category.
@@ -20,8 +20,17 @@ sweep or a claim of backend support. Two fresh interpreters replayed these
 same 1,950 seeds in opposite orders with different Python hash seeds. The
 1,926 executable cases matched across processes on graph, input, output,
 alias and post-call state digests (8 were nonfinite, not passes). The other
-24 reported local runtime gaps in both processes. Local evidence lives in
-work/ab-validation/canonical-eager-3966ca9-archive-v2 and cross-process-0994ff4.
+24 reported local runtime gaps in both processes. For all 1,926 executable
+cases, the actual graph contained the requested overload, with display name
+and category matching the catalog. Evidence is in the canonical-eager-eeeb62b
+and cross-process-eeeb62b directories under work/ab-validation.
+
+A separate untargeted CPU eager fuzz run (128 seeds per mode, up to five
+sampled nodes) yielded A: 119 passed / 9 unavailable; B: 122 passed /
+5 nonfinite / 1 unavailable. None failed graph construction or replay.
+Only 5 A cases and 13 B cases reused an intermediate as input: these
+counts do not imply that all 256 graphs tested producer-consumer fusion.
+The local records are under work/ab-validation/fuzz-eeeb62b.
 
 The full A/B tests at 3966ca9 had 2,137 passes. An earlier independent CPU
 probe found low-precision fused-SGD momentum outputs inconsistent with the
