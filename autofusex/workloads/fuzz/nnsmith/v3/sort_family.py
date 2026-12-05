@@ -66,6 +66,15 @@ def make_case(seed, target, *, dynamic_sizes=False):
         elif name in {'element', 'test_element'}: args[name] = pick(name, (0., 1., 2.))
         elif name == 'q':
             q = pick('quantile', (0., .25, .5, .75, 1.))
+            if 'Tensor' in typ:
+                # A 1-D q prepends a quantile axis to the reduction output.
+                slices = x.numel() // shape[dim]
+                upper = min(cfg['dim_max'], cfg['max_elem_per_tensor'] // slices)
+                if upper >= cfg['dim_min'] and pick('quantile_vector', (False, True)):
+                    count = generate('quantile_count', seed, target + '/q_length', ParameterContext(len(shape)),
+                                     candidates=range(cfg['dim_min'], upper + 1))
+                    q = [q] + [generate('quantile', seed, target + '/q/' + str(i), ParameterContext(len(shape)),
+                                        candidates=(0., .25, .5, .75, 1.)) for i in range(1, count)]
             args[name] = torch.tensor(q, dtype=dtype) if 'Tensor' in typ else q
         elif name == 'dim': args[name] = dim
         elif name == 'keepdim': args[name] = pick(name, (False, True))

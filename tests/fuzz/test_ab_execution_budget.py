@@ -257,3 +257,39 @@ def test_unique_bounds_cover_real_inverse_and_counts(packet):
     assert torch.equal(values[inverse], x)
     if len(actual) == 3:
         torch.testing.assert_close(actual[2], torch.bincount(inverse.flatten()))
+
+
+@pytest.mark.parametrize('packet', ['quantile','nanquantile'])
+@pytest.mark.parametrize('q', [.5, [0., 1.]])
+@pytest.mark.parametrize('dim', [None, -1, 0])
+@pytest.mark.parametrize('keep', [False, True])
+def test_quantile_budget_shape_matches_real_output(packet, q, dim, keep):
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import _selection_bound
+    x = torch.arange(12.).reshape(3, 4)
+    op = getattr(torch.ops.aten, packet)
+    for overload, quantiles in [(op.default, torch.tensor(q)), (op.scalar, .5)]:
+        args = (x, quantiles, dim, keep)
+        actual = overload(*args)
+        _, shape, dtype = _selection_bound(overload, args, {})
+        assert shape == tuple(actual.shape) and dtype == actual.dtype
+
+
+def test_seed_forces_vector_quantiles_under_budget():
+    import torch
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    cfg = SamplingConfig(dim_min=2, dim_max=6, max_elem_per_tensor=96, max_nodes=1, value_dist_mode='uniform')
+    seed = ABSeed.create(0, dynamic=True, targets=['aten.quantile.default'], sampling=cfg,
+        distributions={'quantile_vector': Distribution('categorical', weights=(0, 1)),
+                       'quantile': Distribution('categorical', weights=(0, 0, 0, 0, 1))})
+    case = generate(seed)
+    b = case.graph.nodes[0].attributes['bindings']
+    for x, q in case.shape_samples:
+        assert q.ndim == 1 and torch.all(q == 1)
+        y, = case.materialize()(x, q)
+        maximum = x.amax(b['dim']['literal'], keepdim=b['keepdim']['literal'])
+        torch.testing.assert_close(y, maximum.expand(q.numel(), *maximum.shape))
+        assert y.numel() <= cfg.max_elem_per_tensor

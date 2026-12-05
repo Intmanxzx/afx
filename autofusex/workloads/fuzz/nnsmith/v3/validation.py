@@ -57,6 +57,25 @@ def _terminal_tuple(node):
 def _selection_bound(target, args, kwargs):
     """Maximum output shape, independent of the selected values."""
     import torch
+    if str(target) in {'aten.quantile.default', 'aten.quantile.scalar',
+                       'aten.nanquantile.default', 'aten.nanquantile.scalar'}:
+        values = {a.name: v for a, v in zip(target._schema.arguments, args)}
+        values.update(kwargs)
+        x, q = values['self'], values['q']
+        dim, keep = values.get('dim'), values.get('keepdim', False)
+        shape = list(x.shape)
+        if dim is None:
+            shape = [1] * x.ndim if keep else []
+        elif x.ndim:
+            if keep:
+                shape[dim] = 1
+            else:
+                del shape[dim]
+        if isinstance(q, torch.Tensor):
+            if q.ndim > 1:
+                raise ValueError('quantile q must be scalar or one-dimensional')
+            shape = list(q.shape) + shape
+        return x, tuple(shape), x.dtype
     if target in (torch.ops.aten.nonzero.default, torch.ops.aten.argwhere.default):
         x = args[0] if args else kwargs['self']
         return x, (x.numel(), x.ndim), torch.int64
