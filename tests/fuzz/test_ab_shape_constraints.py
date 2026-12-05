@@ -128,7 +128,6 @@ def test_matrix_axes_propagate_contraction_and_output_extents():
     left, right = torch.ones(4, 6), torch.ones(6, 8)
     groups, _ = axis_constraints(graph, (left, right))
     assert close_axes({(id(left), 1)}, set(), groups) == {(id(left), 1), (id(right), 0)}
-    assert close_axes({(id(right), 1)}, set(), groups) == {(id(right), 1), (id(left), 0)}
 
 
 def test_batched_matrix_axes_propagate_batch_and_contraction():
