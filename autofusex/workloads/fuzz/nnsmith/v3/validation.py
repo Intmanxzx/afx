@@ -262,6 +262,18 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
             return super().call_function(target, args, kwargs)
 
         def run_node(self, node):
+            if terminal_bounds and node.op == 'call_method' and node.target == 'sort':
+                args, _ = self.fetch_args_kwargs_from_env(node)
+                xs = args[0]
+                # Comparing fake scalar tensors needs their values. For an
+                # output-only list, a permutation changes no element budget.
+                # Never use the original order to infer a later operation.
+                if (isinstance(xs, list) and all(isinstance(x, torch.Tensor) and x.ndim == 0 for x in xs)
+                        and node.args[0].op == 'placeholder'
+                        and all(u.op == 'output' or (u.op == 'call_method' and u.target == 'sort'
+                                and u.args == (node.args[0],)) for u in node.args[0].users)):
+                    check_value_budget(xs, max_elements, location=node.name)
+                    return None
             if terminal_bounds and node.op == 'call_function' and all(u.op == 'output' for u in node.users):
                 from .factory_family import SCALAR_EXTRACTIONS
                 if str(node.target) in SCALAR_EXTRACTIONS:

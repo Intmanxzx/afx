@@ -34,8 +34,9 @@ def make_case(seed, target, *, dynamic_sizes=False):
         return generate(name, seed, target + '/' + name, ParameterContext(2), candidates=choices)
     x = tensor(shape, weight=packet in {'embedding_bag', '_embedding_bag'})
     if packet == 'sort':
-        args = {'self': [tensor(()) for _ in range(rng.randint(2, 5))], 'reverse': pick('reverse', (False, True))}
-        return graph_from_arguments(target, args, allow_mutation=True)
+        args = {'self': [tensor(()) for _ in range(pick('list_length', range(2, 6)))], 'reverse': pick('reverse', (False, True))}
+        return graph_from_arguments(target, args, allow_mutation=True, extent_sources={
+            'reverse': (x, 0, None, x.size(0) - int(args['reverse']))} if dynamic_sizes else None)
     if packet in {'_embedding_bag', 'embedding_bag'}:
         count = rng.randint(1, shape[0])
         indices = torch.randint(shape[0], (count,), generator=gen)

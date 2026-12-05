@@ -73,11 +73,15 @@ def graph_from_arguments(target, arguments, *, allow_mutation=False, scalar_oper
             raise ValueError('missing recipe argument: ' + arg.name)
         if extent_sources and arg.name in extent_sources:
             carrier, axis, scale, offset = extent_sources[arg.name]
-            if str(arg.type) not in ('int', 'number') or value != carrier.size(axis) * scale + offset:
+            predicate = scale is None
+            expected = carrier.size(axis) > offset if predicate else carrier.size(axis) * scale + offset
+            if str(arg.type) not in (('bool',) if predicate else ('int', 'number')) or value != expected:
                 raise ValueError('scalar argument does not match its runtime extent')
             name = 'input_' + str(len(inputs))
             graph.add_input(name, value_type(carrier), aliases(carrier))
-            bindings[arg.name] = dict(size_of=len(inputs), axis=axis, scale=scale, offset=offset)
+            binding = dict(size_of=len(inputs), axis=axis)
+            binding.update(dict(greater_than=offset) if predicate else dict(scale=scale, offset=offset))
+            bindings[arg.name] = binding
             inputs.append(carrier)
             names.append(name)
         elif shape_sources and arg.name in shape_sources:
