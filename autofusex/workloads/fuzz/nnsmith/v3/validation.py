@@ -4,11 +4,25 @@ META_GAPS = {
     'aten._unique.default': 'meta_reports_constant_one_for_data_dependent_extent',
     'aten._empty_affine_quantized.default': 'quantized_meta_dispatch_missing',
     'aten._grouped_mm.default': 'meta_rejects_cpu_supported_fp16',
-    'aten._foreach_addcdiv.Tensor': 'meta_requires_real_cpu_scalars',
-    'aten._foreach_addcmul.Tensor': 'meta_requires_real_cpu_scalars',
     'aten.tensor_split.tensor_indices_or_sections': 'meta_reads_indices_storage',
     'aten.slice_inverse.default': 'fake_alias_cache_assertion',
 }
+
+FOREACH_COEFFICIENTS = {'aten._foreach_addcdiv.Tensor', 'aten._foreach_addcmul.Tensor'}
+
+
+def _foreach_shape_call(op, args, kwargs):
+    """Fake-only shape evaluation: coefficients cannot affect broadcast extents."""
+    import torch
+    bound = {a.name: v for a, v in zip(op._schema.arguments, args)}
+    bound.update(kwargs)
+    lists = [bound[k] for k in ('self', 'tensor1', 'tensor2')]
+    coefficients = bound['scalars']
+    count = len(lists[0])
+    if any(len(xs) != count for xs in lists) or tuple(coefficients.shape) != (count,):
+        raise ValueError('foreach requires one coefficient per tensor triple')
+    packet = getattr(torch.ops.aten, str(op).split('.')[1])
+    return packet.ScalarList, (*lists, [1] * count), {}
 
 
 def check_value_budget(value, max_elements, *, location='input'):
@@ -114,6 +128,8 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False):
 
     class BudgetInterpreter(torch.fx.Interpreter):
         def call_function(self, target, args, kwargs):
+            if terminal_bounds and str(target) in FOREACH_COEFFICIENTS:
+                target, args, kwargs = _foreach_shape_call(target, args, kwargs)
             if terminal_bounds and target == torch.ops.aten.segment_reduce.default:
                 spec = _segment_shape(args, kwargs)
                 if spec is not None:
@@ -251,6 +267,8 @@ def preflight_operator(op, args, kwargs):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_generation_value((args, kwargs))
+    if str(op) in FOREACH_COEFFICIENTS:
+        op, args, kwargs = _foreach_shape_call(op, args, kwargs)
     if op == torch.ops.aten.segment_reduce.default:
         spec = _segment_shape(args, kwargs)
         if spec is not None:

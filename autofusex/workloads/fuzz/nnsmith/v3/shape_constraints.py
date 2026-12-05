@@ -191,6 +191,18 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if node.target in {'aten._foreach_addcdiv.Tensor', 'aten._foreach_addcmul.Tensor'}:
+            b = node.attributes['bindings']
+            fixed.append((node.inputs[b['scalars']['input']], 0))
+            names = [node.inputs[b[key]['input']] for key in ('self', 'tensor1', 'tensor2')]
+            output = node.outputs[0]
+            for i, result in enumerate(values[output].type.elements):
+                for name in names:
+                    shape = values[name].type.elements[i].shape
+                    for axis, extent in enumerate(shape):
+                        if extent != 1:
+                            union(((name, i), axis), ((output, i), len(result.shape) - len(shape) + axis))
+            continue
         if packet == 'masked_scatter':
             b = node.attributes['bindings']
             x, mask, source = (node.inputs[b[key]['input']] for key in ('self', 'mask', 'source'))

@@ -74,7 +74,7 @@ def test_generation_records_preflight_coverage(target,status):
     assert graph.nodes[0].attributes['budget_preflight']['status']==status
 
 
-@pytest.mark.parametrize('target', ['aten._foreach_addcdiv.Tensor','aten._foreach_addcmul.Tensor','aten.tensor_split.tensor_indices_or_sections','aten.slice_inverse.default'])
+@pytest.mark.parametrize('target', ['aten.tensor_split.tensor_indices_or_sections','aten.slice_inverse.default'])
 def test_known_meta_gaps_still_execute_real_kernel(target):
     from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
     from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
