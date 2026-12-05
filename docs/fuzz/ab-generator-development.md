@@ -1383,3 +1383,23 @@ function packet names to the float32/float64 execution domain. A targeted audit
 of 39 special cases then passed 35 before this addition, and the four remaining
 special overloads passed after it. The broader semantic dtype catalog remains
 available through dtype_mode=all.
+
+### 2026-12-05: full regression and executable dtype audit
+
+After the matrix and special-function changes, the complete A/B test selection
+passed: **1926 passed**, 5 warnings, 108.06s. This includes the A/B seed prefix
+compatibility tests and the dynamic matrix tests.
+
+The current direct 975-op audit with three seeds, dim2..16 and budget4096 under
+the default log_scale/all-dtype profile recorded **949 passed, 13 nonfinite and
+13 failed**. The nonfinite rows are finite-input overflow cases in Half or
+related low-precision matrix/foreach/reduction execution under the intentionally
+wide log-scale stress profile. The failed rows are CPU or SparseCPU dispatch
+unavailability already recorded by cpu-dispatch-probe.json, including the
+bottom-level batch norm helpers, dtype matrix overloads, indices_copy,
+fused RMS norm backward and fused dropout.
+
+A second audit using float32 and uniform values recorded **932 passed and 43
+failed**. The 43 rows include integer-only and complex-only dtype domains as
+well as the same unavailable CPU dispatch rows. This is a domain diagnostic and
+is not interpreted as a float32 capability claim for every ATen overload.
