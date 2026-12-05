@@ -84,6 +84,10 @@ def variants(generated):
     equality_groups, sums, pinned = dynamic_axis_constraints(generated.graph, generated.inputs)
     base_sizes = {(id(value), axis): size for group in axis_groups
                   for value in group.values() for axis, size in enumerate(value.shape)}
+    # A sampled (1,) input is not necessarily a structural broadcast axis.
+    # If no non-singleton extent exists, permit expansion from one. Pinned
+    # axes, equality constraints, preflight and actual execution still apply.
+    singleton_only = bool(base_sizes) and max(base_sizes.values()) == 1
     rng = seed.rng('dynamic/shape_candidates')
     # Unconfigured seeds retain the bounded search schedule. Each optional
     # override gets its own stream; legality filtering below is unchanged.
@@ -128,7 +132,8 @@ def variants(generated):
                 else:
                     axis = strategy - 2
                     axes = (axis,) if axis < value.ndim else ()
-                selected.update((id(value), axis) for axis in axes if value.shape[axis] > 1)
+                selected.update((id(value), axis) for axis in axes if value.shape[axis] > 1 or
+                                (singleton_only and not shrink and value.shape[axis] == 1))
                 # No seed values exist to repeat along an empty input axis.
                 fixed.update((id(value), i) for i, size in enumerate(value.shape) if size == 0)
                 fixed.update((id(value), axis) for axis in fixed_axes.get(id(value), ()))

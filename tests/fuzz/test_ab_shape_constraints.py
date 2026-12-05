@@ -431,3 +431,20 @@ def test_configurable_dynamic_candidate_schedule_replays_and_respects_axes():
     assert samples(False,False) == (4,18)
     with pytest.raises(ValueError,match='only 1/2'):
         samples(False,False,max_dim=8)
+
+
+def test_sampled_singleton_extent_is_not_permanently_fixed():
+    import torch
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    cfg = SamplingConfig(dim_min=1, dim_max=32, max_elem_per_tensor=4096, max_nodes=1,
+                         dynamic_variants=2, dtype_mode='all', value_dist_mode='log_scale')
+    seed = ABSeed.create(0, dynamic=True, sampling=cfg, targets=['aten.expm1.default'])
+    generated = generate(seed)
+    (base,), (larger,) = generated.shape_samples
+    assert base.numel() == 1 and larger.ndim == base.ndim and larger.numel() > 1
+    assert larger.numel() <= cfg.max_elem_per_tensor and max(larger.shape) <= cfg.dim_max
+    torch.testing.assert_close(generate(str(seed)).shape_samples, generated.shape_samples, rtol=0, atol=0)
+    for (x,) in generated.shape_samples:
+        torch.testing.assert_close(generated.materialize()(x)[0], torch.expm1(x), equal_nan=True)
