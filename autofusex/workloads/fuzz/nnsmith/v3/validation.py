@@ -206,6 +206,16 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
 
     class BudgetInterpreter(torch.fx.Interpreter):
         def call_function(self, target, args, kwargs):
+            if str(target) in {'aten._reshape_alias.default', 'aten._reshape_alias_copy.default'}:
+                import math
+                b = dict(zip((a.name for a in target._schema.arguments), args), **kwargs)
+                x, size, stride = b['self'], b['size'], b['stride']
+                if (len(size) != len(stride) or any(d < 0 for d in (*size, *stride)) or
+                        math.prod(size) != x.numel()):
+                    raise ValueError('reshape alias requires explicit size/stride and equal numel')
+                last = x.storage_offset() + sum((d - 1) * s for d, s in zip(size, stride))
+                if x.numel() and (last + 1) * x.element_size() > x.untyped_storage().nbytes():
+                    raise ValueError('reshape alias exceeds source storage')
             if terminal_bounds and str(target) == 'aten.slice_inverse.default':
                 return _inverse_view(args, kwargs)
             if terminal_bounds and str(target) == 'aten._grouped_mm.default':

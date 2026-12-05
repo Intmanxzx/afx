@@ -28,7 +28,7 @@ def supports(target):
 
 DYNAMIC_SIZE_TARGETS = {f'aten.{packet}.default' for packet in (
     'view', 'reshape', '_unsafe_view', 'view_copy', 'expand', 'expand_copy', 'broadcast_to',
-    'view_as', 'reshape_as')}
+    'view_as', 'reshape_as', '_reshape_alias', '_reshape_alias_copy')}
 
 
 def make_case(seed, target, *, dynamic_sizes=False):
@@ -86,6 +86,15 @@ def make_case(seed, target, *, dynamic_sizes=False):
     x = tensor(shape); n = shape[dim]; args = {'self': x}
     budget = sampling['max_elem_per_tensor']
     elements = math.prod(shape)
+    if dynamic_sizes and packet in {'_reshape_alias', '_reshape_alias_copy'}:
+        # Unlike reshape, the low-level alias operator cannot infer -1.
+        # Use a real shape/stride source, not a baked initial extent.
+        carrier = torch.zeros(tuple(reversed(shape)), dtype=torch.uint8)
+        args.update(size=list(carrier.shape), stride=list(carrier.stride()))
+        result = graph_from_arguments(target, args, shape_sources={'size': carrier})
+        bindings = result[0].nodes[0].attributes['bindings']
+        bindings['stride'] = {'stride_of': bindings['size']['shape_of']}
+        return result
     if packet in {'view', 'view_copy', 'reshape', '_unsafe_view', '_reshape_alias', '_reshape_alias_copy'}:
         if overload == 'dtype': args['dtype'] = torch.int16 if dtype == torch.float16 else torch.int32
         else:

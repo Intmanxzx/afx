@@ -448,3 +448,25 @@ def test_per_channel_quantize_preflight_rejects_wrong_qparam_extent():
     g.output(g.call_function(torch.ops.aten.quantize_per_channel.default, (x,s,z,1,torch.qint8)))
     with pytest.raises(ValueError, match='parameter extent mismatch'):
         preflight_budget(torch.fx.GraphModule({},g), (torch.ones(2,3), torch.ones(2), torch.zeros(2,dtype=torch.int64)), 6)
+
+
+@pytest.mark.parametrize('packet', ['_reshape_alias','_reshape_alias_copy'])
+def test_reshape_alias_runtime_shape_storage_and_copy_semantics(packet):
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget
+    target = 'aten.'+packet+'.default'
+    cfg = SamplingConfig(dim_min=2, dim_max=8, dynamic_variants=2, max_nodes=1, max_elem_per_tensor=512)
+    g = generate(ABSeed.create(0, dynamic=True, sampling=cfg, targets=[target]))
+    fn = g.materialize()
+    for x, carrier in g.shape_samples:
+        assert tuple(carrier.shape) == tuple(reversed(x.shape))
+        y, = fn(x,carrier)
+        torch.testing.assert_close(y,x.reshape(carrier.shape))
+        assert torch._C._is_alias_of(x,y) == (packet == '_reshape_alias')
+    x = torch.arange(6)
+    carrier = torch.empty_strided((2,3),(12,1))
+    with pytest.raises(ValueError, match='exceeds source storage'):
+        preflight_budget(fn,(x,carrier),512)
