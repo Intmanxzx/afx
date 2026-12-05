@@ -9,6 +9,13 @@ from .parameters import ParameterContext, generate
 SCALARS = {'int': 'int', 'float': 'float', 'bool': 'bool',
            'complex': 'complex', 'number': 'float'}
 
+# The boxed Scalar signature is wider than many underlying math operators
+# (e.g. ordered comparisons and atan2 are real). Do not infer complex
+# support merely from the presence of Scalar in an overload's name.
+COMPLEX_NUMBER_OPS = {'acos','acosh','add','angle','asin','asinh','atan','atanh',
+                      'cos','cosh','exp','log10','mul','neg','sin','sinh','sqrt',
+                      'sub','tan','tanh'}
+
 
 def supports(target):
     args = inspect(target)
@@ -29,8 +36,7 @@ def make_case(seed, target):
     graph = StatefulGraph()
     data, bindings, writes = [], {}, []
 
-    def value_for(typ, stream, argument):
-        scalar_type = SCALARS[typ]
+    def value_for(scalar_type, stream, argument):
         if scalar_type == 'bool':
             return generate('scalar', seed, stream, ParameterContext(0), candidates=(False, True))
         # Domain restrictions are mathematical family rules, not runtime
@@ -54,15 +60,19 @@ def make_case(seed, target):
                              ParameterContext(0), candidates=range(0, 6))
             element_type = ValueType('scalar', SCALARS[inner])
             vt = ValueType('list', elements=(element_type,) * count, element_type=element_type)
-            value = [value_for(inner, target + '/' + arg.name + '/' + str(i), arg.name) for i in range(count)]
+            value = [value_for(SCALARS[inner], target + '/' + arg.name + '/' + str(i), arg.name) for i in range(count)]
             alias = name + '_container'
             graph._add_value(Value(name, vt, (alias,), alias))
             graph.inputs.append(name)
             if arg.alias_info and arg.alias_info.is_write:
                 writes.append(alias)
         else:
-            vt = ValueType('scalar', SCALARS[typ])
-            value = value_for(typ, target + '/' + arg.name, arg.name)
+            kind = SCALARS[typ]
+            if typ == 'number':
+                domain = ('int','float','complex') if packet in COMPLEX_NUMBER_OPS or target == 'aten.log.Scalar' else ('int','float')
+                kind = generate('scalar_kind', seed, target + '/' + arg.name + '/kind', ParameterContext(0), candidates=domain)
+            vt = ValueType('scalar', kind)
+            value = value_for(kind, target + '/' + arg.name, arg.name)
             graph.add_input(name, vt)
         data.append(value)
         bindings[arg.name] = {'input': index}

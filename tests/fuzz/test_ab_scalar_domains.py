@@ -42,3 +42,21 @@ def test_pow_int_to_int_uses_observed_type_for_downstream_scalar_edge():
         operand = torch.ops.aten.pow.int_to_int(a,b)
         assert case.graph.values[edge].type.dtype == type(operand).__name__
         torch.testing.assert_close(case.materialize()(a,b,x)[0], x * operand)
+
+
+@pytest.mark.parametrize('kind,weights', [('int',(1,0,0)),('float',(0,1,0)),('complex',(0,0,1))])
+def test_scalar_kind_policy_reaches_exact_add_overload(kind,weights):
+    import torch
+    from nnsmith.stateful_torch import materialize_fx
+    from autofusex.workloads.fuzz.nnsmith.v3.scalar_family import make_case
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    target = 'aten.add.default'
+    seed = ABSeed.create(3,targets=[target],distributions={'scalar_kind':Distribution('categorical',weights=weights)})
+    g,x,o = make_case(ABSeed.parse(str(seed)),target)
+    assert all(g.values[name].type.dtype == kind for name in g.inputs)
+    assert all(type(v).__name__ == kind for v in x)
+    fn = materialize_fx(g,o)
+    assert any(n.target is torch.ops.aten.add.default for n in fn.graph.nodes)
+    y, = fn(*x)
+    assert type(y).__name__ == kind and y == x[0]+x[1]
