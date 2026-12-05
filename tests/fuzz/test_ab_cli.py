@@ -62,6 +62,17 @@ def test_local_fuzz_sampling_overrides_are_encoded(tmp_path, monkeypatch):
         assert row['status'] == 'passed'
 
 
+def test_local_fuzz_default_keeps_all_dtype_catalog(tmp_path, monkeypatch):
+    from autofusex.workloads.fuzz.nnsmith.v3.local_fuzz import main as fuzz
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    path = tmp_path / 'default-dtypes.jsonl'
+    monkeypatch.setattr(sys, 'argv', ['local_fuzz', '--cases', '1', '--output', str(path),
+                                     '--targets', 'aten.relu.default'])
+    assert fuzz() == 0
+    row = json.loads(path.read_text())
+    assert json.loads(ABSeed.parse(row['seed']).payload)['sampling']['dtype_mode'] == 'all'
+
+
 def test_local_fuzz_nonfinite_is_not_a_pass(tmp_path, monkeypatch, capsys):
     import torch
     from types import SimpleNamespace

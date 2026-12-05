@@ -32,8 +32,11 @@ def main():
     if args.cases < 1: parser.error('cases must be positive')
     import torch
     from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    # Keep the campaign dimensions small, but do not silently narrow the
+    # semantic dtype catalog: all approved dtype domains are the A/B default.
+    # Callers can request float32/mixed explicitly through --sampling.
     config_values = dict(dim_min=1 if args.dynamic else 2, dim_max=32 if args.dynamic else 4,
-                         max_nodes=args.nodes, max_elem_per_tensor=4096, dtype_mode='float32')
+                         max_nodes=args.nodes, max_elem_per_tensor=4096)
     if not args.seed:
         try:
             overrides = json.loads(args.sampling)
