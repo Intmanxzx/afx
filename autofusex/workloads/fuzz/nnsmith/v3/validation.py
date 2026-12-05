@@ -264,7 +264,40 @@ def _check_gather_coordinates(target, args, kwargs, budget):
             raise ValueError('sparse gather coordinates exceed seed element budget')
 
 
-def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_extents=None, terminal_reads=()):
+def _input_scalars(module, inputs):
+    """Read exact scalar operands before fake execution, never through a writer.
+
+    Only walk a proven read-only prefix; even a write to a different named
+    input might change the source through shared storage. No real arithmetic
+    or allocation from the graph is run here.
+    """
+    import torch
+    from .factory_family import SCALAR_EXTRACTIONS
+    views = dict(zip((n for n in module.graph.nodes if n.op == 'placeholder'), inputs))
+    known = {}
+    for node in module.graph.nodes:
+        if node.op == 'placeholder':
+            continue
+        if node.op != 'call_function':
+            break
+        op = str(node.target)
+        if op == 'aten.select.int':
+            if (len(node.args) == 3 and not node.kwargs and node.args[0] in views and
+                    all(type(arg) is int for arg in node.args[1:])):
+                x = views[node.args[0]]
+                if type(x) is torch.Tensor and x.layout == torch.strided:
+                    views[node] = x.select(*node.args[1:])
+        elif op in SCALAR_EXTRACTIONS:
+            arg = node.args[0] if node.args else node.kwargs.get('a')
+            x = views.get(arg)
+            if type(x) is torch.Tensor and x.device.type == 'cpu' and x.numel() == 1:
+                known[node] = node.target(x)
+        elif op not in {'aten.clamp.default', 'aten.relu.default', 'aten.add.Tensor', 'aten.mul.Tensor'}:
+            break
+    return known
+
+
+def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_extents=None, terminal_reads=(), input_scalars=None):
     import torch
     check_value_budget((), max_elements)
 
@@ -315,6 +348,8 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
             return super().call_function(target, args, kwargs)
 
         def run_node(self, node):
+            if terminal_bounds and input_scalars and node in input_scalars:
+                return input_scalars[node]
             if terminal_bounds and node in terminal_reads:
                 return None  # concrete extent checked, no computation consumes the result
             if terminal_bounds and node.op == 'call_method' and node.target == 'sort':
@@ -547,12 +582,13 @@ def preflight_budget(module, inputs, max_elements):
             # checks remain active; dynamic shape generation requires checked.
             return {'status': 'unavailable', 'reason': META_GAPS[str(node.target)]}
     repeat_extents = _input_repeat_counts(module, inputs)
+    input_scalars = _input_scalars(module, inputs)
     mode = FakeTensorMode(allow_non_fake_inputs=False)
     try:
         with mode:
             fake_inputs = tree_map(lambda x: mode.from_tensor(x) if isinstance(x, torch.Tensor) else x, checked_inputs)
             budgeted_interpreter(module, max_elements, terminal_bounds=True, repeat_extents=repeat_extents,
-                                 terminal_reads=terminal_reads)(*fake_inputs)
+                                 terminal_reads=terminal_reads, input_scalars=input_scalars)(*fake_inputs)
         return {'status': 'checked'}
     except (UnsupportedFakeTensorException, UnsupportedOperatorException,
             DynamicOutputShapeException, DataDependentOutputException) as exc:

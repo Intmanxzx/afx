@@ -534,3 +534,28 @@ def test_segment_offsets_checked_before_cpu_dispatch(bounds):
     with generation_budget(8), pytest.raises(ValueError, match='segment offsets'):
         preflight_operator(torch.ops.aten.segment_reduce.default, (torch.ones(3), 'sum'),
                            {'offsets': torch.tensor(bounds), 'axis': 0})
+
+
+def test_selected_scalar_controls_real_preflight_extent():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget
+    class Repeat(torch.nn.Module):
+        def forward(self, data, sizes):
+            length = torch.ops.aten.IntImplicit.default(torch.ops.aten.select.int(sizes, 0, 1))
+            return torch.ops.aten.repeat.default(data, [length])
+    fn = torch.fx.symbolic_trace(Repeat()); data = torch.ones(2)
+    assert preflight_budget(fn, (data,torch.tensor([10,2])), 4)['status'] == 'checked'
+    with pytest.raises(ValueError, match='intermediate tensor.*repeat'):
+        preflight_budget(fn, (data,torch.tensor([2,10])), 4)
+
+
+def test_scalar_preflight_does_not_read_past_possible_alias_write():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget
+    class Module(torch.nn.Module):
+        def forward(self, data, size, alias):
+            torch.ops.aten.fill_.Scalar(alias, 10)
+            return torch.ops.aten.repeat.default(data, [torch.ops.aten.IntImplicit.default(size)])
+    fn = torch.fx.symbolic_trace(Module()); size = torch.tensor(1)
+    assert preflight_budget(fn, (torch.ones(2),size,size), 4)['status'] == 'unavailable'
+    assert size.item() == 1
