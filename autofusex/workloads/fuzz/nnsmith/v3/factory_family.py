@@ -16,7 +16,7 @@ def supports(target):
     return packet in PACKETS or packet.startswith('_cast_')
 
 
-def make_case(seed, target):
+def make_case(seed, target, *, dynamic_sizes=False):
     import torch
     data = json.loads(seed.payload)
     if target not in data['targets'] or not supports(target): raise ValueError('factory not selected')
@@ -63,4 +63,4 @@ def make_case(seed, target):
         if packet in {'to', '_to_copy'}: args['dtype'] = pick('dtype', (torch.float16, torch.float32, torch.int32, torch.int64, torch.bool))
     with torch.random.fork_rng(devices=[]):
         torch.random.default_generator.manual_seed(seed.rng('execution/cpu').getrandbits(63))
-        return graph_from_arguments(target, args)
+        return graph_from_arguments(target, args, shape_sources={'size': x} if dynamic_sizes and 'size' in args else None)

@@ -191,6 +191,12 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        carrier = node.attributes.get('bindings', {}).get('size', {}).get('shape_of')
+        if carrier is not None and packet in {'rand', 'randn', 'randint', 'ones', 'zeros'}:
+            name = node.inputs[carrier]
+            for axis in range(len(values[name].type.shape)):
+                union((name, axis), (node.outputs[0], axis))
+            continue
         if node.target in {'aten._foreach_addcdiv.Tensor', 'aten._foreach_addcmul.Tensor'}:
             b = node.attributes['bindings']
             fixed.append((node.inputs[b['scalars']['input']], 0))

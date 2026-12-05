@@ -41,7 +41,7 @@ def value_type(value, schema_type=None):
     return ValueType('scalar', type(value).__name__)
 
 
-def graph_from_arguments(target, arguments, *, allow_mutation=False, scalar_operands=()):
+def graph_from_arguments(target, arguments, *, allow_mutation=False, scalar_operands=(), shape_sources=None):
     """Bind actual inputs, preserve storage aliases, infer concrete outputs."""
     import torch
     from nnsmith.stateful import StatefulGraph, Value
@@ -71,7 +71,16 @@ def graph_from_arguments(target, arguments, *, allow_mutation=False, scalar_oper
             value = arg.default_value
         else:
             raise ValueError('missing recipe argument: ' + arg.name)
-        if arg.name in scalar_operands or isinstance(value, torch.Tensor) or isinstance(value, list) and (str(arg.type) == 'List[Tensor]' or any(isinstance(v, torch.Tensor) for v in value)):
+        if shape_sources and arg.name in shape_sources:
+            carrier = shape_sources[arg.name]
+            if str(arg.type) != 'List[int]' or tuple(value) != tuple(carrier.shape):
+                raise ValueError('shape argument does not match its tensor source')
+            name = 'input_' + str(len(inputs))
+            graph.add_input(name, value_type(carrier), aliases(carrier))
+            bindings[arg.name] = {'shape_of': len(inputs)}
+            inputs.append(carrier)
+            names.append(name)
+        elif arg.name in scalar_operands or isinstance(value, torch.Tensor) or isinstance(value, list) and (str(arg.type) == 'List[Tensor]' or any(isinstance(v, torch.Tensor) for v in value)):
             name = 'input_' + str(len(inputs))
             alias = aliases(value)
             container = name + '_list' if isinstance(value, list) else None

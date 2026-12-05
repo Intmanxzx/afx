@@ -20,3 +20,26 @@ def test_graph_random_is_seeded_without_changing_global_rng(target):
     replay = run(ABSeed.parse(str(seed)), function, inputs)
     torch.testing.assert_close(result, replay, rtol=0, atol=0)
     assert torch.equal(state2, torch.random.get_rng_state())
+
+
+@pytest.mark.parametrize('packet', ['rand', 'randn', 'randint', 'ones', 'zeros'])
+def test_b_factory_keeps_overload_and_reads_current_shape(packet):
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    target = 'aten.' + packet + '.default'
+    cfg = SamplingConfig(dim_min=2, dim_max=8, max_nodes=1, max_elem_per_tensor=512, dynamic_variants=2)
+    for dynamic in (False, True):
+        seed = ABSeed.create(4, dynamic=dynamic, targets=[target], sampling=cfg)
+        c = generate(seed)
+        node, = c.graph.nodes
+        assert node.target == target
+        assert ('shape_of' if dynamic else 'literal') in node.attributes['bindings']['size']
+        fn = c.materialize()
+        for sample in c.shape_samples:
+            y, = run(seed, fn, sample)
+            if dynamic:
+                x, = sample
+                assert y.shape == x.shape
+                torch.testing.assert_close(run(seed, fn, (torch.zeros_like(x),))[0], y, rtol=0, atol=0)
+            else:
+                assert sample == ()
