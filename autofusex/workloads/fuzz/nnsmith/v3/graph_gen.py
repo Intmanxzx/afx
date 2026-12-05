@@ -84,6 +84,30 @@ def generate(token):
         reused += len(bindings)
         leaves = [name for name in leaves if name not in set(bindings.values())]
         leaves.extend(names[name] for name in outputs)
+    # When a sampled B graph contains only scalar math, the target calls
+    # have no extent to vary. Keep their results observable AND connect one
+    # to a real dynamic tensor operand. This support node is not an extra
+    # random target draw (like the initialization after quantized empty).
+    if seed.dynamic and graph.inputs and all(graph.values[n].type.kind == 'scalar' or
+                            (graph.values[n].type.kind == 'list' and
+                             all(e.kind == 'scalar' for e in graph.values[n].type.elements))
+                            for n in graph.inputs):
+        scalar_leaves = [n for n in leaves if graph.values[n].type.kind == 'scalar']
+        if scalar_leaves:
+            source = seed.rng('dynamic/scalar_consumer/source').choice(scalar_leaves)
+            kind = graph.values[source].type.dtype
+            target = 'aten.mul.Scalar'
+            child = dict(data, random_seed=seed.rng('dynamic/scalar_consumer/seed').getrandbits(64), targets=[target])
+            fragment, values, outputs = make_case(ABSeed(False, canonical(child)), target,
+                                                  scalar_types={kind}, dynamic_sizes=True)
+            node, = fragment.nodes
+            operand = node.inputs[node.attributes['bindings']['other']['input']]
+            names = graph.extend(fragment, 'dynamic_consumer_', {operand:source})
+            for name, value in zip(fragment.inputs, values):
+                if name != operand:
+                    input_values[names[name]] = value
+            leaves.extend(names[n] for n in outputs)
+            reused += 1
     result = GeneratedGraph(seed, graph, tuple(input_values[n] for n in graph.inputs), tuple(leaves), reused)
     result.rejected_connections = rejected
     if seed.dynamic:

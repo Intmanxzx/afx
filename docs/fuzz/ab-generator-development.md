@@ -1446,3 +1446,11 @@ global default the original bounded candidate schedule is used. These weights
 select proposals, not guaranteed output frequencies: broadcast equalities,
 fixed axes, shape bounds, and the element budget still apply. If proposals
 cannot produce enough distinct legal samples, generation fails explicitly.
+
+For B, when every graph input is scalar (or a list of scalars) and there is a
+scalar result, the generator retains that result and connects it to an explicit
+additional aten.mul.Scalar node with a dynamic tensor operand. Target selection
+and max_nodes count sampled operations, not these deterministic supporting
+nodes. This tests a scalar in a dynamic tensor graph; it does not claim that a
+scalar has a dynamic tensor shape. A does not add this consumer. Nonfinite
+results from composed scalar operations remain nonfinite in the audit.

@@ -186,3 +186,23 @@ def test_scalar_union_preserves_producer_type(target, number, dtype):
     for *args, tensor in case.shape_samples:
         scalar = getattr(getattr(torch.ops.aten, packet), overload)(*args)
         torch.testing.assert_close(case.materialize()(*args, tensor)[0], tensor * scalar)
+
+
+@pytest.mark.parametrize('target', ['aten.eq.bool','aten.acos.float','aten.add.int','aten.polar.Scalar_Scalar','aten.sum.int'])
+def test_scalar_only_b_has_real_tensor_consumer_but_a_does_not(target):
+    cfg = SamplingConfig(max_nodes=1, dim_min=2, dim_max=8, dynamic_variants=2, dtype_mode='float32')
+    static = generate(ABSeed.create(6, targets=[target], sampling=cfg))
+    assert [n.target for n in static.graph.nodes] == [target]
+    seed = ABSeed.create(6,dynamic=True,targets=[target],sampling=cfg)
+    g = generate(seed); op, support = g.graph.nodes
+    assert op.target == target and support.target == 'aten.mul.Scalar'
+    assert op.outputs[0] == support.inputs[support.attributes['bindings']['other']['input']]
+    assert g.outputs == (op.outputs[0],support.outputs[0])
+    rebuilt = generate(str(seed))
+    assert g.graph.to_dict() == rebuilt.graph.to_dict()
+    assert len({sample[-1].shape for sample in g.shape_samples}) == 2
+    for sample, replay in zip(g.shape_samples,rebuilt.shape_samples):
+        scalar, tensor = g.materialize()(*sample)
+        assert scalar == getattr(getattr(torch.ops.aten,target.split('.')[1]),target.split('.')[2])(*sample[:-1])
+        torch.testing.assert_close(tensor, sample[-1]*scalar)
+        torch.testing.assert_close((scalar,tensor),rebuilt.materialize()(*replay),rtol=0,atol=0)
