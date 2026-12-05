@@ -47,3 +47,20 @@ def test_equal_shaped_transpose_does_not_imply_axis_identity():
     graph.append('aten.add.Tensor', ('transposed', 'b'), (Value('out', ValueType('tensor', 'float32', (8, 8))),))
     a, b = torch.ones(8, 8), torch.ones(8)
     assert close_axes({(id(b), 0)}, set(), broadcast_groups(graph, (a, b))) == {(id(b), 0)}
+
+
+def test_broadcast_tracks_permuted_axis_even_when_extents_match():
+    import torch
+    from nnsmith.stateful import StatefulGraph, Value, ValueType
+    from autofusex.workloads.fuzz.nnsmith.v3.shape_constraints import broadcast_groups, close_axes
+    for target, literals in [('aten.transpose.int', {'dim0': -1, 'dim1': 0}),
+                             ('aten.permute.default', {'dims': [-1, 0]}), ('aten.t.default', {})]:
+        graph = StatefulGraph()
+        matrix = ValueType('tensor', 'float32', (8, 8))
+        graph.add_input('a', matrix)
+        graph.add_input('b', ValueType('tensor', 'float32', (8,)))
+        graph.append(target, ('a',), (Value('view', matrix),), attributes={
+            'bindings': {name: {'literal': value} for name, value in literals.items()}})
+        graph.append('aten.add.Tensor', ('view', 'b'), (Value('out', matrix),))
+        a, b = torch.ones(8, 8), torch.ones(8)
+        assert close_axes({(id(b), 0)}, set(), broadcast_groups(graph, (a, b))) == {(id(b), 0), (id(a), 0)}

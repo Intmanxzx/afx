@@ -17,6 +17,32 @@ SHAPE_PRESERVING_UNARY = {
 }
 
 
+PERMUTATION_OPS = {'transpose', 'transpose_copy', 'permute', 'permute_copy', 't', 't_copy'}
+
+
+def _output_axes(packet, rank, bindings):
+    """Return the source axis for each output axis, when statically known."""
+    axes = list(range(rank))
+    if packet in SHAPE_PRESERVING_UNARY:
+        return axes
+    if packet in {'t', 't_copy'}:
+        return axes[::-1] if rank <= 2 else None
+    if packet in {'transpose', 'transpose_copy'}:
+        dims = [bindings.get(name, {}).get('literal') for name in ('dim0', 'dim1')]
+        if any(type(dim) is not int or not -rank <= dim < rank for dim in dims):
+            return None
+        left, right = dims
+        axes[left], axes[right] = axes[right], axes[left]
+        return axes
+    dims = bindings.get('dims', {}).get('literal')
+    if not isinstance(dims, (list, tuple)) or len(dims) != rank:
+        return None
+    if any(type(dim) is not int or not -rank <= dim < rank for dim in dims):
+        return None
+    axes = [dim % rank for dim in dims]
+    return axes if len(set(axes)) == rank else None
+
+
 def broadcast_groups(graph, inputs):
     import torch
     from .elementwise_family import BROADCAST_BINARY
@@ -34,16 +60,17 @@ def broadcast_groups(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
-        if packet in SHAPE_PRESERVING_UNARY:
+        if packet in SHAPE_PRESERVING_UNARY or packet in PERMUTATION_OPS:
             tensor_inputs = [name for name in node.inputs if values[name].type.kind == 'tensor']
             tensor_outputs = [name for name in node.outputs if values[name].type.kind == 'tensor']
             if len(tensor_inputs) == len(tensor_outputs) == 1:
                 source, destination = tensor_inputs[0], tensor_outputs[0]
                 shape = values[source].type.shape
-                if shape == values[destination].type.shape:
-                    for axis, size in enumerate(shape):
-                        if size != 1:
-                            union((source, axis), (destination, axis))
+                axes = _output_axes(packet, len(shape), node.attributes.get('bindings', {}))
+                if axes is not None and tuple(shape[i] for i in axes) == values[destination].type.shape:
+                    for output_axis, input_axis in enumerate(axes):
+                        if shape[input_axis] != 1:
+                            union((source, input_axis), (destination, output_axis))
             continue
         if packet not in BROADCAST_BINARY:
             continue
