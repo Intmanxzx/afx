@@ -19,7 +19,8 @@ def make_case(seed, target, *, dynamic_sizes=False):
     data = json.loads(seed.payload)
     if target not in data['targets']: raise ValueError('index extra not selected')
     cfg = data['sampling']; rng = seed.rng(target + '/shape')
-    shape = sample_shape(cfg, rng, rank=2)
+    vector_lookup = dynamic_sizes and target == 'aten.index.list_Tensor'
+    shape = sample_shape(cfg, rng, rank=1 if vector_lookup else 2)
     packet, overload = target.split('.')[1:]
     # List sorting uses ordered scalar comparisons; bag kernels aggregate
     # floating weights. Indexing, slicing and copying do not order values.
@@ -49,6 +50,26 @@ def make_case(seed, target, *, dynamic_sizes=False):
         if packet == '_embedding_bag' or overload == 'padding_idx': args['padding_idx'] = -1
     elif packet in {'index', 'index_put'}:
         if overload == 'list_Tensor':
+            if dynamic_sizes:
+                # List lookup compares tensor values as booleans. Read two
+                # scalar views from a variable-length vector so equality is
+                # well defined even when the input length changes.
+                from nnsmith.stateful import Value
+                vector = x
+                def select(i):
+                    return graph_from_arguments('aten.select.int', {'self': vector, 'dim': 0, 'index': i})
+                graph, inputs, (first,) = select(0)
+                part, _, (out,) = select(-1)
+                last = graph.extend(part, 'last_', {part.inputs[0]: graph.inputs[0]})[out]
+                which = pick('lookup_index', (0, 1))
+                items = [vector[0], vector[-1]]
+                lookup, _, outputs = graph_from_arguments(target, {'self': items, 'el': items[which]})
+                source, needle = lookup.inputs
+                spec = lookup.values[source]
+                xs = Value('elements', spec.type, graph.values[first].aliases + ('list',), 'list')
+                graph.append('prim.ListConstruct', (first, last), (xs,))
+                names = graph.extend(lookup, 'lookup_', {source: xs.name, needle: (first, last)[which]})
+                return graph, inputs, tuple(names[n] for n in outputs)
             items = [tensor(()) for _ in range(3)]
             args = {'self': items, 'el': items[rng.randrange(3)]}
         else:

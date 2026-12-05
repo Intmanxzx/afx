@@ -58,3 +58,18 @@ def test_tensor_list_sort_observes_runtime_direction_and_element_aliases():
             assert [v.data_ptr() for v in result] == [v.data_ptr() for v in expected]
             if fn is fx:  # JIT mutates the boxed list, FX the Python container.
                 assert result is xs
+
+
+@pytest.mark.parametrize('needle', [0, 1])
+def test_dynamic_tensor_list_index_returns_first_equal_value(needle):
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
+    from nnsmith.stateful_torch import materialize_fx, materialize
+    target = 'aten.index.list_Tensor'
+    policy = Distribution('categorical', weights=(1 - needle, needle))
+    seed = ABSeed.create(0, targets=[target], distributions={'lookup_index': policy})
+    graph, _, outputs = make_case(seed, target, dynamic_sizes=True)
+    for fn in (materialize_fx(graph, outputs), materialize(graph, outputs)):
+        for seq in ([1, 2], [4, 0, 4], [6, 0, 0, 2]):
+            expected = seq[0] != seq[-1] and needle == 1
+            assert fn(torch.tensor(seq)) == (int(expected),)

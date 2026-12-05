@@ -276,6 +276,15 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
                     return None
             if terminal_bounds and node.op == 'call_function' and all(u.op == 'output' for u in node.users):
                 from .factory_family import SCALAR_EXTRACTIONS
+                if node.target == torch.ops.aten.index.list_Tensor:
+                    # The terminal return is an int; fake tensors cannot
+                    # answer value equality. Real execution still must find
+                    # the needle. Never substitute an index for a consumer.
+                    args, kwargs = self.fetch_args_kwargs_from_env(node)
+                    xs = args[0] if args else kwargs['self']
+                    needle = args[1] if len(args) > 1 else kwargs['el']
+                    if needle.ndim == 0 and all(x.ndim == 0 for x in xs):
+                        return None
                 if str(node.target) in SCALAR_EXTRACTIONS:
                     args, kwargs = self.fetch_args_kwargs_from_env(node)
                     x = args[0] if args else kwargs['a']
