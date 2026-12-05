@@ -64,6 +64,18 @@ def test_fleet_versions_do_not_substitute_toolkit_or_torch():
 def test_fleet_autofuse_version_prefers_manifest_and_adds_binary():
     from autofusex.execution.environment import backend_versions
     env = {'cann':'9.3', 'graph_autofusion':'9.2.0', 'autofuse_binary':'44aadc1fa519' + '0'*52}
-    assert backend_versions(env)['autofuse'] == '9.2.0+44aadc1fa519'
+    assert backend_versions(env)['autofuse'] == '9.2.0+44a'
     del env['graph_autofusion']
-    assert backend_versions(env)['autofuse'] == '9.3+44aadc1fa519'
+    assert backend_versions(env)['autofuse'] == '9.3+44a'
+
+
+def test_fleet_autofuse_version_adds_binary_mtime_in_beijing_time(monkeypatch):
+    import autofusex.execution.environment as environment
+    seen = []
+    monkeypatch.setattr(environment.time, 'gmtime',
+                        lambda value: seen.append(value) or (2026, 12, 5, 10, 34, 0, 4, 339, 0))
+    env = {'graph_autofusion':'9.2.0', 'autofuse_binary':'68b' + '0'*61,
+           'autofuse_binary_mtime': 1799000000}
+    assert environment.backend_versions(env)['autofuse'] == '9.2.0+68b+202612051034'
+    # 2026-12-05 10:34 Beijing time is 02:34 UTC.
+    assert seen == [1799000000 + 8 * 3600]

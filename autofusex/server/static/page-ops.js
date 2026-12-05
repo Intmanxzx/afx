@@ -21,7 +21,9 @@ PAGES.ops = async (root, params) => {
     el("td", {}, c.afx_version || "—", c.afx_version && data.latest_afx_version && c.afx_version !== data.latest_afx_version ? el("span", { class: "chip warn", style: { marginLeft: "4px" } }, "落后") : null,
       c.target_afx_version && c.update_status ? el("span", { class: "chip info" }, ({queued:"等待升级",running:"升级中",activating:"切换中"})[c.update_status.state] || "升级中") : null,
       c.target_afx_version ? el("span", { class: "chip info", style: { marginLeft: "4px" } }, "→ " + c.target_afx_version) : null),
-    el("td", { class: "small", style: { maxWidth: "180px", whiteSpace: "normal", overflowWrap: "anywhere" } }, [["Autofuse", c.backend_versions?.autofuse], ["TorchNPU", c.backend_versions?.["torch-npu"]], ["TritonNPU", c.backend_versions?.["triton-ascend"] ?? c.backend_versions?.["triton-npu"]]].map(([name, version]) => el("div", {}, name + ": " + (version || "未上报")))),
+    el("td", { class: "small backend-versions", "data-tooltip": "AF = Autofuse（cann + pyautofuse.so sha256 前 3 位 + 更新时间）；Torch = TorchNPU；Triton = TritonNPU" },
+      [["AF", "autofuse"], ["Torch", "torch-npu"], ["Triton", "triton-ascend", "triton-npu"]].map(([name, ...keys]) =>
+        el("div", {}, name + ": " + (keys.map(k => c.backend_versions?.[k]).find(Boolean) || "未上报")))),
     el("td", {}, clientControls(c, data.latest_afx_version, "status")),
     el("td", {}, clientControls(c, data.latest_afx_version, "actions")),
     el("td", { class: "small", "data-tooltip": "客户端主动上报的心跳时间；在线状态按此字段判断" }, c.last_heartbeat_at ? time(c.last_heartbeat_at) : "未收到心跳")
@@ -110,7 +112,7 @@ function clientControls(client, latestVersion, part = null) {
   const state = { running: "运行中", stopped: "已停止" }[client.daemon_state];
   let status = el("span", { class: "chip " + (fresh && client.daemon_state === "running" ? "ok" : "gray"),
     "data-tooltip": client.daemon_state_at ? "状态上报时间：" + time(client.daemon_state_at) : "等待客户端上报任务状态" },
-    state ? (fresh ? state : "上次状态：" + state) : "状态未上报");
+    state || "状态未上报");
   if (client.workload_states?.fuzz && client.workload_states?.retest) {
     const labels = { running: "已开启", stopped: "已停止", stopping: "停止中", error: "异常" };
     status = el("span", {style: {display: "inline-flex", flexDirection: "column", alignItems: "flex-start", gap: "4px"}},
@@ -126,18 +128,20 @@ function clientControls(client, latestVersion, part = null) {
             activity.phase === 'unavailable' ? '复测：无可用后端' : '复测：已开启，空闲');
         }
         return el("span", {class: "chip " + (fresh && value === "running" ? "ok" : "gray")},
-          `${fresh ? "" : "上次状态："}${label}：${name === "retest" && fresh ? ({running: "执行中", waiting_receipt: "等待回执", idle: "已开启，空闲", unknown: "待确认"}[client.retest_activity] || labels[value] || "未知") : labels[value] || "未知"}`);
+          `${label}：${name === "retest" && fresh ? ({running: "执行中", waiting_receipt: "等待回执", idle: "已开启，空闲", unknown: "待确认"}[client.retest_activity] || labels[value] || "未知") : labels[value] || "未知"}`);
       }));
   }
   if (!me || !(isAdmin() || client.mine)) return part === "actions" ? el("span", {}, "—") : status;
-  const actions = el("div", { style: { display: "flex", gap: "4px", flexWrap: "wrap", maxWidth: "145px" } });
+  const column = () => el("div", { style: { display: "flex", flexDirection: "column", gap: "4px", alignItems: "stretch" } });
+  const toggles = column(), maintenance = column();
+  const actions = el("div", { class: "fleet-actions", style: { display: "flex", gap: "4px" } }, toggles, maintenance);
   const supported = !!client.workload_states?.fuzz && !!client.workload_states?.retest;
   for (const [workload, label] of [["fuzz", "fuzz"], ["retest", "复测"]]) {
     const pending = client.workload_controls?.[workload];
     const actual = client.workload_states?.[workload]?.state;
     const running = (pending?.state || actual || client.daemon_state) === "running";
     const state = running ? "stopped" : "running";
-    actions.append(el("button", { class: "mini-btn", disabled: !supported || !!client.target_afx_version || actual === "stopping",
+    toggles.append(el("button", { class: "mini-btn fleet-btn", disabled: !supported || !!client.target_afx_version || actual === "stopping",
       "data-tooltip": !supported ? "客户端需升级后才能独立控制 Fuzz 和复测" : pending ? "指令已下发，等待客户端确认" : "", onclick: async event => {
       const button = event.currentTarget;
       button.disabled = true;
@@ -145,10 +149,10 @@ function clientControls(client, latestVersion, part = null) {
         await api("/api/clients/daemon", { method: "POST", body: { request_key: rkey(), client_id: client.client_id, workload, state } });
         render();
       } catch (err) { button.disabled = false; alert(err.message); }
-    } }, (running ? "停" : "启动") + label));
+    } }, (running ? "停" : "启") + label));
   }
   const canUpgrade = isAdmin() && latestVersion && client.afx_version !== latestVersion && !client.target_afx_version;
-  actions.append(el("button", { class: "mini-btn", disabled: !canUpgrade,
+  maintenance.append(el("button", { class: "mini-btn fleet-btn", disabled: !canUpgrade,
     "data-tooltip": client.target_afx_version ? "正在升级" : !isAdmin() ? "仅管理员可升级" : !latestVersion ? "等待获取最新版本" : client.afx_version === latestVersion ? "已是最新版本" : "", onclick: async event => {
     const button = event.currentTarget;
     if (!confirm(`将客户端 ${client.display_name || client.client_id} 停止后升级到 ${latestVersion}，继续吗？`)) return;
@@ -156,7 +160,7 @@ function clientControls(client, latestVersion, part = null) {
     try { await api("/api/admin/clients/update", { method: "POST", body: { request_key: rkey(), client_ids: [client.client_id] } }); render(); }
     catch (err) { button.disabled = false; alert(err.message); }
   } }, "升级"));
-  if (isAdmin() && !client.online) actions.append(el("button", { class: "danger mini-btn", onclick: async event => {
+  if (isAdmin() && !client.online) maintenance.append(el("button", { class: "danger mini-btn fleet-btn", onclick: async event => {
     if (!confirm(`删除离线客户端 ${client.display_name || client.client_id}？`)) return;
     const button = event.currentTarget;
     button.disabled = true;
