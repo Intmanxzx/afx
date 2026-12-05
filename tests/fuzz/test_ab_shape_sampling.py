@@ -468,3 +468,19 @@ def test_embedding_output_budget_with_independent_index_count():
         assert inputs[1].min()>=0 and inputs[1].max()<4
         rows.add(result.shape[0])
     assert rows=={1,32}
+
+
+@pytest.mark.parametrize('target', ['aten.view_as_complex.default', 'aten.view_as_complex_copy.default'])
+def test_dynamic_complex_view_preserves_pair_axis(target):
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    cfg = SamplingConfig(dim_min=1, dim_max=32, max_nodes=1, max_elem_per_tensor=4096)
+    for number in range(8):
+        graph = generate(ABSeed.create(number, dynamic=True, sampling=cfg, targets=[target]))
+        shapes = set()
+        for x, in graph.shape_samples:
+            assert x.shape[-1] == 2
+            result, = graph.materialize()(x)
+            assert result.is_complex() and result.shape == x.shape[:-1]
+            shapes.add(tuple(x.shape))
+        assert len(shapes) == cfg.dynamic_variants

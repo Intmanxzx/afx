@@ -87,7 +87,8 @@ def variants(generated):
     # A sampled (1,) input is not necessarily a structural broadcast axis.
     # If no non-singleton extent exists, permit expansion from one. Pinned
     # axes, equality constraints, preflight and actual execution still apply.
-    singleton_only = bool(base_sizes) and max(base_sizes.values()) == 1
+    movable_sizes = [size for key, size in base_sizes.items() if key not in pinned]
+    singleton_only = bool(movable_sizes) and max(movable_sizes) == 1
     rng = seed.rng('dynamic/shape_candidates')
     # Unconfigured seeds retain the bounded search schedule. Each optional
     # override gets its own stream; legality filtering below is unchanged.

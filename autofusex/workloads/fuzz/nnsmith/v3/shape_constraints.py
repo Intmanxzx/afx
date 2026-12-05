@@ -191,6 +191,14 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if packet in {'view_as_complex', 'view_as_complex_copy', 'view_as_real', 'view_as_real_copy'}:
+            source, result = node.inputs[0], node.outputs[0]
+            real, complex_value = (source, result) if 'as_complex' in packet else (result, source)
+            rank = len(values[complex_value].type.shape)
+            fixed.append((real, rank))  # The final real axis is the real/imaginary pair.
+            for axis in range(rank):
+                union((real, axis), (complex_value, axis))
+            continue
         if packet == 'arange':
             b = node.attributes['bindings']
             end = b.get('end', {})

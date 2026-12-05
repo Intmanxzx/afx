@@ -28,7 +28,8 @@ def supports(target):
 
 DYNAMIC_SIZE_TARGETS = {f'aten.{packet}.default' for packet in (
     'view', 'reshape', '_unsafe_view', 'view_copy', 'expand', 'expand_copy', 'broadcast_to',
-    'view_as', 'reshape_as', '_reshape_alias', '_reshape_alias_copy')}
+    'view_as', 'reshape_as', '_reshape_alias', '_reshape_alias_copy',
+    'view_as_complex', 'view_as_complex_copy')}
 
 
 def make_case(seed, target, *, dynamic_sizes=False):
@@ -41,7 +42,7 @@ def make_case(seed, target, *, dynamic_sizes=False):
         if not sampling['dim_min'] <= 2 <= sampling['dim_max']:
             raise ValueError('view_as_complex requires input last dimension 2 within seed bounds')
         bounds = dict(sampling, max_elem_per_tensor=sampling['max_elem_per_tensor'] // 2)
-        shape = list(sample_shape(bounds, rng, ranks=(0, 1, 2))) + [2]
+        shape = list(sample_shape(bounds, rng, ranks=(1, 2) if dynamic_sizes else (0, 1, 2))) + [2]
         rank = len(shape)
     elif packet.startswith('view_as_real'):
         bounds = dict(sampling, max_elem_per_tensor=sampling['max_elem_per_tensor'] // 2)
