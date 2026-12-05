@@ -215,7 +215,7 @@ def _input_repeat_counts(module, inputs):
     return known
 
 
-def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_extents=None):
+def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_extents=None, terminal_reads=()):
     import torch
     check_value_budget((), max_elements)
 
@@ -262,6 +262,8 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
             return super().call_function(target, args, kwargs)
 
         def run_node(self, node):
+            if terminal_bounds and node in terminal_reads:
+                return None  # concrete extent checked, no computation consumes the result
             if terminal_bounds and node.op == 'call_method' and node.target == 'sort':
                 args, _ = self.fetch_args_kwargs_from_env(node)
                 xs = args[0]
@@ -376,20 +378,25 @@ def _terminal_quantized_reads(module, inputs, max_elements):
              'aten.q_per_channel_scales.default', 'aten.q_per_channel_zero_points.default',
              'aten.quantized_batch_norm.default'}
     nodes = [n for n in module.graph.nodes if n.op not in ('output', 'placeholder')]
-    if not nodes or any(n.op != 'call_function' or str(n.target) not in reads or
-                        any(i not in placeholders for i in n.all_input_nodes) for n in nodes):
-        return False
+    # A write through an alias could invalidate the original input metadata.
+    if any(n.op != 'call_function' or not isinstance(n.target, torch._ops.OpOverload)
+           or n.target._schema.is_mutable for n in nodes):
+        return set()
+    proven = set()
     for n in nodes:
+        if (str(n.target) not in reads or any(u.op != 'output' for u in n.users)
+                or any(i not in placeholders for i in n.all_input_nodes)):
+            continue
         binding = dict(zip((a.name for a in n.target._schema.arguments), n.args), **n.kwargs)
         args = {k: placeholders.get(v, v) if isinstance(v, torch.fx.Node) else v for k,v in binding.items()}
         src = args[n.target._schema.arguments[0].name]
         tensors = src if isinstance(src, (list,tuple)) else (src,)
         if not all(isinstance(x,torch.Tensor) and x.is_quantized for x in tensors):
-            return False
+            continue
         if str(n.target).startswith('aten.q_per_channel_'):
             # qparams have one element per channel (also on empty tensors).
             if src.qscheme() != torch.per_channel_affine:
-                return False
+                continue
             check_value_budget((src.q_per_channel_scales(), src.q_per_channel_zero_points()), max_elements)
         if str(n.target) == 'aten.quantized_batch_norm.default':
             if src.ndim < 2 or any(args.get(k) is not None and tuple(args[k].shape) != (src.shape[1],)
@@ -397,7 +404,8 @@ def _terminal_quantized_reads(module, inputs, max_elements):
                 raise ValueError('quantized batch norm channel extent mismatch')
         # Dequantization, int_repr and batch_norm preserve input extents.
         check_value_budget(src, max_elements)
-    return True
+        proven.add(n)
+    return proven
 
 
 def _initialized_allocation_budget(module, inputs, max_elements):
@@ -453,8 +461,12 @@ def preflight_budget(module, inputs, max_elements):
     check_value_budget(inputs, max_elements)
     if _initialized_allocation_budget(module, inputs, max_elements):
         return {'status': 'checked'}
-    if _terminal_quantized_reads(module, inputs, max_elements):
-        return {'status': 'checked'}
+    terminal_reads = _terminal_quantized_reads(module, inputs, max_elements)
+    placeholders = [n for n in module.graph.nodes if n.op == 'placeholder']
+    if len(placeholders) != len(inputs):
+        raise ValueError('preflight input arity mismatch')
+    checked_inputs = tuple(None if n.users and set(n.users) <= terminal_reads else v
+                           for n, v in zip(placeholders, inputs))
     for node in module.graph.nodes:
         if node.op == 'call_function' and str(node.target) in META_GAPS:
             if str(node.target) in UNIQUE_TARGETS and _terminal_tuple(node):
@@ -466,8 +478,9 @@ def preflight_budget(module, inputs, max_elements):
     mode = FakeTensorMode(allow_non_fake_inputs=False)
     try:
         with mode:
-            fake_inputs = tree_map(lambda x: mode.from_tensor(x) if isinstance(x, torch.Tensor) else x, inputs)
-            budgeted_interpreter(module, max_elements, terminal_bounds=True, repeat_extents=repeat_extents)(*fake_inputs)
+            fake_inputs = tree_map(lambda x: mode.from_tensor(x) if isinstance(x, torch.Tensor) else x, checked_inputs)
+            budgeted_interpreter(module, max_elements, terminal_bounds=True, repeat_extents=repeat_extents,
+                                 terminal_reads=terminal_reads)(*fake_inputs)
         return {'status': 'checked'}
     except (UnsupportedFakeTensorException, UnsupportedOperatorException,
             DynamicOutputShapeException, DataDependentOutputException) as exc:

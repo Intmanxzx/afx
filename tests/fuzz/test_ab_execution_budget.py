@@ -482,3 +482,17 @@ def test_fused_dropout_budget_independent_of_keep_probability(p):
         assert preflight_operator(op, (), {'self': x, 'p': p})['status'] == 'checked'
     with generation_budget(5), pytest.raises(ValueError, match='exceeds'):
         preflight_operator(op, (x, p), {})
+
+
+def test_quantized_terminal_branch_does_not_mask_other_allocations():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget
+    class Module(torch.nn.Module):
+        def forward(self, q, x):
+            return (torch.ops.aten.int_repr.default(q),
+                    torch.ops.aten.sum.default(torch.ops.aten.repeat.default(x, [3])))
+    graph = torch.fx.symbolic_trace(Module())
+    inputs = (torch.quantize_per_tensor(torch.ones(2), .25, 0, torch.qint8), torch.ones(2))
+    assert preflight_budget(graph, inputs, 6)['status'] == 'checked'
+    with pytest.raises(ValueError, match='intermediate tensor.*repeat'):
+        preflight_budget(graph, inputs, 5)
