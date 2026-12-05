@@ -6,6 +6,23 @@
 - [ATen CSV 初筛](aten_op_list.csv)：可手动填写支持计划，附 Inductor/LLM/推荐模型范围建议；[筛选口径与统计](aten_op_screening.md)。
 
 公共客户端配置、升级、服务端和运维文档见[平台文档索引](../README.md)。
+
+## A/B：本地构图与 seed 回放
+
+在两个仓库的 `codex/nnsmith-parameter-generators` 分支上运行，确保当前 Python 实际导入的是该分支的 nnsmith。旧 E/F 的生成和回放入口不变。下面只用本机 CPU，不提交平台任务。
+
+```bash
+seed=$(afx fuzz ab seed --dynamic --random-seed 7 --targets aten.sum.dim_IntList \
+  --sampling '{"max_nodes":1,"dim_min":2,"dim_max":8,"max_elem_per_tensor":512}' \
+  --distributions '{"axes_sign":{"kind":"categorical","weights":[0,1,0]},"keepdim":{"kind":"boundary_weighted","boundary_probability":0.8}}')
+afx fuzz ab inspect "$seed"
+afx fuzz ab replay "$seed"
+```
+
+这里 `axes_sign` 的三个候选依次是正轴、负轴和混合轴；示例固定使用负轴，具体轴仍由 seed 抽样。`--dynamic` 生成 B seed；去掉它生成 A seed。不传 `--targets` 时从全部 975 个候选 overload 中抽样，不代表每个图将包含全部算子。复现时保存完整的 `A-…` 或 `B-…` 即可，不需要另存输入张量或参数表；重建时应使用相同版本的生成器和运行时。
+
+测试报告将通过、非有限结果、运行时不可用和其他失败分别统计。全目录逐 op 运行结果和随机多算子图结果是两种不同证据；CPU eager/Inductor 结果都不是 NPU/ASCIR 验证。
+
 # 复跑诊断产物
 
 开启 `--dump` 后，staged replay 和复测的产物统一保存在：
