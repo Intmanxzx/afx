@@ -192,6 +192,19 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if packet in {'glu_backward', 'glu_backward_jvp', 'glu_jvp'}:
+            b = node.attributes['bindings']
+            tensors = {k: node.inputs[v['input']] for k, v in b.items() if 'input' in v}
+            x = tensors.get('self', tensors.get('x'))
+            half = next(tensors[k] for k in ('grad_output', 'grad_glu', 'glu') if k in tensors)
+            rank = len(values[x].type.shape)
+            axis = b['dim']['literal'] % rank
+            for k, name in tensors.items():
+                for i in range(rank):
+                    ref = half if i == axis and k in {'grad_output', 'grad_glu', 'dgrad_glu', 'glu'} else x
+                    union((name, i), (ref, i))
+            sums.append(((x, axis), [(half, axis), (half, axis)]))
+            continue
         if node.target in OBSERVER_OPS:
             b = node.attributes['bindings']
             x = node.inputs[b['self']['input']]

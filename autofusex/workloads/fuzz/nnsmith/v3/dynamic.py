@@ -95,6 +95,10 @@ def variants(generated):
     # axes, equality constraints, preflight and actual execution still apply.
     movable_sizes = [size for key, size in base_sizes.items() if key not in pinned]
     singleton_only = bool(movable_sizes) and max(movable_sizes) == 1
+    # A half-width gradient of one is not a broadcast singleton. Its full
+    # gate can grow only if the source of the doubled-extent equation grows.
+    doubled_sources = {key for _, terms in sums if len(terms) == 2 and terms[0] == terms[1]
+                       for key in terms[0]}
     rng = seed.rng('dynamic/shape_candidates')
     # Unconfigured seeds retain the bounded search schedule. Each optional
     # override gets its own stream; legality filtering below is unchanged.
@@ -140,7 +144,8 @@ def variants(generated):
                     axis = strategy - 2
                     axes = (axis,) if axis < value.ndim else ()
                 selected.update((id(value), axis) for axis in axes if value.shape[axis] > 1 or
-                                (singleton_only and not shrink and value.shape[axis] == 1))
+                                ((singleton_only or (id(value), axis) in doubled_sources)
+                                 and not shrink and value.shape[axis] == 1))
                 # No seed values exist to repeat along an empty input axis.
                 fixed.update((id(value), i) for i, size in enumerate(value.shape) if size == 0)
                 fixed.update((id(value), axis) for axis in fixed_axes.get(id(value), ()))

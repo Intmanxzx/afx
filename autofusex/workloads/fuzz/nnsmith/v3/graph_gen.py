@@ -37,7 +37,10 @@ def generate(token):
     for index in range(count):
         target = seed.policy('operator').choose(rng, targets, boundaries=(targets[0], targets[-1]))
         child = dict(data, random_seed=seed.rng(f'node/{index}/seed').getrandbits(64), targets=[target])
-        options = dict(dynamic_sizes=True, reserve_dynamic_axis=index == 0) if seed.dynamic else {}
+        # Earlier scalar-only fragments do not supply a dynamic tensor axis.
+        # The first actual tensor split must still reserve a non-section axis.
+        need_axis = seed.dynamic and not any(graph.values[n].type.kind == 'tensor' for n in graph.inputs)
+        options = dict(dynamic_sizes=True, reserve_dynamic_axis=need_axis) if seed.dynamic else {}
         scalar_types = {graph.values[n].type.dtype for n in leaves if graph.values[n].type.kind == 'scalar'}
         if scalar_types:
             options['scalar_types'] = scalar_types
