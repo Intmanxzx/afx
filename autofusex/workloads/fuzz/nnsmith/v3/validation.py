@@ -27,6 +27,33 @@ def check_value_budget(value, max_elements, *, location='input'):
             check_value_budget(child, max_elements, location=f'{location}[{key!r}]')
 
 
+UNIQUE_TARGETS = {'aten._unique.default', 'aten._unique2.default', 'aten.unique_dim.default',
+                  'aten.unique_consecutive.default', 'aten.unique_dim_consecutive.default'}
+
+
+def _unique_bounds(op, args, kwargs):
+    """Per-result worst cases; independent of tie pattern and return flags."""
+    import torch
+    values = {a.name: v for a, v in zip(op._schema.arguments, args)}
+    values.update(kwargs)
+    x, dim = values['self'], values.get('dim')
+    if dim is None:
+        entries = x.numel()
+        shapes = [(entries,), tuple(x.shape)]
+    else:
+        entries = x.size(dim)
+        shapes = [tuple(x.shape), (entries,)]
+    if len(op._schema.returns) == 3:
+        shapes.append((entries,))
+    return [(x, s, x.dtype if i == 0 else torch.int64) for i, s in enumerate(shapes)]
+
+
+def _terminal_tuple(node):
+    import operator
+    return all(u.op == 'output' or (u.op == 'call_function' and u.target is operator.getitem
+               and type(u.args[1]) is int and all(v.op == 'output' for v in u.users)) for u in node.users)
+
+
 def _selection_bound(target, args, kwargs):
     """Maximum output shape, independent of the selected values."""
     import torch
@@ -58,6 +85,14 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False):
             return super().call_function(target, args, kwargs)
 
         def run_node(self, node):
+            if (terminal_bounds and node.op == 'call_function' and str(node.target) in UNIQUE_TARGETS
+                    and _terminal_tuple(node)):
+                import math
+                args, kwargs = self.fetch_args_kwargs_from_env(node)
+                bounds = _unique_bounds(node.target, args, kwargs)
+                if any(math.prod(shape) > max_elements for _, shape, _ in bounds):
+                    raise ValueError('unique output bound exceeds seed element budget')
+                return tuple(x.new_empty(shape, dtype=dtype) for x, shape, dtype in bounds)
             # The bound is not an exact shape. Never pass it to consumers:
             # subsequent shape arithmetic need not be monotone.
             if terminal_bounds and node.op == 'call_function' and all(u.op == 'output' for u in node.users):
@@ -96,6 +131,8 @@ def preflight_budget(module, inputs, max_elements):
     check_value_budget(inputs, max_elements)
     for node in module.graph.nodes:
         if node.op == 'call_function' and str(node.target) in META_GAPS:
+            if str(node.target) in UNIQUE_TARGETS and _terminal_tuple(node):
+                continue
             # Explicitly unavailable, never a safety proof. Runtime budget
             # checks remain active; dynamic shape generation requires checked.
             return {'status': 'unavailable', 'reason': META_GAPS[str(node.target)]}
@@ -160,6 +197,10 @@ def preflight_operator(op, args, kwargs):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_generation_value((args, kwargs))
+    if str(op) in UNIQUE_TARGETS:
+        for _, shape, _ in _unique_bounds(op, args, kwargs):
+            check_generation_shape(shape)
+        return {'status': 'checked', 'reason': 'unique_output_upper_bounds'}
     bound = _selection_bound(op, args, kwargs)
     if bound is not None:
         check_generation_shape(bound[1])

@@ -110,14 +110,19 @@ def test_unique_incorrect_meta_extent_is_not_a_safety_proof():
     assert op(x, False, True)[0].numel() == 5
     with generation_budget(16):
         report = preflight_operator(op, (x, False, True), {})
-    assert report['status'] == 'unavailable'
-    assert 'constant_one' in report['reason']
+    assert report == {'status': 'checked', 'reason': 'unique_output_upper_bounds'}
     graph = torch.fx.Graph()
     value = graph.placeholder('value')
     result = graph.call_function(op, (value, False, True))
-    graph.output(result)
+    import operator
+    values = graph.call_function(operator.getitem, (result, 0))
+    out = graph.output(values)
     module = torch.fx.GraphModule({}, graph)
-    assert preflight_budget(module, (x,), 16) == report
+    assert preflight_budget(module, (x,), 16)['status'] == 'checked'
+    with graph.inserting_before(out):
+        clone = graph.call_function(torch.ops.aten.clone.default, (values,))
+    out.args = (clone,)
+    assert 'constant_one' in preflight_budget(torch.fx.GraphModule({}, graph), (x,), 16)['reason']
 
 
 def test_known_meta_gap_does_not_hide_oversized_inputs():
@@ -232,3 +237,23 @@ def test_terminal_selection_bound_is_not_a_downstream_shape(name):
         consumer = g.call_function(torch.ops.aten.clone.default, (selected,))
     out.args = (consumer,)
     assert preflight_budget(torch.fx.GraphModule({}, g), inputs, 8)['status'] == 'unavailable'
+
+
+@pytest.mark.parametrize('packet', ['_unique', '_unique2', 'unique_dim', 'unique_consecutive', 'unique_dim_consecutive'])
+def test_unique_bounds_cover_real_inverse_and_counts(packet):
+    import math
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import _unique_bounds
+    op = getattr(torch.ops.aten, packet).default
+    x = torch.tensor([[1, 0], [1, 0], [2, 0], [1, 0]])
+    kwargs = {a.name: True for a in op._schema.arguments if a.name.startswith('return_')}
+    if any(a.name == 'dim' for a in op._schema.arguments):
+        kwargs['dim'] = -2
+    actual = op(x, **kwargs)
+    bounds = _unique_bounds(op, (x,), kwargs)
+    for result, (_, shape, dtype) in zip(actual, bounds):
+        assert result.numel() <= math.prod(shape) and result.dtype == dtype
+    values, inverse = actual[:2]
+    assert torch.equal(values[inverse], x)
+    if len(actual) == 3:
+        torch.testing.assert_close(actual[2], torch.bincount(inverse.flatten()))
