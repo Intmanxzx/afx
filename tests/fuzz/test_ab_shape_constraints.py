@@ -350,8 +350,8 @@ def test_dynamic_segment_partition_each_prefix_row(use_offsets):
             assert torch.all(lengths.sum(-1) == data.shape[axis])
             import itertools
             for prefix in itertools.product(*(range(n) for n in data.shape[:axis])):
-                cut = int(lengths[prefix][0]); row = data[prefix]
-                expected = torch.stack((row[:cut].sum(0), row[cut:].sum(0)))
+                row = data[prefix]
+                expected = torch.stack([part.sum(0) for part in row.split(lengths[prefix].tolist())])
                 torch.testing.assert_close(y[prefix], expected + 1)
     assert {0, 1} <= axes
 
@@ -453,3 +453,25 @@ def test_sampled_singleton_extent_is_not_permanently_fixed():
     torch.testing.assert_close(generate(str(seed)).shape_samples, generated.shape_samples, rtol=0, atol=0)
     for (x,) in generated.shape_samples:
         torch.testing.assert_close(generated.materialize()(x)[0], torch.expm1(x), equal_nan=True)
+
+
+def test_static_segment_count_extremes_fit_both_tensor_budgets():
+    import torch
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
+    from nnsmith.stateful_torch import materialize_fx
+    target = 'aten.segment_reduce.default'
+    cfg = SamplingConfig(dim_min=4, dim_max=4, max_elem_per_tensor=64, dtype_mode='float32')
+    for i in range(6):
+        seed = ABSeed.create(i, sampling=cfg, targets=[target], distributions={
+            'segment_count': Distribution('boundary_weighted', boundary_probability=1)})
+        g, (x, partition), outs = make_case(seed,target)
+        b = g.nodes[0].attributes['bindings']; axis = b['axis']['literal']
+        offset = int('input' in b['offsets'])
+        from math import prod
+        limit = min(64 // (x.numel() // x.size(axis)), 64 // prod(x.shape[:axis]) - offset)
+        y, = materialize_fx(g,outs)(x,partition)
+        assert y.shape[axis] == partition.shape[-1] - offset
+        assert y.shape[axis] in (1,limit) and max(y.numel(),partition.numel()) <= 64

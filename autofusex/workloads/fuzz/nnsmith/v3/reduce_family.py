@@ -49,13 +49,35 @@ def make_case(seed, target, *, dynamic_sizes=False):
     if segment:
         # lengths has the data prefix followed by the segment count. Each
         # row partitions the corresponding reduction axis independently.
-        axes = [i for i in range(rank) if math.prod(shape) // shape[i] * 2 <= cfg['max_elem_per_tensor']]
-        segment_axis = pick('segment_axis', axes)
+        segment_axis = pick('segment_axis', range(rank))
         prefix = shape[:segment_axis]
-        formats = ('lengths', 'offsets') if 3 * math.prod(prefix) <= cfg['max_elem_per_tensor'] else ('lengths',)
+        budget = cfg['max_elem_per_tensor']
+        def counts(offset):
+            limit = min(budget // (math.prod(shape) // shape[segment_axis]),
+                        budget // math.prod(prefix) - offset)
+            if not dynamic_sizes:
+                return range(1, limit + 1)
+            # B replays the partition as a tensor input. Non-singleton
+            # extents must be inside the seed bounds, including its sentinel.
+            upper = min(limit, cfg['dim_max'] - offset)
+            lower = max(1, cfg['dim_min'] - offset)
+            if lower > upper and not offset:
+                return range(1, 2)  # structural singleton
+            return range(lower, upper + 1)
+        formats = ('lengths', 'offsets') if counts(1) else ('lengths',)
         segment_format = pick('segment_format', formats)
         extent = shape[segment_axis]
-        cuts = torch.randint(0, extent + 1, prefix, generator=generator)
+        segments = pick('segment_count', counts(int(segment_format == 'offsets')))
+        # Sorted interior cuts may coincide, including at the endpoints.
+        # Construct lengths without an extra S+1 intermediate when the
+        # lengths representation already occupies the full prefix budget.
+        cuts = torch.randint(0, extent + 1, (*prefix, segments - 1), generator=generator).sort(-1).values
+        if segment_format == 'offsets':
+            partition = torch.cat((cuts.new_zeros((*prefix, 1)), cuts, cuts.new_full((*prefix, 1), extent)), -1)
+        elif segments == 1:
+            partition = cuts.new_full((*prefix, 1), extent)
+        else:
+            partition = torch.cat((cuts[..., :1], cuts.diff(dim=-1), extent - cuts[..., -1:]), -1)
     args = {}
     for a in inspect(target):
         name, typ = a.name, a.type_name
@@ -101,8 +123,7 @@ def make_case(seed, target, *, dynamic_sizes=False):
             if name == 'axis': args[name] = segment_axis
             elif name == 'reduce': args[name] = pick('reduce', ('sum', 'mean', 'max', 'min', 'prod'))
             elif name == segment_format:
-                args[name] = (torch.stack((cuts, extent - cuts), dim=-1) if name == 'lengths' else
-                              torch.stack((torch.zeros_like(cuts), cuts, torch.full_like(cuts, extent)), dim=-1))
+                args[name] = partition
             elif name == 'initial': args[name] = pick('segment_initial', (None, -1., 0., 1.))
         elif not a.has_default:
             raise ValueError('unbound reduce parameter: ' + name)
