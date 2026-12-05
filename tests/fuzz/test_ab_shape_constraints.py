@@ -114,3 +114,33 @@ def test_dynamic_cat_bias_tracks_sum_of_odd_lengths():
         assert sum(part.numel() for part in parts) == bias.numel()
         actual, = case.materialize()(parts, bias)
         torch.testing.assert_close(actual, torch.cat(parts) + bias)
+
+
+def test_matrix_axes_propagate_contraction_and_output_extents():
+    import torch
+    from nnsmith.stateful import StatefulGraph, Value, ValueType
+    from autofusex.workloads.fuzz.nnsmith.v3.shape_constraints import axis_constraints, close_axes
+    graph = StatefulGraph()
+    graph.add_input('left', ValueType('tensor', 'float32', (4, 6)))
+    graph.add_input('right', ValueType('tensor', 'float32', (6, 8)))
+    graph.append('aten.mm.default', ('left', 'right'),
+                 (Value('out', ValueType('tensor', 'float32', (4, 8))),))
+    left, right = torch.ones(4, 6), torch.ones(6, 8)
+    groups, _ = axis_constraints(graph, (left, right))
+    assert close_axes({(id(left), 1)}, set(), groups) == {(id(left), 1), (id(right), 0)}
+    assert close_axes({(id(right), 1)}, set(), groups) == {(id(right), 1), (id(left), 0)}
+
+
+def test_batched_matrix_axes_propagate_batch_and_contraction():
+    import torch
+    from nnsmith.stateful import StatefulGraph, Value, ValueType
+    from autofusex.workloads.fuzz.nnsmith.v3.shape_constraints import axis_constraints, close_axes
+    graph = StatefulGraph()
+    for name, shape in [('left', (3, 4, 6)), ('right', (3, 6, 8))]:
+        graph.add_input(name, ValueType('tensor', 'float32', shape))
+    graph.append('aten.bmm.default', ('left', 'right'),
+                 (Value('out', ValueType('tensor', 'float32', (3, 4, 8))),))
+    left, right = torch.ones(3, 4, 6), torch.ones(3, 6, 8)
+    groups, _ = axis_constraints(graph, (left, right))
+    assert close_axes({(id(left), 0)}, set(), groups) == {(id(left), 0), (id(right), 0)}
+    assert close_axes({(id(left), 2)}, set(), groups) == {(id(left), 2), (id(right), 1)}

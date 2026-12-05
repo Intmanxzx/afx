@@ -22,6 +22,62 @@ PERMUTATION_OPS = {'transpose', 'transpose_copy', 'permute', 'permute_copy', 't'
 LIST_SPLITS = {'split', 'split_copy', 'split_with_sizes', 'split_with_sizes_copy',
                'unsafe_split', 'unsafe_split_with_sizes', 'chunk', 'unsafe_chunk', 'tensor_split'}
 
+MATRIX_PACKETS = {'matmul', 'mm', 'bmm', 'addmm', 'addbmm', 'baddbmm',
+                  'mv', 'addmv', 'addr', 'linear', 'bilinear', 'einsum'}
+
+
+def _matrix_axis_pairs(node, values, packet):
+    tensors = [name for name in node.inputs if values[name].type.kind == 'tensor']
+    output = next((name for name in node.outputs if values[name].type.kind == 'tensor'), None)
+    if output is None or len(tensors) < 2:
+        return
+    out_shape = values[output].type.shape
+    if packet in {'matmul', 'mm', 'bmm'}:
+        left, right = tensors[:2]
+    elif packet in {'addmm', 'addbmm', 'baddbmm'}:
+        left, right = tensors[-2:]
+    elif packet in {'mv', 'addmv'}:
+        left, right = tensors[-2:]
+    elif packet == 'addr':
+        left, right = tensors[-2:]
+    elif packet == 'linear':
+        left, right = tensors[:2]
+    elif packet == 'bilinear':
+        left, right = tensors[:2]
+    else:
+        return
+    left_shape = values[left].type.shape
+    right_shape = values[right].type.shape
+    if packet in {'mv', 'addmv'} and len(left_shape) == 2 and len(right_shape) == 1:
+        if len(out_shape) == 1:
+            yield (left, 0), (output, 0)
+        yield (left, 1), (right, 0)
+        return
+    if packet == 'addr' and len(left_shape) == 1 and len(right_shape) == 1:
+        yield (left, 0), (output, 0)
+        yield (right, 0), (output, 1)
+        return
+    if len(left_shape) < 2 or len(right_shape) < 2:
+        return
+    left_k, right_k = len(left_shape) - 1, len(right_shape) - 2
+    if left_shape[left_k] == right_shape[right_k]:
+        yield (left, left_k), (right, right_k)
+    if len(out_shape) >= 1 and left_shape[-2] == out_shape[-2 if len(out_shape) >= 2 else -1]:
+        yield (left, len(left_shape) - 2), (output, len(out_shape) - 2 if len(out_shape) >= 2 else 0)
+    if len(out_shape) >= 1 and right_shape[-1] == out_shape[-1]:
+        yield (right, len(right_shape) - 1), (output, len(out_shape) - 1)
+    batch_rank = min(len(left_shape), len(right_shape), len(out_shape)) - 2
+    for offset in range(1, batch_rank + 1):
+        left_axis = len(left_shape) - 2 - offset
+        right_axis = len(right_shape) - 2 - offset
+        out_axis = len(out_shape) - 2 - offset
+        if left_shape[left_axis] != 1 and right_shape[right_axis] != 1:
+            yield (left, left_axis), (right, right_axis)
+        if left_shape[left_axis] != 1 and left_shape[left_axis] == out_shape[out_axis]:
+            yield (left, left_axis), (output, out_axis)
+        if right_shape[right_axis] != 1 and right_shape[right_axis] == out_shape[out_axis]:
+            yield (right, right_axis), (output, out_axis)
+
 
 def _list_axis_pairs(node, values, packet):
     """Relate tensor-list member axes across cat/stack/split boundaries."""
@@ -99,6 +155,10 @@ def axis_constraints(graph, inputs):
                         m.kind == 'tensor' and len(m.shape) == rank for m in members):
                     axis = dim % rank
                     sums.append(((output, axis), [((source, i), axis) for i in range(len(members))]))
+            continue
+        if packet in MATRIX_PACKETS:
+            for left, right in _matrix_axis_pairs(node, values, packet):
+                union(left, right)
             continue
         if packet in SHAPE_PRESERVING_UNARY or packet in PERMUTATION_OPS:
             tensor_inputs = [name for name in node.inputs if values[name].type.kind == 'tensor']
