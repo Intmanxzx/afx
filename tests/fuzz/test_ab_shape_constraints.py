@@ -262,3 +262,27 @@ def test_view_as_dynamic_carrier_and_storage_alias():
             assert tuple(other.shape) == tuple(reversed(x.shape)) == tuple(result.shape)
             assert result.untyped_storage()._cdata == x.untyped_storage()._cdata
             assert other.untyped_storage()._cdata != x.untyped_storage()._cdata
+
+
+def test_embedding_dynamic_indices_and_width_map_to_result_axes():
+    import torch
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.nnsmith.v3.shape_constraints import broadcast_groups, close_axes
+    from autofusex.workloads.fuzz.nnsmith.v3.tensor_family import graph_from_arguments
+    cfg = SamplingConfig(dim_min=2, dim_max=8, max_elem_per_tensor=512, max_nodes=1, dynamic_variants=2)
+    case = generate(ABSeed.create(0, dynamic=True, sampling=cfg, targets=['aten.embedding.default']))
+    for w, idx in case.shape_samples:
+        assert cfg.dim_min <= idx.numel() <= cfg.dim_max
+        torch.testing.assert_close(case.materialize()(w, idx)[0], w[idx])
+    # A rank-two lookup has (query_batch, query_length, embedding_width),
+    # not a leading vocabulary axis, even if the extents happen to match.
+    w, idx = torch.randn(4, 4), torch.zeros((4, 4), dtype=torch.long)
+    g, _, out = graph_from_arguments('aten.embedding.default', {'weight': w, 'indices': idx})
+    bias = torch.zeros(4, 4, 4)
+    add, _, _ = graph_from_arguments('aten.add.Tensor', {'self': w[idx], 'other': bias})
+    g.extend(add, 'add_', {add.inputs[0]: out[0]})
+    groups = broadcast_groups(g, (w, idx, bias))
+    for axis, source in enumerate(((idx, 0), (idx, 1), (w, 1))):
+        assert close_axes({(id(bias), axis)}, set(), groups) == {(id(bias), axis), (id(source[0]), source[1])}

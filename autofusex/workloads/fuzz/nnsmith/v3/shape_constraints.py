@@ -191,6 +191,15 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if packet == 'embedding':
+            bindings = node.attributes['bindings']
+            weight, indices = (node.inputs[bindings[key]['input']] for key in ('weight', 'indices'))
+            output = node.outputs[0]
+            rank = len(values[indices].type.shape)
+            for axis in range(rank):
+                union((indices, axis), (output, axis))
+            union((weight, 1), (output, rank))
+            continue
         if packet in {'view_as', 'reshape_as'}:
             bindings = node.attributes['bindings']
             x, other = (node.inputs[bindings[key]['input']] for key in ('self', 'other'))

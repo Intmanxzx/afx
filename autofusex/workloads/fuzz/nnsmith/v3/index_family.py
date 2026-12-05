@@ -26,7 +26,7 @@ def supports(target):
     return target.split('.')[1] in PACKETS
 
 
-def make_case(seed, target):
+def make_case(seed, target, *, dynamic_sizes=False):
     import torch
     config = json.loads(seed.payload)
     if target not in config['targets'] or not supports(target):
@@ -105,7 +105,12 @@ def make_case(seed, target):
     elif packet == 'embedding':
         # Number of indices controls output rows independently of vocabulary
         # size. Bound output rows * embedding width before allocation.
-        count = pick('index_count', range(1, cfg['max_elem_per_tensor'] // shape[1] + 1))
+        upper = cfg['max_elem_per_tensor'] // shape[1]
+        # In B the index vector length is itself a sampled input extent.
+        # An out-of-range initial length cannot be used for shape replay.
+        domain = (range(cfg['dim_min'], min(cfg['dim_max'], upper) + 1)
+                  if dynamic_sizes else range(1, upper + 1))
+        count = pick('index_count', domain)
         args = {'weight': x, 'indices': torch.randint(shape[0], (count,), generator=gen), 'padding_idx': -1,
                 'scale_grad_by_freq': pick('scale_grad_by_freq', (False, True)), 'sparse': False}
     elif packet == 'one_hot':
