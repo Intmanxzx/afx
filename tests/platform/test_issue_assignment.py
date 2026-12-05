@@ -283,3 +283,26 @@ def test_unsupported_head_without_membership_can_be_marked(tmp_path):
     assert issue_assignment.state(conn, cid)['dimensions'] == ['F']
     moved = issue_assignment.assign(w.store, w.client, cid, dict(request_key=w.key(), issue_type='F', title='unsupported head'))
     assert db.scalar(conn, 'test.current', 'SELECT COUNT(*) FROM issue_current WHERE case_id=? AND issue_id=?', (cid, moved['issue_id'])) == 1
+
+
+def test_manual_membership_survives_new_unclassified_heads(tmp_path):
+    w = World(tmp_path)
+    w.upload([item('no-coverage', 1, status='unsupported')])
+    conn = w.store.reader()
+    cid = db.scalar(conn, 'test.case', 'SELECT case_id FROM cases')
+    moved = issue_assignment.assign(w.store, w.client, cid, dict(request_key=w.key(), issue_type='HF', title='no coverage', report='analysis'))
+    # A later retest/regression head with the same unsupported result keeps the decision.
+    w.upload([item('no-coverage-again', 1, status='unsupported', created=2000)], kind='retest')
+    assert db.scalar(conn, 'test.current', 'SELECT issue_id,exec_id FROM issue_current WHERE case_id=?', (cid,)) == moved['issue_id']
+    assert db.scalar(conn, 'test.manual', 'SELECT exec_id FROM issue_manual_assignments WHERE case_id=?', (cid,)) == db.scalar(
+        conn, 'test.head', 'SELECT exec_id FROM execution_heads WHERE case_id=?', (cid,))
+    assert issues.issue_detail(w.store, moved['issue_id'])['membership_status'] == 'active'
+    # A genuinely failing head clusters on its own; a passing head releases the case.
+    w.upload([item('real-failure', 1, status='compile_fail', fail_stage='mlir', summary='error', created=3000)], kind='retest')
+    assert db.scalar(conn, 'test.current', 'SELECT issue_id FROM issue_current WHERE case_id=?', (cid,)) != moved['issue_id']
+    other = db.scalar(conn, 'test.current', 'SELECT issue_id FROM issue_current WHERE case_id=?', (cid,))
+    issue_assignment.assign(w.store, w.client, cid, dict(request_key=w.key(), target_issue_id=moved['issue_id']))
+    w.upload([item('passing-later', 1, created=4000)], kind='retest')
+    assert db.scalar(conn, 'test.current', 'SELECT COUNT(*) FROM issue_current WHERE case_id=?', (cid,)) == 0
+    assert issues.issue_detail(w.store, moved['issue_id'])['membership_status'] == 'empty'
+    assert db.scalar(conn, 'test.other', 'SELECT COUNT(*) FROM issue_current WHERE issue_id=?', (other,)) == 0

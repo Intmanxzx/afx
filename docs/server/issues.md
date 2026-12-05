@@ -400,15 +400,19 @@ Agent 可以使用用户自己的 Bearer token 直接调用同一 API：
   case_id 是内部整数 ID。移动该 case 当前的全部后端/芯片关联，保留执行证据与历史。
   没有当前关联但存在未通过结果的 case 同样允许标记：按后端/芯片取当前未通过的执行头，
   其次取验证/回归轮次中结论为失败的证据；人工归属固定到该后端/芯片的当前执行头，
-  同一执行头的刷新不撤销，新执行到来仍自动归类。此时 expected_issue_ids 传空数组。
+  同一执行头的刷新不撤销；新执行头若自动归类无法放置（unsupported、invalid 或未全部通过且
+  无法判定性能），保留人工归属并跟随到新执行头；新执行头能独立归类（失败聚类出新 issue）
+  或全部通过时才释放并自动归类。此时 expected_issue_ids 传空数组。
 - POST /api/issues/{id}/merge：request_key、into、可选 reason。仅完整 issue_type 相同可合并。
 - GET /api/issues/{id}/report：当前报告 ID 和报告版本，支持 before/limit。
 - PUT /api/issues/{id}/report：request_key、content、可选 expected_report_id；新增版本。
 - GET /api/cases/{case_id}/issue-history 和 /api/issues/{id}/membership-history：移动记录。
 - GET /api/issues/{id}/operations：合并、移动、报告编辑的操作记录，包括空 issue 的合并。
 
-人工归属对对应执行保持有效，同一执行的比较刷新不撤销人工决定；新执行到来仍按现有规则
-自动归类，并记录 system/automatic 归属变更。操作与逐关联移动记录在同一事务内保存。
+人工归属对对应执行保持有效，同一执行的比较刷新不撤销人工决定；新执行到来时，无 AF 覆盖
+（unsupported）等无法自动归类的结果保留人工决定并把关联更新到新执行头（issue 事件记录
+manual_membership_kept）；能自动归类的失败或全部通过的执行按现有规则自动归类，并记录
+system/automatic 归属变更。操作与逐关联移动记录在同一事务内保存。
 归属单位保留为 case + 后端 + 芯片；自动聚类允许同一 case 在不同环境对应不同 issue。
 人工移动将该 case 的全部当前关联统一归入一个目标；后续新执行继续按环境自动归类。
 空 issue 保留编号、报告与历史，membership_status=empty；合并源为 merged 并保留 duplicate_of。
