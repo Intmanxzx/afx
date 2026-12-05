@@ -126,10 +126,15 @@ def test_low_precision_matrix_seed_profiles(target, mode):
         dim_min=16, dim_max=32, max_elem_per_tensor=32768, value_dist_mode=mode))
     graph, inputs, outputs = make_case(seed, target)
     gen = torch.Generator().manual_seed(seed.rng(target + '/data').getrandbits(63))
-    expected = tensor(inputs[0].shape, dtype=inputs[0].dtype, generator=gen, mode=mode)
-    # Float8 CPU lacks comparison kernels; conversion preserves its values,
-    # including expected nonfinite overflow under wide-range profiles.
-    torch.testing.assert_close(inputs[0].float(), expected.float(), rtol=0, atol=0, equal_nan=True)
+    if target == 'aten._scaled_mm.default':
+        source = tensor(inputs[0].shape, dtype=torch.float32, generator=gen, mode=mode)
+        decoded = inputs[0].float() * inputs[2]
+        # E4M3 rounds normals within 1/16 relative error and subnormals
+        # within half the minimum step (2**-10 in encoded units).
+        torch.testing.assert_close(decoded, source, rtol=1/16, atol=float(inputs[2]) * 2**-10)
+    else:
+        expected = tensor(inputs[0].shape, dtype=inputs[0].dtype, generator=gen, mode=mode)
+        torch.testing.assert_close(inputs[0], expected, rtol=0, atol=0)
     rebuilt, replay_inputs, replay_outputs = make_case(ABSeed.parse(str(seed)), target)
     assert graph.to_dict() == rebuilt.to_dict()
     for a, b in zip(inputs, replay_inputs):

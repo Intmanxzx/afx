@@ -42,7 +42,10 @@ def make_case(seed, target):
         args = {'self': lhs, 'mat2': rhs.t(), 'scale_a': scale_a,
                 'scale_b': scale_b, 'out_dtype': torch.float32}
     elif packet == '_grouped_mm':
-        args = {'self': tensor(left), 'mat2': tensor(batch + (n, k)).transpose(-1, -2), 'out_dtype': torch.float16}
+        from .dtype_sampling import choose
+        dtype = choose(seed, target, ('float16', 'bfloat16', 'float32'))
+        args = {'self': tensor(left, dtype), 'mat2': tensor(batch + (n, k), dtype).transpose(-1, -2),
+                'out_dtype': dtype}
     elif packet in {'mm', 'bmm'}:
         args = {'self': tensor(left), 'mat2': tensor(right), 'out_dtype': torch.float32}
     else:

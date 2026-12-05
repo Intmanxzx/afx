@@ -47,6 +47,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', required=True)
     parser.add_argument('--seeds', type=int, default=5)
+    parser.add_argument('--targets', nargs='+', help='Audit only these approved ATen overloads')
     parser.add_argument('--sampling', default='{}',
                         help='SamplingConfig JSON overrides, embedded in every replay seed')
     parser.add_argument('--distributions', default='{}', help='JSON generator policies embedded in each seed')
@@ -70,6 +71,10 @@ def main():
     import torch
     from nnsmith.stateful_torch import materialize_fx
     from autofusex.workloads.fuzz.nnsmith.operator_metadata import OPERATORS
+    targets = {op.target for op in OPERATORS} if args.targets is None else set(args.targets)
+    unknown = targets.difference(op.target for op in OPERATORS)
+    if unknown:
+        parser.error('unknown audit targets: ' + ', '.join(sorted(unknown)))
     from .seed import ABSeed
     from .registry import family_for, make_case
     from .execution import run, observe
@@ -77,6 +82,8 @@ def main():
     evidence = runtime_evidence()
     rows = []
     for op in OPERATORS:
+        if op.target not in targets:
+            continue
         row = {'target': op.target, 'status': 'missing_family', 'cases': []}
         family = family_for(op.target)
         if family:
