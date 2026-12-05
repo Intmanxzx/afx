@@ -192,6 +192,13 @@ def dynamic_axis_constraints(graph, inputs):
     for node in graph.nodes:
         packet = node.target.split('.')[1]
         carrier = node.attributes.get('bindings', {}).get('size', {}).get('shape_of')
+        if carrier is not None and packet == 'as_strided_scatter':
+            source = node.inputs[node.attributes['bindings']['src']['input']]
+            base = node.inputs[carrier]
+            for axis in range(len(values[base].type.shape)):
+                union((source, axis), (base, axis))
+                union((base, axis), (node.outputs[0], axis))
+            continue
         if carrier is not None and packet in {'rand', 'randn', 'randint', 'ones', 'zeros'}:
             name = node.inputs[carrier]
             for axis in range(len(values[name].type.shape)):

@@ -14,7 +14,7 @@ def supports(target):
     return target.split('.')[1] in PACKETS or target == 'aten.sort.Tensor'
 
 
-def make_case(seed, target):
+def make_case(seed, target, *, dynamic_sizes=False):
     import torch
     data = json.loads(seed.payload)
     if target not in data['targets']: raise ValueError('index extra not selected')
@@ -57,7 +57,10 @@ def make_case(seed, target):
             if packet == 'index_put':
                 args.update(values=tensor((count, shape[1])), accumulate=pick('accumulate', (False, True)))
     elif packet == 'as_strided_scatter':
-        args = {'self': x, 'src': tensor(shape), 'size': shape, 'stride': [shape[1], 1], 'storage_offset': 0}
+        if dynamic_sizes and pick('transposed_layout', (False, True)):
+            x = x.t()
+        args = {'self': x, 'src': tensor(x.shape), 'size': tuple(x.shape), 'stride': list(x.stride()),
+                'storage_offset': None if dynamic_sizes else 0}
     else:
         dim = generate('axis', seed, target + '/dim', ParameterContext(2)); n = shape[dim]
         args = {'self': x, 'dim': dim}
@@ -69,4 +72,9 @@ def make_case(seed, target):
             if packet == 'slice_inverse':
                 src_shape = list(shape); src_shape[dim] = len(range(start, end, step))
                 args['src'] = tensor(src_shape)
-    return graph_from_arguments(target, args)
+    result = graph_from_arguments(target, args)
+    if dynamic_sizes and packet == 'as_strided_scatter':
+        bindings = result[0].nodes[0].attributes['bindings']
+        pos = bindings['self']['input']
+        bindings.update(size={'shape_of': pos}, stride={'stride_of': pos})
+    return result

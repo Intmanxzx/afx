@@ -383,3 +383,21 @@ def test_dynamic_narrow_negative_tensor_start_preserves_offset_even_for_empty_sl
             torch.testing.assert_close(y, x[tuple(key)])
             assert y.storage_offset() == x.storage_offset() + offset * x.stride(axis)
             assert y.untyped_storage()._cdata == x.untyped_storage()._cdata
+
+
+def test_as_strided_scatter_uses_runtime_strides_in_fx_and_jit():
+    import torch
+    from nnsmith.stateful_torch import materialize
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    target = 'aten.as_strided_scatter.default'
+    cfg = SamplingConfig(dim_min=2, dim_max=8, max_nodes=1, max_elem_per_tensor=512, dtype_mode='float32')
+    c = generate(ABSeed.create(4, dynamic=True, sampling=cfg, targets=[target]))
+    for fn in (c.materialize(), materialize(c.graph, c.outputs)):
+        for shape in ((3, 4), (4, 5)):
+            base = torch.zeros(shape).t()
+            src = torch.arange(base.numel(), dtype=base.dtype).reshape_as(base)
+            out, = fn(base, src)
+            torch.testing.assert_close(out, src)
+            assert out.stride() == base.stride() and not base.any()
