@@ -401,3 +401,33 @@ def test_as_strided_scatter_uses_runtime_strides_in_fx_and_jit():
             out, = fn(base, src)
             torch.testing.assert_close(out, src)
             assert out.stride() == base.stride() and not base.any()
+
+
+def test_configurable_dynamic_candidate_schedule_replays_and_respects_axes():
+    import pytest
+    import torch
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    from autofusex.workloads.fuzz.nnsmith.v3.dynamic import variants
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import GeneratedGraph
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.nnsmith.v3.tensor_family import graph_from_arguments
+    graph, inputs, outputs = graph_from_arguments('aten.relu.default', {'self':torch.ones(4,6)})
+    def forced(weights): return Distribution('categorical', weights=weights)
+    def samples(shrink, additive, attempts=1, max_dim=32):
+        seed = ABSeed.create(11, dynamic=True, targets=['aten.relu.default'], max_attempts=attempts,
+            sampling=SamplingConfig(dim_min=2,dim_max=max_dim,max_elem_per_tensor=512,dynamic_variants=2),
+            distributions={'dynamic_shrink':forced((0,1) if shrink else (1,0)),
+                           'dynamic_additive':forced((0,1) if additive else (1,0)),
+                           'dynamic_axis_strategy':forced((0,0,0,1,0)), 'dynamic_step':forced((0,1,0))})
+        def execute(token):
+            return variants(GeneratedGraph(token,graph,inputs,outputs,0))
+        a,b=execute(seed),execute(ABSeed.parse(str(seed)))
+        torch.testing.assert_close(a,b,rtol=0,atol=0)
+        return a[1][0].shape
+    assert samples(True,True) == (4,4)
+    assert samples(False,True) == (4,8)
+    assert samples(True,False) == (4,2)
+    assert samples(False,False) == (4,18)
+    with pytest.raises(ValueError,match='only 1/2'):
+        samples(False,False,max_dim=8)

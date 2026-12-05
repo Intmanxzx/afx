@@ -85,11 +85,18 @@ def variants(generated):
     base_sizes = {(id(value), axis): size for group in axis_groups
                   for value in group.values() for axis, size in enumerate(value.shape)}
     rng = seed.rng('dynamic/shape_candidates')
+    # Unconfigured seeds retain the bounded search schedule. Each optional
+    # override gets its own stream; legality filtering below is unchanged.
+    policies = data['distributions']
+    def override(key, domain, default, attempt):
+        if key not in policies and 'default' not in policies:
+            return default
+        return seed.policy(key).choose(seed.rng(f'dynamic/{key}/{attempt}'), domain,
+                                       boundaries=(domain[0], domain[-1]))
     reasons = []
     for attempt in range(data['max_attempts']):
         if len(samples) == wanted: break
         # Deterministic, bounded schedule includes shrinking and expanding.
-        factor = (attempt % 3) + 2
         strategy = (attempt // 3) % 5
         shrink = bool(rng.randrange(2))
         # Multiplicative steps alone miss legal neighbouring extents near
@@ -102,6 +109,14 @@ def variants(generated):
         increment = 1 + attempt % 3 if (attempt // 15) % 4 == 2 else None
         if increment is not None:
             shrink = False
+        strategy = override('dynamic_axis_strategy', range(5), strategy, attempt)
+        shrink = override('dynamic_shrink', (False, True), shrink, attempt)
+        additive = override('dynamic_additive', (False, True),
+                            decrement is not None or increment is not None, attempt)
+        step = override('dynamic_step', (1, 2, 3), 1 + attempt % 3, attempt)
+        decrement = step if additive and shrink else None
+        increment = step if additive and not shrink else None
+        factor = step + 1
         memo, storage_copies = {}, {}
         selected, fixed = set(), set(pinned)
         for group in axis_groups:

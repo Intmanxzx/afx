@@ -1426,3 +1426,23 @@ The local fuzz default was corrected to preserve `dtype_mode=all`; a five-case
 eager smoke campaign with explicit small dimensions completed 5/5 passed. The
 nnsmith branch stateful core and composition tests completed 8/8, and its Torch
 materialization/alias tests completed 7/7 in the AFX Torch runtime.
+
+### B: configuring same-graph shape variation
+
+The seed's distribution map also controls the candidate shapes tested after
+building the base graph. These policies are independent of the initial
+`dim_dist_mode`. For categorical weights the domains, in order, are:
+
+| Policy | Candidates |
+| --- | --- |
+| dynamic_axis_strategy | all axes; leading batch axis (rank ≥ 2); axis 0; axis 1; axis 2 |
+| dynamic_shrink | expand; shrink |
+| dynamic_additive | multiply/divide; add/subtract |
+| dynamic_step | 1, 2, 3 (multiplicative factors are respectively 2, 3, 4) |
+
+For example, categorical weights [0,1] for dynamic_additive and [1,0,0]
+for dynamic_step request one-element changes. Without explicit policies or a
+global default the original bounded candidate schedule is used. These weights
+select proposals, not guaranteed output frequencies: broadcast equalities,
+fixed axes, shape bounds, and the element budget still apply. If proposals
+cannot produce enough distinct legal samples, generation fails explicitly.
