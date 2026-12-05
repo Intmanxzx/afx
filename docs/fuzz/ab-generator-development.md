@@ -1395,9 +1395,9 @@ compatibility tests and the dynamic matrix tests.
 
 The current direct 975-op audit with three seeds, dim2..16 and budget4096 under
 the default log_scale/all-dtype profile recorded **949 passed, 13 nonfinite and
-13 failed**. The nonfinite rows are finite-input overflow cases in Half or
+13 unavailable**. The nonfinite rows are finite-input overflow cases in Half or
 related low-precision matrix/foreach/reduction execution under the intentionally
-wide log-scale stress profile. The failed rows are CPU or SparseCPU dispatch
+wide log-scale stress profile. The unavailable rows are CPU or SparseCPU dispatch
 unavailability already recorded by cpu-dispatch-probe.json, including the
 bottom-level batch norm helpers, dtype matrix overloads, indices_copy,
 fused RMS norm backward and fused dropout.
@@ -1421,3 +1421,8 @@ campaign results, not catalog-wide pass claims: the failures include dtype
 incompatibility under a forced profile, CPU Inductor compilation gaps, and
 dynamic candidates that cannot produce enough distinct legal shapes. No NPU or
 ASCIR runtime was available, and no artifact was uploaded.
+
+The local fuzz default was corrected to preserve `dtype_mode=all`; a five-case
+eager smoke campaign with explicit small dimensions completed 5/5 passed. The
+nnsmith branch stateful core and composition tests completed 8/8, and its Torch
+materialization/alias tests completed 7/7 in the AFX Torch runtime.
