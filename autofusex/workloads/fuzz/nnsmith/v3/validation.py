@@ -379,6 +379,7 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
 
 def _terminal_quantized_reads(module, inputs, max_elements):
     """Prove extents without converting quantized inputs into fake tensors."""
+    import operator
     import torch
     placeholders = dict(zip((n for n in module.graph.nodes if n.op == 'placeholder'), inputs))
     reads = {'aten.dequantize.list', 'aten.dequantize.tensors', 'aten.dequantize.self',
@@ -387,8 +388,20 @@ def _terminal_quantized_reads(module, inputs, max_elements):
              'aten.quantized_batch_norm.default'}
     nodes = [n for n in module.graph.nodes if n.op not in ('output', 'placeholder')]
     # A write through an alias could invalidate the original input metadata.
-    if any(n.op != 'call_function' or not isinstance(n.target, torch._ops.OpOverload)
-           or n.target._schema.is_mutable for n in nodes):
+    def pure(n):
+        if n.op != 'call_function':
+            return False
+        if isinstance(n.target, torch._ops.OpOverload):
+            return not n.target._schema.is_mutable
+        # FX unpacks multi-result ATen calls via integer tuple projections.
+        # Do not generalize to Tensor indexing or arbitrary __getitem__.
+        if n.target is operator.getitem and len(n.args) == 2 and type(n.args[1]) is int:
+            src = n.args[0]
+            return (isinstance(src, torch.fx.Node) and src.op == 'call_function'
+                    and isinstance(src.target, torch._ops.OpOverload)
+                    and len(src.target._schema.returns) > 1)
+        return False
+    if not all(pure(n) for n in nodes):
         return set()
     proven = set()
     for n in nodes:

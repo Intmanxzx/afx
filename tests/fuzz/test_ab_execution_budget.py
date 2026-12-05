@@ -496,3 +496,15 @@ def test_quantized_terminal_branch_does_not_mask_other_allocations():
     assert preflight_budget(graph, inputs, 6)['status'] == 'checked'
     with pytest.raises(ValueError, match='intermediate tensor.*repeat'):
         preflight_budget(graph, inputs, 5)
+
+
+def test_terminal_quantized_read_next_to_aten_tuple_projection():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget
+    class Module(torch.nn.Module):
+        def forward(self, q, x):
+            vals = torch.ops.aten.max.dim(x, 1, False)
+            return torch.ops.aten.int_repr.default(q), vals[0], vals[1]
+    graph = torch.fx.symbolic_trace(Module())
+    q = torch.quantize_per_tensor(torch.ones(2), .25, 0, torch.qint8)
+    assert preflight_budget(graph, (q, torch.ones(2, 3)), 6)['status'] == 'checked'

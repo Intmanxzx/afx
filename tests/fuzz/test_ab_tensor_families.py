@@ -1,9 +1,9 @@
-import copy
 import json
 import pytest
 
 torch = pytest.importorskip('torch')
 from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+from autofusex.workloads.fuzz.nnsmith.v3.execution import run
 from autofusex.workloads.fuzz.nnsmith.v3.tensor_family import make_case, supports
 from autofusex.workloads.fuzz.nnsmith.v3 import reduce_family, index_family, elementwise_family, view_family
 from autofusex.workloads.fuzz.nnsmith.operator_metadata import OPERATORS
@@ -21,7 +21,7 @@ def test_tensor_family_replay_and_native(target):
         assert graph.to_dict() == rebuilt.to_dict()
         torch.testing.assert_close(inputs, replay_inputs, rtol=0, atol=0)
         restored = StatefulGraph.from_dict(json.loads(json.dumps(graph.to_dict())))
-        actual = materialize_fx(restored, outputs)(*copy.deepcopy(inputs))
+        actual = run(seed, materialize_fx(restored, outputs), replay_inputs)
         _, packet, overload = target.split('.')
         op = getattr(getattr(torch.ops.aten, packet), overload)
         args, kwargs = [], {}
@@ -31,7 +31,9 @@ def test_tensor_family_replay_and_native(target):
             value = inputs[bound['input']] if 'input' in bound else bound['literal']
             if arg.kwarg_only: kwargs[arg.name] = value
             else: args.append(value)
-        expected = op(*args, **kwargs)
+        # Training RReLU samples slopes during execution. Start the native
+        # and reconstructed FX calls on the same seed-defined CPU RNG stream.
+        expected = run(seed, lambda a, kw: op(*a, **kw), (args, kwargs))
         expected = (expected,) if len(op._schema.returns) == 1 else expected
         torch.testing.assert_close(actual, expected, equal_nan=True)
 
