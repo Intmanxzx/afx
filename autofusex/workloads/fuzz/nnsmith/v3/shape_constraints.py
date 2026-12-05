@@ -69,10 +69,11 @@ def _output_axes(packet, rank, bindings):
     return axes if len(set(axes)) == rank else None
 
 
-def broadcast_groups(graph, inputs):
+def axis_constraints(graph, inputs):
     import torch
     from .elementwise_family import BROADCAST_BINARY
     parent = {}
+    sums = []
 
     def find(key):
         parent.setdefault(key, key)
@@ -89,6 +90,15 @@ def broadcast_groups(graph, inputs):
         if packet in LIST_SPLITS or packet in {'cat', 'stack', '_stack'}:
             for left, right in _list_axis_pairs(node, values, packet):
                 union(left, right)
+            if packet == 'cat':
+                source, output = node.inputs[0], node.outputs[0]
+                rank = len(values[output].type.shape)
+                dim = node.attributes.get('bindings', {}).get('dim', {}).get('literal', 0)
+                members = values[source].type.elements
+                if type(dim) is int and -rank <= dim < rank and members and all(
+                        m.kind == 'tensor' and len(m.shape) == rank for m in members):
+                    axis = dim % rank
+                    sums.append(((output, axis), [((source, i), axis) for i in range(len(members))]))
             continue
         if packet in SHAPE_PRESERVING_UNARY or packet in PERMUTATION_OPS:
             tensor_inputs = [name for name in node.inputs if values[name].type.kind == 'tensor']
@@ -128,7 +138,17 @@ def broadcast_groups(graph, inputs):
             if isinstance(part, torch.Tensor):
                 for axis in range(part.ndim):
                     grouped.setdefault(find((key, axis)), set()).add((id(part), axis))
-    return tuple(group for group in grouped.values() if len(group) > 1)
+    equations = []
+    for result, terms in sums:
+        destinations = grouped.get(find(result))
+        sources = [grouped.get(find(term)) for term in terms]
+        if destinations and all(sources):
+            equations.append((destinations, sources))
+    return tuple(group for group in grouped.values() if len(group) > 1), equations
+
+
+def broadcast_groups(graph, inputs):
+    return axis_constraints(graph, inputs)[0]
 
 
 def close_axes(selected, fixed, groups):

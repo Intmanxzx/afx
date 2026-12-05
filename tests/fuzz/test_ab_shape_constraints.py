@@ -91,3 +91,26 @@ def test_stack_broadcast_tracks_input_list_axes_after_insertion():
     groups = broadcast_groups(graph, (*inputs, bias))
     assert close_axes({(id(bias), 0)}, set(), groups) == {(id(a), 1), (id(b), 1), (id(bias), 0)}
     assert close_axes({(id(bias), 1)}, set(), groups) == {(id(bias), 1)}
+
+
+def test_dynamic_cat_bias_tracks_sum_of_odd_lengths():
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.tensor_family import graph_from_arguments
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import GeneratedGraph
+    from autofusex.workloads.fuzz.nnsmith.v3.dynamic import variants
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    parts = [torch.arange(5.), torch.arange(7.)]
+    bias = torch.arange(12.)
+    graph, inputs, outputs = graph_from_arguments('aten.cat.default', {'tensors': parts, 'dim': -1})
+    add, _, _ = graph_from_arguments('aten.add.Tensor', {'self': torch.cat(parts), 'other': bias})
+    names = graph.extend(add, 'add_', {add.inputs[0]: outputs[0]})
+    seed = ABSeed.create(1, dynamic=True, sampling=SamplingConfig(dim_min=1, dim_max=12,
+                         max_elem_per_tensor=128), targets=['aten.cat.default', 'aten.add.Tensor'])
+    case = GeneratedGraph(seed, graph, (*inputs, bias), (names[add.nodes[0].outputs[0]],), 1)
+    samples = variants(case)
+    assert len(samples) == 3
+    for parts, bias in samples:
+        assert sum(part.numel() for part in parts) == bias.numel()
+        actual, = case.materialize()(parts, bias)
+        torch.testing.assert_close(actual, torch.cat(parts) + bias)

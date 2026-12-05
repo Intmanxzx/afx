@@ -54,8 +54,10 @@ def variants(generated):
             for child in value:
                 collect(child)
     collect(generated.inputs)
-    from .shape_constraints import broadcast_groups, close_axes
-    equality_groups = broadcast_groups(generated.graph, generated.inputs)
+    from .shape_constraints import axis_constraints, close_axes
+    equality_groups, sums = axis_constraints(generated.graph, generated.inputs)
+    base_sizes = {(id(value), axis): size for group in storage_groups.values()
+                  for value in group.values() for axis, size in enumerate(value.shape)}
     rng = seed.rng('dynamic/shape_candidates')
     reasons = []
     for attempt in range(data['max_attempts']):
@@ -83,6 +85,15 @@ def variants(generated):
                 selected.update((id(value), axis) for axis in axes if value.shape[axis] != 1)
                 fixed.update((id(value), axis) for axis in fixed_axes.get(id(value), ()))
         selected = close_axes(selected, fixed, equality_groups)
+        sizes = base_sizes.copy()
+        for key in selected:
+            d = sizes[key]
+            if decrement is not None:
+                sizes[key] = max(1, d - decrement)
+            elif shrink:
+                sizes[key] = max(1, d // factor)
+            else:
+                sizes[key] = d * factor
 
         def transform(value):
             if isinstance(value, torch.Tensor):
@@ -96,14 +107,7 @@ def variants(generated):
                 if value.ndim == 0:
                     result = value if shared_view else value.clone()
                 else:
-                    axes = {axis for axis in range(value.ndim) if (id(value), axis) in selected}
-                    # Singleton broadcasting axes encode structure, not batch
-                    # extent. Expanding them would destroy broadcast relations.
-                    axes = {axis for axis in axes if value.shape[axis] != 1}
-                    axes -= fixed_axes.get(id(value), set())
-                    shape = tuple((max(1, d - decrement) if decrement is not None
-                                   else max(1, d // factor) if shrink else d * factor) if i in axes else d
-                                  for i, d in enumerate(value.shape))
+                    shape = tuple(sizes[id(value), i] for i in range(value.ndim))
                     # Structural singleton axes (broadcasting) are legitimate
                     # even when sampled non-singleton extents start above one.
                     if any((d < config['dim_min'] and not (d == 1 and value.shape[i] == 1))
@@ -114,7 +118,13 @@ def variants(generated):
                         if not shared_view:
                             result = result.clone()
                     else:
-                        result = value.repeat(tuple(factor if i in axes else 1 for i in range(value.ndim)))
+                        if all(old > 0 and new % old == 0 for old, new in zip(value.shape, shape)):
+                            result = value.repeat(tuple(new // old for old, new in zip(value.shape, shape)))
+                        else:
+                            result = value
+                            for i, (old, new) in enumerate(zip(value.shape, shape)):
+                                if old != new:
+                                    result = result.index_select(i, torch.arange(new, device=value.device) % old)
                 if shared_view:
                     # Preserve byte storage identity, offset and strides. A
                     # shrink is a subview, not a new contiguous allocation.
@@ -144,6 +154,17 @@ def variants(generated):
             return value
 
         try:
+            for destinations, sources in sums:
+                if any(key not in sizes for group in [destinations, *sources] for key in group):
+                    raise ValueError('dynamic cat requires dense input axes')
+                term_sizes = [{sizes[key] for key in group} for group in sources]
+                if any(len(term) != 1 for term in term_sizes):
+                    raise ValueError('inconsistent dynamic cat input axes')
+                total = sum(next(iter(term)) for term in term_sizes)
+                if any(key in fixed and base_sizes[key] != total for key in destinations):
+                    raise ValueError('dynamic cat conflicts with fixed extent')
+                for key in destinations:
+                    sizes[key] = total
             candidate = transform(generated.inputs)
             key = signature(candidate)
             if key in seen: continue
