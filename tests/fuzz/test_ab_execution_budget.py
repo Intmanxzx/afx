@@ -74,7 +74,7 @@ def test_generation_records_preflight_coverage(target,status):
     assert graph.nodes[0].attributes['budget_preflight']['status']==status
 
 
-@pytest.mark.parametrize('target', ['aten.tensor_split.tensor_indices_or_sections','aten.slice_inverse.default'])
+@pytest.mark.parametrize('target', ['aten.slice_inverse.default'])
 def test_known_meta_gaps_still_execute_real_kernel(target):
     from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
     from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
@@ -332,3 +332,24 @@ def test_dynamic_where_mask_policy(selected):
         matrix = torch.stack(coords, dim=1)
         assert matrix.shape == (mask.numel() if selected else 0, mask.ndim)
         torch.testing.assert_close(matrix, mask.nonzero())
+
+
+def test_tensor_split_view_bound_only_for_terminal_index_vector():
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget
+    graph = torch.fx.Graph(); x = graph.placeholder('x'); indices = graph.placeholder('indices')
+    result = graph.call_function(torch.ops.aten.tensor_split.tensor_indices_or_sections, (x, indices, -1))
+    import operator
+    part = graph.call_function(operator.getitem, (result, 0)); out = graph.output(part)
+    module = torch.fx.GraphModule({}, graph)
+    sample = torch.arange(6).reshape(2, 3)
+    for cuts in (torch.tensor([1, 1]), torch.tensor([-1, 8])):
+        assert preflight_budget(module, (sample, cuts), 6)['status'] == 'checked'
+        actual = module(sample, cuts)
+        torch.testing.assert_close(actual, sample[:, :int(cuts[0])])
+        assert actual.untyped_storage()._cdata == sample.untyped_storage()._cdata
+    assert preflight_budget(module, (sample, torch.tensor(2)), 6)['status'] == 'unavailable'
+    with graph.inserting_before(out):
+        consume = graph.call_function(torch.ops.aten.clone.default, (part,))
+    out.args = (consume,)
+    assert preflight_budget(torch.fx.GraphModule({}, graph), (sample, cuts), 6)['status'] == 'unavailable'

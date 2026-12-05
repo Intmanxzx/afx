@@ -307,6 +307,10 @@ def dynamic_axis_constraints(graph, inputs):
         if packet in LIST_SPLITS or packet in {'cat', 'stack', '_stack'}:
             if packet in LIST_SPLITS:
                 bindings = node.attributes.get('bindings', {})
+                cuts = bindings.get('tensor_indices_or_sections', {}).get('input')
+                if cuts is not None and len(values[node.inputs[cuts]].type.shape) == 1:
+                    # Changing the index count would change the typed list arity.
+                    fixed.append((node.inputs[cuts], 0))
                 sizes = bindings.get('split_sizes', bindings.get('split_size', {})).get('literal')
                 dim = bindings.get('dim', {}).get('literal', 0)
                 source = node.inputs[0]

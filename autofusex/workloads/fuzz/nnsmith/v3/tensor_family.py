@@ -245,11 +245,18 @@ def make_case(seed, target, *, reserve_dynamic_axis=False):
         elif packet in {'unbind', 'unbind_copy'}:
             pass
         elif overload in {'indices', 'array', 'tensor_indices_or_sections'}:
-            indices = sorted(seed.rng(target + '/indices').sample(range(n + 1), min(2, n + 1)))
             if overload == 'tensor_indices_or_sections':
+                # Length controls returned list arity, not the input extent.
+                # Repeated boundaries yield empty views; negative boundaries
+                # use normal Python slice conventions.
+                limit = min(n + 1, config['dim_max'], config['max_elem_per_tensor'])
+                count = pick('split_index_count', range(config['dim_min'], limit + 1))
+                indices = sorted(rng.choices(range(n + 1), k=count))
+                if pick('negative_indices', (False, True)):
+                    indices = [i - n if i < n else i for i in indices]
                 args['tensor_indices_or_sections'] = torch.tensor(indices, dtype=torch.int64)
             else:
-                args['indices'] = indices
+                args['indices'] = sorted(seed.rng(target + '/indices').sample(range(n + 1), min(2, n + 1)))
         elif packet in {'hsplit', 'vsplit', 'dsplit'} or overload == 'sections':
             choices = tuple(i for i in range(1, n + 1) if packet == 'tensor_split' or n % i == 0)
             args['sections'] = pick('sections', choices)

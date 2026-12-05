@@ -4,7 +4,6 @@ META_GAPS = {
     'aten._unique.default': 'meta_reports_constant_one_for_data_dependent_extent',
     'aten._empty_affine_quantized.default': 'quantized_meta_dispatch_missing',
     'aten._grouped_mm.default': 'meta_rejects_cpu_supported_fp16',
-    'aten.tensor_split.tensor_indices_or_sections': 'meta_reads_indices_storage',
     'aten.slice_inverse.default': 'fake_alias_cache_assertion',
 }
 
@@ -147,6 +146,16 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False):
             return super().call_function(target, args, kwargs)
 
         def run_node(self, node):
+            if terminal_bounds and node.op == 'call_function' and node.target == torch.ops.aten.tensor_split.tensor_indices_or_sections:
+                args, kwargs = self.fetch_args_kwargs_from_env(node)
+                x = args[0] if args else kwargs['self']
+                cuts = args[1] if len(args) > 1 else kwargs['tensor_indices_or_sections']
+                if cuts.ndim != 1 or not _terminal_tuple(node):
+                    from torch._subclasses.fake_tensor import DataDependentOutputException
+                    raise DataDependentOutputException(node.target)
+                # Indices produce len(indices)+1 views, each bounded by the
+                # already checked input. Do not propagate a guessed extent.
+                return [x] * (cuts.numel() + 1)
             if (terminal_bounds and node.op == 'call_function' and node.target == torch.ops.aten.where.default
                     and _terminal_tuple(node)):
                 args, kwargs = self.fetch_args_kwargs_from_env(node)
@@ -267,6 +276,11 @@ def preflight_operator(op, args, kwargs):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_generation_value((args, kwargs))
+    if op == torch.ops.aten.tensor_split.tensor_indices_or_sections:
+        cuts = args[1] if len(args) > 1 else kwargs['tensor_indices_or_sections']
+        if cuts.ndim == 1:
+            return {'status': 'checked', 'reason': 'each_split_view_bounded_by_input'}
+        return {'status': 'unavailable', 'reason': 'scalar_section_count_requires_value'}
     if str(op) in FOREACH_COEFFICIENTS:
         op, args, kwargs = _foreach_shape_call(op, args, kwargs)
     if op == torch.ops.aten.segment_reduce.default:
