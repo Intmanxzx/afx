@@ -146,3 +146,23 @@ def test_value_dependent_output_extent_cannot_stale_graph_types():
     _validate_composition(seed, graph, dict(zip(graph.inputs, inputs)), outputs)
     with pytest.raises(ValueError, match='declared output type'):
         _validate_composition(seed, graph, {graph.inputs[0]: torch.zeros(3)}, outputs)
+
+
+def test_dynamic_scalar_result_feeds_tensor_operand():
+    import math
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    seed = ABSeed.create(2, dynamic=True, targets=['aten.acos.float', 'aten.mul.Scalar'],
+        sampling=SamplingConfig(max_nodes=2, dim_min=2, dim_max=8, max_elem_per_tensor=512,
+                                dynamic_variants=2, dtype_mode='float32'), distributions={
+            'node_count': Distribution('categorical', weights=(0, 1)),
+            'connect': Distribution('categorical', weights=(0, 1))})
+    generated = generate(seed)
+    producer, consumer = generated.graph.nodes
+    assert (producer.target, consumer.target) == ('aten.acos.float', 'aten.mul.Scalar')
+    assert consumer.inputs[consumer.attributes['bindings']['other']['input']] == producer.outputs[0]
+    replay = generate(str(seed))
+    assert generated.graph.to_dict() == replay.graph.to_dict()
+    assert len({tuple(x.shape) for _, x in generated.shape_samples}) == 2
+    for (scalar, x), sample in zip(generated.shape_samples, replay.shape_samples):
+        torch.testing.assert_close(generated.materialize()(scalar, x)[0], x * math.acos(scalar))
+        torch.testing.assert_close(replay.materialize()(*sample), generated.materialize()(scalar, x), rtol=0, atol=0)

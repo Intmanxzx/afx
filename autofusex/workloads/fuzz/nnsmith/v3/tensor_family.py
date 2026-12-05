@@ -41,7 +41,7 @@ def value_type(value, schema_type=None):
     return ValueType('scalar', type(value).__name__)
 
 
-def graph_from_arguments(target, arguments, *, allow_mutation=False):
+def graph_from_arguments(target, arguments, *, allow_mutation=False, scalar_operands=()):
     """Bind actual inputs, preserve storage aliases, infer concrete outputs."""
     import torch
     from nnsmith.stateful import StatefulGraph, Value
@@ -61,8 +61,8 @@ def graph_from_arguments(target, arguments, *, allow_mutation=False):
             return tuple(dict.fromkeys(a for v in value for a in aliases(v)))
         return ()
 
-    # Keep all tensor/list operands as graph inputs. Non-tensor parameters
-    # are literals; scalar-family data values use their separate typed rule.
+    # Tensor operands and designated numeric data operands can be connected;
+    # ordinary schema parameters remain literals.
     args, kwargs = [], {}
     for arg in op._schema.arguments:
         if arg.name in arguments:
@@ -71,7 +71,7 @@ def graph_from_arguments(target, arguments, *, allow_mutation=False):
             value = arg.default_value
         else:
             raise ValueError('missing recipe argument: ' + arg.name)
-        if isinstance(value, torch.Tensor) or isinstance(value, list) and (str(arg.type) == 'List[Tensor]' or any(isinstance(v, torch.Tensor) for v in value)):
+        if arg.name in scalar_operands or isinstance(value, torch.Tensor) or isinstance(value, list) and (str(arg.type) == 'List[Tensor]' or any(isinstance(v, torch.Tensor) for v in value)):
             name = 'input_' + str(len(inputs))
             alias = aliases(value)
             container = name + '_list' if isinstance(value, list) else None

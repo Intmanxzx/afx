@@ -58,7 +58,7 @@ def supports(target):
     return CURRENT_BY_TARGET[target].category == 'Elementwise' and any('Tensor' in a.type_name for a in inspect(target))
 
 
-def make_case(seed, target):
+def make_case(seed, target, *, scalar_types=()):
     import torch
     data = json.loads(seed.payload)
     if target not in data['targets'] or not supports(target):
@@ -159,4 +159,9 @@ def make_case(seed, target):
             arguments[name] = [generate(name, seed, target + '/' + name + '/' + str(i), ParameterContext(rank), candidates=(.5, 1., 2.)) for i in range(count)]
         elif a.has_default: arguments[name] = a.default
         else: raise ValueError('missing pointwise parameter: ' + name + ': ' + typ)
-    return graph_from_arguments(target, arguments)
+    # Promote only numeric data operands with a compatible upstream value.
+    # Axes, alpha, flags and other attributes retain their literal domains.
+    operands = {name for name in ('self', 'other', 'exponent')
+                if name in arguments and type(arguments[name]).__name__ in scalar_types
+                and type(arguments[name]) in (bool, int, float, complex)}
+    return graph_from_arguments(target, arguments, scalar_operands=operands)
