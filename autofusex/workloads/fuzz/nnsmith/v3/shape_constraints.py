@@ -22,7 +22,7 @@ PERMUTATION_OPS = {'transpose', 'transpose_copy', 'permute', 'permute_copy', 't'
 LIST_SPLITS = {'split', 'split_copy', 'split_with_sizes', 'split_with_sizes_copy',
                'unsafe_split', 'unsafe_split_with_sizes', 'chunk', 'unsafe_chunk', 'tensor_split'}
 
-MATRIX_PACKETS = {'_grouped_mm', 'matmul', 'mm', 'bmm', 'addmm', 'addbmm', 'baddbmm',
+MATRIX_PACKETS = {'_grouped_mm', '_scaled_mm', 'matmul', 'mm', 'bmm', 'addmm', 'addbmm', 'baddbmm',
                   'mv', 'addmv', 'addr', 'linear', 'bilinear'}
 
 
@@ -32,7 +32,7 @@ def _matrix_axis_pairs(node, values, packet):
     if output is None or len(tensors) < 2:
         return
     out_shape = values[output].type.shape
-    if packet in {'_grouped_mm', 'matmul', 'mm', 'bmm'}:
+    if packet in {'_grouped_mm', '_scaled_mm', 'matmul', 'mm', 'bmm'}:
         left, right = tensors[:2]
     elif packet in {'addmm', 'addbmm', 'baddbmm'}:
         left, right = tensors[-2:]

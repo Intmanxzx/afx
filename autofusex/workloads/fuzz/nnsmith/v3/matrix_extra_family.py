@@ -20,7 +20,7 @@ def make_case(seed, target):
     packet = target.split('.')[1]
     batched = packet in {'bmm', 'baddbmm', '_grouped_mm'}
     axes = ('bmk', 'bkn', 'bmn') if batched else ('mk', 'kn', 'mn')
-    aligned = {name: 16 for name in 'mkn'} if packet == '_scaled_mm' else None
+    aligned = None
     if packet == '_grouped_mm':
         from .dtype_sampling import choose
         dtype = choose(seed, target, ('float16', 'bfloat16', 'float32'))

@@ -404,7 +404,7 @@ def test_special_matrix_aligned_random_shapes(target):
             assert a.shape[-1] * a.element_size() % 16 == 0
             assert a.shape[-1] == b.shape[-2]
         else:
-            assert all(d % 16 == 0 for d in a.shape[-2:] + b.shape[-2:])
+            assert a.shape[1] == b.shape[0] and b.stride(0) == 1
         assert all(16 <= d <= 64 for d in a.shape + b.shape)
         shapes.add(tuple(a.shape) + tuple(b.shape))
         actual = materialize_fx(graph, outputs)(*inputs)

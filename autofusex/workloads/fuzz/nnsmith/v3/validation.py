@@ -43,6 +43,21 @@ def _foreach_shape_call(op, args, kwargs):
     return packet.ScalarList, (*lists, [1] * count), {}
 
 
+def _scaled_output(op, args, kwargs):
+    """Per-tensor FP8 scale recipe: CPU has no CUDA 16-element size rule."""
+    import torch
+    b = dict(zip((a.name for a in op._schema.arguments), args), **kwargs)
+    x, y = b['self'], b['mat2']
+    if (x.device.type != 'cpu' or x.dtype != torch.float8_e4m3fn or y.dtype != x.dtype or
+            b.get('bias') is not None or b.get('scale_result') is not None or
+            b.get('out_dtype') not in (6, torch.float32) or
+            any(b[k].ndim != 0 or b[k].dtype != torch.float32 for k in ('scale_a','scale_b'))):
+        return None
+    if x.ndim != 2 or y.ndim != 2 or x.shape[1] != y.shape[0]:
+        raise ValueError('scaled_mm contraction extent mismatch')
+    return x, (x.shape[0], y.shape[1])
+
+
 def _grouped_output(op, args, kwargs):
     """CPU 3D-by-3D without offsets: padded row-major result, no aliases."""
     import torch
@@ -206,6 +221,11 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
 
     class BudgetInterpreter(torch.fx.Interpreter):
         def call_function(self, target, args, kwargs):
+            if terminal_bounds and str(target) == 'aten._scaled_mm.default':
+                spec = _scaled_output(target, args, kwargs)
+                if spec is not None:
+                    x, shape = spec
+                    return x.new_empty(shape, dtype=torch.float32)
             if str(target) in {'aten._reshape_alias.default', 'aten._reshape_alias_copy.default'}:
                 import math
                 b = dict(zip((a.name for a in target._schema.arguments), args), **kwargs)
@@ -473,6 +493,11 @@ def preflight_operator(op, args, kwargs):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_generation_value((args, kwargs))
+    if str(op) == 'aten._scaled_mm.default':
+        spec = _scaled_output(op, args, kwargs)
+        if spec is not None:
+            check_generation_shape(spec[1])
+            return {'status': 'checked', 'reason': 'scaled_matrix_extent'}
     from .empty_family import TARGETS as QUANTIZED_ALLOCATIONS
     if str(op) in QUANTIZED_ALLOCATIONS:
         check_generation_shape(args[0] if args else kwargs['size'])
