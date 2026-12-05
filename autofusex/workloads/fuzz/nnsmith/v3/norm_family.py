@@ -27,6 +27,12 @@ def make_case(seed, target, *, dynamic_sizes=False):
     # A literal normalized_shape fixes the suffix. Keep a free batch axis
     # for B even when the selected suffix spans three dimensions.
     shape = sample_shape(cfg, rng, rank=4 if dynamic_sizes and normalized_rank == 3 else 3)
+    training_packets = {'_native_batch_norm_legit', '_native_batch_norm_legit_functional',
+                        '_batch_norm_with_update', '_batch_norm_with_update_functional'}
+    if packet in training_packets | {'batch_norm_update_stats'} and shape[0] * shape[2] == 1:
+        # Reserve two values per channel before sampling the channel count.
+        axis = rng.choice((0, 2))
+        shape = sample_shape(cfg, rng, rank=3, multiples={axis: 2})
     dtype = choose_dtype(seed, target, REAL)
     gen = torch.Generator().manual_seed(seed.rng(target + '/values').getrandbits(63))
     x = sample_values(shape, dtype=dtype, generator=gen, mode=cfg['value_dist_mode'])
@@ -71,8 +77,7 @@ def make_case(seed, target, *, dynamic_sizes=False):
         # The mutable schema variants explicitly test training statistics.
         # Unannotated training mutations are conservatively kept in inference
         # until their effect rules are separately declared.
-        training = packet in {'_native_batch_norm_legit', '_native_batch_norm_legit_functional',
-                              '_batch_norm_with_update', '_batch_norm_with_update_functional'}
+        training = packet in training_packets
         args = {'input': x, 'weight': weight, 'bias': bias, 'running_mean': mean,
                 'running_var': variance, 'training': training, 'momentum': pick('momentum', (.01, .1, .5)),
                 'eps': eps, 'cudnn_enabled': False, 'use_input_stats': False,

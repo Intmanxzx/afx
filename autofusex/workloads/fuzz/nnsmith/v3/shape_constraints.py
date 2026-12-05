@@ -175,6 +175,7 @@ def _reduction_axis_pairs(node, values):
 def dynamic_axis_constraints(graph, inputs):
     import torch
     from .elementwise_family import BROADCAST_BINARY
+    from .validation import BATCH_NORM_CHANNEL_OPS
     parent = {}
     sums = []
     fixed = []
@@ -395,11 +396,15 @@ def dynamic_axis_constraints(graph, inputs):
             for left, right in _reduction_axis_pairs(node, values):
                 union(left, right)
             continue
-        if packet == 'batch_norm_update_stats':
+        if node.target in BATCH_NORM_CHANNEL_OPS:
             bindings = node.attributes['bindings']
             x = node.inputs[bindings['input']['input']]
-            for key in ('running_mean', 'running_var'):
-                idx = bindings[key].get('input')
+            if 'grad_out' in bindings:
+                grad = node.inputs[bindings['grad_out']['input']]
+                for axis in range(len(values[x].type.shape)):
+                    union((x, axis), (grad, axis))
+            for key in ('weight', 'bias', 'running_mean', 'running_var'):
+                idx = bindings.get(key, {}).get('input')
                 if idx is not None:
                     union((x, 1), (node.inputs[idx], 0))
             continue

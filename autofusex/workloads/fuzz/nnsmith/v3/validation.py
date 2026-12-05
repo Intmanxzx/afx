@@ -6,6 +6,30 @@ META_GAPS = {
 
 FOREACH_COEFFICIENTS = {'aten._foreach_addcdiv.Tensor', 'aten._foreach_addcmul.Tensor'}
 
+BATCH_NORM_CHANNEL_OPS = {f'aten.{packet}.default' for packet in (
+    '_batch_norm_impl_index', '_batch_norm_no_update', '_batch_norm_with_update',
+    '_batch_norm_with_update_functional', '_native_batch_norm_legit',
+    '_native_batch_norm_legit_functional', '_native_batch_norm_legit_no_training',
+    'batch_norm', 'native_batch_norm', 'batch_norm_update_stats', 'native_batch_norm_backward',
+)} | {'aten._native_batch_norm_legit.no_stats'}
+
+
+def _check_batch_norm_channels(op, args, kwargs):
+    if str(op) not in BATCH_NORM_CHANNEL_OPS:
+        return
+    b = dict(zip((a.name for a in op._schema.arguments), args), **kwargs)
+    x = b['input']
+    if 'grad_out' in b and tuple(b['grad_out'].shape) != tuple(x.shape):
+        raise ValueError('batch norm gradient must match input shape')
+    for key in ('weight', 'bias', 'running_mean', 'running_var'):
+        if b.get(key) is not None and tuple(b[key].shape) != (x.shape[1],):
+            raise ValueError(f'batch norm {key} must match channel count')
+    training = b.get('training', b.get('train', False)) or str(op) in {
+        'aten._batch_norm_with_update.default', 'aten._batch_norm_with_update_functional.default',
+        'aten.batch_norm_update_stats.default'}
+    if training and x.numel() <= x.shape[1]:
+        raise ValueError('batch norm training requires multiple values per channel')
+
 QUANTIZE_TARGETS = {'aten.quantize_per_tensor.default', 'aten.quantize_per_tensor.tensor_qparams',
                     'aten.quantize_per_tensor.tensors', 'aten.quantize_per_tensor_dynamic.default',
                     'aten.quantize_per_channel.default', 'aten._make_per_tensor_quantized_tensor.default',
@@ -244,6 +268,7 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
 
     class BudgetInterpreter(torch.fx.Interpreter):
         def call_function(self, target, args, kwargs):
+            _check_batch_norm_channels(target, args, kwargs)
             if not terminal_bounds and target == torch.ops.aten.put.default:
                 b = dict(zip(('self', 'index', 'source', 'accumulate'), args), **kwargs)
                 if not b.get('accumulate', False) and b['index'].numel():
@@ -591,6 +616,7 @@ def preflight_operator(op, args, kwargs):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_generation_value((args, kwargs))
+    _check_batch_norm_channels(op, args, kwargs)
     _check_gather_coordinates(op, args, kwargs, _active_budget.get())
     if op == torch.ops.aten._fused_dropout.default:
         # Activation and byte mask both have the input shape, even at p=0.

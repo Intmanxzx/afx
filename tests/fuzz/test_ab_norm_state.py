@@ -39,3 +39,28 @@ def test_backward_reconstruction(target):
     graph, inputs, outputs = make_case(seed, target)
     graph2, inputs2, outputs2 = make_case(str_seed := ABSeed.parse(str(seed)), target)
     torch.testing.assert_close(materialize_fx(graph, outputs)(*inputs), materialize_fx(graph2, outputs2)(*inputs2))
+
+
+@pytest.mark.parametrize('target', ['aten._batch_norm_no_update.default',
+    'aten._batch_norm_with_update_functional.default', 'aten.native_batch_norm_backward.default'])
+def test_dynamic_batch_norm_variants_respect_channels(target):
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    cfg = SamplingConfig(dim_min=1, dim_max=8, max_elem_per_tensor=128, max_nodes=1, dtype_mode='float32')
+    for number in range(5):
+        gen = generate(ABSeed.create(number, dynamic=True, sampling=cfg, targets=[target]))
+        b = gen.graph.nodes[0].attributes['bindings']
+        for sample in gen.shape_samples:
+            x = sample[b['input']['input']]
+            for k in ('weight', 'bias', 'running_mean', 'running_var'):
+                if k in b: assert sample[b[k]['input']].shape == (x.shape[1],)
+            if 'grad_out' in b: assert sample[b['grad_out']['input']].shape == x.shape
+            if 'with_update' in target: assert x.numel() > x.shape[1]
+
+
+def test_batch_norm_rejects_broadcastable_but_short_running_state():
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import generation_budget, preflight_operator
+    op = torch.ops.aten._batch_norm_no_update.default
+    x = torch.zeros(2, 4, 5); full = torch.ones(4); short = torch.zeros(1)
+    with generation_budget(128), pytest.raises(ValueError, match='running_mean must match'):
+        preflight_operator(op, (x, full, full, short, full, .1, .001), {})
