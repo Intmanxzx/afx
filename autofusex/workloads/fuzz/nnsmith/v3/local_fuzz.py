@@ -48,14 +48,14 @@ def main():
             parser.error('invalid --sampling: ' + str(exc))
     from .seed import ABSeed
     from .graph_gen import generate
-    from .local_audit import finite
+    from .local_audit import finite, classify_generation_failure
     from .execution import run, observe
     from .compiler import compile_graph
     from .validation import budgeted_interpreter, preflight_budget, check_value_budget
     from .evidence import runtime_evidence
     evidence = runtime_evidence()
     path = Path(args.output); path.parent.mkdir(parents=True, exist_ok=True)
-    counts = {'passed': 0, 'nonfinite': 0, 'failed': 0, 'connected_graphs': 0}
+    counts = {'passed': 0, 'nonfinite': 0, 'failed': 0, 'unavailable': 0, 'connected_graphs': 0}
     with path.open('w') as output:
         for number in range(1 if args.seed else args.cases):
             seed = ABSeed.parse(args.seed) if args.seed else ABSeed.create(number, dynamic=args.dynamic, sampling=config, targets=args.targets, distributions=policies)
@@ -118,12 +118,16 @@ def main():
                 row.update(status=status, replay_verified=True, finite_output=all_finite, shape_samples=len(original.shape_samples), nodes=len(original.graph.nodes), reused_inputs=original.reused_inputs)
                 counts[status] += 1
                 counts['connected_graphs'] += int(original.reused_inputs > 0)
-            except Exception:
-                row.update(status='failed', phase=phase, sample_index=sample_index, error=traceback.format_exc())
-                counts['failed'] += 1
+            except Exception as exc:
+                reason = classify_generation_failure(exc, phase)
+                status = 'unavailable' if reason else 'failed'
+                row.update(status=status, phase=phase, sample_index=sample_index, error=traceback.format_exc())
+                if reason:
+                    row['unavailable_reason'] = reason
+                counts[status] += 1
             output.write(json.dumps(row) + chr(10)); output.flush()
     print(counts)
-    return int(counts['failed'] > 0 or counts['nonfinite'] > 0)
+    return int(any(counts[key] for key in ('failed', 'nonfinite', 'unavailable')))
 
 
 if __name__ == '__main__':

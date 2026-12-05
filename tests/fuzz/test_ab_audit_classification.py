@@ -120,3 +120,26 @@ def test_input_signature_records_actual_dtype_shape_stride_without_values():
     assert item['shape'] == [4, 3] and item['stride'] == [1, 4]
     assert 'value' not in item
     assert signature['elements'][1] == dict(kind='int', value='2')
+
+
+def test_dtype_stub_only_classified_during_generation():
+    from autofusex.workloads.fuzz.nnsmith.v3.local_audit import classify_generation_failure
+    message = '"rrelu_with_noise_out_cpu" not implemented for \'Half\''
+    assert classify_generation_failure(NotImplementedError(message), 'generation')
+    assert not classify_generation_failure(ValueError(message), 'generation')
+    assert not classify_generation_failure(NotImplementedError(message), 'compiled_execution')
+    assert not classify_generation_failure(NotImplementedError('unknown recipe'), 'generation')
+
+
+def test_fuzz_missing_dispatch_keeps_traceback_seed_and_unsuccessful_exit(tmp_path, monkeypatch):
+    from autofusex.workloads.fuzz.nnsmith.v3 import graph_gen, local_fuzz
+    def missing(seed):
+        raise NotImplementedError('"rrelu_with_noise_out_cpu" not implemented for \'Half\'')
+    monkeypatch.setattr(graph_gen, 'generate', missing)
+    path = tmp_path/'audit.jsonl'
+    monkeypatch.setattr(sys,'argv',['fuzz','--cases','1','--output',str(path)])
+    assert local_fuzz.main() == 1
+    row = json.loads(path.read_text())
+    assert row['status'] == 'unavailable' and row['seed'].startswith('A-')
+    assert row['phase'] == 'generation' and 'NotImplementedError' in row['error']
+    assert 'rrelu_with_noise_out_cpu' in row['unavailable_reason']

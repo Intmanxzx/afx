@@ -48,6 +48,12 @@ def classify_generation_failure(exc, phase):
     if phase != 'generation':
         return None
     text = str(exc)
+    # PyTorch's dtype-specific CPU stub, distinct from a missing recipe or
+    # a compiler/replay failure. Match the actual dispatch diagnostic only.
+    import re
+    if isinstance(exc, NotImplementedError) and re.fullmatch(
+            '"[A-Za-z0-9_]+_cpu" not implemented for \'[A-Za-z0-9_]+\'', text):
+        return 'local CPU/Meta dispatch unavailable: ' + text
     markers = ("Could not run 'aten::", "no fake impl or Meta kernel registered",
                "attempted to run this operator with Meta tensors",
                "Unsupported datatype for", "meta_mm() takes",
