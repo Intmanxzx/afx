@@ -287,13 +287,19 @@ def dynamic_axis_constraints(graph, inputs):
         if packet == 'segment_reduce':
             b = node.attributes['bindings']
             i = b.get('lengths', {}).get('input')
+            offsets = i is None
+            if offsets:
+                i = b.get('offsets', {}).get('input')
             axis = b.get('axis', {}).get('literal')
             if i is not None and type(axis) is int:
                 data, lengths, output = node.inputs[b['data']['input']], node.inputs[i], node.outputs[0]
                 rank = len(values[data].type.shape)
                 axis %= rank
                 fixed.extend(((data, axis), (lengths, axis)))
-                union((lengths, axis), (output, axis))
+                if offsets:
+                    fixed.append((output, axis))  # offsets extent minus one
+                else:
+                    union((lengths, axis), (output, axis))
                 for dim in range(rank):
                     if dim < axis:
                         union((data, dim), (lengths, dim))

@@ -179,12 +179,28 @@ def _selection_bound(target, args, kwargs):
 def _segment_shape(args, kwargs):
     data = args[0] if args else kwargs['data']
     lengths = kwargs.get('lengths')
-    if lengths is None:
+    offsets = kwargs.get('offsets')
+    part = lengths if lengths is not None else offsets
+    if part is None:
         return None
     axis = kwargs.get('axis', 0) % data.ndim
-    if lengths.ndim != axis + 1 or lengths.shape[:-1] != data.shape[:axis]:
-        raise ValueError('segment lengths prefix incompatible with reduction axis')
-    return data, (*data.shape[:axis], lengths.shape[-1], *data.shape[axis+1:])
+    if part.ndim != axis + 1 or part.shape[:-1] != data.shape[:axis]:
+        raise ValueError('segment partition prefix incompatible with reduction axis')
+    size = part.shape[-1] - int(lengths is None)
+    if size < 0:
+        raise ValueError('offsets require at least one boundary')
+    return data, (*data.shape[:axis], size, *data.shape[axis+1:])
+
+
+def _check_segment_offsets(args, kwargs):
+    offsets = kwargs.get('offsets')
+    if offsets is None:
+        return
+    data, _ = _segment_shape(args, kwargs)
+    extent = data.shape[kwargs.get('axis', 0)]
+    if ((offsets < 0).any() or (offsets > extent).any() or
+            (offsets[..., 1:] < offsets[..., :-1]).any()):
+        raise ValueError('segment offsets outside axis or not monotonic')
 
 
 def _input_repeat_counts(module, inputs):
@@ -228,6 +244,8 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
 
     class BudgetInterpreter(torch.fx.Interpreter):
         def call_function(self, target, args, kwargs):
+            if not terminal_bounds and target == torch.ops.aten.segment_reduce.default:
+                _check_segment_offsets(args, kwargs)
             _check_gather_coordinates(target, args, kwargs, max_elements)
             if terminal_bounds and str(target) == 'aten._scaled_mm.default':
                 spec = _scaled_output(target, args, kwargs)
@@ -599,6 +617,7 @@ def preflight_operator(op, args, kwargs):
     if str(op) in FOREACH_COEFFICIENTS:
         op, args, kwargs = _foreach_shape_call(op, args, kwargs)
     if op == torch.ops.aten.segment_reduce.default:
+        _check_segment_offsets(args, kwargs)
         spec = _segment_shape(args, kwargs)
         if spec is not None:
             check_generation_shape(spec[1])

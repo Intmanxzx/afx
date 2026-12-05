@@ -525,3 +525,12 @@ def test_terminal_quantized_allocation_keeps_independent_branch_budget():
     assert preflight_budget(graph, inputs, 12)['status'] == 'checked'
     with pytest.raises(ValueError, match='intermediate tensor.*repeat'):
         preflight_budget(graph, inputs, 11)
+
+
+@pytest.mark.parametrize('bounds', [[-1, 1, 3], [0, 2, 1], [0, 2, 4]])
+def test_segment_offsets_checked_before_cpu_dispatch(bounds):
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import generation_budget, preflight_operator
+    with generation_budget(8), pytest.raises(ValueError, match='segment offsets'):
+        preflight_operator(torch.ops.aten.segment_reduce.default, (torch.ones(3), 'sum'),
+                           {'offsets': torch.tensor(bounds), 'axis': 0})

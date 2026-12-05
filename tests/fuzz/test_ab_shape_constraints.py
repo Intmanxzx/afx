@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+import pytest
 
 
 def test_broadcast_equality_propagates_through_intermediate_not_equal_sizes():
@@ -327,7 +328,8 @@ def test_repeated_unsafe_split_keeps_free_axis_without_varying_literal_sections(
             torch.testing.assert_close(torch.cat(parts, axis), x)
 
 
-def test_dynamic_segment_lengths_partition_each_prefix_row():
+@pytest.mark.parametrize('use_offsets', [False, True])
+def test_dynamic_segment_partition_each_prefix_row(use_offsets):
     import torch
     from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
     from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
@@ -338,16 +340,19 @@ def test_dynamic_segment_lengths_partition_each_prefix_row():
     axes = set()
     for i in range(10):
         c = generate(ABSeed.create(i, dynamic=True, sampling=cfg, targets=['aten.segment_reduce.default'],
-            distributions={'reduce': Distribution('categorical', weights=(1,0,0,0,0))}))
+            distributions={'reduce': Distribution('categorical', weights=(1,0,0,0,0)),
+                           'segment_format': Distribution('categorical', weights=(int(not use_offsets), int(use_offsets))),
+                           'segment_initial': Distribution('categorical', weights=(0,0,0,1))}))
         axis = c.graph.nodes[0].attributes['bindings']['axis']['literal']; axes.add(axis)
-        for data, lengths in c.shape_samples:
-            y, = c.materialize()(data, lengths)
+        for data, partition in c.shape_samples:
+            y, = c.materialize()(data, partition)
+            lengths = partition.diff(dim=-1) if use_offsets else partition
             assert torch.all(lengths.sum(-1) == data.shape[axis])
             import itertools
             for prefix in itertools.product(*(range(n) for n in data.shape[:axis])):
                 cut = int(lengths[prefix][0]); row = data[prefix]
                 expected = torch.stack((row[:cut].sum(0), row[cut:].sum(0)))
-                torch.testing.assert_close(y[prefix], expected)
+                torch.testing.assert_close(y[prefix], expected + 1)
     assert {0, 1} <= axes
 
 

@@ -51,6 +51,11 @@ def make_case(seed, target, *, dynamic_sizes=False):
         # row partitions the corresponding reduction axis independently.
         axes = [i for i in range(rank) if math.prod(shape) // shape[i] * 2 <= cfg['max_elem_per_tensor']]
         segment_axis = pick('segment_axis', axes)
+        prefix = shape[:segment_axis]
+        formats = ('lengths', 'offsets') if 3 * math.prod(prefix) <= cfg['max_elem_per_tensor'] else ('lengths',)
+        segment_format = pick('segment_format', formats)
+        extent = shape[segment_axis]
+        cuts = torch.randint(0, extent + 1, prefix, generator=generator)
     args = {}
     for a in inspect(target):
         name, typ = a.name, a.type_name
@@ -95,10 +100,10 @@ def make_case(seed, target, *, dynamic_sizes=False):
         elif packet == 'segment_reduce':
             if name == 'axis': args[name] = segment_axis
             elif name == 'reduce': args[name] = pick('reduce', ('sum', 'mean', 'max', 'min', 'prod'))
-            elif name == 'lengths':
-                extent = shape[segment_axis]
-                cuts = torch.randint(0, extent + 1, shape[:segment_axis], generator=generator)
-                args[name] = torch.stack((cuts, extent - cuts), dim=-1)
+            elif name == segment_format:
+                args[name] = (torch.stack((cuts, extent - cuts), dim=-1) if name == 'lengths' else
+                              torch.stack((torch.zeros_like(cuts), cuts, torch.full_like(cuts, extent)), dim=-1))
+            elif name == 'initial': args[name] = pick('segment_initial', (None, -1., 0., 1.))
         elif not a.has_default:
             raise ValueError('unbound reduce parameter: ' + name)
     return graph_from_arguments(target, args)
