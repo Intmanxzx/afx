@@ -466,10 +466,13 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
 
     @route('/api/cases/{case_id}/issue-assignment')
     def current_issue_assignment(case_id: int, principal=Depends(identity)):
-        from autofusex.server import db
-        rows = db.fetch_all(store.reader(), 'issues.current_assignment',
-            'SELECT DISTINCT issue_id FROM issue_current WHERE case_id=? ORDER BY issue_id', (case_id,))
-        return _success({'case_id':case_id, 'issue_ids':[row['issue_id'] for row in rows]})
+        from autofusex.server import issue_assignment
+        state = issue_assignment.state(store.reader(), case_id)
+        issue_ids = sorted({member['issue_id'] for member in state['members'] if member['issue_id']})
+        assignable = bool(state['members'])
+        return _success({'case_id':case_id, 'issue_ids':issue_ids, 'assignable':assignable,
+            'dimensions':state['dimensions'],
+            'reason':None if assignable else '该 case 最新结果均通过，没有可标记的失败证据'})
 
     @route('/api/cases/{case_id}/issue-assignment', 'POST')
     def assign_issue(case_id: int, body: m.IssueAssignment, principal=Depends(identity)):

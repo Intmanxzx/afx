@@ -97,9 +97,11 @@ export function assignmentEditor(caseId, done) {
     loading = true; expected = null; submit.disabled = true; type.disabled = true; target.disabled = true;
     try {
       const data = await api('/api/cases/' + caseId + '/issue-assignment');
+      // A case without a current issue can still be marked when its latest results
+      // are not passing (for example a regression target that lost AF coverage).
+      if (!data.issue_ids.length && !data.assignable) throw new Error(data.reason || '该 case 暂无当前关联问题');
       const current = await Promise.all(data.issue_ids.map(id => api('/api/issues/' + encodeURIComponent(id) + '?view=basic')));
-      if (!current.length) throw new Error('该 case 暂无当前关联问题');
-      const dimensions = new Set(current.map(issue => issue.issue_type.slice(-1)));
+      const dimensions = new Set(current.length ? current.map(issue => issue.issue_type.slice(-1)) : data.dimensions);
       const previousType = type.value;
       for (const option of type.options) { option.hidden = option.disabled = !dimensions.has(option.value.slice(-1)); }
       const nextType = [...type.options].find(option => !option.disabled && option.value === previousType)?.value

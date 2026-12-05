@@ -6,6 +6,67 @@ from autofusex.server.store import now_ms
 
 TYPES = {'F', 'A', 'P', 'MF', 'MA', 'MP', 'HF', 'HA', 'HP'}
 DIMENSIONS = {'F': 'function', 'A': 'accuracy', 'P': 'performance'}
+LETTERS = {dimension: letter for letter, dimension in DIMENSIONS.items()}
+
+
+def state(conn, case_id):
+    """Current memberships, or the non-passing evidence that may be assigned manually.
+
+    A case without issue_current rows can still be a legitimate assignment source:
+    unsupported/invalid heads never cluster automatically, and a regression target
+    can fail a candidate round while its ordinary heads still pass. Those cases
+    become assignable per backend and chip; a fully passing case stays fixed.
+    """
+    members = [dict(row) for row in db.fetch_all(conn, 'issue_assignment.members',
+        'SELECT * FROM issue_current WHERE case_id=? ORDER BY backend,npu_arch', (case_id,))]
+    if members:
+        dimensions = {row[0] for row in db.fetch_all(conn, 'issue_assignment.dimensions',
+            "SELECT DISTINCT i.dimension FROM issues i WHERE i.issue_id IN "
+            "(SELECT issue_id FROM issue_current WHERE case_id=?)", (case_id,))}
+    else:
+        members = unassigned_candidates(conn, case_id)
+        dimensions = {member['dimension'] for member in members}
+    return dict(members=members, dimensions=sorted(LETTERS[d] for d in dimensions if d in LETTERS))
+
+
+def unassigned_candidates(conn, case_id):
+    """Non-passing heads first, then the latest failing verify/regression evidence."""
+    from autofusex.server import issues
+    backends = issues.config(conn)['backends']
+    found = {}
+    placeholders = ','.join('?' for _ in backends)
+    for row in db.fetch_all(conn, 'issue_assignment.unassigned_heads',
+        f"SELECT h.backend,h.npu_arch,h.exec_id,e.function_status FROM execution_heads h "
+        "JOIN executions e ON e.exec_id=h.exec_id JOIN cases c ON c.case_id=h.case_id "
+        "AND c.case_revision=e.case_revision "
+        f"WHERE h.case_id=? AND h.backend IN ({placeholders}) "
+        "AND (e.function_status<>'pass' OR COALESCE(e.accuracy_status,'')<>'pass') "
+        "AND NOT EXISTS(SELECT 1 FROM issue_current ic WHERE ic.case_id=h.case_id "
+        "AND ic.backend=h.backend AND ic.npu_arch=h.npu_arch) ORDER BY h.backend,h.npu_arch",
+        (case_id, *backends)):
+        found[(row['backend'], row['npu_arch'])] = dict(
+            case_id=case_id, backend=row['backend'], npu_arch=row['npu_arch'], issue_id=None,
+            exec_id=row['exec_id'], evidence_exec_id=row['exec_id'],
+            dimension='accuracy' if row['function_status'] == 'pass' else 'function')
+    for row in db.fetch_all(conn, 'issue_assignment.unassigned_evidence',
+        "SELECT ic.backend,ic.npu_arch,i.dimension,MAX(ic.round_no) AS round_no,"
+        " MAX(ic.last_exec_id) AS evidence_exec_id,"
+        " COALESCE((SELECT h.exec_id FROM execution_heads h WHERE h.case_id=ic.case_id "
+        "  AND h.backend=ic.backend AND h.npu_arch=ic.npu_arch),"
+        " (SELECT e.exec_id FROM executions e WHERE e.case_id=ic.case_id AND e.backend=ic.backend "
+        "  AND e.npu_arch=ic.npu_arch ORDER BY e.exec_id DESC LIMIT 1)) AS exec_id "
+        "FROM issue_cases ic JOIN issues i USING(issue_id) JOIN cases c ON c.case_id=ic.case_id "
+        "WHERE ic.case_id=? AND ic.role IN ('affected','regression') AND ic.result='fail' "
+        "AND ic.stale=0 AND ic.case_revision=c.case_revision AND ic.backend<>'' AND i.duplicate_of IS NULL "
+        "GROUP BY ic.backend,ic.npu_arch ORDER BY ic.backend,ic.npu_arch", (case_id,)):
+        key = (row['backend'], row['npu_arch'])
+        # The manual decision is pinned to the current head so a refresh of the same
+        # head keeps it; the failing round execution remains the affected evidence.
+        if key not in found and row['exec_id'] is not None:
+            found[key] = dict(case_id=case_id, backend=row['backend'], npu_arch=row['npu_arch'], issue_id=None,
+                              exec_id=row['exec_id'], evidence_exec_id=row['evidence_exec_id'] or row['exec_id'],
+                              dimension=row['dimension'])
+    return list(found.values())
 
 
 def assign(store, principal, case_id, body):
@@ -17,11 +78,12 @@ def assign(store, principal, case_id, body):
         case = db.fetch_one(conn, 'issue_assignment.case', 'SELECT * FROM cases WHERE case_id=?', (case_id,))
         if case is None:
             raise issues.IssueError('not_found', 'case not found', 404)
-        members = db.fetch_all(conn, 'issue_assignment.members',
-            'SELECT * FROM issue_current WHERE case_id=? ORDER BY backend,npu_arch', (case_id,))
+        members = state(conn, case_id)['members']
         if not members:
-            raise issues.IssueError('conflict', 'case has no current issue membership', 409)
-        if body.get('expected_issue_ids') is not None and set(body['expected_issue_ids']) != {r['issue_id'] for r in members}:
+            raise issues.IssueError('conflict',
+                'case has no current issue membership and no failing result to assign', 409)
+        if body.get('expected_issue_ids') is not None and set(body['expected_issue_ids']) != {
+                r['issue_id'] for r in members if r['issue_id']}:
             raise issues.IssueError('conflict', 'case membership changed; reload before moving', 409)
         target_id = body.get('target_issue_id')
         operation_id = uuid.uuid4().hex
@@ -56,27 +118,31 @@ def assign(store, principal, case_id, body):
             issue_reports.append_report(conn, target_id, body['report'], principal.user_id, operation_id)
         changed = 0
         for member in members:
+            exec_id = member['exec_id']
             conn.execute('INSERT INTO issue_manual_assignments VALUES(?,?,?,?,?) '
                          'ON CONFLICT(case_id,backend,npu_arch) DO UPDATE SET exec_id=excluded.exec_id,issue_id=excluded.issue_id',
-                         (case_id, member['backend'], member['npu_arch'], member['exec_id'], target_id))
+                         (case_id, member['backend'], member['npu_arch'], exec_id, target_id))
             if member['issue_id'] == target_id:
                 continue
+            evidence_exec_id = member.get('evidence_exec_id') or exec_id
             conn.execute("INSERT INTO issue_cases(issue_id,case_id,role,npu_arch,backend,case_revision,first_exec_id,last_exec_id,added_at) "
                 "VALUES(?,?,'affected',?,?,?,?,?,?) ON CONFLICT(issue_id,role,case_id,npu_arch,backend) "
                 "DO UPDATE SET case_revision=excluded.case_revision,last_exec_id=excluded.last_exec_id,stale=0", (target_id, case_id, member['npu_arch'], member['backend'],
-                  case['case_revision'], member['exec_id'], member['exec_id'], stamp))
-            conn.execute('UPDATE issue_current SET issue_id=? WHERE case_id=? AND backend=? AND npu_arch=?',
-                         (target_id, case_id, member['backend'], member['npu_arch']))
+                  case['case_revision'], evidence_exec_id, evidence_exec_id, stamp))
+            conn.execute('INSERT INTO issue_current(case_id,backend,npu_arch,issue_id,exec_id) VALUES(?,?,?,?,?) '
+                         'ON CONFLICT(case_id,backend,npu_arch) DO UPDATE SET issue_id=excluded.issue_id,exec_id=excluded.exec_id',
+                         (case_id, member['backend'], member['npu_arch'], target_id, exec_id))
             conn.execute('INSERT INTO issue_movements(operation_id,case_id,backend,npu_arch,from_issue_id,to_issue_id,exec_id,actor,source,at) '
                 'VALUES(?,?,?,?,?,?,?,?,?,?)', (operation_id, case_id, member['backend'], member['npu_arch'], member['issue_id'],
                   target_id, member['exec_id'], principal.user_id, 'manual', stamp))
             changed += 1
-        for identity in {m['issue_id'] for m in members} | {target_id}:
+        sources = {m['issue_id'] for m in members if m['issue_id']} - {target_id}
+        for identity in sources | {target_id}:
             conn.execute("UPDATE issues SET membership_status=CASE WHEN duplicate_of IS NOT NULL THEN 'merged' "
                 "WHEN EXISTS(SELECT 1 FROM issue_current WHERE issue_id=?) THEN 'active' ELSE 'empty' END, "
                 "case_count=(SELECT COUNT(DISTINCT case_id) FROM issue_cases WHERE issue_id=? AND role='affected'),updated_at=? WHERE issue_id=?",
                 (identity, identity, stamp, identity))
-        for identity in {m['issue_id'] for m in members} - {target_id}:
+        for identity in sources:
             issues.close_unclaimed_empty(conn, identity)
         return dict(case_id=case_id, issue_id=target_id, operation_id=operation_id, moved_memberships=changed)
     return issues.idempotent(store, principal, 'assign:' + str(case_id), request_key, body, action)
