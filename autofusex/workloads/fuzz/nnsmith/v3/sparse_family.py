@@ -1,5 +1,6 @@
 """Coalesced COO index views and copying index extraction."""
 import json
+import math
 from .value_sampling import tensor as sample_values
 from .tensor_family import graph_from_arguments
 from .shape_sampling import shape as sample_shape
@@ -16,16 +17,21 @@ def make_case(seed, target):
     data = json.loads(seed.payload)
     if target not in data['targets']: raise ValueError('sparse target not selected')
     cfg = data['sampling']; rng = seed.rng(target + '/shape')
-    m, n = sample_shape(cfg, rng, rank=2)
-    # A COO entry carries two int64 coordinates. Bound both physical index
+    ranks = tuple(r for r in (1, 2, 3) if cfg['dim_min'] ** r <= cfg['max_elem_per_tensor'])
+    rank = generate('sparse_rank', seed, target + '/rank', ParameterContext(0), candidates=ranks)
+    shape = sample_shape(cfg, rng, rank=rank)
+    # A COO entry carries one coordinate per sparse axis. Bound physical index
     # storage and the logical dense extent, including the empty COO case.
-    maximum = min(m * n, cfg['max_elem_per_tensor'] // 2)
-    count = generate('nnz', seed, target + '/nnz', ParameterContext(2),
+    extent = math.prod(shape)
+    maximum = min(extent, cfg['max_elem_per_tensor'] // rank)
+    count = generate('nnz', seed, target + '/nnz', ParameterContext(rank),
                      candidates=range(maximum + 1))
-    offsets = sorted(rng.sample(range(m * n), count))
-    indices = torch.tensor([[i // n for i in offsets], [i % n for i in offsets]], dtype=torch.int64)
+    offsets = sorted(rng.sample(range(extent), count))
+    divisors = [math.prod(shape[axis + 1:]) for axis in range(rank)]
+    indices = torch.tensor([[(i // divisor) % size for i in offsets]
+                            for divisor, size in zip(divisors, shape)], dtype=torch.int64)
     gen = torch.Generator().manual_seed(seed.rng(target + '/data').getrandbits(63))
     dtype = choose(seed, target, REAL + INTEGER + COMPLEX + ('bool',))
     values = sample_values((count,), generator=gen, dtype=dtype, mode=cfg['value_dist_mode'])
-    x = torch.sparse_coo_tensor(indices, values, (m, n)).coalesce()
+    x = torch.sparse_coo_tensor(indices, values, shape).coalesce()
     return graph_from_arguments(target, {'self': x})
