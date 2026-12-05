@@ -63,4 +63,5 @@ def make_case(seed, target, *, dynamic_sizes=False):
         if packet in {'to', '_to_copy'}: args['dtype'] = pick('dtype', (torch.float16, torch.float32, torch.int32, torch.int64, torch.bool))
     with torch.random.fork_rng(devices=[]):
         torch.random.default_generator.manual_seed(seed.rng('execution/cpu').getrandbits(63))
-        return graph_from_arguments(target, args, shape_sources={'size': x} if dynamic_sizes and 'size' in args else None)
+        return graph_from_arguments(target, args, shape_sources={'size': x} if dynamic_sizes and 'size' in args else None,
+                                    extent_sources={'end': (x, 0, step, start)} if dynamic_sizes and packet == 'arange' else None)

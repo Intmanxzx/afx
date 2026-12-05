@@ -43,3 +43,24 @@ def test_b_factory_keeps_overload_and_reads_current_shape(packet):
                 torch.testing.assert_close(run(seed, fn, (torch.zeros_like(x),))[0], y, rtol=0, atol=0)
             else:
                 assert sample == ()
+
+
+@pytest.mark.parametrize('overload', ['default','start','start_step'])
+def test_b_arange_uses_runtime_length_without_changing_overload(overload):
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    target = 'aten.arange.' + overload
+    cfg = SamplingConfig(dim_min=2,dim_max=8,max_nodes=1,max_elem_per_tensor=512,dynamic_variants=3)
+    seed = ABSeed.create(4,dynamic=True,targets=[target],sampling=cfg)
+    graph = generate(seed)
+    assert graph.graph.to_dict() == generate(str(seed)).graph.to_dict()
+    node, = graph.graph.nodes
+    assert node.target == target
+    b = node.attributes['bindings']['end']
+    fn = graph.materialize()
+    for carrier, in graph.shape_samples:
+        n = carrier.numel()
+        y, = fn(carrier)
+        ref = torch.arange(b['offset'],b['offset'] + n*b['scale'],b['scale'],dtype=y.dtype)
+        torch.testing.assert_close(y,ref,rtol=0,atol=0)
+        assert y.numel() == n
