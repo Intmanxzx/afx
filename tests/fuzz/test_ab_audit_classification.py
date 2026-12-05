@@ -55,6 +55,24 @@ def test_generation_backend_gap_is_unavailable_not_pass():
         'generation')
 
 
+def test_dynamic_audit_records_same_graph_replay(tmp_path, monkeypatch):
+    from autofusex.workloads.fuzz.nnsmith.v3.local_audit import main
+    path = tmp_path / 'dynamic-audit.json'
+    monkeypatch.setattr(sys, 'argv', ['audit', '--output', str(path), '--dynamic',
+                                      '--seeds', '1', '--targets', 'aten.relu.default',
+                                      '--sampling', json.dumps({
+                                          'dim_min': 2, 'dim_max': 8,
+                                          'max_elem_per_tensor': 256,
+                                          'dtype_mode': 'float32',
+                                          'value_dist_mode': 'uniform',
+                                          'dynamic_variants': 2})])
+    assert main() == 0
+    row = json.loads(path.read_text())['rows'][0]
+    case = row['cases'][0]
+    assert row['status'] == 'passed' and case['dynamic']
+    assert case['replay_verified'] and case['shape_samples'] == 2
+
+
 def test_audit_replay_requires_exact_values(tmp_path, monkeypatch):
     torch = pytest.importorskip('torch')
     from autofusex.workloads.fuzz.nnsmith import operator_metadata

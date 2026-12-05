@@ -61,6 +61,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', required=True)
     parser.add_argument('--seeds', type=int, default=5)
+    parser.add_argument('--dynamic', action='store_true',
+                        help='audit one deterministic same-graph dynamic-shape campaign per target')
     parser.add_argument('--targets', nargs='+', help='Audit only these approved ATen overloads')
     parser.add_argument('--sampling', default='{}',
                         help='SamplingConfig JSON overrides, embedded in every replay seed')
@@ -91,6 +93,7 @@ def main():
         parser.error('unknown audit targets: ' + ', '.join(sorted(unknown)))
     from .seed import ABSeed
     from .registry import family_for, make_case
+    from .graph_gen import generate as generate_graph
     from .execution import run, observe
     from .evidence import runtime_evidence
     evidence = runtime_evidence()
@@ -103,10 +106,54 @@ def main():
         if family:
             build = make_case
             for number in range(args.seeds):
-                seed = ABSeed.create(number, sampling=sampling, targets=[op.target], distributions=policies)
+                seed = ABSeed.create(number, dynamic=args.dynamic, sampling=sampling,
+                                     targets=[op.target], distributions=policies)
                 case = {'seed': str(seed)}
                 phase = 'generation'
                 try:
+                    if args.dynamic:
+                        generated = generate_graph(seed)
+                        rebuilt = generate_graph(str(seed))
+                        phase = 'reconstruction'
+                        from .alias_signature import signature
+                        if generated.graph.to_dict() != rebuilt.graph.to_dict():
+                            raise AssertionError('dynamic graph reconstruction mismatch')
+                        if generated.outputs != rebuilt.outputs or len(generated.shape_samples) != len(rebuilt.shape_samples):
+                            raise AssertionError('dynamic output/sample reconstruction mismatch')
+                        torch.testing.assert_close(generated.inputs, rebuilt.inputs, rtol=0, atol=0, equal_nan=True)
+                        for original_sample, replay_sample in zip(generated.shape_samples, rebuilt.shape_samples):
+                            torch.testing.assert_close(original_sample, replay_sample, rtol=0, atol=0, equal_nan=True)
+                        phase = 'materialization'
+                        function = materialize_fx(generated.graph, generated.outputs)
+                        replay_function = materialize_fx(rebuilt.graph, rebuilt.outputs)
+                        all_finite = True
+                        sample_results = []
+                        for index, (original_sample, replay_sample) in enumerate(
+                                zip(generated.shape_samples, rebuilt.shape_samples)):
+                            phase = 'execution'
+                            reference_state, replay_state = {}, {}
+                            result = run(seed, observe(function, reference_state), original_sample)
+                            replay = run(seed, observe(replay_function, replay_state), replay_sample)
+                            phase = 'replay_comparison'
+                            torch.testing.assert_close(result, replay, rtol=0, atol=0, equal_nan=True)
+                            if signature(result) != signature(replay):
+                                raise AssertionError('dynamic output alias topology replay mismatch')
+                            if reference_state['topology'] != replay_state['topology']:
+                                raise AssertionError('dynamic input-output alias topology replay mismatch')
+                            torch.testing.assert_close(reference_state['inputs_after'], replay_state['inputs_after'],
+                                                       rtol=0, atol=0, equal_nan=True)
+                            finite_sample = finite(original_sample) and finite(result) and finite(replay)
+                            all_finite &= finite_sample
+                            sample_results.append({'index': index, 'finite': finite_sample,
+                                                   'input_signature': input_signature(original_sample)})
+                        case.update(status='passed' if all_finite else 'nonfinite',
+                                    replay_verified=True, dynamic=True,
+                                    shape_samples=len(generated.shape_samples),
+                                    finite_output=all_finite, samples=sample_results,
+                                    nodes=len(generated.graph.nodes),
+                                    reused_inputs=generated.reused_inputs)
+                        row['cases'].append(case)
+                        continue
                     graph, inputs, outputs = build(seed, op.target)
                     case['input_signature'] = input_signature(inputs)
                     case['parameter_bindings'] = [node.attributes.get('bindings', {}) for node in graph.nodes]
