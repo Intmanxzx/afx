@@ -75,14 +75,14 @@ def test_generation_records_preflight_coverage(target,status):
 
 
 @pytest.mark.parametrize('target', ['aten.slice_inverse.default'])
-def test_known_meta_gaps_still_execute_real_kernel(target):
+def test_inverse_view_preflight_still_executes_real_kernel(target):
     from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
     from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
     from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
     from nnsmith.stateful_torch import materialize_fx
     seed=ABSeed.create(3,sampling=SamplingConfig(dim_max=8,max_elem_per_tensor=512),targets=[target])
     graph,inputs,outputs=make_case(seed,target)
-    assert graph.nodes[0].attributes['budget_preflight']['status']=='unavailable'
+    assert graph.nodes[0].attributes['budget_preflight']['status']=='checked'
     materialize_fx(graph,outputs)(*inputs)
 
 
@@ -399,3 +399,24 @@ def test_grouped_mm_padded_cpu_shape_matches_preflight(name, enum, k):
     torch.testing.assert_close(actual, torch.full_like(actual,k))
     with pytest.raises(ValueError, match='intermediate tensor exceeds'):
         preflight_budget(module, (a,b), actual.numel()-1)
+
+
+def test_slice_inverse_preflight_preserves_source_layout_on_self_storage():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import _inverse_view, preflight_budget
+    op = torch.ops.aten.slice_inverse.default
+    x = torch.arange(30).reshape(5,6)[:,1:]
+    src = torch.arange(12).reshape(2,6).t()[1:4]
+    args = (x,src,1,2,6,2)
+    expected = op(*args)
+    probe = _inverse_view(args,{})
+    assert torch._C._is_alias_of(expected,x) and torch._C._is_alias_of(probe,x)
+    assert probe.stride() == expected.stride() == (1,6)
+    assert probe.storage_offset() == expected.storage_offset() == 1
+    torch.testing.assert_close(probe,expected)
+    graph = torch.fx.Graph()
+    a,b = graph.placeholder('x'),graph.placeholder('src')
+    graph.output(graph.call_function(op,(a,b,1,2,6,2)))
+    assert preflight_budget(torch.fx.GraphModule({},graph),(x,src),30)['status']=='checked'
+    with pytest.raises(ValueError, match='exceeds self storage'):
+        preflight_budget(torch.fx.GraphModule({},graph),(torch.zeros(2),src),30)

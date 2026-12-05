@@ -3,7 +3,6 @@
 META_GAPS = {
     'aten._unique.default': 'meta_reports_constant_one_for_data_dependent_extent',
     'aten._empty_affine_quantized.default': 'quantized_meta_dispatch_missing',
-    'aten.slice_inverse.default': 'fake_alias_cache_assertion',
 }
 
 FOREACH_COEFFICIENTS = {'aten._foreach_addcdiv.Tensor', 'aten._foreach_addcmul.Tensor'}
@@ -41,6 +40,18 @@ def _grouped_output(op, args, kwargs):
     unit = 16 // x.element_size()
     pitch = (n + unit - 1) // unit * unit
     return x, (b, m, n), (m * pitch, pitch, 1)
+
+
+def _inverse_view(args, kwargs):
+    # The functionalization inverse restores src's layout on self storage;
+    # it is neither a slice of self nor a copy of src's elements.
+    x = args[0] if args else kwargs['self']
+    src = args[1] if len(args) > 1 else kwargs['src']
+    if src.numel():
+        last = src.storage_offset() + sum((d - 1) * s for d, s in zip(src.shape, src.stride()))
+        if (last + 1) * x.element_size() > x.untyped_storage().nbytes():
+            raise ValueError('inverse view exceeds self storage')
+    return x.as_strided(src.shape, src.stride(), src.storage_offset())
 
 
 def check_value_budget(value, max_elements, *, location='input'):
@@ -174,6 +185,8 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
 
     class BudgetInterpreter(torch.fx.Interpreter):
         def call_function(self, target, args, kwargs):
+            if terminal_bounds and str(target) == 'aten.slice_inverse.default':
+                return _inverse_view(args, kwargs)
             if terminal_bounds and str(target) == 'aten._grouped_mm.default':
                 spec = _grouped_output(target, args, kwargs)
                 if spec is not None:
@@ -345,6 +358,9 @@ def preflight_operator(op, args, kwargs):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_generation_value((args, kwargs))
+    if str(op) == 'aten.slice_inverse.default':
+        check_generation_value(_inverse_view(args, kwargs))
+        return {'status': 'checked', 'reason': 'inverse_view_source_layout'}
     if str(op) == 'aten._grouped_mm.default':
         spec = _grouped_output(op, args, kwargs)
         if spec is not None:
