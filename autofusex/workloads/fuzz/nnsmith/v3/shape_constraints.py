@@ -159,6 +159,14 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if packet == 'batch_norm_update_stats':
+            bindings = node.attributes['bindings']
+            x = node.inputs[bindings['input']['input']]
+            for key in ('running_mean', 'running_var'):
+                idx = bindings[key].get('input')
+                if idx is not None:
+                    union((x, 1), (node.inputs[idx], 0))
+            continue
         if packet in LIST_SPLITS or packet in {'cat', 'stack', '_stack'}:
             if packet in LIST_SPLITS:
                 bindings = node.attributes.get('bindings', {})

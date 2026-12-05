@@ -193,3 +193,16 @@ def test_public_runner_preflight_prevents_real_execution(monkeypatch):
     seed = ABSeed.create(1, sampling=SamplingConfig(max_elem_per_tensor=16))
     with pytest.raises(ValueError, match='budget.*repeat'):
         replay(str(seed))
+
+
+def test_stats_interpreter_checks_intermediate_channel_before_dispatch():
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import budgeted_interpreter
+    g = torch.fx.Graph()
+    x, mean, var = [g.placeholder(k) for k in ('x', 'mean', 'var')]
+    sliced = g.call_function(torch.ops.aten.slice.Tensor, (x, 1, 0, 2))
+    g.output(g.call_function(torch.ops.aten.batch_norm_update_stats.default,
+                             (sliced, mean, var, .1)))
+    execute = budgeted_interpreter(torch.fx.GraphModule({}, g), 128)
+    with pytest.raises(ValueError, match='channel/stat shape mismatch: running_var'):
+        execute(torch.ones(2, 3, 4), torch.zeros(2), torch.ones(3))

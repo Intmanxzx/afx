@@ -32,6 +32,18 @@ def budgeted_interpreter(module, max_elements):
     check_value_budget((), max_elements)
 
     class BudgetInterpreter(torch.fx.Interpreter):
+        def call_function(self, target, args, kwargs):
+            if target is torch.ops.aten.batch_norm_update_stats.default:
+                # Validate actual intermediate extents before fake or real dispatch.
+                x = args[0] if args else kwargs['input']
+                if x.ndim < 2:
+                    raise ValueError('batch_norm_update_stats requires a channel axis')
+                for i, key in enumerate(('running_mean', 'running_var'), 1):
+                    stat = args[i] if i < len(args) else kwargs[key]
+                    if stat is not None and tuple(stat.shape) != (x.shape[1],):
+                        raise ValueError('batch_norm_update_stats channel/stat shape mismatch: ' + key)
+            return super().call_function(target, args, kwargs)
+
         def run_node(self, node):
             result = super().run_node(node)
             check_value_budget(result, max_elements, location=node.name)
