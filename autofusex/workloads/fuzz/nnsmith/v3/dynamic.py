@@ -54,8 +54,8 @@ def variants(generated):
             for child in value:
                 collect(child)
     collect(generated.inputs)
-    from .shape_constraints import axis_constraints, close_axes
-    equality_groups, sums = axis_constraints(generated.graph, generated.inputs)
+    from .shape_constraints import dynamic_axis_constraints, close_axes
+    equality_groups, sums, pinned = dynamic_axis_constraints(generated.graph, generated.inputs)
     base_sizes = {(id(value), axis): size for group in storage_groups.values()
                   for value in group.values() for axis, size in enumerate(value.shape)}
     rng = seed.rng('dynamic/shape_candidates')
@@ -72,7 +72,7 @@ def variants(generated):
         if decrement is not None:
             shrink = True
         memo, storage_copies = {}, {}
-        selected, fixed = set(), set()
+        selected, fixed = set(), set(pinned)
         for group in storage_groups.values():
             for value in group.values():
                 if strategy == 0:

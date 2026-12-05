@@ -140,11 +140,12 @@ def _output_axes(packet, rank, bindings):
     return axes if len(set(axes)) == rank else None
 
 
-def axis_constraints(graph, inputs):
+def dynamic_axis_constraints(graph, inputs):
     import torch
     from .elementwise_family import BROADCAST_BINARY
     parent = {}
     sums = []
+    fixed = []
 
     def find(key):
         parent.setdefault(key, key)
@@ -159,6 +160,18 @@ def axis_constraints(graph, inputs):
     for node in graph.nodes:
         packet = node.target.split('.')[1]
         if packet in LIST_SPLITS or packet in {'cat', 'stack', '_stack'}:
+            if packet in LIST_SPLITS:
+                bindings = node.attributes.get('bindings', {})
+                sizes = bindings.get('split_sizes', bindings.get('split_size', {})).get('literal')
+                dim = bindings.get('dim', {}).get('literal', 0)
+                source = node.inputs[0]
+                shape = values[source].type.shape
+                if (isinstance(sizes, (list, tuple)) and type(dim) is int and
+                        -len(shape) <= dim < len(shape) and all(type(n) is int and n >= 0 for n in sizes)
+                        and sum(sizes) == shape[dim]):
+                    # Literal section lengths must still sum to the input extent.
+                    # Scalar split_size specifies a chunk width, not a fixed extent.
+                    fixed.append((source, dim % len(shape)))
             for left, right in _list_axis_pairs(node, values, packet):
                 union(left, right)
             if packet == 'cat':
@@ -219,7 +232,12 @@ def axis_constraints(graph, inputs):
         sources = [grouped.get(find(term)) for term in terms]
         if destinations and all(sources):
             equations.append((destinations, sources))
-    return tuple(group for group in grouped.values() if len(group) > 1), equations
+    pinned = {axis for key in fixed for axis in grouped.get(find(key), ())}
+    return tuple(group for group in grouped.values() if len(group) > 1), equations, pinned
+
+
+def axis_constraints(graph, inputs):
+    return dynamic_axis_constraints(graph, inputs)[:2]
 
 
 def broadcast_groups(graph, inputs):

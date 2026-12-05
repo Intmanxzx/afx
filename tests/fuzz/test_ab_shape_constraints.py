@@ -154,3 +154,30 @@ def test_linear_square_weight_distinguishes_input_and_output_features():
     groups = broadcast_groups(graph, inputs)
     assert close_axes({(id(x), 1)}, set(), groups) == {(id(x), 1), (id(w), 1)}
     assert close_axes({(id(bias), 0)}, set(), groups) == {(id(bias), 0), (id(w), 0)}
+
+
+def test_literal_split_sections_pin_only_partition_axis_through_relu():
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.tensor_family import graph_from_arguments
+    from autofusex.workloads.fuzz.nnsmith.v3.shape_constraints import dynamic_axis_constraints
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import GeneratedGraph
+    from autofusex.workloads.fuzz.nnsmith.v3.dynamic import variants
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    x = torch.ones(4, 4)
+    for target, key, size in [('aten.split.sizes', 'split_size', [1, 0, 3]),
+                              ('aten.split_with_sizes.default', 'split_sizes', [1, 3]),
+                              ('aten.split.Tensor', 'split_size', 2)]:
+        graph, inputs, relu = graph_from_arguments('aten.relu.default', {'self': x})
+        split, _, outputs = graph_from_arguments(target, {'self': x, key: size, 'dim': -1})
+        names = graph.extend(split, 'split_', {split.inputs[0]: relu[0]})
+        pinned = dynamic_axis_constraints(graph, inputs)[2]
+        if isinstance(size, int):
+            assert not pinned
+            continue
+        assert pinned == {(id(x), 1)}
+        seed = ABSeed.create(7, dynamic=True, sampling=SamplingConfig(dim_max=16, dynamic_variants=2))
+        case = GeneratedGraph(seed, graph, inputs, (names[outputs[0]],), 1)
+        base, changed = variants(case)
+        assert changed[0].shape[0] != base[0].shape[0] and changed[0].shape[1] == 4
+        assert [v.shape[-1] for v in case.materialize()(*changed)[0]] == size
