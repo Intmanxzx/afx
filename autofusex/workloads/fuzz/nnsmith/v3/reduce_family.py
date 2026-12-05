@@ -26,14 +26,15 @@ def supports(target):
     return row.category == 'Reduce' and any('Tensor' in a.type_name for a in inspect(target))
 
 
-def make_case(seed, target):
+def make_case(seed, target, *, dynamic_sizes=False):
     import torch
     config = json.loads(seed.payload)
     if target not in config['targets'] or not supports(target):
         raise ValueError('reduce target not selected')
     cfg = config['sampling']
     rng = seed.rng(target + '/shape')
-    shape = sample_shape(cfg, rng)
+    segment = target == 'aten.segment_reduce.default'
+    shape = sample_shape(cfg, rng, ranks=(2, 3) if segment and dynamic_sizes else (1, 2, 3))
     rank = len(shape)
     if math.prod(shape) > cfg['max_elem_per_tensor']:
         raise ValueError('reduce shape exceeds element budget')
@@ -45,6 +46,11 @@ def make_case(seed, target):
     def pick(kind, values):
         return generate(kind, seed, target + '/' + kind, ParameterContext(rank), candidates=values)
     packet = target.split('.')[1]
+    if segment:
+        # lengths has the data prefix followed by the segment count. Each
+        # row partitions the corresponding reduction axis independently.
+        axes = [i for i in range(rank) if math.prod(shape) // shape[i] * 2 <= cfg['max_elem_per_tensor']]
+        segment_axis = pick('segment_axis', axes)
     args = {}
     for a in inspect(target):
         name, typ = a.name, a.type_name
@@ -75,11 +81,12 @@ def make_case(seed, target):
         elif name == 'dtype':
             args[name] = None
         elif packet == 'segment_reduce':
-            if name == 'axis': args[name] = 0
+            if name == 'axis': args[name] = segment_axis
             elif name == 'reduce': args[name] = pick('reduce', ('sum', 'mean', 'max', 'min', 'prod'))
             elif name == 'lengths':
-                cut = rng.randint(0, shape[0])
-                args[name] = torch.tensor([cut, shape[0] - cut], dtype=torch.int64)
+                extent = shape[segment_axis]
+                cuts = torch.randint(0, extent + 1, shape[:segment_axis], generator=generator)
+                args[name] = torch.stack((cuts, extent - cuts), dim=-1)
         elif not a.has_default:
             raise ValueError('unbound reduce parameter: ' + name)
     return graph_from_arguments(target, args)

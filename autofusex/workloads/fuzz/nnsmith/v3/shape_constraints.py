@@ -191,6 +191,22 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if packet == 'segment_reduce':
+            b = node.attributes['bindings']
+            i = b.get('lengths', {}).get('input')
+            axis = b.get('axis', {}).get('literal')
+            if i is not None and type(axis) is int:
+                data, lengths, output = node.inputs[b['data']['input']], node.inputs[i], node.outputs[0]
+                rank = len(values[data].type.shape)
+                axis %= rank
+                fixed.extend(((data, axis), (lengths, axis)))
+                union((lengths, axis), (output, axis))
+                for dim in range(rank):
+                    if dim < axis:
+                        union((data, dim), (lengths, dim))
+                    if dim != axis:
+                        union((data, dim), (output, dim))
+            continue
         if node.target == 'aten.searchsorted.Tensor':
             bindings = node.attributes['bindings']
             # Resizing by repetition destroys sorted order and slicing an

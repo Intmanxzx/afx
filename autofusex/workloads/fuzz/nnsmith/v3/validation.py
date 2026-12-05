@@ -86,12 +86,28 @@ def _selection_bound(target, args, kwargs):
         return x, (math.prod(torch.broadcast_shapes(x.shape, mask.shape)),), x.dtype
 
 
+def _segment_shape(args, kwargs):
+    data = args[0] if args else kwargs['data']
+    lengths = kwargs.get('lengths')
+    if lengths is None:
+        return None
+    axis = kwargs.get('axis', 0) % data.ndim
+    if lengths.ndim != axis + 1 or lengths.shape[:-1] != data.shape[:axis]:
+        raise ValueError('segment lengths prefix incompatible with reduction axis')
+    return data, (*data.shape[:axis], lengths.shape[-1], *data.shape[axis+1:])
+
+
 def budgeted_interpreter(module, max_elements, *, terminal_bounds=False):
     import torch
     check_value_budget((), max_elements)
 
     class BudgetInterpreter(torch.fx.Interpreter):
         def call_function(self, target, args, kwargs):
+            if terminal_bounds and target == torch.ops.aten.segment_reduce.default:
+                spec = _segment_shape(args, kwargs)
+                if spec is not None:
+                    data, shape = spec
+                    return data.new_empty(shape)  # exact shape in fake-only interpreter
             if target is torch.ops.aten.batch_norm_update_stats.default:
                 # Validate actual intermediate extents before fake or real dispatch.
                 x = args[0] if args else kwargs['input']
@@ -224,6 +240,11 @@ def preflight_operator(op, args, kwargs):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_generation_value((args, kwargs))
+    if op == torch.ops.aten.segment_reduce.default:
+        spec = _segment_shape(args, kwargs)
+        if spec is not None:
+            check_generation_shape(spec[1])
+            return {'status': 'checked', 'reason': 'segment_lengths_output_shape'}
     if op == torch.ops.aten.where.default:
         condition = args[0] if args else kwargs['condition']
         check_generation_shape((condition.numel(), max(1, condition.ndim)))

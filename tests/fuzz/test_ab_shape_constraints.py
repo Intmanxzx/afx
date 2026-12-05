@@ -325,3 +325,27 @@ def test_repeated_unsafe_split_keeps_free_axis_without_varying_literal_sections(
             axis = b['dim']['literal']
             assert [p.shape[axis] for p in parts] == b['split_sizes']['literal']
             torch.testing.assert_close(torch.cat(parts, axis), x)
+
+
+def test_dynamic_segment_lengths_partition_each_prefix_row():
+    import torch
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    cfg = SamplingConfig(dim_min=2, dim_max=6, max_nodes=1, max_elem_per_tensor=128,
+                         dynamic_variants=2, dtype_mode='float32', value_dist_mode='uniform')
+    axes = set()
+    for i in range(10):
+        c = generate(ABSeed.create(i, dynamic=True, sampling=cfg, targets=['aten.segment_reduce.default'],
+            distributions={'reduce': Distribution('categorical', weights=(1,0,0,0,0))}))
+        axis = c.graph.nodes[0].attributes['bindings']['axis']['literal']; axes.add(axis)
+        for data, lengths in c.shape_samples:
+            y, = c.materialize()(data, lengths)
+            assert torch.all(lengths.sum(-1) == data.shape[axis])
+            import itertools
+            for prefix in itertools.product(*(range(n) for n in data.shape[:axis])):
+                cut = int(lengths[prefix][0]); row = data[prefix]
+                expected = torch.stack((row[:cut].sum(0), row[cut:].sum(0)))
+                torch.testing.assert_close(y[prefix], expected)
+    assert {0, 1} <= axes
