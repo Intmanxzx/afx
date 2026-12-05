@@ -18,14 +18,11 @@ def make_case(seed, target):
     if target not in data['targets']: raise ValueError('optimizer not selected')
     cfg = data['sampling']; rng = seed.rng(target + '/shape')
     shape = sample_shape(cfg, rng, rank=2)
-    count = rng.randint(1, 3)
+    count = generate('optimizer_length', seed, target + '/length', ParameterContext(2), candidates=(1, 2, 3))
     gen = torch.Generator().manual_seed(seed.rng(target + '/data').getrandbits(63))
-    # The CPU fused optimizer kernels are numerically unstable for the wide
-    # log-scale Half/BFloat16 profiles. Keep explicit dtype policies capable of
-    # testing those semantic domains, while the default executable recipe uses
-    # the stable CPU floating kernels.
-    dtype_domain = REAL if 'dtype' in data['distributions'] else ('float32', 'float64')
-    dtype = choose_dtype(seed, target, dtype_domain)
+    # A seed defines the semantic domain, not a local CPU kernel allowlist.
+    # Low-precision nonfinite results and replay mismatches belong in audit.
+    dtype = choose_dtype(seed, target, REAL)
     def pick(name, choices): return generate(name, seed, target + '/' + name, ParameterContext(2), candidates=choices)
     args = {}
     for a in inspect(target):

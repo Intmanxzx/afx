@@ -189,3 +189,21 @@ def test_index_extra_seed_selects_requested_dtype(target, domain):
             idx = inputs[1][0] if isinstance(inputs[1], list) else inputs[1]
             assert idx.dtype == torch.int64
         materialize_fx(graph, outputs)(*inputs)
+
+
+@pytest.mark.parametrize('mode,expected', [('all', set(REAL)), ('mixed', {'float16', 'float32'}),
+                                           ('float16', {'float16'}), ('float32', {'float32'})])
+def test_optimizer_default_dtype_domain_without_policy_override(mode, expected):
+    from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
+    target = 'aten._fused_adam.default'
+    seen = set()
+    for i in range(24):
+        seed = ABSeed.create(i, targets=[target], sampling=SamplingConfig(dim_min=2, dim_max=4,
+                             dtype_mode=mode, value_dist_mode='uniform'), distributions={
+                             'optimizer_length': Distribution('categorical', weights=(0, 1, 0))})
+        graph, inputs, _ = make_case(seed, target)
+        b = graph.nodes[0].attributes['bindings']
+        params = inputs[b['self']['input']]
+        assert len(params) == 2 and params[0].dtype == params[1].dtype
+        seen.add(str(params[0].dtype).split('.')[-1])
+    assert seen == expected
