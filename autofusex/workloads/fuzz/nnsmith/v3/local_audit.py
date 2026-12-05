@@ -113,8 +113,8 @@ def main():
                 try:
                     if args.dynamic:
                         generated = generate_graph(seed)
-                        rebuilt = generate_graph(str(seed))
                         phase = 'reconstruction'
+                        rebuilt = generate_graph(str(seed))
                         from .alias_signature import signature
                         if generated.graph.to_dict() != rebuilt.graph.to_dict():
                             raise AssertionError('dynamic graph reconstruction mismatch')
@@ -122,6 +122,8 @@ def main():
                             raise AssertionError('dynamic output/sample reconstruction mismatch')
                         torch.testing.assert_close(generated.inputs, rebuilt.inputs, rtol=0, atol=0, equal_nan=True)
                         for original_sample, replay_sample in zip(generated.shape_samples, rebuilt.shape_samples):
+                            if signature(original_sample) != signature(replay_sample):
+                                raise AssertionError('dynamic input alias topology reconstruction mismatch')
                             torch.testing.assert_close(original_sample, replay_sample, rtol=0, atol=0, equal_nan=True)
                         phase = 'materialization'
                         function = materialize_fx(generated.graph, generated.outputs)
@@ -142,7 +144,8 @@ def main():
                                 raise AssertionError('dynamic input-output alias topology replay mismatch')
                             torch.testing.assert_close(reference_state['inputs_after'], replay_state['inputs_after'],
                                                        rtol=0, atol=0, equal_nan=True)
-                            finite_sample = finite(original_sample) and finite(result) and finite(replay)
+                            finite_sample = (finite(original_sample) and finite(result) and finite(replay) and
+                                             finite(reference_state['inputs_after']) and finite(replay_state['inputs_after']))
                             all_finite &= finite_sample
                             sample_results.append({'index': index, 'finite': finite_sample,
                                                    'input_signature': input_signature(original_sample)})
@@ -204,7 +207,8 @@ def main():
     path = Path(args.output)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({'torch': torch.__version__, 'device': 'cpu', 'runtime': evidence,
-                                'scope': 'direct family FX eager and seed reconstruction; not full random graphs',
+                                'scope': ('single-target B graphs: CPU eager shape variants and seed reconstruction' if args.dynamic else
+                                          'direct family FX eager and seed reconstruction; not full random graphs'),
                                 'rows': rows}, indent=2))
     from collections import Counter
     print(dict(Counter(row['status'] for row in rows)))
