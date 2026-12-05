@@ -57,6 +57,15 @@ assert operator_metadata('aten.mm.default')['categories'] == ['MatMul']
     subprocess.run([sys.executable, '-c', code], check=True)
 
 
+def test_exact_filters_and_reporting_preserve_both_seed_catalogs():
+    from autofusex.workloads.fuzz.generation.operator_catalog import matches_ops, normalize_ops, operator_metadata
+    for target, row in BY_TARGET.items():
+        assert normalize_ops(target) == (target,)
+        assert matches_ops(target, (target,))
+        assert operator_metadata('torch.ops.' + target) == {
+            'display_names': [row.display_name], 'categories': [row.category]}
+
+
 def test_metadata_is_included_in_wheel_package_data(tmp_path):
     import shutil
     import zipfile
