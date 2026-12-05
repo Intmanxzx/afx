@@ -52,3 +52,31 @@ def test_observer_enable_flags_and_state(observer_on, fake_quant_on):
             source = graph.inputs[bindings[name]['input']]
             if source in outputs:
                 torch.testing.assert_close(actual[outputs.index(source)], arg(name), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('target', ['aten.fused_moving_avg_obs_fake_quant.default',
+                                   'aten._fused_moving_avg_obs_fq_helper_functional.default'])
+@pytest.mark.parametrize('per_row', [False, True])
+def test_dynamic_observer_state_matches_runtime_extent_before_dispatch(target, per_row):
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    on = Distribution('categorical', weights=(0, 1))
+    seed = ABSeed.create(5, dynamic=True, targets=[target], sampling=SamplingConfig(
+        max_nodes=1, dim_min=2, dim_max=8, max_elem_per_tensor=512, dynamic_variants=3),
+        distributions={'observer_on': on, 'fake_quant_on': on, 'per_row_fake_quant':
+                       Distribution('categorical', weights=(int(not per_row), int(per_row)))})
+    g = generate(seed)
+    node, = g.graph.nodes
+    def idx(key):
+        return g.graph.inputs.index(node.inputs[node.attributes['bindings'][key]['input']])
+    for sample in g.shape_samples:
+        state_extent = sample[idx('self')].size(0) if per_row else 1
+        assert all(sample[idx(name)].shape == (state_extent,) for name in
+                   ('running_min', 'running_max', 'scale', 'zero_point'))
+        assert all(sample[idx(name)].numel() == 1 for name in ('observer_on', 'fake_quant_on'))
+    bad = list(g.inputs)
+    bad[idx('scale')] = bad[idx('scale')].new_empty((0,))
+    with pytest.raises(ValueError, match='observer state extent mismatch'):
+        preflight_budget(g.materialize(), tuple(bad), 512)

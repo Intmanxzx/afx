@@ -14,6 +14,24 @@ BATCH_NORM_CHANNEL_OPS = {f'aten.{packet}.default' for packet in (
 )} | {'aten._native_batch_norm_legit.no_stats'}
 
 
+OBSERVER_OPS = {'aten.fused_moving_avg_obs_fake_quant.default',
+                'aten._fused_moving_avg_obs_fq_helper_functional.default'}
+OBSERVER_STATE = ('running_min', 'running_max', 'scale', 'zero_point')
+
+
+def _check_observer_extents(op, args, kwargs):
+    if str(op) not in OBSERVER_OPS:
+        return
+    b = dict(zip((a.name for a in op._schema.arguments), args), **kwargs)
+    if b['per_row_fake_quant'] and (b['ch_axis'] != 0 or b['self'].ndim < 1):
+        raise ValueError('per-row observer requires leading row axis')
+    size = b['self'].shape[0] if b['per_row_fake_quant'] else 1
+    if any(tuple(b[k].shape) != (size,) for k in OBSERVER_STATE):
+        raise ValueError('observer state extent mismatch')
+    if any(b[k].numel() != 1 for k in ('observer_on', 'fake_quant_on')):
+        raise ValueError('observer enable flag must be a singleton')
+
+
 def _check_batch_norm_channels(op, args, kwargs):
     if str(op) not in BATCH_NORM_CHANNEL_OPS:
         return
@@ -303,6 +321,7 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
 
     class BudgetInterpreter(torch.fx.Interpreter):
         def call_function(self, target, args, kwargs):
+            _check_observer_extents(target, args, kwargs)
             _check_batch_norm_channels(target, args, kwargs)
             if not terminal_bounds and target == torch.ops.aten.put.default:
                 b = dict(zip(('self', 'index', 'source', 'accumulate'), args), **kwargs)
@@ -650,6 +669,7 @@ def preflight_operator(op, args, kwargs):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_generation_value((args, kwargs))
+    _check_observer_extents(op, args, kwargs)
     _check_batch_norm_channels(op, args, kwargs)
     _check_gather_coordinates(op, args, kwargs, _active_budget.get())
     if op == torch.ops.aten._fused_dropout.default:

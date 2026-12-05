@@ -175,7 +175,7 @@ def _reduction_axis_pairs(node, values):
 def dynamic_axis_constraints(graph, inputs):
     import torch
     from .elementwise_family import BROADCAST_BINARY
-    from .validation import BATCH_NORM_CHANNEL_OPS
+    from .validation import BATCH_NORM_CHANNEL_OPS, OBSERVER_OPS, OBSERVER_STATE
     parent = {}
     sums = []
     fixed = []
@@ -192,6 +192,18 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if node.target in OBSERVER_OPS:
+            b = node.attributes['bindings']
+            x = node.inputs[b['self']['input']]
+            for key in OBSERVER_STATE:
+                axis = (node.inputs[b[key]['input']], 0)
+                if b['per_row_fake_quant']['literal']:
+                    union((x, 0), axis)
+                else:
+                    fixed.append(axis)
+            for key in ('observer_on', 'fake_quant_on'):
+                fixed.append((node.inputs[b[key]['input']], 0))
+            continue
         if packet == 'put':
             b = node.attributes['bindings']
             index, src = (node.inputs[b[k]['input']] for k in ('index', 'source'))
