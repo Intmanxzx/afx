@@ -35,3 +35,29 @@ def test_empty_optimizer_state_is_generated_not_fixed_away():
             typ = graph.values[graph.inputs[binding['input']]].type
             assert not typ.elements and typ.element_type.kind == 'tensor'
     assert seen == {False, True}
+
+
+@pytest.mark.parametrize('target', ['aten.dequantize.self','aten.q_per_channel_zero_points.default'])
+def test_dynamic_quantized_inputs_retain_integer_codes_and_qparams(target):
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    cfg = SamplingConfig(dim_min=2,dim_max=8,max_elem_per_tensor=512,max_nodes=1,dynamic_variants=3)
+    g = generate(ABSeed.create(0,dynamic=True,targets=[target],sampling=cfg))
+    base, = g.inputs
+    assert len({tuple(x.shape) for x, in g.shape_samples}) == 3
+    for x, in g.shape_samples:
+        raw = base.int_repr()
+        for axis, size in enumerate(x.shape):
+            raw = raw.index_select(axis,torch.arange(size) % base.shape[axis])
+        assert torch.equal(x.int_repr(),raw)
+        assert x.qscheme() == base.qscheme()
+        if x.qscheme() == torch.per_channel_affine:
+            axis = base.q_per_channel_axis()
+            assert x.q_per_channel_axis() == axis
+            idx = torch.arange(x.size(axis)) % base.size(axis)
+            assert torch.equal(x.q_per_channel_scales(), base.q_per_channel_scales()[idx])
+            assert torch.equal(x.q_per_channel_zero_points(), base.q_per_channel_zero_points()[idx])
+        else:
+            assert (x.q_scale(),x.q_zero_point()) == (base.q_scale(),base.q_zero_point())

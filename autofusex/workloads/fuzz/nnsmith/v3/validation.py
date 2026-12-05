@@ -307,6 +307,39 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
     return execute
 
 
+def _terminal_quantized_reads(module, inputs, max_elements):
+    """Prove extents without converting quantized inputs into fake tensors."""
+    import torch
+    placeholders = dict(zip((n for n in module.graph.nodes if n.op == 'placeholder'), inputs))
+    reads = {'aten.dequantize.list', 'aten.dequantize.tensors', 'aten.dequantize.self',
+             'aten.dequantize.tensor', 'aten.int_repr.default', 'aten.q_per_channel_axis.default',
+             'aten.q_per_channel_scales.default', 'aten.q_per_channel_zero_points.default',
+             'aten.quantized_batch_norm.default'}
+    nodes = [n for n in module.graph.nodes if n.op not in ('output', 'placeholder')]
+    if not nodes or any(n.op != 'call_function' or str(n.target) not in reads or
+                        any(i not in placeholders for i in n.all_input_nodes) for n in nodes):
+        return False
+    for n in nodes:
+        binding = dict(zip((a.name for a in n.target._schema.arguments), n.args), **n.kwargs)
+        args = {k: placeholders.get(v, v) if isinstance(v, torch.fx.Node) else v for k,v in binding.items()}
+        src = args[n.target._schema.arguments[0].name]
+        tensors = src if isinstance(src, (list,tuple)) else (src,)
+        if not all(isinstance(x,torch.Tensor) and x.is_quantized for x in tensors):
+            return False
+        if str(n.target).startswith('aten.q_per_channel_'):
+            # qparams have one element per channel (also on empty tensors).
+            if src.qscheme() != torch.per_channel_affine:
+                return False
+            check_value_budget((src.q_per_channel_scales(), src.q_per_channel_zero_points()), max_elements)
+        if str(n.target) == 'aten.quantized_batch_norm.default':
+            if src.ndim < 2 or any(args.get(k) is not None and tuple(args[k].shape) != (src.shape[1],)
+                                   for k in ('weight','bias','mean','var')):
+                raise ValueError('quantized batch norm channel extent mismatch')
+        # Dequantization, int_repr and batch_norm preserve input extents.
+        check_value_budget(src, max_elements)
+    return True
+
+
 def preflight_budget(module, inputs, max_elements):
     """Return checked/unavailable; propagate proven budget violations.
 
@@ -317,6 +350,8 @@ def preflight_budget(module, inputs, max_elements):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_value_budget(inputs, max_elements)
+    if _terminal_quantized_reads(module, inputs, max_elements):
+        return {'status': 'checked'}
     for node in module.graph.nodes:
         if node.op == 'call_function' and str(node.target) in META_GAPS:
             if str(node.target) in UNIQUE_TARGETS and _terminal_tuple(node):

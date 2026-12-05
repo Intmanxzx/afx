@@ -49,7 +49,7 @@ def variants(generated):
     storage_groups = {}
     sparse_inputs = {}
     def collect(value):
-        if isinstance(value, torch.Tensor) and value.layout == torch.strided and not value.is_quantized:
+        if isinstance(value, torch.Tensor) and value.layout == torch.strided:
             storage_groups.setdefault(value.untyped_storage()._cdata, {})[id(value)] = value
         elif isinstance(value, torch.Tensor) and value.layout == torch.sparse_coo:
             sparse_inputs[id(value)] = value
@@ -57,6 +57,17 @@ def variants(generated):
             for child in value:
                 collect(child)
     collect(generated.inputs)
+    qparam_storages = set()
+    for group in storage_groups.values():
+        if any(v.is_quantized for v in group.values()) and len(group) > 1:
+            raise ValueError('shared quantized storage requires joint view reconstruction')
+        for v in group.values():
+            if v.is_quantized and v.qscheme() == torch.per_channel_affine:
+                for param in (v.q_per_channel_scales(), v.q_per_channel_zero_points()):
+                    key = param.untyped_storage()._cdata
+                    if key in storage_groups or key in qparam_storages:
+                        raise ValueError('shared quantization parameters require joint reconstruction')
+                    qparam_storages.add(key)
     sparse_storages = set()
     for value in sparse_inputs.values():
         if not value.is_coalesced() or value.dense_dim() != 0:
@@ -65,7 +76,7 @@ def variants(generated):
             if component.numel() > config['max_elem_per_tensor']:
                 raise ValueError('dynamic COO component exceeds seed element budget')
             key = component.untyped_storage()._cdata
-            if key in storage_groups or key in sparse_storages:
+            if key in storage_groups or key in sparse_storages or key in qparam_storages:
                 raise ValueError('dynamic shared COO component storage needs joint reconstruction')
             sparse_storages.add(key)
     axis_groups = [*storage_groups.values(), sparse_inputs]
@@ -137,7 +148,32 @@ def variants(generated):
                     result = torch.sparse_coo_tensor(indices[:, keep], vals[keep], shape, is_coalesced=True)
                     memo[id(value)] = result
                     return result
-                if value.layout != torch.strided or value.is_quantized:
+                if value.is_quantized:
+                    shape = tuple(sizes[id(value), i] for i in range(value.ndim))
+                    if (any(not config['dim_min'] <= d <= config['dim_max'] and
+                            not (d == old and d in (0, 1)) for d, old in zip(shape, value.shape))
+                            or math.prod(shape) > config['max_elem_per_tensor']):
+                        raise ValueError('quantized candidate exceeds seed bounds')
+                    if not value.is_contiguous() or value.storage_offset() != 0:
+                        raise ValueError('unsupported quantized view layout')
+                    # Select by modular coordinates in one indexing operation;
+                    # no dequantize/requantize drift or oversized intermediate.
+                    raw = value.int_repr()
+                    coords = [torch.arange(d) % old if old else torch.empty(0, dtype=torch.long)
+                              for d, old in zip(shape, value.shape)]
+                    if coords:
+                        raw = raw[torch.meshgrid(*coords, indexing='ij')]
+                    if value.qscheme() == torch.per_tensor_affine:
+                        result = torch._make_per_tensor_quantized_tensor(raw, value.q_scale(), value.q_zero_point())
+                    elif value.qscheme() == torch.per_channel_affine:
+                        axis = value.q_per_channel_axis()
+                        result = torch._make_per_channel_quantized_tensor(raw,
+                            value.q_per_channel_scales()[coords[axis]], value.q_per_channel_zero_points()[coords[axis]], axis)
+                    else:
+                        raise ValueError('unsupported dynamic quantization scheme')
+                    memo[id(value)] = result
+                    return result
+                if value.layout != torch.strided:
                     raise ValueError('dynamic sparse/quantized inputs need dedicated constraints')
                 storage = value.untyped_storage()._cdata
                 shared_view = len(storage_groups[storage]) > 1

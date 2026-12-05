@@ -191,6 +191,15 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if node.target == 'aten.quantized_batch_norm.default':
+            bindings = node.attributes['bindings']
+            x = node.inputs[bindings['input']['input']]
+            for k in ('weight', 'bias', 'mean', 'var'):
+                if 'input' in bindings.get(k, {}):
+                    union((x, 1), (node.inputs[bindings[k]['input']], 0))
+            for d in range(len(values[x].type.shape)):
+                union((x, d), (node.outputs[0], d))
+            continue
         if packet in {'quantize_per_channel', '_make_per_channel_quantized_tensor'}:
             bindings = node.attributes['bindings']
             x = node.inputs[bindings['self']['input']]
