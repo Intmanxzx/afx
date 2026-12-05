@@ -191,6 +191,20 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if node.target == 'aten.searchsorted.Tensor':
+            bindings = node.attributes['bindings']
+            # Resizing by repetition destroys sorted order and slicing an
+            # argsort permutation can leave invalid indices. Vary queries,
+            # not the boundary vector or its paired sorter, in this recipe.
+            for key in ('sorted_sequence', 'sorter'):
+                idx = bindings[key].get('input')
+                if idx is not None:
+                    name = node.inputs[idx]
+                    fixed.extend((name, axis) for axis in range(len(values[name].type.shape)))
+            query = node.inputs[bindings['self']['input']]
+            for axis in range(len(values[query].type.shape)):
+                union((query, axis), (node.outputs[0], axis))
+            continue
         if packet == 'one_hot':
             bindings = node.attributes['bindings']
             source = node.inputs[bindings['self']['input']]

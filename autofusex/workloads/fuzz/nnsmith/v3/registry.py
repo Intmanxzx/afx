@@ -20,7 +20,7 @@ def make_case(seed, target, *, standalone_dynamic=False, dynamic_sizes=False, sc
     import json
     from .validation import generation_budget
     with generation_budget(json.loads(seed.payload)['sampling']['max_elem_per_tensor']):
-        if dynamic_sizes and family in (index_family, norm_family):
+        if dynamic_sizes and family in (index_family, norm_family, sort_family):
             return family.make_case(seed, target, dynamic_sizes=True)
         if standalone_dynamic and family is tensor_family:
             return family.make_case(seed, target, standalone_dynamic=True)

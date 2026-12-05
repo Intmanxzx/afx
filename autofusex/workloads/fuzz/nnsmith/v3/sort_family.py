@@ -16,22 +16,6 @@ def dtype_domain(target):
         return REAL + COMPLEX + INTEGER + ('bool',)
     if packet == 'searchsorted':
         return REAL + INTEGER
-    if packet == 'searchsorted':
-        side = pick('search_side', ('default', 'left', 'right'))
-        args['side'] = None if side == 'default' else side
-        if side != 'default':
-            args['right'] = side == 'right'
-        use_sorter = pick('sorter', (False, True))
-        if use_sorter:
-            # The permutation maps sorted positions back to original entries.
-            sequence = x.flatten().clone()
-            args['sorted_sequence'] = sequence
-            args['sorter'] = torch.argsort(sequence, stable=True)
-        if target.endswith('.Tensor'):
-            args['self'] = sample_values(shape, generator=generator, dtype=dtype, mode=cfg['value_dist_mode'])
-        query_mode = pick('search_queries', ('sampled', 'existing'))
-        if query_mode == 'existing':
-            args['self'] = x.clone() if target.endswith('.Tensor') else x.flatten()[0].item()
     if packet == 'isin':
         return ('float32', 'float64') + INTEGER
     return REAL + INTEGER + ('bool',)
@@ -42,7 +26,7 @@ def supports(target):
     return CURRENT_BY_TARGET[target].category == 'Sort' and target not in {'aten.sort.Tensor', 'aten.sort.int', 'aten.sort.float', 'aten.sort.bool'}
 
 
-def make_case(seed, target):
+def make_case(seed, target, *, dynamic_sizes=False):
     import torch
     data = json.loads(seed.payload)
     if target not in data['targets'] or not supports(target): raise ValueError('sort not selected')
@@ -57,7 +41,12 @@ def make_case(seed, target):
         shape = sample_shape(cfg, rng)
     generator = torch.Generator().manual_seed(seed.rng(target + '/data').getrandbits(63))
     dtype = choose_dtype(seed, target, dtype_domain(target))
-    x = sample_values(shape, generator=generator, dtype=dtype, mode=cfg['value_dist_mode'])
+    value_shape = shape
+    if dynamic_sizes and target == 'aten.searchsorted.Tensor':
+        # Search boundaries are a 1-D vector, not a flattened query tensor.
+        # Sample its length within the same bounds as other B input axes.
+        value_shape = sample_shape(cfg, seed.rng(target + '/boundary_shape'), rank=1)
+    x = sample_values(value_shape, generator=generator, dtype=dtype, mode=cfg['value_dist_mode'])
     dim = generate('axis', seed, target + '/dim', ParameterContext(len(shape)))
     def pick(name, values):
         return generate(name, seed, target + '/' + name, ParameterContext(len(shape)), candidates=values)
@@ -102,7 +91,10 @@ def make_case(seed, target):
             args['self'] = sample_values(shape, generator=generator, dtype=dtype, mode=cfg['value_dist_mode'])
         query_mode = pick('search_queries', ('sampled', 'existing'))
         if query_mode == 'existing':
-            args['self'] = x.clone() if target.endswith('.Tensor') else x.flatten()[0].item()
+            if dynamic_sizes and target.endswith('.Tensor'):
+                args['self'] = x[torch.randint(x.numel(), shape, generator=generator)]
+            else:
+                args['self'] = x.clone() if target.endswith('.Tensor') else x.flatten()[0].item()
     if packet == 'isin':
         # Membership is a relational input constraint, not independent draws.
         # Small exact codes avoid overflow/rounding collisions across dtypes.

@@ -42,3 +42,25 @@ def test_searchsorted_boundaries_sorter_and_replay(overload, side, sorter, int32
     assert graph.to_dict() == rebuilt.to_dict()
     torch.testing.assert_close(inputs, replay_inputs, rtol=0, atol=0)
     torch.testing.assert_close(actual, materialize_fx(rebuilt, replay_outputs)(*replay_inputs)[0], rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('sorter', [False, True])
+def test_dynamic_searchsorted_valid_order_and_permutation(sorter):
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    cfg = SamplingConfig(dim_min=2, dim_max=8, max_elem_per_tensor=512, max_nodes=1,
+                         dynamic_variants=3, value_dist_mode='uniform', dtype_mode='all')
+    case = generate(ABSeed.create(0, dynamic=True, targets=['aten.searchsorted.Tensor'], sampling=cfg,
+        distributions={'sorter': Distribution('categorical', weights=(int(not sorter), int(sorter)))}))
+    b = case.graph.nodes[0].attributes['bindings']
+    shapes = set()
+    for sample in case.shape_samples:
+        seq, query = (sample[b[name]['input']] for name in ('sorted_sequence', 'self'))
+        shapes.add(tuple(query.shape))
+        assert cfg.dim_min <= seq.numel() <= cfg.dim_max
+        ordered = seq[sample[b['sorter']['input']]] if sorter else seq
+        torch.testing.assert_close(ordered, torch.sort(seq).values)
+        expected = (seq <= query.unsqueeze(-1) if b['right']['literal'] else seq < query.unsqueeze(-1)).sum(-1)
+        actual, = case.materialize()(*sample)
+        torch.testing.assert_close(actual, expected.to(torch.int32 if b['out_int32']['literal'] else torch.int64))
+    assert len(shapes) == 3
