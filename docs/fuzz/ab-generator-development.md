@@ -1367,3 +1367,11 @@ cases connected at least one producer to a consumer. See the local artifact
 connected-inductor20.jsonl. The separate legacy and cross-process selection
 passed 92 tests. The paired nnsmith revision is 0282989. Its stateful core,
 composition and Torch materialization selection passed 15 tests.
+
+### 2026-12-05: matrix axis constraints
+
+Added dynamic equality propagation for matrix families including matmul/mm/bmm,
+addmm/addbmm/baddbmm, mv/addmv and addr. The rules connect contraction axes,
+output M/N axes and compatible batch axes. Tests cover mm and bmm axis relations.
+The implementation is conservative and only creates relations when the declared
+base shapes and concrete inputs agree.
