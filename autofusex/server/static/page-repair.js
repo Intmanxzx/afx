@@ -11,6 +11,7 @@ import { knowledgeDrawer } from "./page-knowledge.js";
 import { reportPanel, assignmentEditor, membershipHistory, operationHistory, retryableMutation, eventHistory, mergeEditor } from "./issue-actions.js";
 
 import {issueClassification, accuracyReason, treatmentChip, issueSummary} from "./issue-summary.js";
+import { roundTaskStatus, roundTaskDetail } from "./round-tasks.js";
 
 const STATIONS = [["claimed", "领取"], ["verifying", "验证"], ["regressing", "回归"], ["summarizing", "总结"], ["resolved", "关闭"]];
 function similarLink(issue) {
@@ -195,26 +196,6 @@ export async function issueDrawer(issueId) {
     eventHistory(issueId));
   void loadRelated();
 }
-function roundTaskStatus(task) {
-  const states = {unknown:["gray", "未知"], pass:["ok", "通过"], fail:["bad", "失败"], invalid:["warn", "无效"],
-    skip:["gray", "跳过"], pending:["gray", "待执行"], leased:["info", "执行中"],
-    done:["gray", "已完成"], cancelled:["gray", "已取消"]};
-  const [tone, text] = states[task.result || task.status] || ["gray", task.result || task.status || "未知"];
-  return el("span", {class:"chip " + tone}, text);
-}
-function roundTaskDetail(task) {
-  const detail = task.detail === "reference_worker_failed" ? "CPU参考异常" : task.detail || "";
-  const destination = /^→ *([A-Z][0-9]+)$/.exec(detail);
-  if (destination) return el("a", {href:"#", onclick:e => {
-    e.preventDefault(); issueDrawer(destination[1]);
-  }}, "转至问题 " + destination[1]);
-  if (task.function_status) return statusChip(task);
-  const [status, accuracy] = detail.split("/");
-  if (["gen_fail", "ascgraph_fail", "build_fail", "compile_fail", "runtime_fail", "timeout", "unsupported", "pass"].includes(status)) {
-    return statusChip({backend:task.backend, function_status:status, accuracy_status:accuracy === "fail" ? "fail" : null});
-  }
-  return el("span", {class:"muted", title:detail || null}, detail || "—");
-}
 function roundPanel(issueId, round, issue) {
   const canRetry = !!issue && (isAdmin() || me?.role === 'developer') &&
     round.round_no === issue.round_no && round.outcome !== 'passed' &&
@@ -256,7 +237,7 @@ function roundPanel(issueId, round, issue) {
               ? el("input", {type:"checkbox", "aria-label":"补跑 " + task.case_key, onchange:e => {if(e.target.checked) selected.add(task.task_id); else selected.delete(task.task_id);}}) : "—"),
             el("td", {}, el("a", {href:"#", class:"mono small", onclick:e => {e.preventDefault(); openCase(task.case_key);}}, task.case_key)),
             el("td", {class:"small"}, archLabel(task.npu_arch)),
-            el("td", {}, roundTaskStatus(task)), el("td", {class:"small round-task-detail"}, roundTaskDetail(task)))))))
+            el("td", {}, roundTaskStatus(task)), el("td", {class:"small round-task-detail"}, roundTaskDetail(task, issueDrawer)))))))
         : el("div", {class:"empty"}, "暂无任务"));
       loaded = true; tasks.hidden = false;
       toggle.textContent = "收起任务"; toggle.setAttribute("aria-expanded", "true");
@@ -273,7 +254,9 @@ function roundPanel(issueId, round, issue) {
           {passed:"通过", failed:"失败", invalid:"无效"}[round.outcome] || "进行中")), toggle, retry),
     el("div", {class:"round-meta small muted"}, el("span", {}, "版本 " + (round.fix_version || "—")),
       el("span", {}, "通过 " + fmt(round.pass_count) + " · 失败 " + fmt(round.fail_count) + " · 无效 " + fmt(round.invalid_count),
-        " · ", el("span", {class:"round-no-autofuse"}, "无AF融合 " + fmt(round.no_autofuse_count || 0)))), userPanel, tasks);
+        " · ", el("span", {class:"round-no-autofuse"}, "无AF融合 " + fmt(round.no_autofuse_count || 0)),
+        round.waiting_environment ? [" · ", el("span", {class:"chip warn", "data-tooltip": "这些补跑任务要求在原环境执行，但当前没有能提供该环境的在线客户端；展开任务列表查看差异，可在复测记录中取消。"}, "等待原环境 " + fmt(round.waiting_environment))] : null)),
+    userPanel, tasks);
 }
 function evidenceVerdict(c) {
   const verdicts = {pass:["ok", "通过"], fail:["bad", "失败"], skip:["gray", "跳过"], invalid:["warn", "无效"]};

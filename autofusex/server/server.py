@@ -503,6 +503,13 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         """Round tasks with exec_uuid of the latest linked target-backend execution, or null."""
         return _success(retests.round_tasks(store, issue_id, round_no))
 
+    @route('/api/issues/{issue_id}/rounds/{round_no}/cancel', 'POST')
+    def cancel_round_tasks(issue_id: str, round_no: int, body: m.RoundCancel, principal=Depends(writer)):
+        from autofusex.server import issue_retry
+        if body.round_no != round_no:
+            raise HTTPError(400, 'invalid', 'round_no in path and body differ')
+        return _success(issue_retry.cancel(store, principal, issue_id, data(body)))
+
     @route('/api/issues/{issue_id}/renew', 'POST')
     def renew(issue_id: str, body: m.Lease, principal=Depends(writer)):
         return _success(issues.renew(store, principal, issue_id, data(body)))

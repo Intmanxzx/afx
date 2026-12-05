@@ -14,7 +14,8 @@ PAGES.ops = async (root, params) => {
     el("div", { class: "tile", "data-tooltip": tip }, el("div", { class: "v" }, v), el("div", { class: "k" }, k)))));
   const makeClientRows = () => data.clients.map(c => el("tr", {},
     el("td", {}, el("span", { class: "chip " + (c.online ? "ok" : "gray") }, c.online ? "在线" : "离线")),
-    el("td", {}, el("b", {}, c.display_name || "—")),
+    el("td", {}, el("b", {}, c.display_name || "—"),
+      c.blocked_tasks ? el("div", { class: "small" }, el("span", { class: "chip warn", "data-tooltip": "该客户端的环境指纹与名下等待中的补跑任务不一致，这些任务无法被领取。请在复测记录中取消或撤销对应任务。" }, "环境已变化，" + fmt(c.blocked_tasks) + " 个任务无法领取")) : null),
     el("td", { class: "small", style: { width: "160px", maxWidth: "160px", whiteSpace: "normal", overflowWrap: "anywhere" }, "data-tooltip": c.client_home || "客户端尚未上报目录" }, c.client_home || "未上报"),
     el("td", {}, archLabel(c.npu_arch)),
     el("td", {}, c.card_count == null ? "未上报" : fmt(c.card_count)),

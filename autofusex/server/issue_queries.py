@@ -222,8 +222,18 @@ def detail(conn, issue_id: str, *, repro: bool = False, view="full") -> dict:
             "SELECT round_no, kind, fix_version, fix_sha256, started_at, finished_at, outcome, pass_count, fail_count, "
             "invalid_count, (SELECT COUNT(*) FROM retest_tasks t WHERE t.issue_id=r.issue_id "
             "AND t.round_no=r.round_no AND t.status='done' AND t.result IN ('skip','fail') "
-            "AND t.detail='no_autofuse_coverage') AS no_autofuse_count "
+            "AND t.detail='no_autofuse_coverage') AS no_autofuse_count, "
+            "(SELECT COUNT(*) FROM retest_tasks t WHERE t.issue_id=r.issue_id AND t.round_no=r.round_no "
+            "AND t.status IN ('pending','leased') AND t.retry_environment_key IS NOT NULL) AS retry_waiting "
             "FROM issue_rounds r WHERE issue_id=? ORDER BY round_no", (issue_id,))]
+        from autofusex.server import environment_wait
+        pinned = [dict(r) for r in db.fetch_all(conn, 'issues.round_pinned',
+            "SELECT t.task_id, t.issue_id, t.round_no, t.status, t.assigned_user, t.retry_environment_key "
+            "FROM retest_tasks t INDEXED BY retest_tasks_round WHERE t.issue_id=? AND t.status IN ('pending','leased') "
+            "AND t.retry_environment_key IS NOT NULL", (issue_id,))]
+        environment_wait.annotate(conn, pinned)
+        for rnd in out["rounds"]:
+            rnd["waiting_environment"] = sum(1 for t in pinned if t['round_no'] == rnd['round_no'] and t['waiting_environment'])
         out["events"] = [] if view == "related" else [dict(r) for r in db.fetch_all(conn, 'issues.events',
             "SELECT at, actor, kind, from_status, to_status, detail FROM issue_events WHERE issue_id=? "
             "ORDER BY event_id DESC LIMIT 50", (issue_id,))]

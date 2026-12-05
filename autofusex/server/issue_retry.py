@@ -2,7 +2,8 @@
 from autofusex.server import db as read_db
 import hashlib
 import json
-from autofusex.server.issues import IssueError, _set_status, idempotent
+from autofusex.server.issues import IssueError, _set_status, event, idempotent
+from autofusex.server.store import now_ms
 
 
 def execution_key(environment):
@@ -72,3 +73,64 @@ def retry(store, principal, issue_id, body):
         return dict(issue_id=issue_id, round_no=round_no, task_ids=ids, user_ids=users, state='pending')
     return idempotent(store, principal, 'verify-retry:'+issue_id, body.pop('request_key', None), body, action)
 
+
+
+def cancel(store, principal, issue_id, body):
+    """Cancel queued round tasks; a retried task falls back to its previous verdict.
+
+    Cancelled targets never let the round pass: a round that lost tasks is
+    settled as invalid unless it already has failures.
+    """
+    principal.require_write()
+    ids, round_no = body.get('task_ids'), body.get('round_no')
+    if not isinstance(ids, list) or not ids or len(ids) > 1000 or any(type(i) is not int or i <= 0 for i in ids) or type(round_no) is not int:
+        raise IssueError('invalid', 'round_no and nonempty task_ids are required')
+    ids = list(dict.fromkeys(ids))
+
+    def action(conn):
+        issue = read_db.fetch_one(conn, 'issue_cancel.action.1', 'SELECT * FROM issues WHERE issue_id=?', (issue_id,))
+        if issue is None:
+            raise IssueError('not_found', 'issue not found', 404)
+        if principal.role != 'admin' and issue['owner_user'] != principal.user_id:
+            raise IssueError('forbidden', 'only the issue owner or an administrator can cancel round tasks', 403)
+        rnd = read_db.fetch_one(conn, 'issue_cancel.action.2', 'SELECT * FROM issue_rounds WHERE issue_id=? AND round_no=?', (issue_id, round_no))
+        if rnd is None or issue['round_no'] != round_no or issue['status'] in ('closed', 'resolved', 'summarizing') or rnd['outcome'] == 'passed':
+            raise IssueError('wrong_state', 'only the current unfinished issue round can be cancelled', 409)
+        rows = []
+        for identity in ids:
+            row = read_db.fetch_one(conn, 'issue_cancel.action.3', 'SELECT * FROM retest_tasks WHERE task_id=? AND issue_id=? AND round_no=?', (identity, issue_id, round_no))
+            if row is None or row['status'] not in ('pending', 'leased'):
+                raise IssueError('invalid', 'only queued tasks from this round may be cancelled')
+            rows.append(dict(row))
+        previous = {}
+        for ev in read_db.fetch_all(conn, 'issue_cancel.action.4',
+                "SELECT detail FROM issue_events WHERE issue_id=? AND kind='retry_tasks' ORDER BY event_id", (issue_id,)):
+            try:
+                for saved in json.loads(ev['detail'] or '{}').get('previous_tasks', []):
+                    previous[saved['task_id']] = saved
+            except (TypeError, ValueError, KeyError):
+                continue
+        role = 'affected' if rnd['kind'] == 'verify' else 'regression'
+        reverted = cancelled = 0
+        for row in rows:
+            saved = previous.get(row['task_id']) if row['retry_environment_key'] else None
+            if saved:
+                conn.execute("UPDATE retest_tasks SET status=?,result=?,detail=?,finished_at=?,client_id=?,lease_id=?,lease_expires_at=?,"
+                             "attempts=?,assigned_user=?,retry_environment_key=NULL,execution_environment_key=?,coverage_environment_key=? WHERE task_id=?",
+                             (saved['status'], saved['result'], saved['detail'], saved['finished_at'], saved['client_id'], saved['lease_id'],
+                              saved['lease_expires_at'], saved['attempts'], saved['assigned_user'], saved['execution_environment_key'],
+                              saved['coverage_environment_key'], row['task_id']))
+                conn.executemany('INSERT OR IGNORE INTO retest_task_execs VALUES(?,?)', [(row['task_id'], e) for e in saved.get('exec_ids', [])])
+                conn.execute("UPDATE issue_cases SET result=? WHERE issue_id=? AND role=? AND case_id=? AND npu_arch=? AND backend=? AND round_no=?",
+                             (saved['result'], issue_id, role, row['case_id'], row['npu_arch'], row['required_backend'], round_no))
+                reverted += 1
+            else:
+                conn.execute("UPDATE retest_tasks SET status='cancelled',result=NULL,detail=?,finished_at=?,lease_id=NULL,lease_expires_at=NULL "
+                             "WHERE task_id=?", (f'cancelled by {principal.user_id}', now_ms(), row['task_id']))
+                cancelled += 1
+        event(conn, issue_id, principal.user_id, 'cancel_tasks', None, None,
+              json.dumps(dict(round_no=round_no, task_ids=ids, reverted=reverted, cancelled=cancelled)))
+        from autofusex.server.retests import _maybe_finish
+        _maybe_finish(conn, issue_id, round_no)
+        return dict(issue_id=issue_id, round_no=round_no, task_ids=ids, reverted=reverted, cancelled=cancelled)
+    return idempotent(store, principal, f'round-cancel:{issue_id}', body.pop('request_key', None), body, action)

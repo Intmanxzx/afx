@@ -316,6 +316,11 @@ class IssueReport(RequestKey):
     expected_report_id: int | None = None
 
 
+class RoundCancel(RequestKey):
+    round_no: int = Field(ge=1)
+    task_ids: list[int] = Field(min_length=1, max_length=1000)
+
+
 class IssueAssignment(RequestKey):
     target_issue_id: str | None = None
     issue_type: Literal['F', 'A', 'P', 'MF', 'MA', 'MP', 'HF', 'HA', 'HP'] | None = None

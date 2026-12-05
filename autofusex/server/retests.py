@@ -131,6 +131,11 @@ def claim(store: Store, principal: Principal, body: dict):
         from autofusex.server.ingest import upsert_client
         _expire(conn)
         client_id = upsert_client(conn, principal.user_id, {"machine_id": machine_id, "npu_arch": arch})
+        # Remember what this client can provide now, so tasks pinned to an older
+        # environment can be reported instead of silently staying "pending".
+        conn.execute("UPDATE clients SET execution_environment_key=?,legacy_environment_key=?,execution_environment=? "
+                     "WHERE client_id=?", (execution_key_value, legacy_key_value,
+                     json.dumps(environment, sort_keys=True) if environment else None, client_id))
         lease_ms = _setting(conn, "retest.lease_minutes") * 60_000
         from autofusex.contracts.priorities import DEFAULT_PRIORITIES, task_class
         priorities = {kind: _setting(conn, 'scheduling.priority.' + kind) for kind in DEFAULT_PRIORITIES}
@@ -398,11 +403,16 @@ def _maybe_finish(conn, issue_id, round_no) -> None:
     skipped = counts.get("skip", 0)
     no_af = read_db.fetch_one(conn, 'retests._maybe_finish.4', "SELECT COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=? "
                          "AND status='done' AND result IN ('skip','fail') AND detail='no_autofuse_coverage'", (issue_id, round_no))[0]
-    outcome = "failed" if failed else ("invalid" if invalid else "passed")
+    # Cancelled targets never count as passing: a round that lost tasks is not a fix.
+    cancelled = read_db.fetch_one(conn, 'retests._maybe_finish.cancelled', "SELECT COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=? "
+                         "AND status='cancelled'", (issue_id, round_no))[0]
+    outcome = "failed" if failed else ("invalid" if invalid or cancelled else "passed")
     conn.execute("UPDATE issue_rounds SET finished_at=?, outcome=?, pass_count=?, fail_count=?, invalid_count=? "
                  "WHERE issue_id=? AND round_no=?", (now_ms(), outcome, passed, failed, invalid, issue_id, round_no))
     issue = read_db.fetch_one(conn, 'retests._maybe_finish.3', "SELECT * FROM issues WHERE issue_id=?", (issue_id,))
     detail = f"round {round_no} {rnd['kind']}: {passed} pass, {failed} fail, {invalid} invalid, {skipped} skip, {no_af} 无AF融合"
+    if cancelled:
+        detail += f", {cancelled} cancelled"
     if outcome != "passed":
         # Back to the developer; without a live lease the issue returns to the pool.
         to_status = "claimed" if issue["lease_id"] else "open"

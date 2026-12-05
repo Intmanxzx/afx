@@ -21,6 +21,7 @@ export const COLUMNS = [
   ["compile_ns", "编译"], ["kernel_ns", "Kernel"], ["e2e_ns", "E2E"], ["run", "批次"], ["created_at", "时间"],
 ];
 import { selectionStore, selectionControls } from './list-selection.js';
+import { roundTaskStatus, roundTaskDetail } from "./round-tasks.js";
 const discoverySelection = selectionStore();
 PAGES.discovery = async (root, params) => {
   const tabs = el("div", { class: "tabs" },
@@ -280,6 +281,56 @@ function loadRetestBatch(container, batch, requestedBy) {
   return load;
 }
 
+function loadIssueRoundTasks(container, r, done) {
+  let requestNo = 0;
+  const load = async () => {
+    const request = ++requestNo;
+    container.replaceChildren(el("div", { class: "muted small" }, "正在加载任务列表…"));
+    try {
+      const tasks = await api(`/api/issues/${encodeURIComponent(r.issue_id)}/rounds/${r.round_no}/tasks`);
+      if (!container.isConnected || request !== requestNo) return;
+      const selected = new Set();
+      const queued = tasks.filter(t => ["pending", "leased"].includes(t.status));
+      const submit = el("button", { class: "primary", disabled: true, onclick: async () => {
+        if (!selected.size) return;
+        const retried = tasks.filter(t => selected.has(t.task_id) && t.retry_environment_key).length;
+        const message = retried && retried === selected.size
+          ? `撤销 ${selected.size} 个补跑任务并恢复补跑前的结论？`
+          : `取消选中的 ${selected.size} 个排队任务？${retried ? `其中 ${retried} 个补跑任务会恢复补跑前的结论；` : ""}未执行的任务取消后本轮不会判定为通过。`;
+        if (!confirm(message)) return;
+        submit.disabled = true;
+        try {
+          const result = await api(`/api/issues/${encodeURIComponent(r.issue_id)}/rounds/${r.round_no}/cancel`,
+            { method: "POST", body: { request_key: rkey(), round_no: r.round_no, task_ids: [...selected] } });
+          container.prepend(el("div", { class: "chip ok" }, `已撤销补跑 ${result.reverted}，取消 ${result.cancelled}`));
+          await done();
+        } catch (err) { container.replaceChildren(errorBox(err), el("button", { class: "mini-btn", onclick: load }, "重试")); }
+        finally { submit.disabled = !selected.size; }
+      } }, "取消选中任务");
+      container.replaceChildren(
+        el("div", { class: "muted small" }, queued.length
+          ? "勾选排队中的任务后取消。补跑产生的任务会恢复补跑前的结论；从未执行的任务取消后本轮记为无效，不会判定为通过。"
+          : "本轮没有排队中的任务。"),
+        submit,
+        tasks.length ? el("table", { class: "grid" },
+          el("thead", {}, el("tr", {}, ["取消", "用例", "芯片", "后端", "执行用户", "状态", "结果说明"].map(t => el("th", {}, t)))),
+          el("tbody", {}, tasks.map(t => el("tr", {},
+            el("td", {}, queued.includes(t) ? el("input", { type: "checkbox", "aria-label": "取消 " + t.case_key,
+              onchange: e => { if (e.target.checked) selected.add(t.task_id); else selected.delete(t.task_id); submit.disabled = !selected.size; } }) : "—"),
+            el("td", {}, el("a", { href: "#", class: "mono small", onclick: e => { e.preventDefault(); openCase(t.case_key); } }, t.case_key)),
+            el("td", { class: "small" }, archLabel(t.npu_arch)),
+            el("td", {}, label(t.backend)),
+            el("td", {}, t.assigned_user || "—"),
+            el("td", {}, roundTaskStatus(t)), el("td", { class: "small" }, roundTaskDetail(t, id => import("./page-repair.js").then(m => m.issueDrawer(id)))))))))
+          : el("div", { class: "empty" }, "暂无任务"));
+    } catch (err) {
+      if (!container.isConnected || request !== requestNo) return;
+      container.replaceChildren(errorBox(err), el("button", { class: "mini-btn", onclick: load }, "重试"));
+    }
+  };
+  return load;
+}
+
 async function addRetestParticipants(batch, participants, updated) {
   const content = el('div', {}, '正在加载用户…');
   openDrawer(el('h2', {}, '添加参与用户'),
@@ -314,45 +365,59 @@ async function renderRetests(root) {
   const rows = await api("/api/retests");
   const body = el("tbody");
   for (const r of rows) {
-    const detailId = "retest-details-" + encodeURIComponent(JSON.stringify([r.requested_by, r.batch]));
+    const isRound = r.kind === "issue";
+    const detailId = "retest-details-" + encodeURIComponent(JSON.stringify(isRound ? [r.issue_id, r.round_no] : [r.requested_by, r.batch]));
     const batchDetails = el("div", { class: "retest-details-inner" });
     const detail = el("tr", { class: "retest-details", id: detailId }, el("td", { colspan: 10 }, batchDetails));
     detail.hidden = !expandedRetestBatches.has(detailId);
-    const loadBatch = loadRetestBatch(batchDetails, r.batch, r.requested_by);
-    const participantLabel = el('div', { class: 'muted small' }, '参与用户：' + (r.participants || []).join('、'));
-    const cancel = el('button', { class: 'mini-btn', disabled: !r.running, onclick: async () => {
-      if (!confirm('取消此批次所有待执行和执行中的任务？已完成结果会保留。客户端已开始的计算可能仍会运行至结束。')) return;
-      cancel.disabled = true;
-      try {
-        await api('/api/retests/batch/' + encodeURIComponent(r.batch) + '/cancel',
-          { method: 'POST', body: { request_key: rkey() } });
-        render();
-      } catch (err) { cancel.disabled = false; alert(err.message); }
-    } }, '取消复测');
-    const reset = el('button', { class: 'mini-btn', disabled: !!r.running, onclick: async () => {
+    const loadBatch = isRound ? loadIssueRoundTasks(batchDetails, r, render) : loadRetestBatch(batchDetails, r.batch, r.requested_by);
+    const canCancel = r.requested_by === me?.user_id || isAdmin();
+    const participantLabel = el('div', { class: 'muted small' }, (isRound ? '执行用户：' : '参与用户：') + (r.participants || []).join('、'));
+    const cancel = isRound
+      ? (canCancel && r.running ? el('button', { class: 'mini-btn', onclick: async () => {
+          detail.hidden = false; expandedRetestBatches.add(detailId); toggle.setAttribute("aria-expanded", "true");
+          if (!loaded) { loaded = true; loadBatch(); }
+        } }, '取消排队任务') : null)
+      : el('button', { class: 'mini-btn', disabled: !r.running, onclick: async () => {
+        if (!confirm('取消此批次所有待执行和执行中的任务？已完成结果会保留。客户端已开始的计算可能仍会运行至结束。')) return;
+        cancel.disabled = true;
+        try {
+          await api('/api/retests/batch/' + encodeURIComponent(r.batch) + '/cancel',
+            { method: 'POST', body: { request_key: rkey() } });
+          render();
+        } catch (err) { cancel.disabled = false; alert(err.message); }
+      } }, '取消复测');
+    const reset = !isRound && el('button', { class: 'mini-btn', disabled: !!r.running, onclick: async () => {
       try {
         const config = await api('/api/retests/batch/' + encodeURIComponent(r.batch) + '/configuration');
         retestDrawer(config.case_keys, [], { selectedBackends: config.backends, userIds: config.user_ids, force: config.force });
       } catch (err) { alert(err.message); }
     } }, '重新设置');
-    const participants = el('div', {}, participantLabel, r.requested_by === me?.user_id ? cancel : null, r.requested_by === me?.user_id ? reset : null, r.requested_by === me?.user_id && isAdmin() ? el('button', { class: 'mini-btn',
-      onclick: () => addRetestParticipants(r.batch, r.participants, users => {
-        r.participants = users; participantLabel.textContent = '参与用户：' + users.join('、');
-      }) }, '添加参与用户') : null);
+    const participants = el('div', {}, participantLabel,
+      r.requested_by === me?.user_id ? cancel : null, r.requested_by === me?.user_id ? reset : null,
+      !isRound && r.requested_by === me?.user_id && isAdmin() ? el('button', { class: 'mini-btn',
+        onclick: () => addRetestParticipants(r.batch, r.participants, users => {
+          r.participants = users; participantLabel.textContent = '参与用户：' + users.join('、');
+        }) }, '添加参与用户') : null);
     let loaded = false;
-    if (!detail.hidden) { loaded = true; loadBatch(1); }
+    if (!detail.hidden) { loaded = true; loadBatch(); }
     const toggle = el("button", { class: "retest-batch-toggle mono small", "aria-controls": detailId,
-      "aria-expanded": String(!detail.hidden), title: r.batch, onclick: () => {
+      "aria-expanded": String(!detail.hidden), title: isRound ? r.title || r.issue_id : r.batch, onclick: () => {
         detail.hidden = !detail.hidden;
         if (detail.hidden) expandedRetestBatches.delete(detailId);
         else {
           expandedRetestBatches.add(detailId);
-          if (!loaded) { loaded = true; loadBatch(1); }
+          if (!loaded) { loaded = true; loadBatch(); }
         }
         toggle.setAttribute("aria-expanded", String(!detail.hidden));
-      } }, el("span", { class: "retest-chevron", "aria-hidden": "true" }, "▶"), (r.batch || "").slice(0, 12));
-    body.append(el("tr", {}, el("td", {}, toggle, el("div", { class: "muted small" }, "提交人：" + r.requested_by), participants), el("td", {}, time(r.created_at)),
-      el("td", {}, r.tasks), el("td", {}, r.running, r.cancelled ? el('div', { class: 'muted small' }, `已取消 ${r.cancelled}`) : null), el("td", {}, r.passed), el("td", {}, r.failed), el("td", {}, r.skipped || 0), el("td", {}, r.unknown || 0), el("td", {}, r.invalid),
+      } }, el("span", { class: "retest-chevron", "aria-hidden": "true" }, "▶"),
+      isRound ? `${r.issue_id} · ${({verify: "验证", regress: "回归"})[r.round_kind] || "轮次"} 第 ${r.round_no} 轮` : (r.batch || "").slice(0, 12));
+    const waiting = r.waiting_environment ? el('div', { class: 'small' }, el('span', { class: 'chip warn',
+      "data-tooltip": "补跑任务要求在原环境执行，但当前没有能提供该环境的在线客户端。展开列表查看差异，可取消或撤销这些任务。" }, '等待原环境 ' + r.waiting_environment)) : null;
+    body.append(el("tr", {}, el("td", {}, toggle, el("div", { class: "muted small" }, (isRound ? "责任人：" : "提交人：") + r.requested_by),
+        isRound && r.issue_status ? el("div", { class: "muted small" }, "问题状态：" + ({open:"待领取", claimed:"已领取", verifying:"验证中", regressing:"回归中", summarizing:"待总结", resolved:"已解决", closed:"已关闭"})[r.issue_status] || r.issue_status) : null,
+        participants), el("td", {}, time(r.created_at)),
+      el("td", {}, r.tasks), el("td", {}, r.running, waiting), el("td", {}, r.passed), el("td", {}, r.failed), el("td", {}, r.skipped || 0), el("td", {}, r.unknown || 0), el("td", {}, r.invalid),
       el("td", { style: { minWidth: "160px" } }, el("div", { class: "hbar", style: { gridTemplateColumns: "1fr" } },
         stackBar([["c-uns", r.cancelled || 0, "已取消"], ["c-uns", r.skipped || 0, "跳过"], ["c-uns", r.unknown || 0, "未知"], ["c-pass", r.passed, "通过"], ["c-func", r.failed, "失败"], ["c-uns", r.invalid, "无效"], ["c-acc", r.running, "进行中"]], r.tasks)))), detail);
   }

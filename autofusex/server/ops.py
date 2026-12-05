@@ -356,7 +356,8 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
         uploaded[row["client_id"]] = row["uploads"]
     clients = []
     for row in read_db.fetch_all(conn, 'ops.summary.3', "SELECT client_id, user_id, machine_id, client_home, display_name, hostname, npu_arch, afx_version, backend_versions, "
-            "workload_controls, workload_states, target_afx_version, update_status, target_daemon_state, daemon_request_id, daemon_state, daemon_state_at, last_heartbeat_at, last_seen_at, busy, pending_uploads, runtime, runtime_at, devices "
+            "workload_controls, workload_states, target_afx_version, update_status, target_daemon_state, daemon_request_id, daemon_state, daemon_state_at, last_heartbeat_at, last_seen_at, busy, pending_uploads, runtime, runtime_at, devices, "
+            "execution_environment_key, legacy_environment_key "
             "FROM clients WHERE deleted_at IS NULL "
             # Keep dashboard rows in registration order as heartbeats and status change.
             "ORDER BY client_id ASC"):
@@ -370,6 +371,10 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
         item["runtime"] = raw_runtime if mine else []
         item["mine"] = viewer is not None and item["user_id"] == viewer
         item["online"] = is_online(item["last_heartbeat_at"], now)
+        from autofusex.server.environment_wait import blocked_count
+        item["blocked_tasks"] = blocked_count(conn, item["user_id"], item)
+        item.pop("execution_environment_key", None)
+        item.pop("legacy_environment_key", None)
         item["retest_activity"] = retest_activity(item, raw_runtime, now)
         totals = _statistics(store, 'ops.summary.8', f"SELECT {', '.join(f'COALESCE(SUM({n}),0) AS {n}' for n in COUNTERS)} FROM metric_rollups "
             "WHERE client_id=? AND hour>?", (item["client_id"], hour - 24), one=True)
