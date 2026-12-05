@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import sys
+import time
 from functools import lru_cache
 
 
@@ -86,6 +87,9 @@ def collect(home=None):
             with binary.open('rb') as stream:
                 for block in iter(lambda: stream.read(1024*1024), b''): digest.update(block)
             result['autofuse_binary'] = digest.hexdigest()
+            # Local modification time of the selected binary: when this client
+            # was last updated, shown next to the digest by the fleet page.
+            result['autofuse_binary_mtime'] = binary.stat().st_mtime
             manifest = binary.with_name('build-info.json')
             if manifest.is_file():
                 import json
@@ -129,11 +133,20 @@ def collect(home=None):
 
 
 def backend_versions(environment):
-    """Package versions displayed by the fleet, distinct from backend names."""
+    """Package versions displayed by the fleet, distinct from backend names.
+
+    The Autofuse entry is `<cann>+<first 3 sha256 chars of pyautofuse.so>+
+    <binary mtime, YYYYMMDDHHMM in Beijing time (UTC+8)`, e.g. 9.2.0+68b+202612051034.
+    """
     version = environment.get('graph_autofusion') or environment.get('cann')
     binary = environment.get('autofuse_binary')
     if version and binary:
-        version += '+' + binary[:12]
+        version += '+' + binary[:3]
+        mtime = environment.get('autofuse_binary_mtime')
+        if mtime:
+            # Always Beijing time: the fleet page must not depend on the
+            # client host's timezone setting.
+            version += '+' + time.strftime('%Y%m%d%H%M', time.gmtime(mtime + 8 * 3600))
     return {'autofuse': version,
             'torch-npu': environment.get('torch_npu'),
             'triton-ascend': environment.get('triton')}

@@ -492,3 +492,6 @@ pre{
 .history-footer td{padding:10px}
 
 .client-fleet th,.client-fleet td{padding:8px 10px;vertical-align:top}
+.client-fleet .backend-versions{min-width:250px;white-space:nowrap}
+.client-fleet .backend-versions div{line-height:1.6}
+.client-fleet .fleet-btn{padding:1px 8px;min-height:0;font-size:12px;line-height:1.5;white-space:nowrap}
