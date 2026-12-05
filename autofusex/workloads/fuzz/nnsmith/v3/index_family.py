@@ -79,7 +79,15 @@ def make_case(seed, target, *, dynamic_sizes=False):
         return graph_from_arguments(target, args)
     dim = generate('axis', seed, target + '/dim', ParameterContext(rank))
     n = shape[dim]
-    count = generate('index_count', seed, target + '/index_count', ParameterContext(rank), candidates=range(1, n + 1))
+    max_count = n
+    sparse_grad = False
+    if packet in {'gather', 'gather_backward'}:
+        # Sparse backward materializes rank * nnz coordinate entries.
+        limit = cfg['max_elem_per_tensor'] // (rank * (math.prod(shape) // n))
+        sparse_grad = limit > 0 and pick('sparse_grad', (False, True))
+        if sparse_grad:
+            max_count = min(n, limit)
+    count = generate('index_count', seed, target + '/index_count', ParameterContext(rank), candidates=range(1, max_count + 1))
     # Repeated reads and additive reductions are defined; repeated overwrite
     # writes are deliberately excluded. Parallel floating reductions may differ
     # numerically on another backend and must be checked, not assumed bitwise.
@@ -101,8 +109,8 @@ def make_case(seed, target, *, dynamic_sizes=False):
     index_nd = index.reshape(view).expand(src_shape).clone()
     args = {'self': x}
     if packet in {'gather', 'gather_backward'}:
-        args.update(dim=dim, index=index_nd)
-        if packet == 'gather_backward': args.update(grad=src, sparse_grad=False)
+        args.update(dim=dim, index=index_nd, sparse_grad=sparse_grad)
+        if packet == 'gather_backward': args.update(grad=src)
     elif packet in {'index_select', 'index_add', 'index_copy', 'index_fill', 'index_reduce'}:
         args.update(dim=dim, index=index)
         if packet in {'index_add', 'index_copy', 'index_reduce'}: args['source'] = src

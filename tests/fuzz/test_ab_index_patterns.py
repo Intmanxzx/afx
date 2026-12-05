@@ -124,3 +124,42 @@ def test_embedding_count_policy_uses_query_domain_not_table_axis():
         'index_count': Distribution('categorical', weights=(0,0,0,0,0,0,0,1))})
     _, (_, ids), _ = make_case(seed, 'aten.embedding.default')
     assert ids.shape == (8,)
+
+
+@pytest.mark.parametrize('sparse', [False, True])
+@pytest.mark.parametrize('target', ['aten.gather.default', 'aten.gather_backward.default'])
+def test_gather_grad_uses_sampled_layout_and_accumulates(sparse, target):
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
+    from nnsmith.stateful_torch import materialize_fx
+    seed = ABSeed.create(3, targets=[target], sampling=SamplingConfig(dim_min=4, dim_max=4,
+        max_elem_per_tensor=512, dtype_mode='float32', value_dist_mode='uniform'), distributions={
+        'sparse_grad': Distribution('categorical', weights=(int(not sparse), int(sparse))),
+        'index_count': Distribution('categorical', weights=(0,0,0,1)),
+        'index_pattern': Distribution('categorical', weights=(0,0,1))})
+    graph, xs, outputs = make_case(seed, target)
+    bindings = graph.nodes[0].attributes['bindings']
+    assert bindings['sparse_grad']['literal'] == sparse
+    x = xs[bindings['self']['input']]; index = xs[bindings['index']['input']]
+    fn = materialize_fx(graph, outputs)
+    if target == 'aten.gather.default':
+        x.requires_grad_(); fn(*xs)[0].sum().backward(); grad = x.grad
+        source = torch.ones_like(index, dtype=x.dtype)
+    else:
+        grad = fn(*xs)[0]; source = xs[bindings['grad']['input']]
+    expected = torch.zeros_like(x).scatter_add_(bindings['dim']['literal'], index, source)
+    assert grad.is_sparse == sparse
+    torch.testing.assert_close(grad.to_dense(), expected)
+
+
+def test_sparse_gather_rejects_oversized_coordinate_matrix():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_operator, generation_budget, preflight_budget
+    op = torch.ops.aten.gather_backward.default
+    class Module(torch.nn.Module):
+        def forward(self, x, idx): return op(x, x, 0, idx, True)
+    x = torch.ones(3,3); idx = torch.zeros_like(x, dtype=torch.long)
+    with generation_budget(9), pytest.raises(ValueError, match='sparse gather coordinates'):
+        preflight_operator(op, (x, x, 0, idx, True), {})
+    with pytest.raises(ValueError, match='sparse gather coordinates'):
+        preflight_budget(torch.fx.symbolic_trace(Module()), (x, idx), 9)

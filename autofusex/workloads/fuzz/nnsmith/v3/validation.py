@@ -215,12 +215,20 @@ def _input_repeat_counts(module, inputs):
     return known
 
 
+def _check_gather_coordinates(target, args, kwargs, budget):
+    if str(target) == 'aten.gather_backward.default':
+        b = dict(zip(('grad', 'self', 'dim', 'index', 'sparse_grad'), args), **kwargs)
+        if b['sparse_grad'] and b['self'].ndim * b['index'].numel() > budget:
+            raise ValueError('sparse gather coordinates exceed seed element budget')
+
+
 def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_extents=None, terminal_reads=()):
     import torch
     check_value_budget((), max_elements)
 
     class BudgetInterpreter(torch.fx.Interpreter):
         def call_function(self, target, args, kwargs):
+            _check_gather_coordinates(target, args, kwargs, max_elements)
             if terminal_bounds and str(target) == 'aten._scaled_mm.default':
                 spec = _scaled_output(target, args, kwargs)
                 if spec is not None:
@@ -537,6 +545,7 @@ def preflight_operator(op, args, kwargs):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_generation_value((args, kwargs))
+    _check_gather_coordinates(op, args, kwargs, _active_budget.get())
     if op == torch.ops.aten._fused_dropout.default:
         # Activation and byte mask both have the input shape, even at p=0.
         # Avoid fake decomposition's division by zero, not real dispatch.
