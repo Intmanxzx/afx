@@ -57,10 +57,23 @@ assert operator_metadata('aten.mm.default')['categories'] == ['MatMul']
     subprocess.run([sys.executable, '-c', code], check=True)
 
 
-def test_metadata_is_included_in_wheel_package_data():
-    import tomllib
+def test_metadata_is_included_in_wheel_package_data(tmp_path):
+    import shutil
+    import zipfile
     root = Path(__file__).parents[2]
-    config = tomllib.loads((root / 'pyproject.toml').read_text())
-    assert 'operators.json' in config['tool']['setuptools']['package-data']['autofusex.workloads.fuzz.nnsmith']
-    data = json.loads((root / 'autofusex/workloads/fuzz/nnsmith/operators.json').read_text())
-    assert all(set(row) == {'target', 'display_name', 'category'} for row in data['operators'])
+    # Build offline from a disposable source copy, not the live checkout.
+    source = tmp_path / 'src'
+    source.mkdir()
+    for name in ('pyproject.toml', 'README.md'):
+        shutil.copy(root / name, source / name)
+    for package in ('autofusex', 'afx'):
+        shutil.copytree(root / package, source / package, ignore=shutil.ignore_patterns('__pycache__'))
+    subprocess.run([sys.executable, '-m', 'pip', '--disable-pip-version-check', 'wheel', '--no-index',
+                    '--no-deps', '--no-build-isolation', '--wheel-dir', str(tmp_path), '.'],
+                   cwd=source, check=True, capture_output=True, text=True)
+    wheel, = tmp_path.glob('*.whl')
+    member = 'autofusex/workloads/fuzz/nnsmith/operators.json'
+    with zipfile.ZipFile(wheel) as archive:
+        payload = archive.read(member)
+    assert payload == (root / member).read_bytes()
+    assert all(set(row) == {'target', 'display_name', 'category'} for row in json.loads(payload)['operators'])
