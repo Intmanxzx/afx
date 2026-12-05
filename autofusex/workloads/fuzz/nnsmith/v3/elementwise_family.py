@@ -58,7 +58,7 @@ def supports(target):
     return CURRENT_BY_TARGET[target].category == 'Elementwise' and any('Tensor' in a.type_name for a in inspect(target))
 
 
-def make_case(seed, target, *, scalar_types=()):
+def make_case(seed, target, *, scalar_types=(), dynamic_sizes=False):
     import torch
     data = json.loads(seed.payload)
     if target not in data['targets'] or not supports(target):
@@ -94,10 +94,14 @@ def make_case(seed, target, *, scalar_types=()):
         raise ValueError('pointwise shape exceeds budget')
     def pick(name, values):
         return generate(name, seed, target + '/' + name, ParameterContext(rank), candidates=values)
+    schema = inspect(target)
+    # In scalar-left B graphs the sole Tensor carries the output shape. A
+    # binary Tensor/Tensor broadcast policy must not collapse its only axes.
+    tensor_peer = not dynamic_sizes or sum(a.type_name == 'Tensor' for a in schema) >= 2
     def tensor(name, scalar=False):
         dims = [] if scalar else list(shape)
         if (not scalar and not packet.startswith('_foreach_')
-                and base in BROADCAST_BINARY and name in {'other', 'exponent'}):
+                and tensor_peer and base in BROADCAST_BINARY and name in {'other', 'exponent'}):
             pattern = generate('broadcast_pattern', seed, target + '/' + name + '/broadcast',
                                ParameterContext(rank), candidates=('same', 'scalar', 'suffix', 'singleton'))
             if pattern == 'scalar':
@@ -126,7 +130,7 @@ def make_case(seed, target, *, scalar_types=()):
         if name in {'min', 'min_val'}: value = -value
         return value
     arguments = {}
-    for a in inspect(target):
+    for a in schema:
         name, typ = a.name, a.type_name
         if 'Tensor' in typ:
             if typ.startswith('List['):

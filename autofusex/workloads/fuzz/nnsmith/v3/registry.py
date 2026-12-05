@@ -26,6 +26,6 @@ def make_case(seed, target, *, standalone_dynamic=False, dynamic_sizes=False, sc
             return family.make_case(seed, target, standalone_dynamic=True)
         if dynamic_sizes and family is view_family and target in view_family.DYNAMIC_SIZE_TARGETS:
             return family.make_case(seed, target, dynamic_sizes=True)
-        if scalar_types and family is elementwise_family:
-            return family.make_case(seed, target, scalar_types=scalar_types)
+        if (scalar_types or dynamic_sizes) and family is elementwise_family:
+            return family.make_case(seed, target, scalar_types=scalar_types, dynamic_sizes=dynamic_sizes)
         return family.make_case(seed, target)

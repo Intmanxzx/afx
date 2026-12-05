@@ -77,3 +77,23 @@ def test_dynamic_neighbour_candidates_when_multiples_exceed_bounds():
     for sample, rebuilt in zip(samples, replay):
         torch.testing.assert_close(sample, rebuilt, rtol=0, atol=0)
         torch.testing.assert_close(sample[0], generated.inputs[0][:sample[0].numel()])
+
+
+@pytest.mark.parametrize('target', ['aten.bitwise_xor.Scalar_Tensor', 'aten.remainder.Scalar_Tensor'])
+def test_scalar_left_b_tensor_owns_dynamic_shape(target):
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    cfg = SamplingConfig(dim_min=2, dim_max=8, max_nodes=1, max_elem_per_tensor=512,
+                         dynamic_variants=2, dtype_mode='all', value_dist_mode='uniform')
+    for dynamic in (False, True):
+        seed = ABSeed.create(0, targets=[target], sampling=cfg, dynamic=dynamic,
+            distributions={'broadcast_pattern': Distribution('categorical', weights=(0, 1, 0, 0))})
+        case = generate(seed)
+        scalar = case.graph.nodes[0].attributes['bindings']['self']['literal']
+        reference = torch.bitwise_xor if 'xor' in target else torch.remainder
+        for x, in case.shape_samples:
+            assert (x.ndim > 0) == dynamic
+            y, = case.materialize()(x)
+            torch.testing.assert_close(y, reference(scalar, x))
+        if dynamic:
+            assert len({tuple(x.shape) for x, in case.shape_samples}) == 2
