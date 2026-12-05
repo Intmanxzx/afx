@@ -1390,7 +1390,7 @@ available through dtype_mode=all.
 ### 2026-12-05: full regression and executable dtype audit
 
 After the matrix and special-function changes, the complete A/B test selection
-passed: **1928 passed**, 5 warnings, 106.93s. This includes the A/B seed prefix
+passed: **1930 passed**, 5 warnings, 110.07s. This includes the A/B seed prefix
 compatibility tests and the dynamic matrix tests.
 
 The current direct 975-op audit with three seeds, dim2..16 and budget4096 under
