@@ -64,7 +64,14 @@ def make_case(seed, target, *, scalar_types=(), dynamic_sizes=False):
     if target not in data['targets'] or not supports(target):
         raise ValueError('elementwise target not selected')
     cfg = data['sampling']; rng = seed.rng(target + '/shape')
-    shape = list(sample_shape(cfg, rng))
+    if target == 'aten.where.default':
+        # Unary where returns a coordinate list, unlike ternary selection.
+        # Its internal coordinate matrix can reach rank * input.numel().
+        ranks = tuple(r for r in (1, 2, 3) if r * cfg['dim_min'] ** r <= cfg['max_elem_per_tensor'])
+        rank = generate('rank', seed, target + '/rank', ParameterContext(0), candidates=ranks)
+        shape = list(sample_shape(dict(cfg, max_elem_per_tensor=cfg['max_elem_per_tensor'] // rank), rng, rank=rank))
+    else:
+        shape = list(sample_shape(cfg, rng))
     rank = len(shape)
     packet = target.split('.')[1]
     base = packet.removeprefix('_foreach_')
@@ -118,7 +125,12 @@ def make_case(seed, target, *, scalar_types=(), dynamic_sizes=False):
             dims[dim] //= 2
         # Conservative finite mathematical domains. Broader edge/nonfinite
         # distributions remain independently testable, not execution retries.
-        if name in {'mask', 'condition'}: return torch.rand(dims, generator=gen) > .5
+        if name in {'mask', 'condition'}:
+            if target == 'aten.where.default':
+                mode = pick('mask_pattern', ('random', 'all_false', 'all_true'))
+                if mode != 'random':
+                    return torch.full(dims, mode == 'all_true', dtype=torch.bool)
+            return torch.rand(dims, generator=gen) > .5
         if integer:
             return torch.randint(1, 4, dims, generator=gen, dtype=dtype)
         if name == 'n' or base == 'ldexp' and name == 'other':

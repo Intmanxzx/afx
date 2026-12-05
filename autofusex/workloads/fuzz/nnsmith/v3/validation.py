@@ -104,6 +104,14 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False):
             return super().call_function(target, args, kwargs)
 
         def run_node(self, node):
+            if (terminal_bounds and node.op == 'call_function' and node.target == torch.ops.aten.where.default
+                    and _terminal_tuple(node)):
+                args, kwargs = self.fetch_args_kwargs_from_env(node)
+                x = args[0] if args else kwargs['condition']
+                rank = max(1, x.ndim)
+                if x.numel() * rank > max_elements:
+                    raise ValueError('where coordinate matrix bound exceeds seed element budget')
+                return [x.new_empty((x.numel(),), dtype=torch.int64) for _ in range(rank)]
             if (terminal_bounds and node.op == 'call_function' and str(node.target) in UNIQUE_TARGETS
                     and _terminal_tuple(node)):
                 import math
@@ -216,6 +224,10 @@ def preflight_operator(op, args, kwargs):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_generation_value((args, kwargs))
+    if op == torch.ops.aten.where.default:
+        condition = args[0] if args else kwargs['condition']
+        check_generation_shape((condition.numel(), max(1, condition.ndim)))
+        return {'status': 'checked', 'reason': 'coordinate_matrix_upper_bound'}
     if str(op) in UNIQUE_TARGETS:
         for _, shape, _ in _unique_bounds(op, args, kwargs):
             check_generation_shape(shape)

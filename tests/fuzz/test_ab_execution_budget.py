@@ -293,3 +293,42 @@ def test_seed_forces_vector_quantiles_under_budget():
         maximum = x.amax(b['dim']['literal'], keepdim=b['keepdim']['literal'])
         torch.testing.assert_close(y, maximum.expand(q.numel(), *maximum.shape))
         assert y.numel() <= cfg.max_elem_per_tensor
+
+
+@pytest.mark.parametrize('shape', [(), (0,3), (2,3), (2,3,4)])
+def test_where_coordinate_list_budget_and_real_coordinates(shape):
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget, budgeted_interpreter
+    g = torch.fx.Graph()
+    x = g.placeholder('condition')
+    result = g.call_function(torch.ops.aten.where.default, (x,))
+    g.output(result)
+    module = torch.fx.GraphModule({}, g)
+    mask = torch.ones(shape, dtype=torch.bool)
+    limit = max(1, mask.numel() * max(1, mask.ndim))
+    assert preflight_budget(module, (mask,), limit)['status'] == 'checked'
+    if limit > max(1, mask.numel()):
+        with pytest.raises(ValueError, match='coordinate matrix bound'):
+            preflight_budget(module, (mask,), limit-1)
+    coords = budgeted_interpreter(module, limit)(mask)
+    assert len(coords) == max(1, mask.ndim)
+    torch.testing.assert_close(torch.stack(coords, dim=1), mask.reshape(shape or (1,)).nonzero())
+
+
+@pytest.mark.parametrize('selected', [False, True])
+def test_dynamic_where_mask_policy(selected):
+    import torch
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    cfg = SamplingConfig(dim_min=2, dim_max=8, max_elem_per_tensor=512, dynamic_variants=2, max_nodes=1)
+    case = generate(ABSeed.create(4, dynamic=True, sampling=cfg, targets=['aten.where.default'],
+                    distributions={'mask_pattern': Distribution('categorical', weights=(0, int(not selected), int(selected))) }))
+    for mask, in case.shape_samples:
+        coords, = case.materialize()(mask)
+        assert mask.eq(selected).all()
+        assert len(coords) == mask.ndim
+        matrix = torch.stack(coords, dim=1)
+        assert matrix.shape == (mask.numel() if selected else 0, mask.ndim)
+        torch.testing.assert_close(matrix, mask.nonzero())
