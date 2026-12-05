@@ -13,11 +13,13 @@ def family_for(target):
     return next((family for family in FAMILIES if family.supports(target)), None)
 
 
-def make_case(seed, target):
+def make_case(seed, target, *, standalone_dynamic=False):
     family = family_for(target)
     if family is None:
         raise ValueError('missing executable family: ' + target)
     import json
     from .validation import generation_budget
     with generation_budget(json.loads(seed.payload)['sampling']['max_elem_per_tensor']):
+        if standalone_dynamic and family is tensor_family:
+            return family.make_case(seed, target, standalone_dynamic=True)
         return family.make_case(seed, target)

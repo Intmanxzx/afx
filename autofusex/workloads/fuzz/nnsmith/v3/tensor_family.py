@@ -166,7 +166,7 @@ def graph_from_arguments(target, arguments, *, allow_mutation=False):
     return graph, tuple(inputs), observed
 
 
-def make_case(seed, target):
+def make_case(seed, target, *, standalone_dynamic=False):
     import torch
     data = json.loads(seed.payload)
     if target not in data['targets'] or not supports(target):
@@ -215,6 +215,14 @@ def make_case(seed, target):
     elif packet in SPLIT:
         required_rank = 3 if packet == 'dsplit' else 2 if packet in {'hsplit', 'vsplit'} else None
         shape = list(sample_shape(config, rng, rank=required_rank))
+        # A fixed list of section lengths consumes the only free axis of a
+        # rank-one input. In a standalone B graph there is no other input
+        # to vary. Keep existing viable draws and leave multi-node recipes
+        # (where a rank-one partition can still be useful) unchanged.
+        if standalone_dynamic and len(shape) == 1 and target in {
+                'aten.split.default', 'aten.split.sizes', 'aten.split_with_sizes.default',
+                'aten.split_with_sizes_copy.default', 'aten.unsafe_split_with_sizes.default'}:
+            shape = list(sample_shape(config, rng, ranks=(2, 3)))
         rank = len(shape)
         dim = generate('axis', seed, target + '/dim', ParameterContext(rank))
         if packet in {'hsplit', 'vsplit', 'dsplit'}:

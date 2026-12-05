@@ -181,3 +181,18 @@ def test_literal_split_sections_pin_only_partition_axis_through_relu():
         base, changed = variants(case)
         assert changed[0].shape[0] != base[0].shape[0] and changed[0].shape[1] == 4
         assert [v.shape[-1] for v in case.materialize()(*changed)[0]] == size
+
+
+def test_single_node_b_split_has_free_axis_for_literal_sections():
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    sampling = SamplingConfig(dim_min=2, dim_max=8, max_elem_per_tensor=512,
+                              max_nodes=1, dynamic_variants=2, value_dist_mode='uniform')
+    seed = ABSeed.create(0, dynamic=True, sampling=sampling, targets=['aten.split.default'])
+    case = generate(str(seed))
+    bindings = case.graph.nodes[0].attributes['bindings']
+    axis = bindings['dim']['literal']
+    shapes = [tuple(x.shape) for x, in case.shape_samples]
+    assert len(set(shapes)) == 2
+    assert all(s[axis] == sum(bindings['split_sizes']['literal']) for s in shapes)
