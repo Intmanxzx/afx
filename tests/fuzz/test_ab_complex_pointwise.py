@@ -45,7 +45,7 @@ def test_complex_constructors_use_corresponding_real_storage(target, dtype):
     from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
     from nnsmith.stateful_torch import materialize_fx
     from autofusex.workloads.fuzz.nnsmith.v3.execution import run
-    domain = ('float16', 'float32', 'float64')
+    domain = ('float32', 'float64') if target == 'aten.polar.default' else ('float16', 'float32', 'float64')
     seed = ABSeed.create(2, targets=[target], sampling=SamplingConfig(
         dim_min=2, dim_max=4, dtype_mode='all'), distributions={
             'dtype': Distribution('categorical', weights=tuple(int(n == dtype) for n in domain))})

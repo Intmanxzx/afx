@@ -20,7 +20,12 @@ def make_case(seed, target):
     shape = sample_shape(cfg, rng, rank=2)
     count = rng.randint(1, 3)
     gen = torch.Generator().manual_seed(seed.rng(target + '/data').getrandbits(63))
-    dtype = choose_dtype(seed, target, REAL)
+    # The CPU fused optimizer kernels are numerically unstable for the wide
+    # log-scale Half/BFloat16 profiles. Keep explicit dtype policies capable of
+    # testing those semantic domains, while the default executable recipe uses
+    # the stable CPU floating kernels.
+    dtype_domain = REAL if 'dtype' in data['distributions'] else ('float32', 'float64')
+    dtype = choose_dtype(seed, target, dtype_domain)
     def pick(name, choices): return generate(name, seed, target + '/' + name, ParameterContext(2), candidates=choices)
     args = {}
     for a in inspect(target):

@@ -1375,3 +1375,11 @@ addmm/addbmm/baddbmm, mv/addmv and addr. The rules connect contraction axes,
 output M/N axes and compatible batch axes. Tests cover mm and bmm axis relations.
 The implementation is conservative and only creates relations when the declared
 base shapes and concrete inputs agree.
+
+The full A/B regression after matrix work completed with 1887 passed and 39
+failed. The 39 failures consisted of one fused-SGD exact state replay mismatch
+and 38 CPU Half/BFloat16 special-kernel failures. Added the missing CPU special
+function packet names to the float32/float64 execution domain. A targeted audit
+of 39 special cases then passed 35 before this addition, and the four remaining
+special overloads passed after it. The broader semantic dtype catalog remains
+available through dtype_mode=all.
