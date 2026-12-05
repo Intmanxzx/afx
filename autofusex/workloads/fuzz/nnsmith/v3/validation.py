@@ -57,6 +57,17 @@ def _terminal_tuple(node):
 def _selection_bound(target, args, kwargs):
     """Maximum output shape, independent of the selected values."""
     import torch
+    if target == torch.ops.aten.narrow.Tensor:
+        values = {a.name: v for a, v in zip(target._schema.arguments, args)}
+        values.update(kwargs)
+        x, start, dim, length = (values[k] for k in ('self', 'start', 'dim', 'length'))
+        if start.ndim != 0 or not 0 <= length <= x.size(dim):
+            raise ValueError('invalid tensor start rank or narrow length')
+        # The start value affects slice validity and storage offset, not the
+        # result extent. Never fabricate a view for downstream consumers.
+        shape = list(x.shape)
+        shape[dim] = length
+        return x, tuple(shape), x.dtype
     if str(target) in {'aten.quantile.default', 'aten.quantile.scalar',
                        'aten.nanquantile.default', 'aten.nanquantile.scalar'}:
         values = {a.name: v for a, v in zip(target._schema.arguments, args)}

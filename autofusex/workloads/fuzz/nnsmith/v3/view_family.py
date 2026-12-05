@@ -125,7 +125,10 @@ def make_case(seed, target, *, dynamic_sizes=False):
     elif packet == 'diff': args.update(n=pick('order', (1, 2)), dim=dim)
     elif packet == 'flip': args['dims'] = generate('axes', seed, target + '/axes', ParameterContext(rank))
     elif packet in {'narrow', 'narrow_copy'}:
-        start = rng.randrange(n); length = rng.randint(1, n - start)
+        start = pick('slice_start', range(n))
+        length = pick('slice_length', range(0, n - start + 1))
+        if pick('negative_start', (False, True)):
+            start -= n
         args.update(dim=dim, start=torch.tensor(start) if overload == 'Tensor' else start, length=length)
     elif packet in {'repeat', 'tile'}:
         factors = [1] * rank
