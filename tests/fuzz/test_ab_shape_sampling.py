@@ -400,7 +400,11 @@ def test_special_matrix_aligned_random_shapes(target):
         seed = ABSeed.create(number, sampling=cfg, targets=[target])
         graph, inputs, outputs = make_case(seed, target)
         a, b = inputs[:2]
-        assert all(d % 16 == 0 for d in a.shape[-2:] + b.shape[-2:])
+        if target == 'aten._grouped_mm.default':
+            assert a.shape[-1] * a.element_size() % 16 == 0
+            assert a.shape[-1] == b.shape[-2]
+        else:
+            assert all(d % 16 == 0 for d in a.shape[-2:] + b.shape[-2:])
         assert all(16 <= d <= 64 for d in a.shape + b.shape)
         shapes.add(tuple(a.shape) + tuple(b.shape))
         actual = materialize_fx(graph, outputs)(*inputs)

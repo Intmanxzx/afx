@@ -86,7 +86,7 @@ def test_known_meta_gaps_still_execute_real_kernel(target):
     materialize_fx(graph,outputs)(*inputs)
 
 
-def test_grouped_mm_graph_reports_known_meta_gap():
+def test_grouped_mm_graph_checks_batched_output_budget():
     torch = pytest.importorskip('torch')
     from autofusex.workloads.fuzz.nnsmith.v3.validation import preflight_budget, budgeted_interpreter
     g = torch.fx.Graph()
@@ -97,7 +97,7 @@ def test_grouped_mm_graph_reports_known_meta_gap():
     inputs = (torch.ones(2, 16, 16, dtype=torch.float16),
               torch.ones(2, 16, 16, dtype=torch.float16).transpose(-1, -2))
     report = preflight_budget(module, inputs, 1024)
-    assert report == {'status': 'unavailable', 'reason': 'meta_rejects_cpu_supported_fp16'}
+    assert report == {'status': 'checked'}
     output = budgeted_interpreter(module, 1024)(*inputs)
     torch.testing.assert_close(output, torch.full_like(output, 16))
 
@@ -380,3 +380,22 @@ def test_repeat_counts_preflight_never_uses_stale_input_after_write():
     counts = torch.zeros(3, dtype=torch.int64)
     assert preflight_budget(torch.fx.symbolic_trace(Module()), (counts,), 4)['status'] == 'unavailable'
     assert counts.tolist() == [0, 0, 0]
+
+
+@pytest.mark.parametrize('name,enum,k', [('float16',5,8), ('bfloat16',15,8), ('float32',6,4)])
+def test_grouped_mm_padded_cpu_shape_matches_preflight(name, enum, k):
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import _grouped_output, preflight_budget
+    op = torch.ops.aten._grouped_mm.default
+    a = torch.ones(2, 11, k, dtype=getattr(torch,name))
+    b = torch.ones(2, 9, k, dtype=a.dtype).mT
+    g = torch.fx.Graph()
+    x, y = g.placeholder('x'), g.placeholder('y')
+    g.output(g.call_function(op, (x,y,None,None,enum)))
+    module = torch.fx.GraphModule({},g)
+    _, shape, strides = _grouped_output(op, (a,b,None,None,enum), {})
+    actual = module(a,b)
+    assert (tuple(actual.shape), actual.stride()) == (shape, strides)
+    torch.testing.assert_close(actual, torch.full_like(actual,k))
+    with pytest.raises(ValueError, match='intermediate tensor exceeds'):
+        preflight_budget(module, (a,b), actual.numel()-1)

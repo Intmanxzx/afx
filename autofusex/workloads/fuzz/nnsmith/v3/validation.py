@@ -3,7 +3,6 @@
 META_GAPS = {
     'aten._unique.default': 'meta_reports_constant_one_for_data_dependent_extent',
     'aten._empty_affine_quantized.default': 'quantized_meta_dispatch_missing',
-    'aten._grouped_mm.default': 'meta_rejects_cpu_supported_fp16',
     'aten.slice_inverse.default': 'fake_alias_cache_assertion',
 }
 
@@ -22,6 +21,26 @@ def _foreach_shape_call(op, args, kwargs):
         raise ValueError('foreach requires one coefficient per tensor triple')
     packet = getattr(torch.ops.aten, str(op).split('.')[1])
     return packet.ScalarList, (*lists, [1] * count), {}
+
+
+def _grouped_output(op, args, kwargs):
+    """CPU 3D-by-3D without offsets: padded row-major result, no aliases."""
+    import torch
+    scalar_type = {torch.float16: 5, torch.float32: 6, torch.bfloat16: 15}
+    bound = dict(zip((a.name for a in op._schema.arguments), args), **kwargs)
+    x, y = bound['self'], bound['mat2']
+    if (x.device.type != 'cpu' or x.ndim != 3 or y.ndim != 3 or
+            bound.get('offs') is not None or bound.get('bias') is not None or
+            x.dtype not in scalar_type or x.dtype != y.dtype or
+            bound.get('out_dtype') not in (None, x.dtype, scalar_type[x.dtype])):
+        return None
+    b, m, k = x.shape
+    if y.shape[:2] != (b, k):
+        raise ValueError('grouped_mm batch or contraction extent mismatch')
+    n = y.shape[-1]
+    unit = 16 // x.element_size()
+    pitch = (n + unit - 1) // unit * unit
+    return x, (b, m, n), (m * pitch, pitch, 1)
 
 
 def check_value_budget(value, max_elements, *, location='input'):
@@ -155,6 +174,11 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
 
     class BudgetInterpreter(torch.fx.Interpreter):
         def call_function(self, target, args, kwargs):
+            if terminal_bounds and str(target) == 'aten._grouped_mm.default':
+                spec = _grouped_output(target, args, kwargs)
+                if spec is not None:
+                    x, shape, strides = spec
+                    return x.new_empty_strided(shape, strides)
             if terminal_bounds and str(target) in FOREACH_COEFFICIENTS:
                 target, args, kwargs = _foreach_shape_call(target, args, kwargs)
             if terminal_bounds and target == torch.ops.aten.segment_reduce.default:
@@ -321,6 +345,11 @@ def preflight_operator(op, args, kwargs):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_generation_value((args, kwargs))
+    if str(op) == 'aten._grouped_mm.default':
+        spec = _grouped_output(op, args, kwargs)
+        if spec is not None:
+            check_generation_shape(spec[1])
+            return {'status': 'checked', 'reason': 'batched_grouped_matrix_extent'}
     if op == torch.ops.aten.tensor_split.tensor_indices_or_sections:
         cuts = args[1] if len(args) > 1 else kwargs['tensor_indices_or_sections']
         if cuts.ndim == 1:
