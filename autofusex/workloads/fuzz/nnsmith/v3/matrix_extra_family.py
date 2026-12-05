@@ -29,9 +29,18 @@ def make_case(seed, target):
         if math.prod(shape) > cfg['max_elem_per_tensor']: raise ValueError('matrix exceeds budget')
         return sample_values(shape, dtype=dtype, generator=gen, mode=cfg['value_dist_mode'])
     if packet == '_scaled_mm':
-        args = {'self': tensor(left, torch.float8_e4m3fn),
-                'mat2': tensor((n, k), torch.float8_e4m3fn).t(),
-                'scale_a': torch.tensor(1.), 'scale_b': torch.tensor(1.), 'out_dtype': torch.float32}
+        def quantize_operand(shape):
+            source = tensor(shape, torch.float32)
+            limit = torch.finfo(torch.float8_e4m3fn).max
+            peak = source.abs().amax()
+            scale = torch.where(peak > 0, peak / limit, torch.ones_like(peak))
+            encoded = (source / scale).clamp(-limit, limit).to(torch.float8_e4m3fn)
+            return encoded, scale
+
+        lhs, scale_a = quantize_operand(left)
+        rhs, scale_b = quantize_operand((n, k))
+        args = {'self': lhs, 'mat2': rhs.t(), 'scale_a': scale_a,
+                'scale_b': scale_b, 'out_dtype': torch.float32}
     elif packet == '_grouped_mm':
         args = {'self': tensor(left), 'mat2': tensor(batch + (n, k)).transpose(-1, -2), 'out_dtype': torch.float16}
     elif packet in {'mm', 'bmm'}:
