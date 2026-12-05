@@ -167,3 +167,25 @@ def test_norm_optimizer_real_dtypes(target,name):
     g2,x2,o2=make_case(ABSeed.parse(str(seed)),target)
     assert graph.to_dict()==g2.to_dict()
     torch.testing.assert_close(run(seed,materialize_fx(graph,outputs),inputs),run(seed,materialize_fx(g2,o2),x2),rtol=0,atol=0)
+
+
+@pytest.mark.parametrize('target,domain', [
+    ('aten.index.Tensor', REAL + INTEGER + COMPLEX + ('bool',)),
+    ('aten.embedding_bag.default', REAL),
+    ('aten.sort.Tensor', REAL + INTEGER + ('bool',)),
+])
+def test_index_extra_seed_selects_requested_dtype(target, domain):
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
+    from nnsmith.stateful_torch import materialize_fx
+    for name in domain:
+        cfg = SamplingConfig(dim_min=2, dim_max=6, dtype_mode='all', value_dist_mode='uniform')
+        seed = ABSeed.create(0, sampling=cfg, targets=[target], distributions={
+            'dtype': Distribution('categorical', weights=tuple(int(x == name) for x in domain))})
+        graph, inputs, outputs = make_case(seed, target)
+        data = inputs[0][0] if isinstance(inputs[0], list) else inputs[0]
+        assert data.dtype == getattr(torch, name)
+        if target != 'aten.sort.Tensor':
+            idx = inputs[1][0] if isinstance(inputs[1], list) else inputs[1]
+            assert idx.dtype == torch.int64
+        materialize_fx(graph, outputs)(*inputs)

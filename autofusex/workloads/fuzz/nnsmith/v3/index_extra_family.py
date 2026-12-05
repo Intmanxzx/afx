@@ -4,6 +4,7 @@ from .value_sampling import tensor as sample_values
 from .shape_sampling import shape as sample_shape
 from .parameters import generate, ParameterContext
 from .tensor_family import graph_from_arguments
+from .dtype_sampling import choose as choose_dtype, REAL, INTEGER, COMPLEX
 
 PACKETS = {'_embedding_bag', 'embedding_bag', 'index', 'index_put',
            'as_strided_scatter', 'select_copy', 'slice_copy', 'slice_inverse'}
@@ -19,13 +20,18 @@ def make_case(seed, target):
     if target not in data['targets']: raise ValueError('index extra not selected')
     cfg = data['sampling']; rng = seed.rng(target + '/shape')
     shape = sample_shape(cfg, rng, rank=2)
-    dtype = torch.float16 if cfg['dtype_mode'] == 'float16' else torch.float32
+    packet, overload = target.split('.')[1:]
+    # List sorting uses ordered scalar comparisons; bag kernels aggregate
+    # floating weights. Indexing, slicing and copying do not order values.
+    domain = (REAL if packet in {'embedding_bag', '_embedding_bag'} else
+              REAL + INTEGER + ('bool',) if packet == 'sort' else
+              REAL + INTEGER + COMPLEX + ('bool',))
+    dtype = choose_dtype(seed, target, domain)
     gen = torch.Generator().manual_seed(seed.rng(target + '/data').getrandbits(63))
     def tensor(dims, *, weight=False):
         return sample_values(dims, generator=gen, dtype=dtype, mode=cfg['value_dist_mode'], weight=weight)
     def pick(name, choices):
         return generate(name, seed, target + '/' + name, ParameterContext(2), candidates=choices)
-    packet, overload = target.split('.')[1:]
     x = tensor(shape, weight=packet in {'embedding_bag', '_embedding_bag'})
     if packet == 'sort':
         args = {'self': [tensor(()) for _ in range(rng.randint(2, 5))], 'reverse': pick('reverse', (False, True))}
