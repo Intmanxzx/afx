@@ -26,7 +26,11 @@ def supports(target):
     return CURRENT_BY_TARGET[target].category in {'View', 'Reshape', 'Transpose', 'Broadcast', 'Squeeze'}
 
 
-def make_case(seed, target):
+DYNAMIC_SIZE_TARGETS = {f'aten.{packet}.default' for packet in (
+    'view', 'reshape', '_unsafe_view', 'view_copy', 'expand', 'expand_copy', 'broadcast_to')}
+
+
+def make_case(seed, target, *, dynamic_sizes=False):
     import torch
     cfg = json.loads(seed.payload)
     if target not in cfg['targets'] or not supports(target): raise ValueError('view not selected')
@@ -84,7 +88,9 @@ def make_case(seed, target):
     if packet in {'view', 'view_copy', 'reshape', '_unsafe_view', '_reshape_alias', '_reshape_alias_copy'}:
         if overload == 'dtype': args['dtype'] = torch.int16 if dtype == torch.float16 else torch.int32
         else:
-            newshape = [math.prod(shape), 1] if rng.choice((False, True)) else [1, math.prod(shape)]
+            # Infer the flattened extent at execution, not from B's first sample.
+            flat = -1 if dynamic_sizes else elements
+            newshape = [flat, 1] if rng.choice((False, True)) else [1, flat]
             args['shape' if packet == 'reshape' else 'size'] = newshape
             if packet.startswith('_reshape_alias'): args['stride'] = [newshape[1], 1]
     elif packet in {'view_as', 'reshape_as'}: args['other'] = tensor((math.prod(shape),))
@@ -92,7 +98,7 @@ def make_case(seed, target):
         factor = pick('expand_factor', range(1, budget // elements + 1))
         dims = [factor] + shape
         if packet == 'expand_as': args['other'] = tensor(dims)
-        else: args['size'] = dims
+        else: args['size'] = [factor] + [-1] * rank if dynamic_sizes else dims
     elif packet in {'meshgrid', 'cartesian_prod'}:
         args = {'tensors': [tensor((shape[0],)), tensor((shape[1],))]}
         if overload == 'indexing': args['indexing'] = pick('indexing', ('ij', 'xy'))

@@ -13,7 +13,7 @@ def family_for(target):
     return next((family for family in FAMILIES if family.supports(target)), None)
 
 
-def make_case(seed, target, *, standalone_dynamic=False):
+def make_case(seed, target, *, standalone_dynamic=False, dynamic_sizes=False):
     family = family_for(target)
     if family is None:
         raise ValueError('missing executable family: ' + target)
@@ -22,4 +22,6 @@ def make_case(seed, target, *, standalone_dynamic=False):
     with generation_budget(json.loads(seed.payload)['sampling']['max_elem_per_tensor']):
         if standalone_dynamic and family is tensor_family:
             return family.make_case(seed, target, standalone_dynamic=True)
+        if dynamic_sizes and family is view_family and target in view_family.DYNAMIC_SIZE_TARGETS:
+            return family.make_case(seed, target, dynamic_sizes=True)
         return family.make_case(seed, target)

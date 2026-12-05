@@ -196,3 +196,22 @@ def test_single_node_b_split_has_free_axis_for_literal_sections():
     shapes = [tuple(x.shape) for x, in case.shape_samples]
     assert len(set(shapes)) == 2
     assert all(s[axis] == sum(bindings['split_sizes']['literal']) for s in shapes)
+
+
+def test_dynamic_view_and_expand_use_runtime_sizes_only_for_b():
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    cfg = SamplingConfig(dim_min=2, dim_max=8, max_elem_per_tensor=512, max_nodes=1,
+                         dynamic_variants=2, value_dist_mode='uniform')
+    for target, arg in [('aten.reshape.default', 'shape'), ('aten.expand.default', 'size')]:
+        for dynamic in (False, True):
+            case = generate(ABSeed.create(0, dynamic=dynamic, sampling=cfg, targets=[target]))
+            size = case.graph.nodes[0].attributes['bindings'][arg]['literal']
+            assert (-1 in size) == dynamic
+            for x, in case.shape_samples:
+                y, = case.materialize()(x)
+                if arg == 'shape':
+                    assert y.numel() == x.numel() and 1 in y.shape
+                else:
+                    assert tuple(y.shape) == (size[0], *x.shape)

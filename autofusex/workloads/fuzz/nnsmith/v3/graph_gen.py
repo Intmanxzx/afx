@@ -37,7 +37,7 @@ def generate(token):
     for index in range(count):
         target = seed.policy('operator').choose(rng, targets, boundaries=(targets[0], targets[-1]))
         child = dict(data, random_seed=seed.rng(f'node/{index}/seed').getrandbits(64), targets=[target])
-        options = {'standalone_dynamic': True} if seed.dynamic and count == 1 else {}
+        options = dict(dynamic_sizes=True, standalone_dynamic=count == 1) if seed.dynamic else {}
         fragment, inputs, outputs = make_case(ABSeed(False, canonical(child)), target, **options)
         bindings = {}
         for name in fragment.inputs:
