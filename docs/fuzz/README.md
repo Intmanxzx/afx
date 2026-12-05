@@ -23,6 +23,15 @@ afx fuzz ab replay "$seed"
 
 测试报告将通过、非有限结果、运行时不可用和其他失败分别统计。全目录逐 op 运行结果和随机多算子图结果是两种不同证据；CPU eager/Inductor 结果都不是 NPU/ASCIR 验证。
 
+**动态输入和动态输出是两个不同的开关。** B seed 让同一张图使用多组输入 shape；即使输入 shape 固定，`nonzero`、`masked_select` 等的输出长度也可能取决于数据。若 CPU Inductor 在抓图阶段报告 `Dynamic shape operator`，可在不改 seed 的前提下做对照：
+
+```bash
+afx fuzz ab replay "$seed" --compile inductor
+afx fuzz ab replay "$seed" --compile inductor --capture-dynamic-outputs
+```
+
+两次均使用 fullgraph。后者启用 Dynamo 的动态输出捕获，不回退 eager，也不保证所有动态输出都有 lowering。应分别记录两种设置的结果，不用第二次的通过覆盖第一次的失败。
+
 # 复跑诊断产物
 
 开启 `--dump` 后，staged replay 和复测的产物统一保存在：
