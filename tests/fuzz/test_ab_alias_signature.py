@@ -142,3 +142,24 @@ def test_lazy_view_bits_are_part_of_replay_signature():
     neg=torch._neg_view(y)
     torch.testing.assert_close(y,neg,rtol=0,atol=0)
     assert signature(y)!=signature(neg)
+
+
+def test_compiled_replay_cannot_drop_a_mutation_with_identical_return(monkeypatch):
+    import torch
+    from types import SimpleNamespace
+    from autofusex.workloads.fuzz.nnsmith.v3 import compiler, graph_gen
+    from autofusex.workloads.fuzz.nnsmith.v3.runner import replay
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    graph = torch.fx.Graph()
+    x = graph.placeholder('x')
+    graph.call_function(torch.ops.aten.fill_.Scalar, (x, 2.))
+    graph.output(1.)
+    module = torch.fx.GraphModule({}, graph)
+    sample = torch.ones(2)
+    fake = SimpleNamespace(graph=SimpleNamespace(to_dict=lambda: {}, nodes=[]), outputs=('scalar',),
+                           shape_samples=((sample,),), materialize=lambda: module)
+    monkeypatch.setattr(graph_gen, 'generate', lambda seed: fake)
+    monkeypatch.setattr(compiler, 'compile_graph', lambda *a, **k: lambda x: 1.)
+    with pytest.raises(AssertionError, match='not close'):
+        replay(ABSeed.create(1), compiler='eager')
+    torch.testing.assert_close(sample, torch.ones(2))

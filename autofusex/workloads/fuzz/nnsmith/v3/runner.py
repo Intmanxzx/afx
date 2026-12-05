@@ -49,13 +49,15 @@ def replay(token, *, compiler='none', capture_dynamic_outputs=False):
                      and finite(reference_state['inputs_after']) and finite(replay_state['inputs_after']))
         compiled_verified = False
         if compiled is not None:
-            compiled_result = run(seed, compiled, replay_sample)
+            compiled_state = {}
+            compiled_result = run(seed, observe(compiled, compiled_state), replay_sample)
             check_value_budget(compiled_result, budget)
             torch.testing.assert_close(compiled_result, expected, equal_nan=True)
-            is_finite &= finite(compiled_result)
+            torch.testing.assert_close(compiled_state['inputs_after'], reference_state['inputs_after'], equal_nan=True)
+            is_finite &= finite(compiled_result) and finite(compiled_state['inputs_after'])
             compiled_verified = True
         results.append({'sample': index, 'passed': is_finite, 'replay_verified': True,
-                        'compiled_verified': compiled_verified, 'finite': is_finite,
+                        'compiled_verified': compiled_verified, 'compiled_state_verified': compiled_verified, 'finite': is_finite,
                         'state_replay_verified': True, 'alias_replay_verified': True,
                         'budget_preflight': preflight})
     status = 'passed' if all(r['finite'] for r in results) else 'nonfinite'

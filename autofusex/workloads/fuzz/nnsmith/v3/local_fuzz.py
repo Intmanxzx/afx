@@ -104,11 +104,13 @@ def main():
                                                rtol=0, atol=0, equal_nan=True)
                     if compiled is not None:
                         phase = 'compiled_execution'
-                        compiled_result = run(seed, compiled, replay_inputs)
+                        compiled_state = {}
+                        compiled_result = run(seed, observe(compiled, compiled_state), replay_inputs)
                         check_value_budget(compiled_result, budget, location='compiled_output')
                         phase = 'compiled_comparison'
                         torch.testing.assert_close(compiled_result, expected, equal_nan=True)
-                        all_finite &= finite(compiled_result)
+                        torch.testing.assert_close(compiled_state['inputs_after'], reference_state['inputs_after'], equal_nan=True)
+                        all_finite &= finite(compiled_result) and finite(compiled_state['inputs_after'])
                     all_finite &= finite(inputs) and finite(expected) and finite(actual)
                     all_finite &= finite(reference_state['inputs_after']) and finite(replay_state['inputs_after'])
                 status = 'passed' if all_finite else 'nonfinite'
