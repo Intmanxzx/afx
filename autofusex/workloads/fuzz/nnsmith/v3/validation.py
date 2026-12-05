@@ -19,11 +19,13 @@ def _check_batch_norm_channels(op, args, kwargs):
         return
     b = dict(zip((a.name for a in op._schema.arguments), args), **kwargs)
     x = b['input']
+    if x.ndim < 2:
+        raise ValueError('batch norm requires a channel axis')
     if 'grad_out' in b and tuple(b['grad_out'].shape) != tuple(x.shape):
         raise ValueError('batch norm gradient must match input shape')
     for key in ('weight', 'bias', 'running_mean', 'running_var'):
         if b.get(key) is not None and tuple(b[key].shape) != (x.shape[1],):
-            raise ValueError(f'batch norm {key} must match channel count')
+            raise ValueError(f'batch norm channel/stat shape mismatch: {key}')
     training = b.get('training', b.get('train', False)) or str(op) in {
         'aten._batch_norm_with_update.default', 'aten._batch_norm_with_update_functional.default',
         'aten.batch_norm_update_stats.default'}
@@ -310,15 +312,6 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
                 if spec is not None:
                     data, shape = spec
                     return data.new_empty(shape)  # exact shape in fake-only interpreter
-            if target is torch.ops.aten.batch_norm_update_stats.default:
-                # Validate actual intermediate extents before fake or real dispatch.
-                x = args[0] if args else kwargs['input']
-                if x.ndim < 2:
-                    raise ValueError('batch_norm_update_stats requires a channel axis')
-                for i, key in enumerate(('running_mean', 'running_var'), 1):
-                    stat = args[i] if i < len(args) else kwargs[key]
-                    if stat is not None and tuple(stat.shape) != (x.shape[1],):
-                        raise ValueError('batch_norm_update_stats channel/stat shape mismatch: ' + key)
             return super().call_function(target, args, kwargs)
 
         def run_node(self, node):

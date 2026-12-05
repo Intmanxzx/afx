@@ -62,5 +62,5 @@ def test_batch_norm_rejects_broadcastable_but_short_running_state():
     from autofusex.workloads.fuzz.nnsmith.v3.validation import generation_budget, preflight_operator
     op = torch.ops.aten._batch_norm_no_update.default
     x = torch.zeros(2, 4, 5); full = torch.ones(4); short = torch.zeros(1)
-    with generation_budget(128), pytest.raises(ValueError, match='running_mean must match'):
+    with generation_budget(128), pytest.raises(ValueError, match='channel/stat shape mismatch: running_mean'):
         preflight_operator(op, (x, full, full, short, full, .1, .001), {})
