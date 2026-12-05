@@ -191,6 +191,17 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if packet == 'masked_scatter':
+            b = node.attributes['bindings']
+            x, mask, source = (node.inputs[b[key]['input']] for key in ('self', 'mask', 'source'))
+            shape = values[x].type.shape
+            if values[mask].type.shape == shape:
+                for axis in range(len(shape)):
+                    union((x, axis), (mask, axis))
+                    union((x, axis), (node.outputs[0], axis))
+                    if values[source].type.shape == shape:
+                        union((x, axis), (source, axis))
+            continue
         if packet == 'segment_reduce':
             b = node.attributes['bindings']
             i = b.get('lengths', {}).get('input')

@@ -111,7 +111,11 @@ def make_case(seed, target, *, dynamic_sizes=False):
         mask = (torch.rand(shape, generator=gen) > .5 if mask_mode == 'random'
                 else torch.full(shape, mask_mode == 'all_true', dtype=torch.bool))
         args['mask'] = mask
-        if packet == 'masked_scatter': args['source'] = values((int(mask.sum()),))
+        if packet == 'masked_scatter':
+            # The source is consumed in flat order. For B use a capacity
+            # that follows the mask shape, except when no values are needed.
+            selected = int(mask.sum())
+            args['source'] = values(shape if dynamic_sizes and selected else (selected,))
     elif packet in {'take', 'put'}:
         flat = torch.tensor(rng.sample(range(x.numel()), min(count, x.numel())), dtype=torch.int64)
         args['index'] = flat

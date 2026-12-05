@@ -87,7 +87,9 @@ def variants(generated):
                 else:
                     axis = strategy - 2
                     axes = (axis,) if axis < value.ndim else ()
-                selected.update((id(value), axis) for axis in axes if value.shape[axis] != 1)
+                selected.update((id(value), axis) for axis in axes if value.shape[axis] > 1)
+                # No seed values exist to repeat along an empty input axis.
+                fixed.update((id(value), i) for i, size in enumerate(value.shape) if size == 0)
                 fixed.update((id(value), axis) for axis in fixed_axes.get(id(value), ()))
         selected = close_axes(selected, fixed, equality_groups)
         sizes = base_sizes.copy()
@@ -121,7 +123,7 @@ def variants(generated):
                     shape = tuple(sizes[id(value), i] for i in range(value.ndim))
                     # Structural singleton axes (broadcasting) are legitimate
                     # even when sampled non-singleton extents start above one.
-                    if any((d < config['dim_min'] and not (d == 1 and value.shape[i] == 1))
+                    if any((d < config['dim_min'] and not (d in (0, 1) and value.shape[i] == d))
                            or d > config['dim_max'] for i, d in enumerate(shape)) or math.prod(shape) > config['max_elem_per_tensor']:
                         raise ValueError('dynamic candidate exceeds seed bounds: ' + repr(tuple(shape)))
                     if shrink:

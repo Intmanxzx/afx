@@ -32,3 +32,24 @@ def test_mask_patterns_and_empty_source(target, mode):
     assert graph.to_dict() == rebuilt.to_dict()
     torch.testing.assert_close(inputs, replay_inputs, rtol=0, atol=0)
     torch.testing.assert_close(actual, materialize_fx(rebuilt, replay_outputs)(*replay_inputs)[0], rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('mode', ['random', 'all_false', 'all_true'])
+def test_dynamic_masked_scatter_keeps_source_capacity(mode):
+    import torch
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    cfg = SamplingConfig(dim_min=3, dim_max=8, max_elem_per_tensor=512, dtype_mode='float32',
+                         dynamic_variants=3, max_nodes=1, value_dist_mode='uniform')
+    seed = ABSeed.create(5, dynamic=True, sampling=cfg, targets=['aten.masked_scatter.default'],
+        distributions={'mask_pattern': Distribution('categorical', weights=tuple(int(x == mode) for x in ('random', 'all_false', 'all_true')))})
+    case = generate(seed)
+    assert len({tuple(x.shape) for x, _, _ in case.shape_samples}) == 3
+    for x, mask, source in case.shape_samples:
+        count = int(mask.sum())
+        expected = x.clone()
+        expected[mask] = source.flatten()[:count]
+        if mode == 'all_false':
+            assert source.shape == (0,) and count == 0
+        else:
+            assert source.numel() >= count
+        torch.testing.assert_close(case.materialize()(x, mask, source)[0], expected)
