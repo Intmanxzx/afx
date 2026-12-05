@@ -31,6 +31,27 @@ BROADCAST_BINARY = {
     'bitwise_and', 'bitwise_or', 'bitwise_xor', 'gcd', 'lcm',
 }
 
+# The local CPU build exposes these kernels for float32/float64 only. The
+# semantic dtype catalog remains broader, while direct CPU execution chooses
+# a dtype with an available kernel for this family.
+CPU_FLOAT64_ONLY = {
+    'polar', 'glu_jvp', 'special_airy_ai', 'special_bessel_j0',
+    'special_bessel_j1', 'special_bessel_y0', 'special_chebyshev_polynomial_t',
+    'special_bessel_y1', 'special_erfcx',
+    'special_chebyshev_polynomial_u', 'special_chebyshev_polynomial_v',
+    'special_chebyshev_polynomial_w', 'special_hermite_polynomial_h',
+    'special_hermite_polynomial_he', 'special_laguerre_polynomial_l',
+    'special_legendre_polynomial_p', 'special_log_ndtr',
+    'special_modified_bessel_i1', 'special_modified_bessel_k0',
+    'special_modified_bessel_i0',
+    'special_modified_bessel_k1', 'special_ndtri',
+    'special_scaled_modified_bessel_k0', 'special_scaled_modified_bessel_k1',
+    'special_shifted_chebyshev_polynomial_t',
+    'special_shifted_chebyshev_polynomial_u', 'special_shifted_chebyshev_polynomial_v',
+    'special_shifted_chebyshev_polynomial_w', 'special_spherical_bessel_j0',
+    'special_zeta',
+}
+
 
 def supports(target):
     from autofusex.workloads.fuzz.nnsmith.operator_metadata import CURRENT_BY_TARGET
@@ -55,6 +76,8 @@ def make_case(seed, target):
         # Unlike public conj, the internal view primitive requires complex
         # storage: setting a conjugate bit on a real Tensor is invalid.
         dtype = choose(seed, target, COMPLEX if base in {'imag', '_conj'} else REAL + COMPLEX)
+    elif base in CPU_FLOAT64_ONLY:
+        dtype = choose(seed, target, ('float32', 'float64'))
     elif base in {'complex', 'polar'}:
         # There is no complex counterpart to bfloat16. Half remains in the
         # semantic domain even where the local CPU kernel is unavailable.
