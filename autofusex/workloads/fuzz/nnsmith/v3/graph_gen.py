@@ -37,7 +37,7 @@ def generate(token):
     for index in range(count):
         target = seed.policy('operator').choose(rng, targets, boundaries=(targets[0], targets[-1]))
         child = dict(data, random_seed=seed.rng(f'node/{index}/seed').getrandbits(64), targets=[target])
-        options = dict(dynamic_sizes=True, standalone_dynamic=count == 1) if seed.dynamic else {}
+        options = dict(dynamic_sizes=True, reserve_dynamic_axis=index == 0 and (count == 1 or len(targets) == 1)) if seed.dynamic else {}
         scalar_types = {graph.values[n].type.dtype for n in leaves if graph.values[n].type.kind == 'scalar'}
         if scalar_types:
             options['scalar_types'] = scalar_types

@@ -307,3 +307,21 @@ def test_one_hot_dynamic_variants_fit_class_expansion_at_boundary():
         assert y.shape == (*x.shape, 4) and y.numel() <= 12
         torch.testing.assert_close(y.argmax(-1), x)
         torch.testing.assert_close(y.sum(-1), torch.ones_like(x))
+
+
+def test_repeated_unsafe_split_keeps_free_axis_without_varying_literal_sections():
+    import torch
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    cfg = SamplingConfig(dim_min=2, dim_max=8, max_nodes=3, max_elem_per_tensor=512,
+                         dtype_mode='all', dynamic_variants=2, value_dist_mode='uniform')
+    case = generate(ABSeed.create(0, dynamic=True, targets=['aten.unsafe_split_with_sizes.default'], sampling=cfg))
+    assert len(case.graph.nodes) == 2
+    assert len({tuple(sample[0].shape) for sample in case.shape_samples}) == 2
+    for sample in case.shape_samples:
+        for x, parts, node in zip(sample, case.materialize()(*sample), case.graph.nodes):
+            b = node.attributes['bindings']
+            axis = b['dim']['literal']
+            assert [p.shape[axis] for p in parts] == b['split_sizes']['literal']
+            torch.testing.assert_close(torch.cat(parts, axis), x)
