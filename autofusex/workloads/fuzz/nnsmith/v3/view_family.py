@@ -27,7 +27,8 @@ def supports(target):
 
 
 DYNAMIC_SIZE_TARGETS = {f'aten.{packet}.default' for packet in (
-    'view', 'reshape', '_unsafe_view', 'view_copy', 'expand', 'expand_copy', 'broadcast_to')}
+    'view', 'reshape', '_unsafe_view', 'view_copy', 'expand', 'expand_copy', 'broadcast_to',
+    'view_as', 'reshape_as')}
 
 
 def make_case(seed, target, *, dynamic_sizes=False):
@@ -93,7 +94,11 @@ def make_case(seed, target, *, dynamic_sizes=False):
             newshape = [flat, 1] if rng.choice((False, True)) else [1, flat]
             args['shape' if packet == 'reshape' else 'size'] = newshape
             if packet.startswith('_reshape_alias'): args['stride'] = [newshape[1], 1]
-    elif packet in {'view_as', 'reshape_as'}: args['other'] = tensor((math.prod(shape),))
+    elif packet in {'view_as', 'reshape_as'}:
+        # B uses a second, independently allocated shape carrier. Reversing
+        # the axes keeps both input shapes within the seed's dimension bounds
+        # and gives equal element counts as the paired axes change together.
+        args['other'] = tensor(tuple(reversed(shape)) if dynamic_sizes else (elements,))
     elif packet in {'expand', 'expand_copy', 'broadcast_to', 'expand_as'}:
         factor = pick('expand_factor', range(1, budget // elements + 1))
         dims = [factor] + shape

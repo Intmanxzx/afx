@@ -247,3 +247,18 @@ def test_dim_reductions_propagate_only_surviving_axes_to_broadcast_consumers():
             assert len({tuple(v.shape) for v, _ in samples}) == 3
             for v, b in samples:
                 torch.testing.assert_close(case.materialize()(v, b)[0], reduce(v) + b)
+
+
+def test_view_as_dynamic_carrier_and_storage_alias():
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+    cfg = SamplingConfig(dim_min=2, dim_max=8, max_nodes=1, max_elem_per_tensor=512, dynamic_variants=2)
+    for target in ('aten.view_as.default', 'aten.reshape_as.default'):
+        case = generate(ABSeed.create(0, dynamic=True, sampling=cfg, targets=[target]))
+        assert len({tuple(x.shape) for x, _ in case.shape_samples}) == 2
+        for x, other in case.shape_samples:
+            result, = case.materialize()(x, other)
+            assert tuple(other.shape) == tuple(reversed(x.shape)) == tuple(result.shape)
+            assert result.untyped_storage()._cdata == x.untyped_storage()._cdata
+            assert other.untyped_storage()._cdata != x.untyped_storage()._cdata

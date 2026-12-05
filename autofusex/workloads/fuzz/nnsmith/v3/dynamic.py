@@ -81,7 +81,7 @@ def variants(generated):
                     axes = (0,) if value.ndim >= 2 else ()
                 else:
                     axis = strategy - 2
-                    axes = (axis,) if value.ndim >= 2 and axis < value.ndim else ()
+                    axes = (axis,) if axis < value.ndim else ()
                 selected.update((id(value), axis) for axis in axes if value.shape[axis] != 1)
                 fixed.update((id(value), axis) for axis in fixed_axes.get(id(value), ()))
         selected = close_axes(selected, fixed, equality_groups)

@@ -191,6 +191,18 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if packet in {'view_as', 'reshape_as'}:
+            bindings = node.attributes['bindings']
+            x, other = (node.inputs[bindings[key]['input']] for key in ('self', 'other'))
+            shape = values[other].type.shape
+            for axis in range(len(shape)):
+                union((other, axis), (node.outputs[0], axis))
+            # The B recipe uses a reversed shape to satisfy equal numel.
+            # This coupling is sufficient, not required by ATen in general.
+            if tuple(reversed(values[x].type.shape)) == tuple(shape):
+                for axis in range(len(shape)):
+                    union((x, axis), (other, len(shape) - 1 - axis))
+            continue
         if packet == 'native_group_norm':
             bindings = node.attributes['bindings']
             x = node.inputs[bindings['input']['input']]
