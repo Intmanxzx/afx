@@ -262,6 +262,16 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
             return super().call_function(target, args, kwargs)
 
         def run_node(self, node):
+            if terminal_bounds and node.op == 'call_function' and all(u.op == 'output' for u in node.users):
+                from .factory_family import SCALAR_EXTRACTIONS
+                if str(node.target) in SCALAR_EXTRACTIONS:
+                    args, kwargs = self.fetch_args_kwargs_from_env(node)
+                    x = args[0] if args else kwargs['a']
+                    if x.numel() != 1:
+                        raise ValueError('scalar extraction requires a single element')
+                    # The result is a Python number, not a tensor allocation.
+                    # Its unknown value must never propagate into another op.
+                    return None
             if (terminal_bounds and node.op == 'call_function' and str(node.target) in QUANTIZE_TARGETS
                     and all(u.op == 'output' for u in node.users)):
                 args, kwargs = self.fetch_args_kwargs_from_env(node)

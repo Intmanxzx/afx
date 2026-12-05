@@ -64,3 +64,25 @@ def test_b_arange_uses_runtime_length_without_changing_overload(overload):
         ref = torch.arange(b['offset'],b['offset'] + n*b['scale'],b['scale'],dtype=y.dtype)
         torch.testing.assert_close(y,ref,rtol=0,atol=0)
         assert y.numel() == n
+
+
+@pytest.mark.parametrize('target', ['aten.Bool.Tensor','aten.Float.Tensor','aten.Int.Tensor',
+                                    'aten.FloatImplicit.default','aten.IntImplicit.default'])
+@pytest.mark.parametrize('index', [0,-1])
+def test_dynamic_scalar_extraction_reads_selected_element(target,index):
+    from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
+    cfg = SamplingConfig(dim_min=2,dim_max=12,max_nodes=1,dynamic_variants=2)
+    seed = ABSeed.create(1,dynamic=True,sampling=cfg,targets=[target],distributions={
+        'scalar_index': Distribution('categorical',weights=(1,0) if index==0 else (0,1))})
+    case = generate(seed); select, cast = case.graph.nodes
+    assert select.target == 'aten.select.int' and cast.target == target and select.outputs == cast.inputs
+    fn = case.materialize()
+    assert len({x.numel() for x, in case.shape_samples}) == 2
+    _,packet,overload = target.split('.')
+    op = getattr(getattr(torch.ops.aten,packet),overload)
+    for x, in case.shape_samples:
+        probe = torch.arange(x.numel(), dtype=x.dtype)
+        got, = fn(probe); want = op(probe[index])
+        assert got == want and type(got) is type(want)

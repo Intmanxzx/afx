@@ -10,6 +10,9 @@ PACKETS = {'rand', 'randn', 'rand_like', 'randint', 'native_dropout', '_fused_dr
            'arange', 'ones', 'zeros', 'copy', 'to', '_to_copy', 'Bool', 'Float',
            'Int', 'FloatImplicit', 'IntImplicit', '_add_relu'}
 
+SCALAR_EXTRACTIONS = {'aten.Bool.Tensor', 'aten.Float.Tensor', 'aten.Int.Tensor',
+                      'aten.FloatImplicit.default', 'aten.IntImplicit.default'}
+
 
 def supports(target):
     packet = target.split('.')[1]
@@ -22,7 +25,8 @@ def make_case(seed, target, *, dynamic_sizes=False):
     if target not in data['targets'] or not supports(target): raise ValueError('factory not selected')
     cfg = data['sampling']; rng = seed.rng(target + '/shape')
     packet, overload = target.split('.')[1:]
-    shape = sample_shape(cfg, rng, rank=1 if packet == 'arange' else None)
+    vector_input = dynamic_sizes and target in SCALAR_EXTRACTIONS
+    shape = sample_shape(cfg, rng, rank=1 if packet == 'arange' or vector_input else None)
     generator = torch.Generator().manual_seed(seed.rng(target + '/input').getrandbits(63))
     domain = REAL
     if packet in {'rand', 'randn', 'rand_like'}:
@@ -37,6 +41,16 @@ def make_case(seed, target, *, dynamic_sizes=False):
     def values(dims):
         return sample_values(dims, generator=generator, dtype=dtype, mode=cfg['value_dist_mode'])
     x = values(shape)
+    if vector_input:
+        if packet.startswith('Int'):
+            x = sample_values(shape, generator=generator, dtype=torch.int64, mode=cfg['value_dist_mode'])
+        # Scalar conversions require one element. Index a real dynamic input
+        # rather than varying the rank-zero tensor or adding an unused input.
+        index = generate('scalar_index', seed, target + '/index', ParameterContext(1), candidates=(0,-1))
+        graph, inputs, (scalar,) = graph_from_arguments('aten.select.int', {'self': x, 'dim': 0, 'index': index})
+        conversion, _, outputs = graph_from_arguments(target, {'a': x[index]})
+        names = graph.extend(conversion, 'convert_', {conversion.inputs[0]: scalar})
+        return graph, inputs, tuple(names[name] for name in outputs)
     def pick(name, choices):
         return generate(name, seed, target + '/' + name, ParameterContext(len(shape)), candidates=choices)
     args = {}
