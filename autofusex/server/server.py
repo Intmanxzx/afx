@@ -465,9 +465,9 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(issue_assignment.history(store, issue_id=issue_id, before=before, limit=limit))
 
     @route('/api/cases/{case_id}/issue-assignment')
-    def current_issue_assignment(case_id: int, principal=Depends(identity)):
+    def current_issue_assignment(case_id: int, npu_arch: str | None = None, principal=Depends(identity)):
         from autofusex.server import issue_assignment
-        state = issue_assignment.state(store.reader(), case_id)
+        state = issue_assignment.state(store.reader(), case_id, npu_arch)
         issue_ids = sorted({member['issue_id'] for member in state['members'] if member['issue_id']})
         assignable = bool(state['members'])
         return _success({'case_id':case_id, 'issue_ids':issue_ids, 'assignable':assignable,

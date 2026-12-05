@@ -1,6 +1,6 @@
 """Reuse completed issue targets after the claiming client proves its runtime."""
 from autofusex.server import db as read_db
-import re
+
 
 from autofusex.server.store import now_ms
 
@@ -29,20 +29,14 @@ def reuse_pending(conn, issue_id, round_no, backend, arch, version, sha, environ
         (environment_key, legacy_key, issue_id, round_no, backend, arch, version, sha))
     reused = 0
     for row in rows:
-        result, detail = row['previous_result'], row['previous_detail']
-        # A transfer to another issue is a completed classification, not an
-        # infrastructure failure. Retain it without treating it as a pass.
-        transferred = (row['previous_issue_id'] == issue_id and result == 'skip'
-                       and re.match(r'^→ *[A-Z]+[0-9]+(?:$|;)', detail or ''))
-        if row['baseline_pass'] and transferred:
+        if row['previous_status'] != 'done' or row['previous_result'] != 'pass':
             continue
-        if row['previous_status'] != 'done' or not (result == 'pass' or transferred):
-            continue
-        note = f"reused {result} from task {row['previous_id']}"
+        result = 'pass'
+        note = f"reused pass from task {row['previous_id']}"
         conn.execute(
             "UPDATE retest_tasks SET status='done',result=?,finished_at=?,detail=?,"
             "execution_environment_key=?,coverage_environment_key=? WHERE task_id=?",
-            (result, now_ms(), f"{detail}; {note}" if transferred else note,
+            (result, now_ms(), note,
              environment_key, row['previous_coverage_key'], row['task_id']))
         conn.execute('INSERT INTO retest_task_execs SELECT ?,exec_id FROM retest_task_execs WHERE task_id=?',
                      (row['task_id'], row['previous_id']))

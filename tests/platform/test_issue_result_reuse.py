@@ -39,21 +39,21 @@ def test_one_claim_reuses_entire_round_before_limit_and_returns_abnormal_case(tm
     tasks = claim(w)
     assert len(tasks) == 1
     assert tasks[0]['case_key'] == w.store.reader().execute(
-        'SELECT case_key FROM cases WHERE case_id=?', (old[-2]['case_id'],)).fetchone()[0]
+        'SELECT case_key FROM cases WHERE case_id=?', (old[1]['case_id'],)).fetchone()[0]
     rows = w.store.reader().execute(
         'SELECT status,result,detail FROM retest_tasks WHERE issue_id=? AND round_no=2 ORDER BY task_id', (iid,)).fetchall()
     assert sum(r['result'] == 'pass' for r in rows) == 27
-    assert rows[1]['result'] == 'skip' and '→ MF123' in rows[1]['detail']
-    assert rows[-2]['status'] == 'leased' and rows[-1]['status'] == 'pending'
+    assert rows[1]['result'] is None and rows[1]['status'] == 'leased'
+    assert rows[-2]['status'] == 'pending' and rows[-1]['status'] == 'pending'
     assert w.issue(iid)['status'] == 'verifying'
-    # Reused transfers remain reusable in a later round, with their original meaning.
+    # An old skip must never be copied into a new round.
     with w.store.write() as conn:
         conn.execute("UPDATE retest_tasks SET status='invalid',result='invalid' WHERE issue_id=? AND round_no=2 AND result IS NULL", (iid,))
         retests._maybe_finish(conn, iid, 2)
     issues.verify(w.store, w.admin, iid, dict(FIX, request_key=w.key()))
     claim(w)
     assert w.store.reader().execute(
-        "SELECT COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=3 AND result='skip'", (iid,)).fetchone()[0] == 1
+        "SELECT COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=3 AND result='skip'", (iid,)).fetchone()[0] == 0
 
 
 @pytest.mark.parametrize('change', ['environment', 'missing_environment', 'sha', 'version', 'revision',

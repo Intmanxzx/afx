@@ -59,10 +59,7 @@ def record(conn, task, environment, evidence, *, update_stats=True):
                          (task['case_id'], item['backend'], item['npu_arch'], exec_id))
     if changed:
         # Preserve frozen issue evidence while retiring the obsolete current failure.
-        from autofusex.server import comparisons
-        cfg = issues.config(conn)
-        comparisons.refresh(conn, task['case_id'], item['npu_arch'], cfg)
-        issues.reconcile(conn, issues._execution(conn, exec_id), cfg=cfg, preserve_evidence=True)
+        issues.refresh_case_state(conn, task['case_id'], item['npu_arch'], preserve_evidence=True)
         if update_stats:
             aggregates.advance_seq(conn)
         else:

@@ -26,6 +26,21 @@ def selection_seed(issue_id: str, round_no: int) -> int:
     return int.from_bytes(hashlib.sha256(f"{issue_id}:{round_no}".encode()).digest()[:8], "big") >> 2
 
 
+def round_plan(conn, issue, number):
+    """Return (task target, pick reason). A saved but exhausted scope stays empty."""
+    evidence = read_db.fetch_all(conn, 'regression.round_plan',
+        "SELECT c.case_id,c.npu_arch,c.backend,c.pick_reason,c.stale,c.case_revision=graph.case_revision AS current_revision, "
+        "EXISTS(SELECT 1 FROM issue_current owner WHERE owner.case_id=c.case_id AND owner.npu_arch=c.npu_arch) AS owned "
+        "FROM issue_cases c JOIN cases graph USING(case_id) WHERE c.issue_id=? AND c.role='regression' "
+        "ORDER BY c.case_id,c.npu_arch,c.backend", (issue['issue_id'],))
+    if evidence or issue['frozen_at'] is not None:
+        retired = {(r['case_id'], r['npu_arch']) for r in evidence if r['pick_reason'] == 'transferred'}
+        return [((r['case_id'], r['npu_arch'], r['backend']), r['pick_reason']) for r in evidence
+                if not r['owned'] and not r['stale'] and r['current_revision']
+                and (r['case_id'], r['npu_arch']) not in retired]
+    return [((case_id, arch), reason) for case_id, arch, reason in select(conn, issue, number)]
+
+
 def select(conn, issue, round_no: int, budget: int | None = None):
     """Return [(case_id, npu_arch, reason)] for the regression round."""
     budget = budget if budget is not None else _setting(conn, "regression.budget")
@@ -42,7 +57,8 @@ def select(conn, issue, round_no: int, budget: int | None = None):
         for arch in arches:
             row = read_db.fetch_one(conn, 'regression.passing_arch.1', "SELECT e.function_status, e.accuracy_status FROM execution_heads h JOIN executions e "
                 "ON e.exec_id=h.exec_id JOIN cases c ON c.case_id=h.case_id AND c.case_revision=e.case_revision "
-                "WHERE h.case_id=? AND h.npu_arch=? AND h.backend IN "
+                "WHERE h.case_id=? AND h.npu_arch=? AND NOT EXISTS (SELECT 1 FROM issue_current owner "
+                "WHERE owner.case_id=h.case_id AND owner.npu_arch=h.npu_arch) AND h.backend IN "
                 "(SELECT backend FROM issue_cases WHERE issue_id=? AND role='affected' AND npu_arch=? "
                 "UNION SELECT 'af-legacy' UNION SELECT 'af-mlir') "
                 "GROUP BY h.case_id HAVING MIN(e.function_status='pass' AND COALESCE(e.accuracy_status,'')='pass')=1 "

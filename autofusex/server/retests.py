@@ -181,7 +181,6 @@ def claim(store: Store, principal: Principal, body: dict):
             if cached:
                 conn.execute("UPDATE retest_tasks SET status='done',result='skip',detail=?,finished_at=?,coverage_environment_key=? WHERE task_id=?",
                              (f"no_autofuse_coverage: same environment, observation task {cached[0]}", now_ms(), key, row['task_id']))
-                _coverage_skipped(conn, row)
                 continue
             if not row['issue_id'] and row['assigned_user'] != principal.user_id:
                 conn.execute('UPDATE retest_tasks SET assigned_user=? WHERE task_id=?', (principal.user_id, row['task_id']))
@@ -263,6 +262,8 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                              "assigned_user=CASE WHEN issue_id='' THEN NULL ELSE assigned_user END,attempts=MAX(0,attempts-1) WHERE task_id=?", (task_id,))
                 return dict(task_id=task_id, result='requeued', detail=terminal_reason)
             result = {'reference_worker_failed': 'unknown', 'no_autofuse_coverage': 'skip'}.get(terminal_reason, 'invalid')
+            if task['issue_id'] and terminal_reason == 'no_autofuse_coverage':
+                result = 'fail'
             if task['baseline_pass'] and result != 'pass':
                 result = 'fail'
             conn.execute("UPDATE retest_tasks SET status=?,result=?,detail=?,finished_at=?, "
@@ -288,14 +289,11 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                 record(conn, finished, environment, evidence)
 
             if task["issue_id"]:
-                if task['baseline_pass'] and result == 'fail':
+                if result == 'fail':
                     conn.execute("UPDATE issue_cases SET result='fail' WHERE issue_id=? AND role=? "
                                  "AND case_id=? AND npu_arch=? AND backend=? AND round_no=?",
                                  (task['issue_id'], 'affected' if task['kind'] == 'verify' else 'regression', task['case_id'], task['npu_arch'],
                                   task['required_backend'], task['round_no']))
-                if result == 'skip':
-                    _coverage_skipped(conn, task)
-                    return {"task_id": task_id, "result": result, "detail": terminal_reason}
                 if terminal_reason == 'environment_changed':
                     conn.execute("UPDATE retest_tasks SET status='invalid',result='invalid',detail=?,finished_at=?, "
                                  "lease_id=NULL,lease_expires_at=NULL WHERE issue_id=? AND round_no=? "
@@ -325,15 +323,33 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
             raise IssueError("mismatch", "execution uses an obsolete case revision", 409)
         result, detail = _judge(conn, task, rows, installed)
         target = next((r for r in rows if r["backend"] == task["required_backend"]), None)
-        if result != "invalid" and target is not None:
+        if task['kind'] == 'verify' and result != 'invalid' and target is not None:
             from autofusex.server.issues import reconcile, same_function_issue
             anchor = next((r for r in rows if r["backend"] == _setting(conn, "issue.perf_anchor")), None)
             destination = reconcile(conn, target, anchor, source_id=task["issue_id"])
             if (task["issue_id"] and destination and destination != task["issue_id"]
                     and not same_function_issue(conn, task['issue_id'], destination)):
-                result, detail = ("fail" if task['baseline_pass'] else "skip"), f"→ {destination}"
+                conn.execute('INSERT INTO round_transfers VALUES(?,?,?,?,?)', (task_id, destination, 'system', result, detail))
+                chip_key = task['case_id'], task['npu_arch']
+                moved = conn.execute('UPDATE issue_current SET issue_id=?,backend=?,exec_id=? '
+                    'WHERE case_id=? AND npu_arch=? AND issue_id=?',
+                    (destination, target['backend'], target['exec_id'], *chip_key, task['issue_id'])).rowcount
+                if moved:
+                    # Pin to the ordinary head: a background refresh is not new evidence.
+                    head = read_db.fetch_one(conn, 'retests.transfer_head',
+                        'SELECT exec_id FROM execution_heads WHERE case_id=? AND npu_arch=? AND backend=?',
+                        (*chip_key, target['backend']))
+                    conn.execute('INSERT OR REPLACE INTO issue_manual_assignments VALUES(?,?,?,?,?)',
+                        (chip_key[0], target['backend'], chip_key[1], head[0] if head else target['exec_id'], destination))
+                    conn.execute("INSERT INTO issue_movements(case_id,backend,npu_arch,from_issue_id,to_issue_id,exec_id,actor,source,at) "
+                        "VALUES(?,?,?,?,?,?,'system','verify_transfer',?)", (chip_key[0], target['backend'], chip_key[1],
+                        task['issue_id'], destination, target['exec_id'], now_ms()))
+                    conn.execute("UPDATE issues SET membership_status=CASE WHEN EXISTS(SELECT 1 FROM issue_current c "
+                        "WHERE c.issue_id=issues.issue_id) THEN 'active' ELSE 'empty' END WHERE issue_id IN (?,?)",
+                        (task['issue_id'], destination))
+                result, detail = 'skip', f"→ {destination}"
 
-        if task['baseline_pass'] and result != 'pass':
+        if task['baseline_pass'] and result not in ('pass','skip'):
             result = 'fail'
         conn.execute("UPDATE retest_tasks SET status=?, result=?, detail=?, finished_at=?, lease_id=NULL, "
                      "lease_expires_at=NULL WHERE task_id=?",
@@ -344,23 +360,12 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
         role = "affected" if task["kind"] == "verify" else "regression"
         target = next((r for r in rows if r["backend"] == task["required_backend"]), None)
         conn.execute("UPDATE issue_cases SET result=?, last_exec_id=COALESCE(?, last_exec_id) WHERE issue_id=? "
-                     "AND role=? AND case_id=? AND npu_arch=? AND backend=?",
+                     "AND role=? AND case_id=? AND npu_arch=? AND backend=? AND round_no=?",
                      (result, target["exec_id"] if target else None, task["issue_id"], role, task["case_id"],
-                      task["npu_arch"], task["required_backend"]))
+                      task["npu_arch"], task["required_backend"], task["round_no"]))
         _maybe_finish(conn, task["issue_id"], task["round_no"])
         return {"task_id": task_id, "result": result, "detail": detail}
     return idempotent(store, principal, f"retest-complete:{task_id}", body.pop("request_key", None), body, action)
-
-
-def _coverage_skipped(conn, task):
-    if not task['issue_id']:
-        return
-    role = 'affected' if task['kind'] == 'verify' else 'regression'
-    conn.execute("UPDATE issue_cases SET result='skip' WHERE issue_id=? AND role=? "
-                 "AND case_id=? AND npu_arch=? AND backend=? AND round_no=?",
-                 (task['issue_id'], role, task['case_id'], task['npu_arch'],
-                  task['required_backend'], task['round_no']))
-    _maybe_finish(conn, task['issue_id'], task['round_no'])
 
 
 def _judge(conn, task, rows, installed):
@@ -394,7 +399,6 @@ def _maybe_finish(conn, issue_id, round_no) -> None:
     rnd = read_db.fetch_one(conn, 'retests._maybe_finish.2', "SELECT * FROM issue_rounds WHERE issue_id=? AND round_no=?", (issue_id, round_no))
     if rnd is None or rnd["finished_at"] is not None:
         return
-    _reject_baseline_regressions(conn, issue_id, round_no)
     counts = {row[0]: row[1] for row in read_db.fetch_all(conn, 'retests._maybe_finish.1', "SELECT COALESCE(result, status), COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=? "
         "AND status<>'cancelled' GROUP BY 1", (issue_id, round_no))}
     if counts.get("pending") or counts.get("leased"):
@@ -518,12 +522,8 @@ def _finish_passed(conn, issue, rnd, detail):
         _move(conn, issue, "summarizing", "regress_passed", detail)
         return
     from autofusex.server import regression
-    evidence = read_db.fetch_all(conn, 'retests._finish_passed.1', "SELECT case_id,npu_arch,backend,pick_reason FROM issue_cases WHERE issue_id=? AND role='regression'", (issue_id,))
-    # Existing evidence is the full regression scope. Preserve its exact backend
-    # instead of expanding it to all backends seen on affected cases.
-    picks = ([(r['case_id'], r['npu_arch'], r['pick_reason']) for r in evidence]
-             if evidence or issue['frozen_at'] is not None else regression.select(conn, issue, round_no + 1))
-    if not picks:
+    plan = regression.round_plan(conn, issue, round_no + 1)
+    if not plan:
         _move(conn, issue, "summarizing", "verify_passed", detail + "; no regression candidates")
         return
     conn.execute("INSERT INTO issue_rounds(issue_id, round_no, kind, fix_version, fix_sha256, selection_seed, "
@@ -532,16 +532,14 @@ def _finish_passed(conn, issue, rnd, detail):
                   regression.selection_seed(issue_id, round_no + 1), now_ms()))
     conn.execute('INSERT INTO issue_round_users SELECT issue_id,?,user_id FROM issue_round_users WHERE issue_id=? AND round_no=?',
                  (round_no + 1, issue_id, round_no))
-    targets = ([(r['case_id'], r['npu_arch'], r['backend']) for r in evidence]
-               if evidence else [(c, a) for c, a, _ in picks])
-    create_tasks(conn, issue, round_no + 1, targets, rnd["fix_version"], rnd["fix_sha256"],
+    create_tasks(conn, issue, round_no + 1, [target for target, _ in plan], rnd["fix_version"], rnd["fix_sha256"],
                  role="regression")
-    for case_id, arch, reason in picks:
+    for target, reason in plan:
         conn.execute("UPDATE issue_cases SET pick_reason=? WHERE issue_id=? AND role='regression' AND case_id=? AND npu_arch=?",
-                     (reason,issue_id,case_id,arch))
+                     (reason, issue_id, *target[:2]))
     conn.execute("UPDATE issues SET round_no=? WHERE issue_id=?", (round_no + 1, issue_id))
     _move(conn, issue, "regressing", "verify_passed", f"{detail}; regression round {round_no + 1} "
-                                                      f"with {len(picks)} cases")
+                                                      f"with {len(plan)} cases")
 
 
 def _move(conn, issue, to_status, kind, detail):

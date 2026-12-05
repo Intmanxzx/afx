@@ -9,23 +9,16 @@ DIMENSIONS = {'F': 'function', 'A': 'accuracy', 'P': 'performance'}
 LETTERS = {dimension: letter for letter, dimension in DIMENSIONS.items()}
 
 
-def state(conn, case_id):
-    """Current memberships, or the non-passing evidence that may be assigned manually.
-
-    A case without issue_current rows can still be a legitimate assignment source:
-    unsupported/invalid heads never cluster automatically, and a regression target
-    can fail a candidate round while its ordinary heads still pass. Those cases
-    become assignable per backend and chip; a fully passing case stays fixed.
-    """
-    members = [dict(row) for row in db.fetch_all(conn, 'issue_assignment.members',
-        'SELECT * FROM issue_current WHERE case_id=? ORDER BY backend,npu_arch', (case_id,))]
-    if members:
-        dimensions = {row[0] for row in db.fetch_all(conn, 'issue_assignment.dimensions',
-            "SELECT DISTINCT i.dimension FROM issues i WHERE i.issue_id IN "
-            "(SELECT issue_id FROM issue_current WHERE case_id=?)", (case_id,))}
-    else:
-        members = unassigned_candidates(conn, case_id)
-        dimensions = {member['dimension'] for member in members}
+def state(conn, case_id, arch=None):
+    """One assignable source per chip, with the owner preferred over loose evidence."""
+    current = db.fetch_all(conn, 'issue_assignment.members',
+        'SELECT c.*, i.dimension FROM issue_current c JOIN issues i USING(issue_id) WHERE c.case_id=?', (case_id,))
+    owners = {row['npu_arch']: dict(row) for row in current}
+    candidates = sorted(unassigned_candidates(conn, case_id), key=lambda m: (m['backend'] != 'af-mlir', m['backend']))
+    for candidate in candidates:
+        owners.setdefault(candidate['npu_arch'], candidate)
+    members = [owners[chip] for chip in sorted(owners) if arch in (None, chip)]
+    dimensions = {m['dimension'] for m in members}
     return dict(members=members, dimensions=sorted(LETTERS[d] for d in dimensions if d in LETTERS))
 
 
@@ -42,7 +35,7 @@ def unassigned_candidates(conn, case_id):
         f"WHERE h.case_id=? AND h.backend IN ({placeholders}) "
         "AND (e.function_status<>'pass' OR COALESCE(e.accuracy_status,'')<>'pass') "
         "AND NOT EXISTS(SELECT 1 FROM issue_current ic WHERE ic.case_id=h.case_id "
-        "AND ic.backend=h.backend AND ic.npu_arch=h.npu_arch) ORDER BY h.backend,h.npu_arch",
+        "AND ic.npu_arch=h.npu_arch) ORDER BY h.backend,h.npu_arch",
         (case_id, *backends)):
         found[(row['backend'], row['npu_arch'])] = dict(
             case_id=case_id, backend=row['backend'], npu_arch=row['npu_arch'], issue_id=None,
@@ -70,7 +63,7 @@ def unassigned_candidates(conn, case_id):
 
 
 def assign(store, principal, case_id, body):
-    issue_reports.require_login(principal)
+    principal.require_write()
     body = dict(body)
     request_key = body.pop('request_key', None)
 
@@ -78,7 +71,28 @@ def assign(store, principal, case_id, body):
         case = db.fetch_one(conn, 'issue_assignment.case', 'SELECT * FROM cases WHERE case_id=?', (case_id,))
         if case is None:
             raise issues.IssueError('not_found', 'case not found', 404)
-        members = state(conn, case_id)['members']
+        members = state(conn, case_id, body.get('npu_arch'))['members']
+        task = None
+        if body.get('task_id') is not None:
+            task = db.fetch_one(conn, 'issue_assignment.round_task',
+                "SELECT t.*,r.kind FROM retest_tasks t JOIN issues i ON i.issue_id=t.issue_id JOIN issue_rounds r ON r.issue_id=t.issue_id AND r.round_no=t.round_no "
+                "WHERE t.task_id=? AND t.case_id=? AND t.case_revision=? AND t.npu_arch=? AND t.round_no=i.round_no "
+                "AND t.status IN ('done','invalid','cancelled') AND COALESCE(t.result,'')<>'pass' "
+                "AND r.outcome IS NOT 'passed' AND i.status NOT IN ('closed','resolved','summarizing') "
+                "AND NOT EXISTS(SELECT 1 FROM round_transfers x WHERE x.task_id=t.task_id)",
+                (body['task_id'], case_id, case['case_revision'], body.get('npu_arch')))
+            if task is None or body.get('target_issue_id') == task['issue_id']:
+                raise issues.IssueError('conflict', 'select an unresolved target in the current round and a different issue', 409)
+            owner = next(iter(members), {})
+            evidence = db.fetch_one(conn, 'issue_assignment.task_evidence',
+                'SELECT MAX(x.exec_id) FROM retest_task_execs x JOIN executions e USING(exec_id) '
+                'WHERE x.task_id=? AND e.backend=?', (task['task_id'], task['required_backend']))[0]
+            head = db.fetch_one(conn, 'issue_assignment.task_head',
+                'SELECT exec_id FROM execution_heads WHERE case_id=? AND npu_arch=? AND backend=?',
+                (case_id, task['npu_arch'], task['required_backend']))
+            if head or evidence:
+                members = [dict(backend=task['required_backend'], npu_arch=task['npu_arch'], issue_id=owner.get('issue_id'),
+                                exec_id=head[0] if head else evidence, evidence_exec_id=evidence)]
         if not members:
             raise issues.IssueError('conflict',
                 'case has no current issue membership and no failing result to assign', 409)
@@ -120,18 +134,18 @@ def assign(store, principal, case_id, body):
         for member in members:
             exec_id = member['exec_id']
             conn.execute('INSERT INTO issue_manual_assignments VALUES(?,?,?,?,?) '
-                         'ON CONFLICT(case_id,backend,npu_arch) DO UPDATE SET exec_id=excluded.exec_id,issue_id=excluded.issue_id',
+                         'ON CONFLICT(case_id,npu_arch) DO UPDATE SET backend=excluded.backend,exec_id=excluded.exec_id,issue_id=excluded.issue_id',
                          (case_id, member['backend'], member['npu_arch'], exec_id, target_id))
-            if member['issue_id'] == target_id:
-                continue
             evidence_exec_id = member.get('evidence_exec_id') or exec_id
             conn.execute("INSERT INTO issue_cases(issue_id,case_id,role,npu_arch,backend,case_revision,first_exec_id,last_exec_id,added_at) "
                 "VALUES(?,?,'affected',?,?,?,?,?,?) ON CONFLICT(issue_id,role,case_id,npu_arch,backend) "
                 "DO UPDATE SET case_revision=excluded.case_revision,last_exec_id=excluded.last_exec_id,stale=0", (target_id, case_id, member['npu_arch'], member['backend'],
                   case['case_revision'], evidence_exec_id, evidence_exec_id, stamp))
             conn.execute('INSERT INTO issue_current(case_id,backend,npu_arch,issue_id,exec_id) VALUES(?,?,?,?,?) '
-                         'ON CONFLICT(case_id,backend,npu_arch) DO UPDATE SET issue_id=excluded.issue_id,exec_id=excluded.exec_id',
+                         'ON CONFLICT(case_id,npu_arch) DO UPDATE SET backend=excluded.backend,issue_id=excluded.issue_id,exec_id=excluded.exec_id',
                          (case_id, member['backend'], member['npu_arch'], target_id, exec_id))
+            if member['issue_id'] == target_id:
+                continue
             conn.execute('INSERT INTO issue_movements(operation_id,case_id,backend,npu_arch,from_issue_id,to_issue_id,exec_id,actor,source,at) '
                 'VALUES(?,?,?,?,?,?,?,?,?,?)', (operation_id, case_id, member['backend'], member['npu_arch'], member['issue_id'],
                   target_id, member['exec_id'], principal.user_id, 'manual', stamp))
@@ -144,6 +158,16 @@ def assign(store, principal, case_id, body):
                 (identity, identity, stamp, identity))
         for identity in sources:
             issues.close_unclaimed_empty(conn, identity)
+        if task:
+            from autofusex.server.retests import _maybe_finish
+            conn.execute('INSERT INTO round_transfers VALUES(?,?,?,?,?)',
+                         (task['task_id'], target_id, principal.user_id, task['result'], task['detail']))
+            conn.execute("UPDATE retest_tasks SET status='done',result='skip' WHERE task_id=?", (task['task_id'],))
+            conn.execute("UPDATE issue_cases SET result='skip',pick_reason='transferred' WHERE issue_id=? AND round_no=? AND role=? AND case_id=? AND npu_arch=? AND backend=?",
+                         (task['issue_id'], task['round_no'], 'regression' if task['kind']=='regress' else 'affected', case_id, task['npu_arch'], task['required_backend']))
+            conn.execute('UPDATE issue_rounds SET finished_at=NULL,outcome=NULL WHERE issue_id=? AND round_no=?',
+                         (task['issue_id'], task['round_no']))
+            _maybe_finish(conn, task['issue_id'], task['round_no'])
         return dict(case_id=case_id, issue_id=target_id, operation_id=operation_id, moved_memberships=changed)
     return issues.idempotent(store, principal, 'assign:' + str(case_id), request_key, body, action)
 
