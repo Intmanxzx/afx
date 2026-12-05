@@ -42,6 +42,19 @@ def test_finite_float8_validation():
     assert not finite(torch.tensor([float('nan')]).to(torch.float8_e4m3fn))
 
 
+def test_generation_backend_gap_is_unavailable_not_pass():
+    from autofusex.workloads.fuzz.nnsmith.v3.local_audit import classify_generation_failure
+    exc = NotImplementedError(
+        "aten::batch_norm_stats: attempted to run this operator with Meta tensors, "
+        "but there was no fake impl or Meta kernel registered")
+    reason = classify_generation_failure(exc, 'generation')
+    assert reason and reason.startswith('local CPU/Meta dispatch unavailable:')
+    assert classify_generation_failure(exc, 'execution') is None
+    assert classify_generation_failure(
+        TypeError("unsupported operand type(s) for *: 'torch.dtype' and 'FakeTensor'"),
+        'generation')
+
+
 def test_audit_replay_requires_exact_values(tmp_path, monkeypatch):
     torch = pytest.importorskip('torch')
     from autofusex.workloads.fuzz.nnsmith import operator_metadata

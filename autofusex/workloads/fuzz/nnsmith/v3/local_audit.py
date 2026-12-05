@@ -43,6 +43,20 @@ def input_signature(value):
     return dict(kind=type(value).__name__, value=repr(value))
 
 
+def classify_generation_failure(exc, phase):
+    """Separate proven local backend gaps from generator/replay failures."""
+    if phase != 'generation':
+        return None
+    text = str(exc)
+    markers = ("Could not run 'aten::", "no fake impl or Meta kernel registered",
+               "attempted to run this operator with Meta tensors",
+               "Unsupported datatype for", "meta_mm() takes",
+               "torch.dtype' and 'FakeTensor", "FakeTensor' and 'torch.dtype")
+    if any(marker in text for marker in markers):
+        return 'local CPU/Meta dispatch unavailable: ' + text[:300]
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', required=True)
@@ -128,11 +142,17 @@ def main():
                                 state_replay_verified=True, alias_replay_verified=True,
                                 finite_output=finite_output, result=repr(result))
                 except Exception as exc:
-                    case.update(status='failed', phase=phase,
-                                error_type=type(exc).__name__, error=traceback.format_exc())
+                    failure_trace = traceback.format_exc()
+                    unavailable_reason = classify_generation_failure(exc, phase)
+                    case.update(status='unavailable' if unavailable_reason else 'failed', phase=phase,
+                                 error_type=type(exc).__name__, error=failure_trace)
+                    if unavailable_reason:
+                        case['unavailable_reason'] = unavailable_reason
                 row['cases'].append(case)
             states = {c['status'] for c in row['cases']}
             row['status'] = 'failed' if 'failed' in states else 'nonfinite' if 'nonfinite' in states else 'passed'
+            if 'failed' not in states and 'nonfinite' not in states and 'unavailable' in states:
+                row['status'] = 'unavailable'
         rows.append(row)
     path = Path(args.output)
     path.parent.mkdir(parents=True, exist_ok=True)

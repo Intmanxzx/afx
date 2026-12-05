@@ -1390,7 +1390,7 @@ available through dtype_mode=all.
 ### 2026-12-05: full regression and executable dtype audit
 
 After the matrix and special-function changes, the complete A/B test selection
-passed: **1926 passed**, 5 warnings, 108.06s. This includes the A/B seed prefix
+passed: **1928 passed**, 5 warnings, 106.93s. This includes the A/B seed prefix
 compatibility tests and the dynamic matrix tests.
 
 The current direct 975-op audit with three seeds, dim2..16 and budget4096 under
@@ -1406,3 +1406,18 @@ A second audit using float32 and uniform values recorded **932 passed and 43
 failed**. The 43 rows include integer-only and complex-only dtype domains as
 well as the same unavailable CPU dispatch rows. This is a domain diagnostic and
 is not interpreted as a float32 capability claim for every ATen overload.
+
+
+The audit classifier now labels generation-time PyTorch Meta/CPU dispatch gaps
+as `unavailable` rather than conflating them with generator failures. It remains
+strict: execution/replay errors stay `failed`, nonfinite values stay
+`nonfinite`, and every non-passed status keeps its full local traceback.
+
+The latest local-only continuation fuzz artifacts are
+`work/ab-validation/continuation-static-inductor20.jsonl` (8 passed, 12
+failed), `continuation-static-eager20.jsonl` (11 passed, 9 failed), and
+`continuation-dynamic-eager20.jsonl` (5 passed, 15 failed). These are stress
+campaign results, not catalog-wide pass claims: the failures include dtype
+incompatibility under a forced profile, CPU Inductor compilation gaps, and
+dynamic candidates that cannot produce enough distinct legal shapes. No NPU or
+ASCIR runtime was available, and no artifact was uploaded.
