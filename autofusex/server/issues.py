@@ -15,6 +15,7 @@ import secrets
 import sqlite3
 
 from autofusex.server.auth import Principal
+from autofusex.server.comparisons import accuracy_pass
 from autofusex.server.store import Store, now_ms, get_content
 
 DIMENSION_PREFIX = {"function": "F", "accuracy": "A", "performance": "P"}
@@ -261,12 +262,25 @@ def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserv
     manual = None
     if source_id is None:
         manual = read_db.fetch_one(conn, 'issues.manual_assignment',
-            'SELECT issue_id FROM issue_manual_assignments WHERE case_id=? AND backend=? AND npu_arch=? AND exec_id=?',
-            (execution['case_id'], execution['backend'], execution['npu_arch'], execution['exec_id']))
-        if manual:
+            'SELECT issue_id,exec_id FROM issue_manual_assignments WHERE case_id=? AND backend=? AND npu_arch=?',
+            (execution['case_id'], execution['backend'], execution['npu_arch']))
+        if manual and manual['exec_id'] == execution['exec_id']:
             return manual['issue_id']
-        conn.execute('DELETE FROM issue_manual_assignments WHERE case_id=? AND backend=? AND npu_arch=?',
-                     (execution['case_id'], execution['backend'], execution['npu_arch']))
+        if manual and dimension is None and not measured and not accuracy_pass(execution):
+            # A new head that automatic clustering cannot place (unsupported, invalid, or
+            # not fully passing) keeps the manual decision instead of emptying the issue;
+            # only a passing head or a failure that clusters on its own releases it.
+            conn.execute('UPDATE issue_manual_assignments SET exec_id=? WHERE case_id=? AND backend=? AND npu_arch=?',
+                         (execution['exec_id'], execution['case_id'], execution['backend'], execution['npu_arch']))
+            conn.execute('INSERT INTO issue_current VALUES(?,?,?,?,?) ON CONFLICT(case_id,backend,npu_arch) '
+                         'DO UPDATE SET issue_id=excluded.issue_id,exec_id=excluded.exec_id',
+                         (execution['case_id'], execution['backend'], execution['npu_arch'], manual['issue_id'], execution['exec_id']))
+            event(conn, manual['issue_id'], 'system', 'manual_membership_kept', None, None,
+                  f"case {execution['case_id']} {execution['backend']} new head {execution['exec_id']} is not classified; manual decision kept")
+            return manual['issue_id']
+        if manual:
+            conn.execute('DELETE FROM issue_manual_assignments WHERE case_id=? AND backend=? AND npu_arch=?',
+                         (execution['case_id'], execution['backend'], execution['npu_arch']))
     target_id = None
     if signature:
         from autofusex.server.issue_pairs import scope_for, scoped_signature
