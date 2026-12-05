@@ -470,3 +470,15 @@ def test_reshape_alias_runtime_shape_storage_and_copy_semantics(packet):
     carrier = torch.empty_strided((2,3),(12,1))
     with pytest.raises(ValueError, match='exceeds source storage'):
         preflight_budget(fn,(x,carrier),512)
+
+
+@pytest.mark.parametrize('p', [0., .5, 1.])
+def test_fused_dropout_budget_independent_of_keep_probability(p):
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import generation_budget, preflight_operator
+    op = torch.ops.aten._fused_dropout.default
+    x = torch.ones(2, 3)
+    with generation_budget(6):
+        assert preflight_operator(op, (), {'self': x, 'p': p})['status'] == 'checked'
+    with generation_budget(5), pytest.raises(ValueError, match='exceeds'):
+        preflight_operator(op, (x, p), {})

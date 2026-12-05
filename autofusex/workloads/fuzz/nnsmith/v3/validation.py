@@ -515,6 +515,12 @@ def preflight_operator(op, args, kwargs):
     from torch._subclasses.fake_tensor import FakeTensorMode, UnsupportedFakeTensorException, UnsupportedOperatorException, DynamicOutputShapeException, DataDependentOutputException
     from torch.utils._pytree import tree_map
     check_generation_value((args, kwargs))
+    if op == torch.ops.aten._fused_dropout.default:
+        # Activation and byte mask both have the input shape, even at p=0.
+        # Avoid fake decomposition's division by zero, not real dispatch.
+        x = args[0] if args else kwargs['self']
+        check_generation_shape(tuple(x.shape))
+        return {'status': 'checked', 'reason': 'dropout_output_and_mask_match_input'}
     if str(op) == 'aten._scaled_mm.default':
         spec = _scaled_output(op, args, kwargs)
         if spec is not None:
