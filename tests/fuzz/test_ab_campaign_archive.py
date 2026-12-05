@@ -15,7 +15,7 @@ def test_completion_order_archive_preserves_seed_and_counts(tmp_path):
     summary = save_campaign(iter([row(1, 'failed'), row(0)]), path)
     values = [json.loads(line) for line in path.read_text().splitlines()]
     assert values[-1] == summary
-    assert summary['complete'] and summary['counts'] == dict(passed=1, nonfinite=0, failed=1)
+    assert summary['complete'] and summary['counts'] == dict(passed=1, nonfinite=0, failed=1, unavailable=0)
     assert values[1]['result'] == row(1, 'failed')
     assert values[2]['result'] == row(0)
 

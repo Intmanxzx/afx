@@ -13,9 +13,22 @@ def replay(token, *, compiler='none', capture_dynamic_outputs=False):
     from .graph_gen import generate
     from .execution import run, observe
     from .compiler import compile_graph
-    from .local_audit import finite
+    from .local_audit import finite, classify_generation_failure
     from .evidence import runtime_evidence
-    original, rebuilt = generate(seed), generate(str(seed))
+    try:
+        original = generate(seed)
+    except (RuntimeError, TypeError) as exc:
+        reason = classify_generation_failure(exc, 'generation')
+        if not reason:
+            raise
+        return {'seed': str(seed), 'status': 'unavailable', 'phase': 'generation',
+                'device': 'cpu', 'torch': torch.__version__, 'compiler': compiler,
+                'capture_dynamic_outputs': capture_dynamic_outputs, 'uploaded': False,
+                'unavailable_reason': reason, 'error_type': type(exc).__name__,
+                'shape_results': [], 'runtime': runtime_evidence()}
+    # A failure rebuilding an already generated graph is a replay failure,
+    # even if its message resembles a missing kernel.
+    rebuilt = generate(str(seed))
     from .alias_signature import signature, check_compiled_aliases
     if signature(original.shape_samples) != signature(rebuilt.shape_samples):
         raise ValueError('input alias topology reconstruction mismatch')

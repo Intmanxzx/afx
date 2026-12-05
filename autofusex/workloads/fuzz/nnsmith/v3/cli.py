@@ -37,7 +37,7 @@ def main(argv=None):
             summary = save_campaign(records(read_seeds(args.seeds), compiler=args.compile,
                 capture_dynamic_outputs=args.capture_dynamic_outputs), args.output)
             print(json.dumps(summary))
-            return int(summary['counts']['failed'] > 0 or summary['counts']['nonfinite'] > 0)
+            return int(summary['counts']['passed'] != summary['cases'])
         if args.command == 'seed':
             from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
             sampling = SamplingConfig(**json.loads(args.sampling))

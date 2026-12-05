@@ -40,3 +40,27 @@ def test_seed_reader_rejects_blank_or_oversized_lines(tmp_path, content):
     from autofusex.workloads.fuzz.nnsmith.v3.batch import read_seeds
     source=tmp_path/'seeds.txt'; source.write_text(content+chr(10))
     with pytest.raises(ValueError): list(read_seeds(source))
+
+
+def test_batch_archives_generation_gap_without_masking_replay_failure(tmp_path, monkeypatch):
+    from autofusex.workloads.fuzz.nnsmith.v3 import graph_gen
+    original = graph_gen.generate
+    calls = 0
+    def selective_generate(seed):
+        nonlocal calls
+        calls += 1
+        if calls in (1, 3):
+            raise NotImplementedError("Could not run 'aten::example' with arguments from the 'CPU' backend.")
+        return original(seed)
+    monkeypatch.setattr(graph_gen, 'generate', selective_generate)
+    seeds = [ABSeed.create(i, targets=['aten.relu.default'], sampling=SamplingConfig(
+        dim_min=2, dim_max=4, max_nodes=1)) for i in range(3)]
+    source, output = tmp_path/'seeds', tmp_path/'archive'
+    source.write_text(chr(10).join(map(str, seeds)))
+    assert main(['batch', '--seeds', str(source), '--output', str(output)]) == 1
+    _, unavailable, failed, passed, summary = map(json.loads, output.read_text().splitlines())
+    result = unavailable['result']['result']
+    assert result['status'] == 'unavailable' and result['phase'] == 'generation'
+    assert result['shape_results'] == [] and result['unavailable_reason']
+    assert failed['result']['status'] == 'failed' and passed['result']['status'] == 'passed'
+    assert summary['counts'] == dict(passed=1, failed=1, unavailable=1, nonfinite=0)

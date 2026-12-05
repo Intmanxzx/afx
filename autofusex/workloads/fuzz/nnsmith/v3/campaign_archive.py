@@ -12,7 +12,7 @@ def save_campaign(records, path):
     artifacts are never overwritten. The caller still owns the pool itself.
     """
     path = Path(path)
-    counts = {'passed': 0, 'nonfinite': 0, 'failed': 0}
+    counts = {'passed': 0, 'nonfinite': 0, 'failed': 0, 'unavailable': 0}
     seen = set()
     closed = False
     try:
