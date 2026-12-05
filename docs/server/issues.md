@@ -372,9 +372,14 @@ Agent 可以使用用户自己的 Bearer token 直接调用同一 API：
 
 所有登录用户可以使用以下统一 API，页面调用同一接口；旧管理员合并路径兼容转发到相同业务实现。
 
+- GET /api/cases/{case_id}/issue-assignment：issue_ids 为当前关联；没有当前关联时返回
+  assignable、dimensions（可标记的 F/A/P 维度）和 reason。最新结果全部通过的 case 不可标记。
 - POST /api/cases/{case_id}/issue-assignment：request_key、target_issue_id 或新建参数
   issue_type/title/report，以及可选 reason、expected_issue_ids。疑难新建必须有报告。
   case_id 是内部整数 ID。移动该 case 当前的全部后端/芯片关联，保留执行证据与历史。
+  没有当前关联但存在未通过结果的 case 同样允许标记：按后端/芯片取当前未通过的执行头，
+  其次取验证/回归轮次中结论为失败的证据；人工归属固定到该后端/芯片的当前执行头，
+  同一执行头的刷新不撤销，新执行到来仍自动归类。此时 expected_issue_ids 传空数组。
 - POST /api/issues/{id}/merge：request_key、into、可选 reason。仅完整 issue_type 相同可合并。
 - GET /api/issues/{id}/report：当前报告 ID 和报告版本，支持 before/limit。
 - PUT /api/issues/{id}/report：request_key、content、可选 expected_report_id；新增版本。

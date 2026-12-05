@@ -284,7 +284,11 @@ function caseList(cases, mode = "evidence") {
   const current = mode === "current";
   const headers = current ? ["用例", "芯片", "后端", "最新执行结果"]
     : ["用例", "芯片", "后端", "最新执行结果", "历史记录（当时）"];
-  if (me && current) headers.push("操作");
+  // Failed evidence (e.g. a regression target without AF coverage) can be marked
+  // even though the case currently belongs to no issue.
+  const assignable = c => current || c.result === "fail";
+  const actions = me && cases.some(assignable);
+  if (actions) headers.push("操作");
   const currentStatus = c => c.head_function_status ? statusChip({backend:c.backend, function_status:c.head_function_status,
     fail_stage:c.head_fail_stage, accuracy_status:c.head_accuracy_status, accuracy_ref:c.head_accuracy_ref,
     invalid_reason:c.head_invalid_reason}) : "暂无结果";
@@ -297,7 +301,7 @@ function caseList(cases, mode = "evidence") {
       el("td", {}, el("div", {class:"issue-case-status"}, currentStatus(c)), !current && c.current_issue_id ?
         el("div", {class:"muted small issue-case-meta"}, el("a", {href:"#", onclick:e => {
           e.preventDefault(); issueDrawer(c.current_issue_id); }}, "当前问题 " + c.current_issue_id)) : null),
-      ...(me && current ? [el("td", {class:"issue-case-actions"}, assignmentEditor(c.case_id, issueDrawer))] : []),
+      ...(actions ? [assignable(c) ? el("td", {class:"issue-case-actions"}, assignmentEditor(c.case_id, issueDrawer)) : el("td")] : []),
       ...(current ? [] : [el("td", {}, el("details", {},
         el("summary", {}, "查看历史"),
         el("div", {class:"muted small issue-case-meta"}, source(c)),

@@ -222,3 +222,64 @@ def test_all_types_can_move_but_only_exact_types_merge(tmp_path):
         result = issues.merge(w.store, w.client, source, dict(request_key=w.key(), into=target))
         assert result['merged_into'] == target
         assert db.scalar(conn, 'test.target', 'SELECT issue_id FROM issue_current WHERE case_id=? LIMIT 1', (cid,)) == target
+
+
+def test_passing_case_without_issue_cannot_be_assigned(tmp_path):
+    w = World(tmp_path)
+    w.upload([item('passing-only', 1)])
+    cid = db.scalar(w.store.reader(), 'test.case', 'SELECT case_id FROM cases')
+    assert issue_assignment.state(w.store.reader(), cid) == dict(members=[], dimensions=[])
+    with pytest.raises(issues.IssueError, match='no failing result'):
+        issue_assignment.assign(w.store, w.client, cid, dict(request_key=w.key(), issue_type='F', title='nothing'))
+    assert db.scalar(w.store.reader(), 'test.current', 'SELECT COUNT(*) FROM issue_current') == 0
+
+
+def test_regression_failure_without_membership_can_be_marked(tmp_path):
+    from fastapi.testclient import TestClient
+    from autofusex.server.server import create_app
+    from autofusex.server import auth
+    w = World(tmp_path)
+    w.upload([item('regression-target', 1),
+              item('other-failure', 2, status='compile_fail', fail_stage='schedule', summary='Schedule failed')])
+    conn = w.store.reader()
+    cid = db.scalar(conn, 'test.target', "SELECT case_id FROM cases WHERE case_id NOT IN (SELECT case_id FROM issue_current)")
+    source = db.scalar(conn, 'test.source', 'SELECT issue_id FROM issues')
+    revision = db.scalar(conn, 'test.revision', 'SELECT case_revision FROM cases WHERE case_id=?', (cid,))
+    head = db.scalar(conn, 'test.head', 'SELECT exec_id FROM execution_heads WHERE case_id=?', (cid,))
+    # The candidate round failed without AF coverage; the ordinary head still passes.
+    with w.store.write() as write:
+        write.execute("INSERT INTO issue_cases(issue_id,case_id,role,npu_arch,backend,case_revision,round_no,result,added_at) "
+                      "VALUES(?,?,'regression','910b','af-mlir',?,1,'fail',1)", (source, cid, revision))
+    state = issue_assignment.state(conn, cid)
+    assert state['dimensions'] == ['F']
+    assert [(m['backend'], m['npu_arch'], m['exec_id'], m['issue_id']) for m in state['members']] == [('af-mlir', '910b', head, None)]
+    with TestClient(create_app(w.store)) as client:
+        headers = {'Authorization': 'Bearer ' + auth.issue_token(w.store, 'dev')}
+        current = client.get(f'/api/cases/{cid}/issue-assignment').json()['data']
+        assert current['issue_ids'] == [] and current['assignable'] and current['dimensions'] == ['F']
+        body = dict(request_key='http-regression', issue_type='MF', title='Lost AF coverage', expected_issue_ids=[])
+        response = client.post(f'/api/cases/{cid}/issue-assignment', json=body, headers=headers)
+        assert response.status_code == 200, response.text
+    target = response.json()['data']['issue_id']
+    assert target.startswith('MF') and response.json()['data']['moved_memberships'] == 1
+    assert db.scalar(conn, 'test.current', 'SELECT issue_id FROM issue_current WHERE case_id=?', (cid,)) == target
+    assert db.scalar(conn, 'test.manual', 'SELECT exec_id FROM issue_manual_assignments WHERE case_id=?', (cid,)) == head
+    assert tuple(db.fetch_one(conn, 'test.evidence', "SELECT last_exec_id,stale FROM issue_cases WHERE issue_id=? AND role='affected'", (target,))) == (head, 0)
+    movement = issue_assignment.history(w.store, case_id=cid)['movements'][0]
+    assert movement['from_issue_id'] is None and movement['to_issue_id'] == target and movement['source'] == 'manual'
+    assert issues.issue_detail(w.store, target)['membership_status'] == 'active'
+    # Refreshing the unchanged head keeps the manual decision.
+    with w.store.write() as write:
+        issues.reconcile(write, db.fetch_one(write, 'test.execution', 'SELECT * FROM executions WHERE exec_id=?', (head,)))
+    assert db.scalar(conn, 'test.current', 'SELECT issue_id FROM issue_current WHERE case_id=?', (cid,)) == target
+
+
+def test_unsupported_head_without_membership_can_be_marked(tmp_path):
+    w = World(tmp_path)
+    w.upload([item('no-coverage', 1, status='unsupported')])
+    conn = w.store.reader()
+    cid = db.scalar(conn, 'test.case', 'SELECT case_id FROM cases')
+    assert not db.scalar(conn, 'test.current', 'SELECT COUNT(*) FROM issue_current WHERE case_id=?', (cid,))
+    assert issue_assignment.state(conn, cid)['dimensions'] == ['F']
+    moved = issue_assignment.assign(w.store, w.client, cid, dict(request_key=w.key(), issue_type='F', title='unsupported head'))
+    assert db.scalar(conn, 'test.current', 'SELECT COUNT(*) FROM issue_current WHERE case_id=? AND issue_id=?', (cid, moved['issue_id'])) == 1
