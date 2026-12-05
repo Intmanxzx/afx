@@ -49,12 +49,16 @@ def make_case(seed, target, *, dynamic_sizes=False):
         count = index_parameter('index_count', range(1, shape[0] + 1))
         indices = torch.randint(shape[0], (count,), generator=gen)
         include = pick('include_last_offset', (False, True))
-        offsets = [0, count // 2] + ([count] if include else [])
+        cut = pick('bag_split', range(count + 1))
+        offsets = [0, cut] + ([count] if include else [])
+        mode = pick('mode', (0, 1, 2))
+        weighted = mode == 0 and pick('weighted_bag', (False, True))
         args = {'weight': x, 'indices': indices, 'offsets': torch.tensor(offsets),
                 'scale_grad_by_freq': pick('scale_grad_by_freq', (False, True)),
-                'mode': pick('mode', (0, 1, 2)), 'sparse': False,
-                'per_sample_weights': None, 'include_last_offset': include}
-        if packet == '_embedding_bag' or overload == 'padding_idx': args['padding_idx'] = -1
+                'mode': mode, 'sparse': False,
+                'per_sample_weights': tensor((count,)) if weighted else None, 'include_last_offset': include}
+        if packet == '_embedding_bag' or overload == 'padding_idx':
+            args['padding_idx'] = pick('padding_idx', range(-1, shape[0]))
     elif packet in {'index', 'index_put'}:
         if overload == 'list_Tensor':
             if dynamic_sizes:

@@ -59,3 +59,32 @@ def test_advanced_index_parameter_policies(target, policies):
     g2, xs2, outs2 = make_case(ABSeed.parse(str(seed)), target)
     assert g.to_dict() == g2.to_dict()
     torch.testing.assert_close(materialize_fx(g, outs)(*xs), materialize_fx(g2, outs2)(*xs2), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('target', ['aten.embedding_bag.default', 'aten.embedding_bag.padding_idx', 'aten._embedding_bag.default'])
+@pytest.mark.parametrize('cut', [0, 2, 4])
+@pytest.mark.parametrize('padding_idx', [-1, 2])
+def test_weighted_bags_match_segmented_sum(target, cut, padding_idx):
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
+    from nnsmith.stateful_torch import materialize_fx
+    def only(size, k):
+        return Distribution('categorical', weights=tuple(int(i == k) for i in range(size)))
+    seed = ABSeed.create(1, targets=[target], sampling=SamplingConfig(dim_min=4, dim_max=4,
+        dtype_mode='float32'), distributions={'index_count': only(4, 3), 'mode': only(3, 0),
+        'weighted_bag': only(2, 1), 'bag_split': only(5, cut), 'include_last_offset': only(2, 1),
+        'padding_idx': only(5, padding_idx + 1)})
+    g, xs, outputs = make_case(ABSeed.parse(str(seed)), target)
+    weight, ids, offsets, per_sample = xs
+    assert offsets.tolist() == [0, cut, 4]
+    actual = materialize_fx(g, outputs)(*xs)[0]
+    terms = weight[ids] * per_sample[:, None]
+    if target != 'aten.embedding_bag.default':
+        padding = g.nodes[0].attributes['bindings']['padding_idx']['literal']
+        assert padding == padding_idx
+        # The public overload normalizes negative indices; the internal
+        # overload takes -1 as its no-padding sentinel.
+        if target == 'aten.embedding_bag.padding_idx':
+            padding %= weight.size(0)
+        terms[ids == padding] = 0
+    torch.testing.assert_close(actual, torch.stack((terms[:cut].sum(0), terms[cut:].sum(0))))

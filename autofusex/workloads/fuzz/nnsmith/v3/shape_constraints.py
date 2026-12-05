@@ -323,6 +323,19 @@ def dynamic_axis_constraints(graph, inputs):
             if bindings['num_classes'].get('literal', -1) > 0:
                 fixed.append((node.outputs[0], rank))
             continue
+        if packet in {'embedding_bag', '_embedding_bag'}:
+            bindings = node.attributes['bindings']
+            weight, indices, offsets = (node.inputs[bindings[k]['input']] for k in ('weight', 'indices', 'offsets'))
+            sample_weights = bindings['per_sample_weights'].get('input')
+            if sample_weights is not None:
+                union((indices, 0), (node.inputs[sample_weights], 0))
+            # Repeating offsets can make them nonmonotonic. Keep the original
+            # segmentation; the table's width remains independently dynamic.
+            fixed.append((offsets, 0))
+            if bindings['include_last_offset'].get('literal'):
+                fixed.append((indices, 0))  # final offset == index count
+            union((weight, 1), (node.outputs[0], 1))
+            continue
         if packet == 'embedding':
             bindings = node.attributes['bindings']
             weight, indices = (node.inputs[bindings[key]['input']] for key in ('weight', 'indices'))
