@@ -161,6 +161,15 @@ def make_case(seed, target, *, scalar_types=()):
         else: raise ValueError('missing pointwise parameter: ' + name + ': ' + typ)
     # Promote only numeric data operands with a compatible upstream value.
     # Axes, alpha, flags and other attributes retain their literal domains.
+    if target == 'aten.mul.Scalar' and scalar_types:
+        # Scalar is a union in the schema. Infer the fragment's result dtype
+        # with an operand of the selected producer type before composing it.
+        # In particular, multiplying a real tensor by complex promotes it.
+        kinds = tuple(k for k in ('bool', 'int', 'float', 'complex') if k in scalar_types)
+        if kinds:
+            kind = pick('scalar_operand_type', kinds)
+            arguments['other'] = {'bool': bool, 'int': int, 'float': float,
+                                  'complex': complex}[kind](arguments['other'])
     operands = {name for name in ('self', 'other', 'exponent')
                 if name in arguments and type(arguments[name]).__name__ in scalar_types
                 and type(arguments[name]) in (bool, int, float, complex)}

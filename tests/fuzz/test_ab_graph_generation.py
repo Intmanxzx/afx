@@ -166,3 +166,23 @@ def test_dynamic_scalar_result_feeds_tensor_operand():
     for (scalar, x), sample in zip(generated.shape_samples, replay.shape_samples):
         torch.testing.assert_close(generated.materialize()(scalar, x)[0], x * math.acos(scalar))
         torch.testing.assert_close(replay.materialize()(*sample), generated.materialize()(scalar, x), rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('target,number,dtype', [('aten.eq.bool', 3, 'bool'),
+    ('aten.add.int', 3, 'int'), ('aten.polar.Scalar_Scalar', 6, 'complex')])
+def test_scalar_union_preserves_producer_type(target, number, dtype):
+    from autofusex.workloads.fuzz.nnsmith.v3.distributions import Distribution
+    seed = ABSeed.create(number, dynamic=True, targets=[target, 'aten.mul.Scalar'],
+        sampling=SamplingConfig(max_nodes=2, dim_min=2, dim_max=8, max_elem_per_tensor=512,
+                                dynamic_variants=2, dtype_mode='float32', value_dist_mode='uniform'),
+        distributions={'node_count': Distribution('categorical', weights=(0, 1)),
+                       'connect': Distribution('categorical', weights=(0, 1))})
+    case = generate(seed)
+    producer, mul = case.graph.nodes
+    edge = mul.inputs[mul.attributes['bindings']['other']['input']]
+    assert producer.target == target and edge == producer.outputs[0]
+    assert case.graph.values[edge].type.dtype == dtype
+    packet, overload = target.split('.')[1:]
+    for *args, tensor in case.shape_samples:
+        scalar = getattr(getattr(torch.ops.aten, packet), overload)(*args)
+        torch.testing.assert_close(case.materialize()(*args, tensor)[0], tensor * scalar)

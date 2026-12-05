@@ -24,7 +24,8 @@ def make_case(seed, target):
     if not supports(target):
         raise ValueError('not a scalar family operator')
     _, packet, overload = target.split('.')
-    schema = getattr(getattr(torch.ops.aten, packet), overload)._schema
+    op = getattr(getattr(torch.ops.aten, packet), overload)
+    schema = op._schema
     graph = StatefulGraph()
     data, bindings, writes = [], {}, []
 
@@ -67,7 +68,10 @@ def make_case(seed, target):
         bindings[arg.name] = {'input': index}
     outputs = []
     for index, ret in enumerate(schema.returns):
-        outputs.append(Value('output_' + str(index), ValueType('scalar', SCALARS[str(ret.type)])))
+        # A Scalar return does not imply float (e.g. polar returns complex).
+        # These pure scalar overloads have one result and no mutable operands.
+        dtype = type(op(*data)).__name__ if str(ret.type) == 'number' else SCALARS[str(ret.type)]
+        outputs.append(Value('output_' + str(index), ValueType('scalar', dtype)))
     graph.append(target, graph.inputs, outputs, attributes={'bindings': bindings}, writes=writes)
     # Mutation-only operators expose the changed input as an observable output.
     observed = tuple(v.name for v in outputs) or tuple(graph.inputs)
