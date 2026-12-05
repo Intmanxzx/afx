@@ -1501,3 +1501,14 @@ absent AMP arguments and a pair of float32 scalar tensor inputs. In AMP mode,
 update or overflow skip. For optimizers taking a step list, `optimizer_step`
 samples 1, 2, 8 or 64 independently per parameter. These are seed-controlled
 input domains; they do not imply that a backend implements every branch.
+
+### Flattened indexing
+
+For take and put, index_count ranges over the flattened input size (within
+input shape bounds for B), not an arbitrarily chosen axis. index_sign chooses
+positive, negative or mixed representations. Repeated offsets are legal for
+reads and accumulating put. Non-accumulating put requires unique normalized
+offsets, rechecked on actual values after any graph connection or B shape
+change. take_along_dim can choose dim=None via flatten_indices; its offsets
+must remain nonnegative, unlike take. With an explicit dim, its usual
+axis-aware recipe remains available.

@@ -65,6 +65,23 @@ def make_case(seed, target, *, dynamic_sizes=False):
     x = values(shape, weight=packet == 'embedding')
     def pick(kind, candidates):
         return generate(kind, seed, target + '/' + kind, ParameterContext(rank), candidates=candidates)
+    if packet in {'take', 'put'} or (packet == 'take_along_dim' and pick('flatten_indices', (False, True))):
+        # These forms index the entire flattened tensor, not one axis.
+        size = x.numel()
+        lengths = range(cfg['dim_min'], min(cfg['dim_max'], size) + 1) if dynamic_sizes else range(1, size + 1)
+        count = pick('index_count', lengths)
+        accumulate = packet == 'put' and pick('accumulate', (False, True))
+        mode = pick('index_pattern', ('unique', 'repeated', 'constant') if packet != 'put' or accumulate else ('unique',))
+        if mode == 'unique': positions = rng.sample(range(size), count)
+        elif mode == 'constant': positions = [rng.randrange(size)] * count
+        else: positions = [rng.randrange(size) for _ in range(count)]
+        if packet != 'take_along_dim':
+            sign = pick('index_sign', ('positive', 'negative', 'mixed'))
+            positions = [p - size if sign == 'negative' or (sign == 'mixed' and rng.randrange(2)) else p for p in positions]
+        flat = torch.tensor(positions, dtype=torch.int64)
+        args = {'self': x, 'indices': flat, 'dim': None} if packet == 'take_along_dim' else {'self': x, 'index': flat}
+        if packet == 'put': args.update(source=values(flat.shape), accumulate=accumulate)
+        return graph_from_arguments(target, args)
     if packet == 'embedding':
         # Number of indices controls output rows independently of vocabulary
         # size. Bound output rows * embedding width before allocation.
@@ -136,10 +153,6 @@ def make_case(seed, target, *, dynamic_sizes=False):
             # that follows the mask shape, except when no values are needed.
             selected = int(mask.sum())
             args['source'] = values(shape if dynamic_sizes and selected else (selected,))
-    elif packet in {'take', 'put'}:
-        flat = torch.tensor(rng.sample(range(x.numel()), min(count, x.numel())), dtype=torch.int64)
-        args['index'] = flat
-        if packet == 'put': args.update(source=values(flat.shape), accumulate=pick('accumulate', (False, True)))
     elif packet == 'take_along_dim': args.update(indices=index_nd, dim=dim)
     elif packet == 'one_hot':
         args = {'self': torch.randint(classes, shape, generator=gen), 'num_classes': classes}

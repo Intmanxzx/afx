@@ -163,3 +163,42 @@ def test_sparse_gather_rejects_oversized_coordinate_matrix():
         preflight_operator(op, (x, x, 0, idx, True), {})
     with pytest.raises(ValueError, match='sparse gather coordinates'):
         preflight_budget(torch.fx.symbolic_trace(Module()), (x, idx), 9)
+
+
+@pytest.mark.parametrize('packet', ['take', 'put', 'take_along_dim'])
+def test_flat_index_patterns_match_native_flat_semantics(packet):
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.registry import make_case
+    from nnsmith.stateful_torch import materialize_fx
+    target = f'aten.{packet}.default'
+    def force(*weights): return Distribution('categorical', weights=weights)
+    config = SamplingConfig(dim_min=4, dim_max=4, max_elem_per_tensor=512, dtype_mode='float32')
+    policies = {'flatten_indices': force(0,1), 'accumulate': force(0,1),
+                'index_pattern': force(0,0,1), 'index_sign': force(0,1,0)}
+    multi_axis = False
+    for number in range(8):
+        seed = ABSeed.create(number, targets=[target], sampling=config, distributions=policies)
+        graph, inputs, outputs = make_case(seed, target)
+        x, idx = inputs[:2]; actual, = materialize_fx(graph, outputs)(*inputs)
+        multi_axis |= idx.numel() > max(x.shape)
+        assert idx.unique().numel() == 1
+        if packet == 'take_along_dim':
+            assert graph.nodes[0].attributes['bindings']['dim']['literal'] is None
+            assert (idx >= 0).all()
+        else: assert (idx < 0).all()
+        if packet == 'put':
+            expected = x.clone(); expected.flatten()[idx[0]] += inputs[2].sum()
+        else: expected = x.flatten()[idx]
+        torch.testing.assert_close(actual, expected)
+    assert multi_axis
+
+
+def test_put_overwrite_checks_normalized_offsets_after_shape_change():
+    torch = pytest.importorskip('torch')
+    from autofusex.workloads.fuzz.nnsmith.v3.validation import budgeted_interpreter
+    class Put(torch.nn.Module):
+        def forward(self, x, idx, src): return torch.ops.aten.put.default(x, idx, src, False)
+    run = budgeted_interpreter(torch.fx.symbolic_trace(Put()), 8)
+    idx, src = torch.tensor([1, -2]), torch.tensor([7., 8.])
+    torch.testing.assert_close(run(torch.zeros(4), idx, src), torch.tensor([0.,7.,8.,0.]))
+    with pytest.raises(ValueError, match='indices collide'): run(torch.zeros(3), idx, src)

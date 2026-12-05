@@ -244,6 +244,15 @@ def budgeted_interpreter(module, max_elements, *, terminal_bounds=False, repeat_
 
     class BudgetInterpreter(torch.fx.Interpreter):
         def call_function(self, target, args, kwargs):
+            if not terminal_bounds and target == torch.ops.aten.put.default:
+                b = dict(zip(('self', 'index', 'source', 'accumulate'), args), **kwargs)
+                if not b.get('accumulate', False) and b['index'].numel():
+                    size = b['self'].numel()
+                    idx = b['index'].flatten()
+                    if (idx < -size).any() or (idx >= size).any():
+                        raise ValueError('put index outside flattened tensor')
+                    if idx.remainder(size).unique().numel() != idx.numel():
+                        raise ValueError('put overwrite indices collide')
             if not terminal_bounds and target == torch.ops.aten.segment_reduce.default:
                 _check_segment_offsets(args, kwargs)
             _check_gather_coordinates(target, args, kwargs, max_elements)

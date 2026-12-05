@@ -191,6 +191,14 @@ def dynamic_axis_constraints(graph, inputs):
     values = getattr(graph, 'values', {})
     for node in graph.nodes:
         packet = node.target.split('.')[1]
+        if packet == 'put':
+            b = node.attributes['bindings']
+            index, src = (node.inputs[b[k]['input']] for k in ('index', 'source'))
+            union((index, 0), (src, 0))
+            if not b['accumulate']['literal']:
+                # Growing the index vector by repetition creates colliding writes.
+                fixed.append((index, 0))
+            continue
         if packet in {'view_as_complex', 'view_as_complex_copy', 'view_as_real', 'view_as_real_copy'}:
             source, result = node.inputs[0], node.outputs[0]
             real, complex_value = (source, result) if 'as_complex' in packet else (result, source)
