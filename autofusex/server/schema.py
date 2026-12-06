@@ -1090,6 +1090,43 @@ ALTER TABLE clients ADD COLUMN legacy_environment_key TEXT;
 ALTER TABLE clients ADD COLUMN execution_environment TEXT;
 """))
 
+CORE.append((61, """
+CREATE TEMP TABLE chosen_owner AS
+ SELECT case_id,npu_arch,backend FROM (
+ SELECT c.*,row_number() OVER(PARTITION BY c.case_id,c.npu_arch ORDER BY
+ m.issue_id IS NULL,c.backend<>'af-mlir',c.backend<>'af-legacy',c.backend) AS priority
+ FROM issue_current c LEFT JOIN issue_manual_assignments m USING(case_id,npu_arch,backend,issue_id))
+ WHERE priority=1;
+INSERT INTO issue_movements(case_id,npu_arch,backend,from_issue_id,to_issue_id,exec_id,actor,source,at)
+ SELECT c.case_id,c.npu_arch,c.backend,c.issue_id,w.issue_id,c.exec_id,'system','chip_migration',strftime('%s','now')*1000
+ FROM issue_current c JOIN chosen_owner k USING(case_id,npu_arch)
+ JOIN issue_current w ON w.case_id=k.case_id AND w.npu_arch=k.npu_arch AND w.backend=k.backend
+ WHERE c.backend<>k.backend AND c.issue_id<>w.issue_id;
+CREATE TABLE chip_owner(case_id INTEGER NOT NULL, backend TEXT NOT NULL, npu_arch TEXT NOT NULL,
+ issue_id TEXT NOT NULL,exec_id INTEGER NOT NULL, PRIMARY KEY(case_id,npu_arch)) WITHOUT ROWID;
+INSERT INTO chip_owner SELECT c.* FROM issue_current c JOIN chosen_owner USING(case_id,npu_arch,backend);
+CREATE TABLE chip_manual(case_id INTEGER NOT NULL, backend TEXT NOT NULL,npu_arch TEXT NOT NULL,
+ exec_id INTEGER NOT NULL,issue_id TEXT NOT NULL, PRIMARY KEY(case_id,npu_arch)) WITHOUT ROWID;
+INSERT INTO chip_manual SELECT m.* FROM issue_manual_assignments m JOIN chip_owner USING(case_id,npu_arch,backend,issue_id);
+DROP TABLE chosen_owner;
+DROP TABLE issue_current;
+DROP TABLE issue_manual_assignments;
+ALTER TABLE chip_owner RENAME TO issue_current;
+ALTER TABLE chip_manual RENAME TO issue_manual_assignments;
+CREATE INDEX issue_current_issue ON issue_current(issue_id,case_id);
+CREATE INDEX issue_current_exec ON issue_current(exec_id);
+CREATE TRIGGER read_revision_issue_current_insert AFTER insert ON issue_current BEGIN
+ UPDATE read_revision SET revision=revision+1 WHERE id=1; END;
+CREATE TRIGGER read_revision_issue_current_update AFTER update ON issue_current BEGIN
+ UPDATE read_revision SET revision=revision+1 WHERE id=1; END;
+CREATE TRIGGER read_revision_issue_current_delete AFTER delete ON issue_current BEGIN
+ UPDATE read_revision SET revision=revision+1 WHERE id=1; END;
+UPDATE issues SET membership_status=CASE WHEN duplicate_of IS NOT NULL THEN 'merged'
+ WHEN EXISTS(SELECT 1 FROM issue_current c WHERE c.issue_id=issues.issue_id) THEN 'active' ELSE 'empty' END;
+CREATE TABLE round_transfers(task_id INTEGER PRIMARY KEY REFERENCES retest_tasks(task_id) ON DELETE CASCADE,
+ target_issue_id TEXT NOT NULL, actor TEXT NOT NULL, original_result TEXT, original_detail TEXT);
+"""))
+
 
 CONTENT = [
     (1, """

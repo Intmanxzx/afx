@@ -322,6 +322,8 @@ class RoundCancel(RequestKey):
 
 
 class IssueAssignment(RequestKey):
+    task_id: int | None = Field(default=None, ge=1)
+    npu_arch: str | None = Field(default=None, max_length=32)
     target_issue_id: str | None = None
     issue_type: Literal['F', 'A', 'P', 'MF', 'MA', 'MP', 'HF', 'HA', 'HP'] | None = None
     title: str | None = Field(default=None, max_length=300)

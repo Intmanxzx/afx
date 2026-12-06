@@ -290,14 +290,16 @@ def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='
         return dict(cases=[dict(r) for r in rows], next_cursor=offset+limit if len(rows)==limit else None)
     history = " AND (cur.issue_id IS NULL OR cur.issue_id<>ic.issue_id)" if scope == 'history' else ''
     rows = db.fetch_all(store.reader(), 'issues.history_cases',
-        "SELECT ic.case_id,c.case_key,ic.npu_arch,ic.backend,ic.pick_reason,ic.stale,ic.round_no,ic.result,ic.added_at, "
+        "SELECT (SELECT t.task_id FROM retest_tasks t WHERE t.issue_id=ic.issue_id AND t.round_no=ic.round_no "
+        "AND t.case_id=ic.case_id AND t.npu_arch=ic.npu_arch AND t.required_backend=ic.backend ORDER BY t.task_id DESC LIMIT 1) AS task_id, "
+        "ic.case_id,c.case_key,ic.npu_arch,ic.backend,ic.pick_reason,ic.stale,ic.round_no,ic.result,ic.added_at, "
         "e.function_status,e.fail_stage,e.accuracy_status,e.accuracy_ref,e.invalid_reason,e.exec_uuid,e.run_kind, "
         "cur.issue_id AS current_issue_id,COALESCE(cur.issue_id=ic.issue_id,0) AS is_current, "
         "he.function_status AS head_function_status,he.fail_stage AS head_fail_stage, "
         "he.accuracy_status AS head_accuracy_status,he.accuracy_ref AS head_accuracy_ref,he.invalid_reason AS head_invalid_reason, "
         "he.exec_uuid AS head_exec_uuid,he.run_kind AS head_run_kind "
         "FROM issue_cases ic JOIN cases c USING(case_id) LEFT JOIN executions e ON e.exec_id=ic.last_exec_id "
-        "LEFT JOIN issue_current cur ON cur.case_id=ic.case_id AND cur.backend=ic.backend AND cur.npu_arch=ic.npu_arch "
+        "LEFT JOIN issue_current cur ON cur.case_id=ic.case_id AND cur.npu_arch=ic.npu_arch "
         "LEFT JOIN executions he ON he.exec_id=(SELECT latest.exec_id FROM executions latest "
         "WHERE latest.case_id=c.case_id AND latest.case_revision=c.case_revision "
         "AND latest.backend=ic.backend AND latest.npu_arch=ic.npu_arch "

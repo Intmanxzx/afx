@@ -224,13 +224,13 @@ def refresh_case_state(conn, case_id, arch, cfg=None, *, preserve_evidence=False
     """Shared transition for uploads, classification repairs and offline refresh."""
     from autofusex.server import comparisons
     cfg = cfg or config(conn)
-    backends, anchor = cfg["backends"], cfg["anchor"]
+    anchor = cfg["anchor"]
     heads = comparisons.current_heads(conn, case_id, arch)
     comparisons.refresh(conn, case_id, arch, cfg, heads=heads)
-    for backend in backends:
-        target = heads.get(backend)
-        if target is not None:
-            reconcile(conn, target, heads.get(anchor), cfg=cfg, preserve_evidence=preserve_evidence)
+    from autofusex.server.case_issue import representative
+    target = representative(heads, cfg)
+    if target is not None:
+        reconcile(conn, target, heads.get(anchor), cfg=cfg, preserve_evidence=preserve_evidence)
 
 
 def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserve_evidence=False):
@@ -259,28 +259,21 @@ def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserv
             dimension = "performance"
             signature = performance_signature(execution["backend"], cfg["anchor"], ratio, traits)
             summary = f"kernel {ratio:.2f}x slower than {cfg['anchor']}"
-    manual = None
     if source_id is None:
         manual = read_db.fetch_one(conn, 'issues.manual_assignment',
-            'SELECT issue_id,exec_id FROM issue_manual_assignments WHERE case_id=? AND backend=? AND npu_arch=?',
-            (execution['case_id'], execution['backend'], execution['npu_arch']))
-        if manual and manual['exec_id'] == execution['exec_id']:
-            return manual['issue_id']
-        if manual and dimension is None and not measured and not accuracy_pass(execution):
-            # A new head that automatic clustering cannot place (unsupported, invalid, or
-            # not fully passing) keeps the manual decision instead of emptying the issue;
-            # only a passing head or a failure that clusters on its own releases it.
-            conn.execute('UPDATE issue_manual_assignments SET exec_id=? WHERE case_id=? AND backend=? AND npu_arch=?',
-                         (execution['exec_id'], execution['case_id'], execution['backend'], execution['npu_arch']))
-            conn.execute('INSERT INTO issue_current VALUES(?,?,?,?,?) ON CONFLICT(case_id,backend,npu_arch) '
-                         'DO UPDATE SET issue_id=excluded.issue_id,exec_id=excluded.exec_id',
-                         (execution['case_id'], execution['backend'], execution['npu_arch'], manual['issue_id'], execution['exec_id']))
-            event(conn, manual['issue_id'], 'system', 'manual_membership_kept', None, None,
-                  f"case {execution['case_id']} {execution['backend']} new head {execution['exec_id']} is not classified; manual decision kept")
-            return manual['issue_id']
+            'SELECT issue_id,backend,exec_id FROM issue_manual_assignments WHERE case_id=? AND npu_arch=?',
+            (execution['case_id'], execution['npu_arch']))
         if manual:
-            conn.execute('DELETE FROM issue_manual_assignments WHERE case_id=? AND backend=? AND npu_arch=?',
-                         (execution['case_id'], execution['backend'], execution['npu_arch']))
+            key = execution['case_id'], execution['npu_arch']
+            # Only fresh evidence on the marked backend can release a manual owner.
+            if manual['backend'] != execution['backend'] or manual['exec_id'] == execution['exec_id']:
+                return manual['issue_id']
+            if not dimension and not accuracy_pass(execution):
+                args = (execution['exec_id'], *key)
+                conn.execute('UPDATE issue_manual_assignments SET exec_id=? WHERE case_id=? AND npu_arch=?', args)
+                conn.execute('UPDATE issue_current SET exec_id=? WHERE case_id=? AND npu_arch=?', args)
+                return manual['issue_id']
+            conn.execute('DELETE FROM issue_manual_assignments WHERE case_id=? AND npu_arch=?', key)
     target_id = None
     if signature:
         from autofusex.server.issue_pairs import scope_for, scoped_signature
@@ -300,17 +293,17 @@ def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserv
     conn.execute("UPDATE executions SET issue_signature=? WHERE exec_id=?",
                  (signature[0] if signature else None, execution['exec_id']))
     if source_id is None:
-        previous = read_db.fetch_one(conn, 'issues.reconcile.2', "SELECT issue_id FROM issue_current WHERE case_id=? AND backend=? AND npu_arch=?", (execution['case_id'],execution['backend'],execution['npu_arch']))
+        previous = read_db.fetch_one(conn, 'issues.reconcile.2', "SELECT issue_id FROM issue_current WHERE case_id=? AND npu_arch=?", (execution['case_id'],execution['npu_arch']))
         if target_id:
-            conn.execute("INSERT INTO issue_current VALUES(?,?,?,?,?) ON CONFLICT(case_id,backend,npu_arch) "
-                         "DO UPDATE SET issue_id=excluded.issue_id,exec_id=excluded.exec_id",
+            conn.execute("INSERT INTO issue_current VALUES(?,?,?,?,?) ON CONFLICT "
+                         "DO UPDATE SET backend=excluded.backend,issue_id=excluded.issue_id,exec_id=excluded.exec_id",
                          (execution['case_id'],execution['backend'],execution['npu_arch'],target_id,execution['exec_id']))
         elif execution['function_status'] != 'pass' or measured or not previous or read_db.fetch_one(conn, 'issues.reconcile.4', "SELECT dimension FROM issues WHERE issue_id=?", (previous[0],))[0] != 'performance':
-            conn.execute("DELETE FROM issue_current WHERE case_id=? AND backend=? AND npu_arch=?",
-                         (execution['case_id'],execution['backend'],execution['npu_arch']))
+            conn.execute("DELETE FROM issue_current WHERE case_id=? AND npu_arch=?",
+                         (execution['case_id'],execution['npu_arch']))
         actual = read_db.fetch_one(conn, 'issues.reconcile.actual_membership',
-            'SELECT issue_id FROM issue_current WHERE case_id=? AND backend=? AND npu_arch=?',
-            (execution['case_id'], execution['backend'], execution['npu_arch']))
+            'SELECT issue_id FROM issue_current WHERE case_id=? AND npu_arch=?',
+            (execution['case_id'], execution['npu_arch']))
         before_id, after_id = previous[0] if previous else None, actual[0] if actual else None
         if before_id != after_id:
             conn.execute("INSERT INTO issue_movements(case_id,backend,npu_arch,from_issue_id,to_issue_id,exec_id,actor,source,at) "
@@ -923,9 +916,7 @@ def set_status(store, principal, issue_id, body):
                 raise IssueError('wrong_state', 'latest round must pass on the current candidate', 409)
         if target == 'summarizing' and latest['kind'] != 'regress' and not latest['reuse_regression']:
             # A passed verify only goes straight to summary when no regression was selected.
-            if read_db.fetch_one(conn, 'issues.action.12', "SELECT 1 FROM issue_cases WHERE issue_id=? AND role='regression'", (issue_id,)):
-                raise IssueError('wrong_state', 'regression must pass before summarizing', 409)
-            if issue['frozen_at'] is None and regression.select(conn, issue, issue['round_no'] + 1):
+            if regression.round_plan(conn, issue, issue['round_no'] + 1):
                 raise IssueError('wrong_state', 'regression candidates must be tested before summarizing', 409)
         if target == 'verifying':
             if issue['status'] != 'claimed' and issue['frozen_at'] is None:
@@ -947,9 +938,7 @@ def set_status(store, principal, issue_id, body):
             if latest['kind'] != 'verify':
                 raise IssueError('wrong_state', 'submit verification before starting another regression', 409)
             number = issue['round_no'] + 1
-            targets = [tuple(r) for r in read_db.fetch_all(conn, 'issues.action.13', "SELECT case_id,npu_arch,backend FROM issue_cases WHERE issue_id=? AND role='regression'", (issue_id,))]
-            if not targets and issue['frozen_at'] is None:
-                targets = [(c, a) for c, a, _ in regression.select(conn, issue, number)]
+            targets = [target for target, _ in regression.round_plan(conn, issue, number)]
             if not targets:
                 raise IssueError('no_cases', 'no regression cases available', 409)
             conn.execute("INSERT INTO issue_rounds(issue_id,round_no,kind,fix_version,fix_sha256,started_at) VALUES(?,?,'regress',?,?,?)", (issue_id, number, issue['fix_version'], issue['fix_sha256'], now_ms()))

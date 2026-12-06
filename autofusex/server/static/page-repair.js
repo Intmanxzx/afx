@@ -237,7 +237,7 @@ function roundPanel(issueId, round, issue) {
               ? el("input", {type:"checkbox", "aria-label":"补跑 " + task.case_key, onchange:e => {if(e.target.checked) selected.add(task.task_id); else selected.delete(task.task_id);}}) : "—"),
             el("td", {}, el("a", {href:"#", class:"mono small", onclick:e => {e.preventDefault(); openCase(task.case_key);}}, task.case_key)),
             el("td", {class:"small"}, archLabel(task.npu_arch)),
-            el("td", {}, roundTaskStatus(task)), el("td", {class:"small round-task-detail"}, roundTaskDetail(task, issueDrawer)))))))
+            el("td", {}, roundTaskStatus(task, issueDrawer)), el("td", {class:"small round-task-detail"}, canRetry && task.case_id && ["done","invalid","cancelled"].includes(task.status) && !["pass","skip"].includes(task.result) ? assignmentEditor(task.case_id, () => issueDrawer(issueId), task) : roundTaskDetail(task, issueDrawer)))))))
         : el("div", {class:"empty"}, "暂无任务"));
       loaded = true; tasks.hidden = false;
       toggle.textContent = "收起任务"; toggle.setAttribute("aria-expanded", "true");
@@ -284,7 +284,7 @@ function caseList(cases, mode = "evidence") {
       el("td", {}, el("div", {class:"issue-case-status"}, currentStatus(c)), !current && c.current_issue_id ?
         el("div", {class:"muted small issue-case-meta"}, el("a", {href:"#", onclick:e => {
           e.preventDefault(); issueDrawer(c.current_issue_id); }}, "当前问题 " + c.current_issue_id)) : null),
-      ...(actions ? [assignable(c) ? el("td", {class:"issue-case-actions"}, assignmentEditor(c.case_id, issueDrawer)) : el("td")] : []),
+      ...(actions ? [assignable(c) ? el("td", {class:"issue-case-actions"}, assignmentEditor(c.case_id, issueDrawer, {npu_arch:c.npu_arch})) : el("td")] : []),
       ...(current ? [] : [el("td", {}, el("details", {},
         el("summary", {}, "查看历史"),
         el("div", {class:"muted small issue-case-meta"}, source(c)),

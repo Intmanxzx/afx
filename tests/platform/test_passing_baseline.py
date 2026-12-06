@@ -46,17 +46,19 @@ def test_historically_passing_target_requires_pass(tmp_path, kind, outcome):
             payload['installed'] = {'af-mlir': dict(version='wrong', sha256='b'*64)}
     result = retests.complete(w.store, w.client, task['task_id'], payload)
     expected = 'pass' if outcome == 'pass' or outcome == 'wrong_package' and kind == 'retest' else 'fail'
+    if kind == 'verify' and outcome in {'other_error', 'accuracy'}:
+        expected = 'skip'
     assert result['result'] == expected
     row = w.store.reader().execute('SELECT * FROM retest_tasks WHERE task_id=?', (task['task_id'],)).fetchone()
     assert row['status'] == 'done' and row['baseline_exec_id'] == baseline[0]
     if kind != 'retest':
         rnd = w.issue(iid)['rounds'][0]
-        assert rnd['outcome'] == ('passed' if outcome == 'pass' else 'failed')
-        if outcome != 'pass':
+        assert rnd['outcome'] == ('passed' if expected in {'pass', 'skip'} else 'failed')
+        if expected == 'fail':
             assert rnd['fail_count'] == 1 and w.issue(iid)['status'] != 'summarizing'
             role = 'affected' if kind == 'verify' else 'regression'
             assert issues.issue_cases(w.store, iid, role=role)['cases'][0]['result'] == 'fail'
-    if outcome == 'other_error' and kind != 'retest':
+    if expected == 'skip':
         assert result['detail'].startswith('→ ') and result['detail'][2:] != iid
 
 
@@ -67,8 +69,13 @@ def test_previously_failing_target_can_transfer(tmp_path, kind):
              kind=kind, run=task['run_uuid'])
     result = retests.complete(w.store, w.client, task['task_id'], dict(request_key=w.key(),
         lease_id=task['lease_id'], installed=INSTALLED, exec_uuids=['new-error']))
-    assert result['result'] == 'skip' and result['detail'].startswith('→ ')
-    assert w.issue(iid)['rounds'][0]['outcome'] == 'passed'
+    if kind == 'verify':
+        assert result['result'] == 'skip' and result['detail'].startswith('→ ')
+        assert w.issue(iid)['rounds'][0]['outcome'] == 'passed'
+    else:
+        assert result['result'] == 'fail' and not result['detail'].startswith('→ ')
+        assert w.issue(iid)['rounds'][0]['outcome'] == 'failed'
+        assert w.issue(iid)['current_case_count'] == 1
 
 
 @pytest.mark.parametrize('kind', ['verify', 'regress', 'retest'])

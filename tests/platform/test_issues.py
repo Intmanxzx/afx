@@ -541,12 +541,12 @@ def test_ingest_current_membership_tracks_head_separately_from_candidate(world):
                   item('initial-legacy', 904, backend='af-legacy', status='compile_fail', fail_stage='mlir', summary='ERROR one')])
     original = issues.list_issues(world.store)['issues'][0]['issue_id']
     world.upload([item('candidate-pass', 904)], kind='verify')
-    assert len(issues.issue_cases(world.store, original, scope='current')['cases']) == 2
+    assert len(issues.issue_cases(world.store, original, scope='current')['cases']) == 1
     world.upload([item('head-pass', 904)])
     current = issues.issue_cases(world.store, original, scope='current')['cases']
     assert len(current) == 1 and current[0]['backend'] == 'af-legacy'
-    history = issues.issue_cases(world.store, original, scope='history')['cases']
-    assert len(history) == 1 and history[0]['head_function_status'] == 'pass'
+    history = issues.issue_cases(world.store, original, scope='all')['cases']
+    assert next(r for r in history if r['backend'] == 'af-mlir')['head_function_status'] == 'pass'
     world.upload([item('head-different-failure', 904, status='runtime_fail', fail_stage='fused_kernel', summary='ERROR two')])
     history = issues.issue_cases(world.store, original, scope='history')['cases'][0]
     target = history['current_issue_id']
@@ -558,7 +558,7 @@ def test_ingest_current_membership_tracks_head_separately_from_candidate(world):
             issues.issue_cases(world.store, original, **kwargs)
 
 
-def test_issue_cases_keep_classification_per_backend_and_missing_regression(world):
+def test_issue_classification_uses_canonical_owner_and_preserves_secondary_execution(world):
     world.upload([item('case-mlir', 303, status='compile_fail', fail_stage='schedule', summary='Schedule failed'),
                   item('case-legacy', 303, backend='af-legacy', status='compile_fail', fail_stage='schedule',
                        summary='Schedule failed'), item('case-regression', 304)])
@@ -572,9 +572,11 @@ def test_issue_cases_keep_classification_per_backend_and_missing_regression(worl
                             [(regression_id, '910b', 'af-mlir')], FIX['fix_version'], FIX['fix_sha256'], 'regression')
     rows = {row['backend']: row for row in issues.issue_cases(world.store, issue_id)['cases']}
     assert rows['af-mlir']['fail_stage'] == 'schedule'
-    assert rows['af-legacy']['function_status'] == 'runtime_fail'
-    assert rows['af-legacy']['fail_stage'] == 'aclnn'
-    assert len(world.issue(issue_id)['classifications']) == 2
+    assert set(rows) == {'af-mlir'}
+    assert len(world.issue(issue_id)['classifications']) == 1
+    from autofusex.server import queries
+    secondary = next(e for e in queries.case_history(world.store, seed(303))['executions'] if e['backend'] == 'af-legacy')
+    assert (secondary['function_status'], secondary['fail_stage']) == ('runtime_fail', 'aclnn')
     regression_row = issues.issue_cases(world.store, issue_id, role='regression')['cases'][0]
     assert regression_row['case_key'] == seed(304) and regression_row['function_status'] is None
 
@@ -718,7 +720,7 @@ def test_full_lifecycle(world):
 
 
 @pytest.mark.parametrize('kind', ['verify', 'regress'])
-def test_no_coverage_skips_issue_cases_and_finishes_round(world, kind):
+def test_no_coverage_blocks_issue_round_until_marked(world, kind):
     issue_id = seed_failures(world)['schedule']['issue_id']
     lease = issues.claim(world.store, world.agent, dict(request_key=world.key(), issue_id=issue_id, agent_id='noaf'))
     issues.verify(world.store, world.agent, issue_id, dict(FIX, request_key=world.key(), lease_id=lease['lease_id']))
@@ -731,14 +733,14 @@ def test_no_coverage_skips_issue_cases_and_finishes_round(world, kind):
         result = retests.complete(world.store, world.client, task['task_id'], dict(request_key=world.key(),
             lease_id=task['lease_id'], installed=INSTALLED, exec_uuids=[],
             terminal_reason='no_autofuse_coverage'))
-        assert result['result'] == 'skip'
+        assert result['result'] == 'fail'
     detail = world.issue(issue_id)
-    assert detail['rounds'][0]['outcome'] == 'passed'
+    assert detail['rounds'][0]['outcome'] == 'failed'
     assert detail['rounds'][0]['no_autofuse_count'] == len(tasks) > 0
     assert detail['rounds'][0]['pass_count'] == detail['rounds'][0]['invalid_count'] == 0
     rows = world.store.reader().execute("SELECT result FROM issue_cases WHERE issue_id=? AND role=?",
         (issue_id, 'affected' if kind == 'verify' else 'regression')).fetchall()
-    assert rows and {row[0] for row in rows} == {'skip'}
+    assert rows and {row[0] for row in rows} == {'fail'}
 
 
 def test_invalid_results_do_not_count_as_failures(world):
@@ -1073,21 +1075,21 @@ def test_verified_result_reclassifies_original_issue(world, destination):
         assert any({c['result'] for c in issues.issue_cases(world.store, r['issue_id'])['cases']} == {'fail'} for r in targets)
 
 
-def test_shared_backend_cluster_and_precise_filters(world):
+def test_shared_case_has_one_current_owner_and_verification_task(world):
     world.upload([item('cross-aa', 501, status='compile_fail', fail_stage='schedule', summary='Schedule failed tile 32'),
                   item('cross-bb', 501, backend='af-legacy', status='compile_fail', fail_stage='schedule', summary='Schedule failed tile 32'),
                   item('cross-cc', 502, status='runtime_fail', summary='another failure')])
-    rows = issues.list_issues(world.store, results='schedule', selected_backends='af-legacy', scope='current')['issues']
+    rows = issues.list_issues(world.store, results='schedule', selected_backends='af-mlir', scope='current')['issues']
     assert len(rows) == 1
-    assert rows[0]['backends'] == ['af-legacy', 'af-mlir']
+    assert rows[0]['backends'] == ['af-mlir']
     assert rows[0]['case_count'] == rows[0]['matched_case_count'] == 1
-    assert len(issues.issue_cases(world.store, rows[0]['issue_id'])['cases']) == 2
-    assert not issues.list_issues(world.store, results='runtime_unknown', selected_backends='af-legacy', scope='current')['issues']
+    assert len(issues.issue_cases(world.store, rows[0]['issue_id'])['cases']) == 1
+    assert not issues.list_issues(world.store, results='runtime_unknown', selected_backends='af-mlir', scope='current')['issues']
     lease = issues.claim(world.store, world.agent, dict(request_key=world.key(),agent_id='cross',issue_id=rows[0]['issue_id']))
     result = issues.verify(world.store,world.agent,rows[0]['issue_id'],dict(FIX,request_key=world.key(),lease_id=lease['lease_id']))
-    assert result['tasks'] == 2
+    assert result['tasks'] == 1
     tasks = world.store.reader().execute('SELECT required_backend FROM retest_tasks').fetchall()
-    assert {r[0] for r in tasks} == {'af-legacy','af-mlir'}
+    assert {r[0] for r in tasks} == {'af-mlir'}
 
 
 def test_classification_change_moves_current_membership_with_active_lease(world):

@@ -39,7 +39,7 @@ def test_coverage_receipt_retires_current_failure_and_preserves_history(tmp_path
     assert stats['unsupported'] == 1 and stats['function_fail'] == 0
     assert not check_stats(w.store)
     if kind != 'retest':
-        assert w.issue(issue_id)['rounds'][0]['outcome'] == 'passed'
+        assert w.issue(issue_id)['rounds'][0]['outcome'] == 'failed'
 
 
 @pytest.mark.parametrize('changed', ['newer_result', 'revision'])

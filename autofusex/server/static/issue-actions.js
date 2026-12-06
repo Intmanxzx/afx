@@ -77,7 +77,7 @@ export function reportPanel(issueId) {
   return panel;
 }
 
-export function assignmentEditor(caseId, done) {
+export function assignmentEditor(caseId, done, {npu_arch, task_id} = {}) {
   const type = el('select', {'aria-label':'问题类型'}, [
     ['HF', '疑难功能问题'], ['HA', '疑难精度问题'], ['HP', '疑难性能问题'],
     ['F', '功能问题'], ['A', '精度问题'], ['P', '性能问题'],
@@ -96,16 +96,16 @@ export function assignmentEditor(caseId, done) {
     if (loading) return;
     loading = true; expected = null; submit.disabled = true; type.disabled = true; target.disabled = true;
     try {
-      const data = await api('/api/cases/' + caseId + '/issue-assignment');
+      const data = await api('/api/cases/' + caseId + '/issue-assignment' + (npu_arch ? '?npu_arch=' + encodeURIComponent(npu_arch) : ''));
       // A case without a current issue can still be marked when its latest results
       // are not passing (for example a regression target that lost AF coverage).
-      if (!data.issue_ids.length && !data.assignable) throw new Error(data.reason || '该 case 暂无当前关联问题');
+      if (!task_id && !data.issue_ids.length && !data.assignable) throw new Error(data.reason || '该 case 暂无当前关联问题');
       const current = await Promise.all(data.issue_ids.map(id => api('/api/issues/' + encodeURIComponent(id) + '?view=basic')));
       const dimensions = new Set(current.length ? current.map(issue => issue.issue_type.slice(-1)) : data.dimensions);
       const previousType = type.value;
-      for (const option of type.options) { option.hidden = option.disabled = !dimensions.has(option.value.slice(-1)); }
+      for (const option of type.options) { option.hidden = option.disabled = !task_id && !dimensions.has(option.value.slice(-1)); }
       const nextType = [...type.options].find(option => !option.disabled && option.value === previousType)?.value
-        || current[0].issue_type;
+        || [...type.options].find(option => !option.disabled)?.value;
       if (nextType !== previousType) { type.value = nextType; picker.reset(); }
       expected = data.issue_ids; error.replaceChildren(); type.disabled = false; target.disabled = false;
       submit.disabled = false;
@@ -117,7 +117,7 @@ export function assignmentEditor(caseId, done) {
     submit.disabled = true;
     try {
       if (expected === null) return;
-      const body = {reason:reason.value, expected_issue_ids:expected};
+      const body = {reason:reason.value, expected_issue_ids:expected, task_id, npu_arch};
       if (target.value.trim()) body.target_issue_id = (await picker.resolve()).issue_id;
       else Object.assign(body, {issue_type:type.value, title:title.value, report:report.value || null});
       const result = await mutate('/api/cases/' + caseId + '/issue-assignment', 'POST', body);
@@ -128,7 +128,7 @@ export function assignmentEditor(caseId, done) {
         ? [el("button", {onclick:loadMembership}, "重新加载归属")] : []));
     }
     finally { submit.disabled = expected === null; }
-  }}, '移动 case');
+  }}, '标记问题');
   submit.disabled = true;
   const escape = event => { if (event.key === 'Escape') dialog.close(); };
   const close = el('button', {onclick:() => dialog.close(), 'aria-label':'关闭标记问题窗口'}, '关闭');

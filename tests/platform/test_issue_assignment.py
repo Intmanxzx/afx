@@ -4,7 +4,7 @@ from autofusex.server import issue_assignment, issue_reports, issues, db
 from tests.platform.test_issues import World, item
 
 
-def test_difficult_assignment_all_memberships_and_cross_type(tmp_path):
+def test_difficult_assignment_moves_one_owner_per_chip_across_types(tmp_path):
     w = World(tmp_path)
     w.upload([item('fail-mlir', 1, status='compile_fail', fail_stage='mlir', summary='error'),
               item('fail-legacy', 1, backend='af-legacy', status='compile_fail', fail_stage='schedule', summary='error')])
@@ -16,15 +16,15 @@ def test_difficult_assignment_all_memberships_and_cross_type(tmp_path):
     assert result['issue_id'].startswith('HA')
     assert issue_assignment.assign(w.store, w.client, case_id, body) == result
     assert db.scalar(conn, 'test.current', 'SELECT COUNT(DISTINCT issue_id) FROM issue_current') == 1
-    assert db.scalar(conn, 'test.moves', "SELECT COUNT(*) FROM issue_movements WHERE source='manual'") == 2
+    assert db.scalar(conn, 'test.moves', "SELECT COUNT(*) FROM issue_movements WHERE source='manual'") == 1
     assert issue_reports.read(w.store, result['issue_id'])['reports'][0]['content'] == 'Analysis'
     with pytest.raises(issues.IssueError, match='membership changed'):
         issue_assignment.assign(w.store, w.client, case_id, dict(body, request_key=w.key()))
     moved = issue_assignment.assign(w.store, w.client, case_id,
         dict(request_key=w.key(), target_issue_id=previous[0], expected_issue_ids=[result['issue_id']]))
-    assert moved['moved_memberships'] == 2
+    assert moved['moved_memberships'] == 1
     assert issues.issue_detail(w.store, result['issue_id'])['membership_status'] == 'empty'
-    assert db.scalar(conn, 'test.moves', "SELECT COUNT(*) FROM issue_movements WHERE source='manual'") == 4
+    assert db.scalar(conn, 'test.moves', "SELECT COUNT(*) FROM issue_movements WHERE source='manual'") == 2
 
 
 def test_merge_reports_keeps_originals_and_audits(tmp_path):
