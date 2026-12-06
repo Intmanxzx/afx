@@ -197,9 +197,10 @@ export async function issueDrawer(issueId) {
   void loadRelated();
 }
 function roundPanel(issueId, round, issue) {
-  const canRetry = !!issue && (isAdmin() || me?.role === 'developer') &&
+  const canOperate = () => !!issue && (isAdmin() || me?.role === 'developer') &&
     round.round_no === issue.round_no && round.outcome !== 'passed' &&
     !['closed','resolved','summarizing'].includes(issue.status);
+  let canRetry = canOperate();
   const tasks = el("div", {class:"round-tasks", hidden:true});
   const selected = new Set();
   const userInputs = [];
@@ -222,41 +223,66 @@ function roundPanel(issueId, round, issue) {
     finally { retry.disabled = false; }
   }}, "补跑选中异常（原环境）");
   let loaded = false;
-  const toggle = el("button", {class:"round-toggle", "aria-expanded":"false", onclick:async () => {
-    if (loaded && !tasks.hidden) {
-      tasks.hidden = true; toggle.textContent = "查看任务"; toggle.setAttribute("aria-expanded", "false"); return;
-    }
+  const loadTasks = async ({refresh = false} = {}) => {
     toggle.disabled = true; toggle.textContent = "加载中…";
     try {
-      const list = await api("/api/issues/" + issueId + "/rounds/" + round.round_no + "/tasks");
+      const request = api("/api/issues/" + issueId + "/rounds/" + round.round_no + "/tasks");
+      const [list, latest] = await Promise.all([request, refresh ? api("/api/issues/" + issueId + "?view=related") : null]);
+      if (latest) {
+        round = latest.rounds.find(r => r.round_no === round.round_no) || round;
+        issue = latest;
+        canRetry = canOperate();
+        retry.hidden = !canRetry;
+        userPanel.hidden = !canRetry || !isAdmin();
+        heading.replaceChildren(...roundHeading());
+        meta.replaceChildren(...roundMeta());
+      }
+      const actionable = task => canRetry && ['done','invalid','cancelled'].includes(task.status) && !['pass','skip'].includes(task.result);
+      for (const id of selected) {
+        if (!list.some(task => task.task_id === id && actionable(task))) selected.delete(id);
+      }
       tasks.replaceChildren(list.length ? el("div", {class:"table-wrap"},
         el("table", {class:"grid round-task-table"},
           el("thead", {}, el("tr", {}, ["补跑", "用例", "芯片", "状态", "结果说明"].map(text => el("th", {scope:"col"}, text)))),
           el("tbody", {}, list.map(task => el("tr", {},
-            el("td", {}, canRetry && ['done','invalid','cancelled'].includes(task.status) && !['pass','skip'].includes(task.result)
-              ? el("input", {type:"checkbox", "aria-label":"补跑 " + task.case_key, onchange:e => {if(e.target.checked) selected.add(task.task_id); else selected.delete(task.task_id);}}) : "—"),
+            el("td", {}, actionable(task)
+              ? el("input", {type:"checkbox", checked:selected.has(task.task_id), "aria-label":"补跑 " + task.case_key, onchange:e => {if(e.target.checked) selected.add(task.task_id); else selected.delete(task.task_id);}}) : "—"),
             el("td", {}, el("a", {href:"#", class:"mono small", onclick:e => {e.preventDefault(); openCase(task.case_key);}}, task.case_key)),
             el("td", {class:"small"}, archLabel(task.npu_arch)),
-            el("td", {}, roundTaskStatus(task, issueDrawer)), el("td", {class:"small round-task-detail"}, canRetry && task.case_id && ["done","invalid","cancelled"].includes(task.status) && !["pass","skip"].includes(task.result) ? assignmentEditor(task.case_id, () => issueDrawer(issueId), task) : roundTaskDetail(task, issueDrawer)))))))
+            el("td", {}, roundTaskStatus(task)), el("td", {class:"small round-task-detail"}, task.case_id && actionable(task)
+              ? assignmentEditor(task.case_id, refreshTasks, task) : roundTaskDetail(task, issueDrawer)))))))
         : el("div", {class:"empty"}, "暂无任务"));
       loaded = true; tasks.hidden = false;
       toggle.textContent = "收起任务"; toggle.setAttribute("aria-expanded", "true");
     } catch (err) {
+      loaded = false;
       tasks.hidden = false; tasks.replaceChildren(el("div", {class:"error-box", role:"alert"}, err.message));
       toggle.textContent = "重试加载"; toggle.setAttribute("aria-expanded", "true");
     } finally { toggle.disabled = false; }
+  };
+  let needsRefresh = false;
+  const refreshTasks = async () => {
+    needsRefresh = true;
+    await loadTasks({refresh:true});
+    if (loaded) needsRefresh = false;
+  };
+  const toggle = el("button", {class:"round-toggle", "aria-expanded":"false", onclick:async () => {
+    if (loaded && !tasks.hidden) {
+      tasks.hidden = true; toggle.textContent = "查看任务"; toggle.setAttribute("aria-expanded", "false"); return;
+    }
+    await (needsRefresh ? refreshTasks() : loadTasks());
   }}, "查看任务");
-  return el("section", {class:"round-card"},
-    el("div", {class:"round-header"},
-      el("div", {class:"round-heading"}, el("strong", {}, "第 " + round.round_no + " 轮"),
+  const roundHeading = () => [el("strong", {}, "第 " + round.round_no + " 轮"),
         el("span", {class:"muted small"}, round.kind === "verify" ? "验证" : "回归"),
         el("span", {class:"chip " + ({passed:"ok", failed:"bad", invalid:"warn"}[round.outcome] || "info")},
-          {passed:"通过", failed:"失败", invalid:"无效"}[round.outcome] || "进行中")), toggle, retry),
-    el("div", {class:"round-meta small muted"}, el("span", {}, "版本 " + (round.fix_version || "—")),
+          {passed:"通过", failed:"失败", invalid:"无效"}[round.outcome] || "进行中")];
+  const roundMeta = () => [el("span", {}, "版本 " + (round.fix_version || "—")),
       el("span", {}, "通过 " + fmt(round.pass_count) + " · 失败 " + fmt(round.fail_count) + " · 无效 " + fmt(round.invalid_count),
         " · ", el("span", {class:"round-no-autofuse"}, "无AF融合 " + fmt(round.no_autofuse_count || 0)),
-        round.waiting_environment ? [" · ", el("span", {class:"chip warn", "data-tooltip": "这些补跑任务要求在原环境执行，但当前没有能提供该环境的在线客户端；展开任务列表查看差异，可在复测记录中取消。"}, "等待原环境 " + fmt(round.waiting_environment))] : null)),
-    userPanel, tasks);
+        round.waiting_environment ? [" · ", el("span", {class:"chip warn", "data-tooltip": "这些补跑任务要求在原环境执行，但当前没有能提供该环境的在线客户端；展开任务列表查看差异，可在复测记录中取消。"}, "等待原环境 " + fmt(round.waiting_environment))] : null)];
+  const heading = el("div", {class:"round-heading"}, ...roundHeading());
+  const meta = el("div", {class:"round-meta small muted"}, ...roundMeta());
+  return el("section", {class:"round-card"}, el("div", {class:"round-header"}, heading, toggle, retry), meta, userPanel, tasks);
 }
 function evidenceVerdict(c) {
   const verdicts = {pass:["ok", "通过"], fail:["bad", "失败"], skip:["gray", "跳过"], invalid:["warn", "无效"]};
