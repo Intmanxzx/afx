@@ -34,7 +34,7 @@ def test_a_b_zero_are_canonical_and_old_spellings_are_compatibility_aliases(dyna
     canonical_token = str(seed)
     compatibility_token = seed.identity_token
     old_token = seed.old_short
-    assert canonical_token.startswith('B0-' if dynamic else 'A0-')
+    assert canonical_token.startswith('B0' if dynamic else 'A0')
     assert compatibility_token.startswith('B1-' if dynamic else 'A1-')
     assert old_token.startswith('B-' if dynamic else 'A-')
     assert ABSeed.parse(canonical_token) == seed

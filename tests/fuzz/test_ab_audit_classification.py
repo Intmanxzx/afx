@@ -140,6 +140,6 @@ def test_fuzz_missing_dispatch_keeps_traceback_seed_and_unsuccessful_exit(tmp_pa
     monkeypatch.setattr(sys,'argv',['fuzz','--cases','1','--output',str(path)])
     assert local_fuzz.main() == 1
     row = json.loads(path.read_text())
-    assert row['status'] == 'unavailable' and row['seed'].startswith('A0-')
+    assert row['status'] == 'unavailable' and row['seed'].startswith('A0')
     assert row['phase'] == 'generation' and 'NotImplementedError' in row['error']
     assert 'rrelu_with_noise_out_cpu' in row['unavailable_reason']

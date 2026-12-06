@@ -73,7 +73,7 @@ class ABSeed:
         payload = base64.urlsafe_b64encode(self.payload.encode()).decode().rstrip('=')
         # 0 is the public A/B spelling.  The protocol version remains in the
         # payload; the digit is deliberately a type marker, not a version.
-        return ('B' if self.dynamic else 'A') + '0-' + payload
+        return ('B' if self.dynamic else 'A') + '0' + payload
 
     @cached_property
     def identity_token(self):
@@ -82,12 +82,12 @@ class ABSeed:
         Keep the A1/B1 identity so seeds emitted before the A0/B0 spelling
         change retain their random streams and case IDs.
         """
-        return self.short[0] + '1' + self.short[2:]
+        return self.short[0] + '1-' + self.short[2:]
 
     @cached_property
     def old_short(self):
         """The first public A/B spelling, accepted but never emitted."""
-        return self.short[0] + '-' + self.short[3:]
+        return self.short[0] + '-' + self.short[2:]
 
     def __str__(self):
         return self.short
@@ -96,9 +96,9 @@ class ABSeed:
     def parse(cls, token):
         if isinstance(token, cls):
             return token
-        if not isinstance(token, str) or len(token) > 4 + (MAX_PAYLOAD_BYTES + 2) // 3 * 4 or not re.fullmatch(r'[AB](?:0|1)?-[A-Za-z0-9_-]+', token):
+        if not isinstance(token, str) or len(token) > 3 + (MAX_PAYLOAD_BYTES + 2) // 3 * 4 or not re.fullmatch(r'(?:[AB]0[A-Za-z0-9_-]+|[AB]1?-[A-Za-z0-9_-]+)', token):
             raise ValueError('invalid A/B seed')
-        encoded = token.split('-', 1)[1]
+        encoded = token[2:] if token[1] == '0' else token.split('-', 1)[1]
         try:
             raw = base64.b64decode(encoded + '=' * (-len(encoded) % 4), altchars=b'-_', validate=True)
             result = cls(token[0] == 'B', raw.decode('utf-8'))

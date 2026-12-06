@@ -12,7 +12,7 @@ def test_cached_seed_matches_original_encoding_streams_and_policies():
             'default':Distribution('boundary_weighted',boundary_probability=.9),
             'scale':Distribution('categorical',weights=(1,2,3))})
         original=seed.identity_token
-        assert seed.short == ('B0-' if dynamic else 'A0-') + base64.urlsafe_b64encode(seed.payload.encode()).decode().rstrip('=')
+        assert seed.short == ('B0' if dynamic else 'A0') + base64.urlsafe_b64encode(seed.payload.encode()).decode().rstrip('=')
         assert ABSeed.parse(original) == seed
         assert seed.short is seed.short
         for i in range(100):

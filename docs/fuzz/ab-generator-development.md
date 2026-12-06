@@ -82,7 +82,7 @@ of these eager runs validate Inductor or ASCIR. Nothing was uploaded.
 - E/F encoding and generation remain frozen. Do not add fields to legacy
   SamplingConfig or change its asdict representation.
 - New static/dynamic protocols use A0/B0 respectively. The canonical experimental
-  codec emits A0-/B0- followed by canonical JSON encoded as base64url. A1-/B1-
+  codec emits A0/B0 followed by canonical JSON encoded as base64url. A1-/B1-
   are compatibility aliases for the earlier spelling of the same protocol;
   they are accepted on input but never emitted for newly created seeds. Both
   spellings identify the same random streams and case IDs. The payload carries
