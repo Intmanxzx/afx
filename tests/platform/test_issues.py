@@ -441,7 +441,7 @@ def test_function_migration_leaves_verification_group_untouched(world, monkeypat
     with world.store.write() as writer:
         execution = writer.execute("SELECT * FROM executions WHERE case_id=(SELECT case_id FROM "
                                    "issue_cases WHERE issue_id=? LIMIT 1)", (target,)).fetchone()
-        assert issues.reconcile(writer, execution, source_id=target) == target
+        assert not issues.verification_error_changed(writer, target, execution)
         assert writer.execute('SELECT COUNT(*) FROM issues').fetchone()[0] == 2
 
 
@@ -1046,6 +1046,15 @@ def test_verified_result_reclassifies_original_issue(world, destination):
     lease = issues.claim(world.store, world.agent, dict(request_key=world.key(), agent_id='a', issue_id=issue_id))['lease_id']
     issues.verify(world.store, world.agent, issue_id, dict(FIX, request_key=world.key(), lease_id=lease))
     tasks = world.claim_tasks()
+    conn = world.store.reader()
+    def memberships():
+        return [list(map(tuple, conn.execute(query))) for query in (
+            'SELECT * FROM issue_current ORDER BY case_id,npu_arch',
+            'SELECT issue_id,case_id,backend,npu_arch FROM issue_cases WHERE role="affected" ORDER BY 1,2,3,4',
+            'SELECT issue_id FROM issues ORDER BY issue_id',
+            'SELECT * FROM round_transfers ORDER BY task_id',
+        )]
+    before = memberships()
     for task in tasks:
         n = int(task['case_key'][1:], 36)
         extra = {
@@ -1070,9 +1079,9 @@ def test_verified_result_reclassifies_original_issue(world, destination):
     assert {r['result'] for r in members} == ({'pass'} if destination == 'pass' else {'skip'})
     assert not any(r['stale'] for r in members)
     assert world.issue(issue_id)['rounds'][0]['outcome'] == 'passed'
+    assert memberships() == before
     if destination != 'pass':
-        targets = [r for r in issues.list_issues(world.store)['issues'] if r['issue_id'] != issue_id and r['dimension'] == destination]
-        assert any({c['result'] for c in issues.issue_cases(world.store, r['issue_id'])['cases']} == {'fail'} for r in targets)
+        assert all(r['detail'] == 'verification_error_changed' for r in members)
 
 
 def test_shared_case_has_one_current_owner_and_verification_task(world):

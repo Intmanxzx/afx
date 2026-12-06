@@ -13,9 +13,7 @@ REASON = 'no_autofuse_coverage'
 def record(conn, task, environment, evidence, *, update_stats=True):
     """A leased no-coverage result is unsupported, never a successful fix.
 
-    Candidate executions normally stay out of current heads. A no-coverage
-    receipt is an explicit observation that this target did not enter AF, so
-    publish that observation as well as the round's skip verdict.
+    Candidate receipts stay in round history. Ordinary retests update current heads.
     """
     if task['required_backend'] not in {'af-mlir', 'af-legacy'} or task['case_revision'] is None or task['client_id'] is None:
         return None
@@ -44,7 +42,7 @@ def record(conn, task, environment, evidence, *, update_stats=True):
          task['required_backend'], task['npu_arch'], owner[0], task['client_id'], run_id, kind,
          ingestor._env(conn, env), REASON, REASON, put_content(conn, payload), observed, now_ms())).lastrowid
     conn.execute('INSERT OR IGNORE INTO retest_task_execs VALUES(?,?)', (task['task_id'], exec_id))
-    if case[0] != task['case_revision']:
+    if case[0] != task['case_revision'] or task['issue_id']:
         return exec_id
     item = dict(backend=task['required_backend'], npu_arch=task['npu_arch'], created_at=observed)
     if update_stats:

@@ -34,9 +34,9 @@ def test_coverage_receipt_retires_current_failure_and_preserves_history(tmp_path
     assert history[0]['invalid_reason'] == 'no_autofuse_coverage'
     assert history[0]['run_kind'] == kind
     assert history[1]['function_status'] == 'compile_fail'
-    assert w.issue(issue_id)['current_case_count'] == 0
+    assert w.issue(issue_id)['current_case_count'] == (0 if kind == 'retest' else 1)
     stats = queries.backend_stats(w.store, 'af-mlir')['groups'][0]
-    assert stats['unsupported'] == 1 and stats['function_fail'] == 0
+    assert stats['unsupported'] == int(kind == 'retest') and stats['function_fail'] == int(kind != 'retest')
     assert not check_stats(w.store)
     if kind != 'retest':
         assert w.issue(issue_id)['rounds'][0]['outcome'] == 'failed'

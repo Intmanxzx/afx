@@ -233,12 +233,7 @@ def refresh_case_state(conn, case_id, arch, cfg=None, *, preserve_evidence=False
         reconcile(conn, target, heads.get(anchor), cfg=cfg, preserve_evidence=preserve_evidence)
 
 
-def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserve_evidence=False):
-    """Classify once; record pass, fail or skip against the original issue."""
-    cfg = cfg or config(conn)
-    traits = case_traits(conn, execution["case_id"])
-    if execution["case_revision"] != traits["revision"]:
-        return None
+def _classify_execution(conn, execution, anchor, cfg, traits):
     dimension = failure_dimension(execution)
     signature = None
     execution = dict(execution)
@@ -259,81 +254,104 @@ def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserv
             dimension = "performance"
             signature = performance_signature(execution["backend"], cfg["anchor"], ratio, traits)
             summary = f"kernel {ratio:.2f}x slower than {cfg['anchor']}"
-    if source_id is None:
-        manual = read_db.fetch_one(conn, 'issues.manual_assignment',
-            'SELECT issue_id,backend,exec_id FROM issue_manual_assignments WHERE case_id=? AND npu_arch=?',
-            (execution['case_id'], execution['npu_arch']))
-        if manual:
-            key = execution['case_id'], execution['npu_arch']
-            # Only fresh evidence on the marked backend can release a manual owner.
-            if manual['backend'] != execution['backend'] or manual['exec_id'] == execution['exec_id']:
-                return manual['issue_id']
-            if not dimension and not accuracy_pass(execution):
-                args = (execution['exec_id'], *key)
-                conn.execute('UPDATE issue_manual_assignments SET exec_id=? WHERE case_id=? AND npu_arch=?', args)
-                conn.execute('UPDATE issue_current SET exec_id=? WHERE case_id=? AND npu_arch=?', args)
-                return manual['issue_id']
-            conn.execute('DELETE FROM issue_manual_assignments WHERE case_id=? AND npu_arch=?', key)
+    return dimension, signature, summary, measured
+
+
+def verification_error_changed(conn, source_id, execution, anchor=None):
+    """Compare candidate evidence without attaching it to a different issue."""
+    original = read_db.fetch_one(conn, 'issues.verification_baseline',
+        "SELECT e.*,i.dimension FROM issue_cases c JOIN issues i USING(issue_id) "
+        "JOIN executions e ON e.exec_id=c.first_exec_id AND e.case_revision=? "
+        "WHERE c.issue_id=? AND c.case_id=? AND c.npu_arch=? AND c.backend=? AND c.role='affected'",
+        (execution['case_revision'], source_id, execution['case_id'], execution['npu_arch'], execution['backend']))
+    if not original or original['dimension'] == 'performance':
+        return False
+    traits = case_traits(conn, execution['case_id'])
+    cfg = config(conn)
+    dimension, signature, _, _ = _classify_execution(conn, execution, anchor, cfg, traits)
+    if not signature:
+        return False
+    previous, baseline, _, _ = _classify_execution(conn, original, None, cfg, traits)
+    if not baseline or previous == 'accuracy' and dimension == 'function':
+        return False
+    if dimension != previous:
+        return True
+    if dimension == 'function':
+        phases = {'build_fail': 0, 'gen_fail': 0, 'ascgraph_fail': 1, 'compile_fail': 2, 'runtime_fail': 3}
+        old, new = phases.get(original['function_status']), phases.get(execution['function_status'])
+        if old is None or new is None or new < old or execution['fail_stage'] == 'environment':
+            return False
+        if old == new and original['fail_stage'] != execution['fail_stage']:
+            # Distinct compiler passes need evidence of their relative order.
+            return False
+    return signature[0] != baseline[0]
+
+
+def reconcile(conn, execution, anchor=None, *, cfg=None, preserve_evidence=False):
+    """Update issue evidence and ownership for an ordinary execution head."""
+    cfg = cfg or config(conn)
+    traits = case_traits(conn, execution['case_id'])
+    if execution['case_revision'] != traits['revision']:
+        return None
+    dimension, signature, summary, measured = _classify_execution(conn, execution, anchor, cfg, traits)
+    manual = read_db.fetch_one(conn, 'issues.manual_assignment',
+        'SELECT issue_id,backend,exec_id FROM issue_manual_assignments WHERE case_id=? AND npu_arch=?',
+        (execution['case_id'], execution['npu_arch']))
+    if manual:
+        key = execution['case_id'], execution['npu_arch']
+        # Only fresh evidence on the marked backend can release a manual owner.
+        if manual['backend'] != execution['backend'] or manual['exec_id'] == execution['exec_id']:
+            return manual['issue_id']
+        if not dimension and not accuracy_pass(execution):
+            args = (execution['exec_id'], *key)
+            conn.execute('UPDATE issue_manual_assignments SET exec_id=? WHERE case_id=? AND npu_arch=?', args)
+            conn.execute('UPDATE issue_current SET exec_id=? WHERE case_id=? AND npu_arch=?', args)
+            return manual['issue_id']
+        conn.execute('DELETE FROM issue_manual_assignments WHERE case_id=? AND npu_arch=?', key)
     target_id = None
     if signature:
-        from autofusex.server.issue_pairs import scope_for, scoped_signature
-        source = read_db.fetch_one(conn, 'issues.reconcile.3', "SELECT * FROM issues WHERE issue_id=?", (source_id,)) if source_id else None
-        # Receipt judgement retains the submitted scope even if today's Legacy
-        # evidence moved. A failed candidate must not become a successful skip.
-        scoped_sig = scoped_signature(signature[0], source['comparison_scope'] if source else scope_for(conn, execution))
-        # Frozen pre-upgrade verification keeps its original ID and membership.
-        if (source is not None and source['dimension'] == dimension
-                and (source['signature'] == scoped_sig or source['canonical_signature'] == scoped_sig
-                     or dimension == 'function' and source['category'] == signature[1]
-                     and normalize(source['log_summary']) == normalize(summary))):
-            target_id = source_id
-        else:
-            target_id = _attach(conn, dimension, execution["backend"], *signature, summary, execution, traits,
-                                preserve_evidence=preserve_evidence)
+        target_id = _attach(conn, dimension, execution["backend"], *signature, summary, execution, traits,
+                            preserve_evidence=preserve_evidence)
     conn.execute("UPDATE executions SET issue_signature=? WHERE exec_id=?",
                  (signature[0] if signature else None, execution['exec_id']))
-    if source_id is None:
-        previous = read_db.fetch_one(conn, 'issues.reconcile.2', "SELECT issue_id FROM issue_current WHERE case_id=? AND npu_arch=?", (execution['case_id'],execution['npu_arch']))
-        if target_id:
-            conn.execute("INSERT INTO issue_current VALUES(?,?,?,?,?) ON CONFLICT "
-                         "DO UPDATE SET backend=excluded.backend,issue_id=excluded.issue_id,exec_id=excluded.exec_id",
-                         (execution['case_id'],execution['backend'],execution['npu_arch'],target_id,execution['exec_id']))
-        elif execution['function_status'] != 'pass' or measured or not previous or read_db.fetch_one(conn, 'issues.reconcile.4', "SELECT dimension FROM issues WHERE issue_id=?", (previous[0],))[0] != 'performance':
-            conn.execute("DELETE FROM issue_current WHERE case_id=? AND npu_arch=?",
-                         (execution['case_id'],execution['npu_arch']))
-        actual = read_db.fetch_one(conn, 'issues.reconcile.actual_membership',
-            'SELECT issue_id FROM issue_current WHERE case_id=? AND npu_arch=?',
-            (execution['case_id'], execution['npu_arch']))
-        before_id, after_id = previous[0] if previous else None, actual[0] if actual else None
-        if before_id != after_id:
-            conn.execute("INSERT INTO issue_movements(case_id,backend,npu_arch,from_issue_id,to_issue_id,exec_id,actor,source,at) "
-                         "VALUES(?,?,?,?,?,?,'system','automatic',?)", (execution['case_id'], execution['backend'],
-                         execution['npu_arch'], before_id, after_id, execution['exec_id'], now_ms()))
-            for changed_id in (before_id, after_id):
-                if changed_id:
-                    conn.execute("UPDATE issues SET membership_status=CASE WHEN duplicate_of IS NOT NULL THEN 'merged' "
-                                 "WHEN EXISTS(SELECT 1 FROM issue_current WHERE issue_id=?) THEN 'active' ELSE 'empty' END "
-                                 "WHERE issue_id=?", (changed_id, changed_id))
-        if previous and previous[0] != target_id:
-            event(conn,previous[0],'system','current_membership_changed',None,None,
-                  f"case {execution['case_id']} {execution['backend']} → {target_id or 'none'}")
+    previous = read_db.fetch_one(conn, 'issues.reconcile.2', "SELECT issue_id FROM issue_current WHERE case_id=? AND npu_arch=?", (execution['case_id'],execution['npu_arch']))
+    if target_id:
+        conn.execute("INSERT INTO issue_current VALUES(?,?,?,?,?) ON CONFLICT "
+                     "DO UPDATE SET backend=excluded.backend,issue_id=excluded.issue_id,exec_id=excluded.exec_id",
+                     (execution['case_id'],execution['backend'],execution['npu_arch'],target_id,execution['exec_id']))
+    elif execution['function_status'] != 'pass' or measured or not previous or read_db.fetch_one(conn, 'issues.reconcile.4', "SELECT dimension FROM issues WHERE issue_id=?", (previous[0],))[0] != 'performance':
+        conn.execute("DELETE FROM issue_current WHERE case_id=? AND npu_arch=?",
+                     (execution['case_id'],execution['npu_arch']))
+    actual = read_db.fetch_one(conn, 'issues.reconcile.actual_membership',
+        'SELECT issue_id FROM issue_current WHERE case_id=? AND npu_arch=?',
+        (execution['case_id'], execution['npu_arch']))
+    before_id, after_id = previous[0] if previous else None, actual[0] if actual else None
+    if before_id != after_id:
+        conn.execute("INSERT INTO issue_movements(case_id,backend,npu_arch,from_issue_id,to_issue_id,exec_id,actor,source,at) "
+                     "VALUES(?,?,?,?,?,?,'system','automatic',?)", (execution['case_id'], execution['backend'],
+                     execution['npu_arch'], before_id, after_id, execution['exec_id'], now_ms()))
+        for changed_id in (before_id, after_id):
+            if changed_id:
+                conn.execute("UPDATE issues SET membership_status=CASE WHEN duplicate_of IS NOT NULL THEN 'merged' "
+                             "WHEN EXISTS(SELECT 1 FROM issue_current WHERE issue_id=?) THEN 'active' ELSE 'empty' END "
+                             "WHERE issue_id=?", (changed_id, changed_id))
+    if previous and previous[0] != target_id:
+        event(conn,previous[0],'system','current_membership_changed',None,None,
+              f"case {execution['case_id']} {execution['backend']} → {target_id or 'none'}")
     if preserve_evidence:
-        if source_id is None and before_id and before_id != after_id:
+        if before_id and before_id != after_id:
             close_unclaimed_empty(conn, before_id)
         return target_id
     rows = read_db.fetch_all(conn, 'issues.reconcile.1', "SELECT ic.issue_id, i.dimension, i.status, i.frozen_at FROM issue_cases ic JOIN issues i USING(issue_id) "
         "WHERE ic.case_id=? AND ic.npu_arch=? AND ic.backend=? AND ic.role='affected' "
         "AND ic.stale=0 AND COALESCE(ic.result,'')<>'skip'", (execution["case_id"], execution["npu_arch"], execution["backend"]))
     for row in rows:
-        if source_id is not None and row["issue_id"] != source_id:
-            continue
-        if source_id is None and (row["status"] in ACTIVE or row["frozen_at"] is not None):
+        if row["status"] in ACTIVE or row["frozen_at"] is not None:
             continue
         if target_id is None and (execution["function_status"] != "pass" or
                                   row["dimension"] == "performance" and not measured):
             continue
-        same = row['issue_id'] == target_id or (source_id is not None and target_id is not None
-                                              and same_function_issue(conn, row['issue_id'], target_id))
+        same = row['issue_id'] == target_id
         result = "pass" if target_id is None else "fail" if same else "skip"
         reason = f"→ {target_id}" if result == "skip" else None
         conn.execute("UPDATE issue_cases SET result=?, pick_reason=?, last_exec_id=? WHERE issue_id=? "
@@ -342,7 +360,7 @@ def reconcile(conn, execution, anchor=None, *, cfg=None, source_id=None, preserv
         if result == "skip":
             event(conn, row["issue_id"], "system", "case_reclassified", None, None,
                   f"{traits['case_key']} ({execution['npu_arch']}) → {target_id}")
-    if source_id is None and before_id and before_id != after_id:
+    if before_id and before_id != after_id:
         close_unclaimed_empty(conn, before_id)
     return target_id
 
@@ -361,6 +379,8 @@ def close_unclaimed_empty(conn, issue_id=None):
         "AND i.fix_version IS NULL AND i.fix_sha256 IS NULL AND i.fix_ref IS NULL "
         "AND i.knowledge_id IS NULL AND i.frozen_at IS NULL AND i.duplicate_of IS NULL "
         "AND NOT EXISTS (SELECT 1 FROM issue_current cur WHERE cur.issue_id=i.issue_id) "
+        "AND NOT EXISTS (SELECT 1 FROM round_transfers x JOIN retest_tasks t USING(task_id) JOIN issues src ON src.issue_id=t.issue_id "
+        "WHERE x.target_issue_id=i.issue_id AND t.detail='pending_issue_assignment' AND src.status NOT IN ('resolved','closed')) "
         "AND NOT EXISTS (SELECT 1 FROM issue_events ev WHERE ev.issue_id=i.issue_id AND ev.kind='claimed') "
         "AND NOT EXISTS (SELECT 1 FROM issue_rounds r WHERE r.issue_id=i.issue_id)",
         (issue_id,) if issue_id else (), timeout=read_db.TIMEOUT_SECONDS if issue_id else 60)
@@ -517,6 +537,9 @@ def _set_status(conn, issue, to_status, actor, kind, detail=None, **fields):
     fields["updated_at"] = now_ms()
     assignments = ", ".join(f"{k}=?" for k in fields)
     conn.execute(f"UPDATE issues SET {assignments} WHERE issue_id=?", (*fields.values(), issue["issue_id"]))
+    if to_status in TERMINAL and kind not in ('merged', 'auto_closed_empty'):
+        from autofusex.server.issue_assignment import finalize_skips
+        finalize_skips(conn, issue['issue_id'], actor)
     event(conn, issue["issue_id"], actor, kind, issue["status"], to_status, detail)
 
 

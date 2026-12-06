@@ -142,7 +142,7 @@ export function assignmentEditor(caseId, done, {npu_arch, task_id} = {}) {
     el('div', {class:'assignment-body'},
       el('div', {class:'assignment-new-row'}, field('问题类型', type), picker.element),
       field('问题标题', title), field('分析报告', report),
-      el('div', {class:'assignment-footer'}, field('移动原因（可选）', reason), submit), error));
+      el('div', {class:'assignment-footer'}, field(task_id ? '标记原因（关闭后转移）' : '移动原因（可选）', reason), submit), error));
   const header = dialog.querySelector('.assignment-dialog-header');
   let drag = null;
   header.addEventListener('pointerdown', event => {

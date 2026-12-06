@@ -1,7 +1,7 @@
 "use strict";
 // Shared rendering of verify/regression round tasks (issue page and retest records).
-import { el } from "./core.js";
-import { statusChip } from "./widgets.js";
+import { el, archLabel, label } from "./core.js";
+import { caseLabel, statusChip } from "./widgets.js";
 
 export function environmentWaitText(task) {
   const clients = (task.environment_clients || []).map(c => `${c.name || c.client_id}（${c.environment_key || "未上报"}）`).join("、");
@@ -17,29 +17,41 @@ export function roundTaskStatus(task) {
   if (task.waiting_environment && task.status === "pending")
     return el("span", {class:"chip warn", "data-tooltip": environmentWaitText(task)}, "等待原环境");
   if (task.result !== 'skip' && (task.detail === 'no_autofuse_coverage' || task.invalid_reason === 'no_autofuse_coverage')) return el('span', {class:'chip warn'}, '无AF融合');
-  if (task.result === 'pass' && task.detail?.includes('reused pass from task')) return el('span', {class:'chip ok',title:task.detail}, '复用·通过');
-  if (task.result === 'fail' && task.function_status && (task.function_status !== 'pass' || task.accuracy_status === 'fail')) return statusChip(task);
+  const title = task.detail === 'reference_worker_failed' ? 'CPU参考异常' : task.detail;
+  if (task.function_status && (!task.result || task.result === 'pass' || task.result === 'fail' &&
+      (task.function_status !== 'pass' || task.accuracy_status === 'fail'))) return statusChip(task);
   const [tone, text] = states[task.result || task.status] || ["gray", task.result || task.status || "未知"];
-  return el("span", {class:"chip " + tone}, text);
+  return el("span", {class:"chip " + tone, title:title || null}, text);
 }
 
 export function roundTaskDetail(task, openIssue) {
-  const detail = task.detail === "reference_worker_failed" ? "CPU参考异常" : task.detail || "";
-  const destination = task.result === 'skip' && (task.target_issue_id || /^→ *([A-Z]+[0-9]+)(?:$|;)/.exec(detail)?.[1]);
+  const detail = task.detail || task.pick_reason || "";
+  if (task.result !== 'skip') return null;
+  if (detail === 'close_assignment_pass') return el('span', {}, '关闭时已通过');
+  const destination = task.target_issue_id || /^→ *([A-Z]+[0-9]+)(?:$|;)/.exec(detail)?.[1];
   if (destination) {
-    const label = '转->' + destination;
+    const label = (detail === 'pending_issue_assignment' ? '待转->' : task.target_issue_id ? '转->' : '当时匹配 ') + destination;
     if (!openIssue) return el('span', {}, label);
     return el('a', {href:'#', onclick:event => {
       event.preventDefault();
       openIssue(destination);
     }}, label);
   }
-  if (task.function_status) return statusChip(task);
-  const [status, accuracy] = detail.split("/");
-  if (["gen_fail", "ascgraph_fail", "build_fail", "compile_fail", "runtime_fail", "timeout", "unsupported", "pass"].includes(status)) {
-    return statusChip({backend:task.backend, function_status:status, accuracy_status:accuracy === "fail" ? "fail" : null});
-  }
-  const diff = (task.environment_diff || []).map(d => el("div", {}, `${d.field}: ${d.original} → ${d.current}`));
-  if (task.waiting_environment && diff.length) return el("div", {class:"muted small"}, diff);
-  return el("span", {class:"muted", title:detail || null}, detail || "—");
+  if (detail === 'verification_error_changed') return el('span', {}, '原错误已消失');
+  return null;
+}
+
+export function caseTable(rows, {openCase, openIssue, result = roundTaskStatus, extra = []}) {
+  const columns = [
+    ['用例', row => el('a', {href:'#case?key=' + encodeURIComponent(row.case_key), class:'mono small',
+      title:row.external_ref || row.case_key, onclick:event => {event.preventDefault(); openCase(row.case_key);}}, caseLabel(row)), 'case-key'],
+    ['芯片', row => archLabel(row.npu_arch), 'case-chip'],
+    ['后端', row => (row.backends || row.backend || '').split(',').filter(Boolean).map(label).join(' / '), 'case-backend'],
+    ['结果', result, 'issue-case-status'],
+    ['结果说明', row => roundTaskDetail(row, openIssue), 'case-result-note'],
+    ...extra,
+  ];
+  return el('table', {class:'grid case-result-table'},
+    el('thead', {}, el('tr', {}, columns.map(([title, , cls]) => el('th', {scope:'col', class:cls}, title)))),
+    el('tbody', {}, rows.map(row => el('tr', {}, columns.map(([, render, cls]) => el('td', {class:cls}, render(row)))))));
 }

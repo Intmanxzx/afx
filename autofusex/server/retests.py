@@ -324,30 +324,10 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
         result, detail = _judge(conn, task, rows, installed)
         target = next((r for r in rows if r["backend"] == task["required_backend"]), None)
         if task['kind'] == 'verify' and result != 'invalid' and target is not None:
-            from autofusex.server.issues import reconcile, same_function_issue
+            from autofusex.server.issues import verification_error_changed
             anchor = next((r for r in rows if r["backend"] == _setting(conn, "issue.perf_anchor")), None)
-            destination = reconcile(conn, target, anchor, source_id=task["issue_id"])
-            if (task["issue_id"] and destination and destination != task["issue_id"]
-                    and not same_function_issue(conn, task['issue_id'], destination)):
-                conn.execute('INSERT INTO round_transfers VALUES(?,?,?,?,?)', (task_id, destination, 'system', result, detail))
-                chip_key = task['case_id'], task['npu_arch']
-                moved = conn.execute('UPDATE issue_current SET issue_id=?,backend=?,exec_id=? '
-                    'WHERE case_id=? AND npu_arch=? AND issue_id=?',
-                    (destination, target['backend'], target['exec_id'], *chip_key, task['issue_id'])).rowcount
-                if moved:
-                    # Pin to the ordinary head: a background refresh is not new evidence.
-                    head = read_db.fetch_one(conn, 'retests.transfer_head',
-                        'SELECT exec_id FROM execution_heads WHERE case_id=? AND npu_arch=? AND backend=?',
-                        (*chip_key, target['backend']))
-                    conn.execute('INSERT OR REPLACE INTO issue_manual_assignments VALUES(?,?,?,?,?)',
-                        (chip_key[0], target['backend'], chip_key[1], head[0] if head else target['exec_id'], destination))
-                    conn.execute("INSERT INTO issue_movements(case_id,backend,npu_arch,from_issue_id,to_issue_id,exec_id,actor,source,at) "
-                        "VALUES(?,?,?,?,?,?,'system','verify_transfer',?)", (chip_key[0], target['backend'], chip_key[1],
-                        task['issue_id'], destination, target['exec_id'], now_ms()))
-                    conn.execute("UPDATE issues SET membership_status=CASE WHEN EXISTS(SELECT 1 FROM issue_current c "
-                        "WHERE c.issue_id=issues.issue_id) THEN 'active' ELSE 'empty' END WHERE issue_id IN (?,?)",
-                        (task['issue_id'], destination))
-                result, detail = 'skip', f"→ {destination}"
+            if verification_error_changed(conn, task['issue_id'], target, anchor):
+                result, detail = 'skip', 'verification_error_changed'
 
         if task['baseline_pass'] and result not in ('pass','skip'):
             result = 'fail'

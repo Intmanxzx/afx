@@ -174,7 +174,8 @@ def test_cancel_reverted_retry_restores_previous_verdict(tmp_path):
     detail = w.issue(iid)
     assert detail['rounds'][0]['outcome'] == 'failed' and detail['status'] == 'claimed'
     assert any(e['kind'] == 'cancel_tasks' and e['actor'] == 'dev' for e in detail['events'])
-    assert issues.issue_cases(w.store, iid, role='affected')['cases'][1]['result'] == 'fail'
+    members = issues.issue_cases(w.store, iid, role='affected')['cases']
+    assert next(c for c in members if c['case_key'] == tasks[1]['case_key'])['result'] == 'fail'
 
 
 def test_cancel_never_run_tasks_settles_round_as_invalid(tmp_path):

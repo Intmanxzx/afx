@@ -11,7 +11,7 @@ import { knowledgeDrawer } from "./page-knowledge.js";
 import { reportPanel, assignmentEditor, membershipHistory, operationHistory, retryableMutation, eventHistory, mergeEditor } from "./issue-actions.js";
 
 import {issueClassification, accuracyReason, treatmentChip, issueSummary} from "./issue-summary.js";
-import { roundTaskStatus, roundTaskDetail } from "./round-tasks.js";
+import { caseTable, roundTaskStatus } from "./round-tasks.js";
 
 const STATIONS = [["claimed", "领取"], ["verifying", "验证"], ["regressing", "回归"], ["summarizing", "总结"], ["resolved", "关闭"]];
 function similarLink(issue) {
@@ -200,28 +200,8 @@ function roundPanel(issueId, round, issue) {
   const canOperate = () => !!issue && (isAdmin() || me?.role === 'developer') &&
     round.round_no === issue.round_no && round.outcome !== 'passed' &&
     !['closed','resolved','summarizing'].includes(issue.status);
-  let canRetry = canOperate();
+  let canMark = canOperate();
   const tasks = el("div", {class:"round-tasks", hidden:true});
-  const selected = new Set();
-  const userInputs = [];
-  const userPanel = el('div', {class:'toolbar', hidden:!canRetry || !isAdmin()});
-  if (canRetry && isAdmin()) api('/api/admin/users').then(data => {
-    userPanel.replaceChildren('执行用户', ...data.users.filter(u => u.status === 'active' && ['admin','developer'].includes(u.role)).map(u => {
-      const input = el('input', {type:'checkbox', value:u.user_id, checked:u.user_id === me?.user_id});
-      userInputs.push(input); return el('label', {}, input, ' ' + u.user_id);
-    }));
-  }).catch(err => userPanel.replaceChildren(errorBox(err)));
-  const retry = el("button", {hidden:!canRetry, onclick:async () => {
-    if (!selected.size) { alert("请选择需要补跑的异常任务"); return; }
-    const userIds = userInputs.filter(i => i.checked).map(i => i.value);
-    if (isAdmin() && !userIds.length) { alert('至少选择一个执行用户'); return; }
-    retry.disabled = true;
-    try {
-      await api('/api/issues/' + issueId + '/verify', {method:'POST', body:{request_key:rkey(), round_no:round.round_no, task_ids:[...selected], ...(isAdmin() ? {user_ids:userIds} : {})}});
-      issueDrawer(issueId);
-    } catch (err) { alert(err.message); }
-    finally { retry.disabled = false; }
-  }}, "补跑选中异常（原环境）");
   let loaded = false;
   const loadTasks = async ({refresh = false} = {}) => {
     toggle.disabled = true; toggle.textContent = "加载中…";
@@ -231,27 +211,16 @@ function roundPanel(issueId, round, issue) {
       if (latest) {
         round = latest.rounds.find(r => r.round_no === round.round_no) || round;
         issue = latest;
-        canRetry = canOperate();
-        retry.hidden = !canRetry;
-        userPanel.hidden = !canRetry || !isAdmin();
+        canMark = canOperate();
         heading.replaceChildren(...roundHeading());
         meta.replaceChildren(...roundMeta());
       }
-      const actionable = task => canRetry && ['done','invalid','cancelled'].includes(task.status) && !['pass','skip'].includes(task.result);
-      for (const id of selected) {
-        if (!list.some(task => task.task_id === id && actionable(task))) selected.delete(id);
-      }
-      tasks.replaceChildren(list.length ? el("div", {class:"table-wrap"},
-        el("table", {class:"grid round-task-table"},
-          el("thead", {}, el("tr", {}, ["补跑", "用例", "芯片", "状态", "结果说明"].map(text => el("th", {scope:"col"}, text)))),
-          el("tbody", {}, list.map(task => el("tr", {},
-            el("td", {}, actionable(task)
-              ? el("input", {type:"checkbox", checked:selected.has(task.task_id), "aria-label":"补跑 " + task.case_key, onchange:e => {if(e.target.checked) selected.add(task.task_id); else selected.delete(task.task_id);}}) : "—"),
-            el("td", {}, el("a", {href:"#", class:"mono small", onclick:e => {e.preventDefault(); openCase(task.case_key);}}, task.case_key)),
-            el("td", {class:"small"}, archLabel(task.npu_arch)),
-            el("td", {}, roundTaskStatus(task)), el("td", {class:"small round-task-detail"}, task.case_id && actionable(task)
-              ? assignmentEditor(task.case_id, refreshTasks, task) : roundTaskDetail(task, issueDrawer)))))))
-        : el("div", {class:"empty"}, "暂无任务"));
+      const actionable = task => canMark && ['done','invalid','cancelled'].includes(task.status) && (!['pass','skip'].includes(task.result) || (task.detail === 'verification_error_changed' && !task.target_issue_id));
+      const extra = list.some(task => task.case_id && actionable(task)) ? [
+        ['操作', task => task.case_id && actionable(task) ? assignmentEditor(task.case_id, refreshTasks, task) : null, 'issue-case-actions'],
+      ] : [];
+      tasks.replaceChildren(list.length ? el('div', {class:'table-wrap'}, caseTable(list, {openCase, openIssue:issueDrawer, extra}))
+        : el('div', {class:'empty'}, '暂无任务'));
       loaded = true; tasks.hidden = false;
       toggle.textContent = "收起任务"; toggle.setAttribute("aria-expanded", "true");
     } catch (err) {
@@ -282,7 +251,7 @@ function roundPanel(issueId, round, issue) {
         round.waiting_environment ? [" · ", el("span", {class:"chip warn", "data-tooltip": "这些补跑任务要求在原环境执行，但当前没有能提供该环境的在线客户端；展开任务列表查看差异，可在复测记录中取消。"}, "等待原环境 " + fmt(round.waiting_environment))] : null)];
   const heading = el("div", {class:"round-heading"}, ...roundHeading());
   const meta = el("div", {class:"round-meta small muted"}, ...roundMeta());
-  return el("section", {class:"round-card"}, el("div", {class:"round-header"}, heading, toggle, retry), meta, userPanel, tasks);
+  return el("section", {class:"round-card"}, el("div", {class:"round-header"}, heading, toggle), meta, tasks);
 }
 function evidenceVerdict(c) {
   const verdicts = {pass:["ok", "通过"], fail:["bad", "失败"], skip:["gray", "跳过"], invalid:["warn", "无效"]};
@@ -291,33 +260,26 @@ function evidenceVerdict(c) {
 }
 function caseList(cases, mode = "evidence") {
   const current = mode === "current";
-  const headers = current ? ["用例", "芯片", "后端", "最新执行结果"]
-    : ["用例", "芯片", "后端", "最新执行结果", "历史记录（当时）"];
-  // Failed evidence (e.g. a regression target without AF coverage) can be marked
-  // even though the case currently belongs to no issue.
-  const assignable = c => current || c.result === "fail";
-  const actions = me && cases.some(assignable);
-  if (actions) headers.push("操作");
-  const currentStatus = c => c.head_function_status ? statusChip({backend:c.backend, function_status:c.head_function_status,
-    fail_stage:c.head_fail_stage, accuracy_status:c.head_accuracy_status, accuracy_ref:c.head_accuracy_ref,
-    invalid_reason:c.head_invalid_reason}) : "暂无结果";
+  const assignable = c => current || c.result === 'fail';
+  const extra = [];
+  const currentStatus = c => {
+    if (c.result === 'skip') return roundTaskStatus(c);
+    if (!c.head_function_status) return "暂无结果";
+    return roundTaskStatus({backend:c.backend, function_status:c.head_function_status,
+      fail_stage:c.head_fail_stage, accuracy_status:c.head_accuracy_status, accuracy_ref:c.head_accuracy_ref,
+      invalid_reason:c.head_invalid_reason});
+  };
   const source = c => ({verify:"候选包验证", regress:"候选包回归", fuzz:"普通执行", retest:"普通复测", import:"导入执行"}[c.run_kind] || "历史证据");
-  return el("table", { class: "grid issue-cases" },
-    el("thead", {}, el("tr", {}, headers.map(t => el("th", {}, t)))),
-    el("tbody", {}, cases.map(c => el("tr", {},
-      el("td", {}, el("a", { href: "#", class: "mono small", onclick: e => { e.preventDefault(); openCase(c.case_key); } }, c.case_key)),
-      el("td", {}, archLabel(c.npu_arch)), el("td", {}, label(c.backend)),
-      el("td", {}, el("div", {class:"issue-case-status"}, currentStatus(c)), !current && c.current_issue_id ?
-        el("div", {class:"muted small issue-case-meta"}, el("a", {href:"#", onclick:e => {
-          e.preventDefault(); issueDrawer(c.current_issue_id); }}, "当前问题 " + c.current_issue_id)) : null),
-      ...(actions ? [assignable(c) ? el("td", {class:"issue-case-actions"}, assignmentEditor(c.case_id, issueDrawer, {npu_arch:c.npu_arch})) : el("td")] : []),
-      ...(current ? [] : [el("td", {}, el("details", {},
-        el("summary", {}, "查看历史"),
-        el("div", {class:"muted small issue-case-meta"}, source(c)),
-        el("div", {class:"issue-case-status"}, c.function_status ? statusChip(c) : "暂无结果"),
-        el("div", {class:"issue-case-meta small"}, "当时对本问题的结论：", evidenceVerdict(c)),
-        c.stale ? el("div", {class:"muted small"}, "旧图") : null,
-        c.pick_reason ? el("div", {class:"muted small"}, c.pick_reason) : null))])))));
+  if (!current) extra.push(['历史记录', c => el('details', {}, el('summary', {}, '查看历史'),
+    el('div', {class:'muted small issue-case-meta'}, source(c)),
+    el('div', {class:'issue-case-status'}, c.function_status ? statusChip(c) : '暂无结果'),
+    el('div', {class:'issue-case-meta small'}, '当时对本问题的结论：', evidenceVerdict(c)),
+    c.current_issue_id ? el('a', {href:'#', onclick:e => {e.preventDefault(); issueDrawer(c.current_issue_id);}}, '当前问题 ' + c.current_issue_id) : null,
+    c.stale ? el('div', {class:'muted small'}, '旧图') : null,
+    c.pick_reason ? el('div', {class:'muted small'}, c.pick_reason) : null), 'case-history']);
+  if (me && cases.some(assignable)) extra.push(['操作', c => assignable(c)
+    ? assignmentEditor(c.case_id, issueDrawer, {npu_arch:c.npu_arch}) : null, 'issue-case-actions']);
+  return caseTable(cases, {openCase, openIssue:issueDrawer, result:currentStatus, extra});
 }
 function lazyCaseSection(issueId, scope, title, immediate = false) {
   const content = el("div");

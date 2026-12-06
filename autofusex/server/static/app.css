@@ -186,18 +186,19 @@ table.grid td.batch { border-left: 4px solid transparent; }
 .round-no-autofuse { color: var(--bad); font-weight: 600; }
 .round-meta { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 0 14px 12px; }
 .round-tasks { border-top: 1px solid var(--line); }
-.round-task-table th:first-child { width: 46%; }
-.round-task-table th:nth-child(2), .round-task-table th:nth-child(3) { width: 72px; }
-table.round-task-table td { vertical-align: middle; }
-.round-task-table td:first-child { overflow-wrap: anywhere; }
-.round-task-detail { overflow-wrap: anywhere; min-width: 100px; }
-.round-task-table tbody tr:last-child td { border-bottom: 0; }
-.round-task-table tbody tr:hover { background: var(--panel-2); }
+.case-result-table { min-width: 480px; }
+.case-result-table .case-key { width: 42%; overflow-wrap: anywhere; }
+.case-result-table .case-chip, .case-result-table .case-backend,
+.case-result-table .case-select { width: 1%; white-space: nowrap; }
+.case-result-table .case-result-note { white-space: nowrap; }
+.case-result-table td { vertical-align: middle; }
+.case-result-table tbody tr:last-child td { border-bottom: 0; }
+.case-result-table tbody tr:hover { background: var(--panel-2); }
+.case-executions a { display: inline-block; margin-right: 8px; }
 .round-tasks .error-box { margin: 12px; }
 @media (max-width: 480px) {
   .round-header { padding: 10px 10px 6px; }
   .round-meta { padding: 0 10px 10px; }
-  .round-task-table { min-width: 480px; }
 }
 
 /* drawer */
@@ -528,12 +529,11 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .grid td.accuracy-high { background: #ffbeb5; color: #861c14; font-weight: 600; }
 
 /* Keep the latest case result readable; historical evidence is secondary. */
-.issue-cases .issue-case-status > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.issue-cases .float-tag { margin-left: 0; }
-.issue-cases td:nth-child(2), .issue-cases td:nth-child(3) { white-space: nowrap; }
+.case-result-table .issue-case-status > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.case-result-table .float-tag { margin-left: 0; }
 .issue-case-meta { margin-top: 5px; }
-.issue-cases summary { cursor: pointer; color: var(--muted); white-space: nowrap; }
-.issue-cases details[open] { min-width: 180px; }
+.case-result-table summary { cursor: pointer; color: var(--muted); white-space: nowrap; }
+.case-result-table details[open] { min-width: 180px; }
 
 /* Case assignment editor, shared by the issue table and case detail page. */
 .issue-case-actions { width: 1%; white-space: nowrap; }
