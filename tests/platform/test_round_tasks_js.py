@@ -28,6 +28,20 @@ const archLabel=String,statusChip=()=>'';
   assert.equal(roundTaskStatus({status:'leased',result:null}).children[0],'执行中');
   assert.equal(roundTaskDetail({status:'pending',detail:null,waiting_environment:true,
     environment_diff:[{field:'torch_npu',original:'a',current:'b'}]}).children[0].children[0],'torch_npu: a → b');
+  const noAF = {status:'done', function_status:'unsupported', detail:'no_autofuse_coverage',
+    invalid_reason:'no_autofuse_coverage'};
+  assert.equal(roundTaskStatus({...noAF, result:'fail'}).children[0], '无AF融合');
+  for (const task of [
+    {...noAF, result:'skip', target_issue_id:'HF14846'},
+    {status:'done', result:'skip', detail:'→ MF123; reused skip from task 42'},
+  ]) {
+    const destination = task.target_issue_id || 'MF123';
+    assert.equal(roundTaskStatus(task).children[0], '跳过');
+    const detail = roundTaskDetail(task, id => assert.equal(id, destination));
+    assert.equal(detail.tag, 'a');
+    assert.equal(detail.children[0], '转->' + destination);
+    detail.attrs.onclick({preventDefault() {}});
+  }
   console.log('ok');
 })();
 """
