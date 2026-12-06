@@ -30,13 +30,15 @@ def test_policy_changes_identity():
 
 @pytest.mark.parametrize('dynamic', [False, True])
 def test_a_b_zero_are_canonical_and_old_spellings_are_compatibility_aliases(dynamic):
-    seed = ABSeed.create(17, dynamic=dynamic, targets=['aten.relu.default'])
+    # The compact scheme applies to the frozen default protocol only.
+    seed = ABSeed.create(17, dynamic=dynamic)
     canonical_token = str(seed)
     compatibility_token = seed.identity_token
     old_token = seed.old_short
-    assert canonical_token.startswith('B0' if dynamic else 'A0')
+    assert canonical_token.startswith('B' if dynamic else 'A')
+    assert len(canonical_token) == 27
     assert compatibility_token.startswith('B1-' if dynamic else 'A1-')
-    assert old_token.startswith('B-' if dynamic else 'A-')
+    assert old_token == canonical_token
     assert ABSeed.parse(canonical_token) == seed
     assert ABSeed.parse(compatibility_token) == seed
     assert ABSeed.parse(old_token) == seed
@@ -61,10 +63,18 @@ def test_axis_domains(rank):
         assert len({d % rank for d in axes}) == len(axes) and all(-rank <= d < rank for d in axes)
 
 
-@pytest.mark.parametrize('token', ['A16', 'B16', 'A2-abc', 'A1-!', 'A1-e30'])
+@pytest.mark.parametrize('token', ['A16', 'B16', 'A2-abc', 'A1-!', 'A1-e30', 'a00000000000000000000000000'])
 def test_invalid_seed(token):
     with pytest.raises(ValueError):
         ABSeed.parse(token)
+
+
+def test_compact_boundaries_roundtrip():
+    for dynamic in (False, True):
+        for number in (0, 1, 36 ** 26 - 1):
+            token = str(ABSeed.create(number, dynamic=dynamic))
+            assert len(token) == 27 and token[0] == ('B' if dynamic else 'A')
+            assert ABSeed.parse(token) == ABSeed.create(number, dynamic=dynamic)
 
 
 def test_missing_sampling_field_rejected():

@@ -19,7 +19,7 @@ afx fuzz ab inspect "$seed"
 afx fuzz ab replay "$seed"
 ```
 
-这里 `axes_sign` 的三个候选依次是正轴、负轴和混合轴；示例固定使用负轴，具体轴仍由 seed 抽样。`--dynamic` 生成 B seed；去掉它生成 A seed。不传 `--targets` 时从全部 975 个候选 overload 中抽样，不代表每个图将包含全部算子。复现时保存完整的 `A0…` 或 `B0…` 即可，不需要另存输入张量或参数表；重建时应使用相同版本的生成器和运行时。
+这里 `axes_sign` 的三个候选依次是正轴、负轴和混合轴；示例固定使用负轴，具体轴仍由 seed 抽样。默认配置下，`--dynamic` 生成 `B` 加 26 位大写 Base36 的 27 字符 seed；去掉它生成对应的 `A` seed。不传 `--targets` 时从全部 975 个候选 overload 中抽样，不代表每个图将包含全部算子。传入 targets、sampling、distributions 或非默认 max-attempts 时，为了把配置完整保存在 seed 中，会使用 `A0…`/`B0…` 扩展格式。复现时保存完整 seed 即可，不需要另存输入张量或参数表；重建时应使用相同版本的生成器和运行时。
 
 测试报告将通过、非有限结果、运行时不可用和其他失败分别统计。全目录逐 op 运行结果和随机多算子图结果是两种不同证据；CPU eager/Inductor 结果都不是 NPU/ASCIR 验证。
 

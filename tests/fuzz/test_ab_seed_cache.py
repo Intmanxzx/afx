@@ -42,7 +42,7 @@ def test_old_case_envelope_roundtrips_to_public_seed_with_stable_id():
     from autofusex.workloads.fuzz.nnsmith.v3.case_spec import decode, encode
     for dynamic in (False, True):
         seed = ABSeed.create(5, dynamic=dynamic)
-        old_token = seed.identity_token
+        old_token = ('B1-' if dynamic else 'A1-') + base64.urlsafe_b64encode(seed.payload.encode()).decode().rstrip('=')
         old = json.dumps(dict(dialect='nnsmith-aten/ab', version=1, seed=old_token),
                          sort_keys=True, separators=(',', ':'))
         spec = decode(old)

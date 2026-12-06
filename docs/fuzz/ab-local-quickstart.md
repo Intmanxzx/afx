@@ -17,7 +17,7 @@ python -m afx fuzz ab inspect "$seed"
 python -m afx fuzz ab replay "$seed"
 ```
 
-- 不加 `--dynamic` 得到静态 `A0…`，加上得到动态 `B0…`。请保存**完整字符串**，单独的整数 17 不包含采样配置。回放无须另存参数、张量或图，也无须再传生成选项。做字节级比较时请使用匹配的生成器、依赖和运行环境。
+- 默认配置下，不加 `--dynamic` 得到静态 `A` + 26 位大写 Base36（27 字符），加上得到动态 `B` + 26 位大写 Base36。指定 targets、sampling、distributions 或非默认 max-attempts 时，会得到自包含的 `A0…`/`B0…` 扩展 seed。请保存**完整字符串**，单独的整数 17 不包含采样配置。回放无须另存参数、张量或图，也无须再传生成选项。做字节级比较时请使用相同版本的生成器和运行时。
 - 本例在同一张图上执行 3 组 shape。`keepdim` 的候选为 false/true，权重 [0,1] 强制取 true；`axes` 的边界加权策略偏向选一个轴或全部轴。每个调用的合法范围取决于 schema、算子族和实际输入。
 - `dtype_mode=all` 从模型定义的合法 dtype 域抽样，不表示每个 dtype 在本机都有 kernel。
 

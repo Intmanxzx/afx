@@ -81,8 +81,10 @@ of these eager runs validate Inductor or ASCIR. Nothing was uploaded.
 
 - E/F encoding and generation remain frozen. Do not add fields to legacy
   SamplingConfig or change its asdict representation.
-- New static/dynamic protocols use A0/B0 respectively. The canonical experimental
-  codec emits A0/B0 followed by canonical JSON encoded as base64url. A1-/B1-
+- New static/dynamic protocols use A/B respectively. The frozen default profile
+  emits A/B followed by 26 uppercase Base36 digits (27 characters total). Any
+  non-default profile uses the self-contained A0/B0 extension, with the older
+  A-/B- and A1-/B1-
   are compatibility aliases for the earlier spelling of the same protocol;
   they are accepted on input but never emitted for newly created seeds. Both
   spellings identify the same random streams and case IDs. The payload carries
@@ -127,8 +129,8 @@ Use the feature branch and the matching nnsmith source tree (stateful module
 and composition changes are not available in the released 0.1.2.post1 wheel):
 
     afx fuzz ab seed --random-seed 7 --targets aten.relu.default
-    afx fuzz ab inspect <A0-or-B0-seed>
-    afx fuzz ab replay <A0-or-B0-seed> --compile inductor
+    afx fuzz ab inspect <A/B-or-extension-seed>
+    afx fuzz ab replay <A/B-or-extension-seed> --compile inductor
 
 Alternatively, in a disposable environment with the runtime dependencies
 already installed, build both feature-branch wheels locally. Run the wheels
