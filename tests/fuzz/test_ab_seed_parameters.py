@@ -29,15 +29,19 @@ def test_policy_changes_identity():
 
 
 @pytest.mark.parametrize('dynamic', [False, True])
-def test_a_b_are_canonical_and_a1_b1_are_compatibility_aliases(dynamic):
+def test_a_b_zero_are_canonical_and_old_spellings_are_compatibility_aliases(dynamic):
     seed = ABSeed.create(17, dynamic=dynamic, targets=['aten.relu.default'])
     canonical_token = str(seed)
     compatibility_token = seed.identity_token
-    assert canonical_token.startswith('B-' if dynamic else 'A-')
+    old_token = seed.old_short
+    assert canonical_token.startswith('B0-' if dynamic else 'A0-')
     assert compatibility_token.startswith('B1-' if dynamic else 'A1-')
+    assert old_token.startswith('B-' if dynamic else 'A-')
     assert ABSeed.parse(canonical_token) == seed
     assert ABSeed.parse(compatibility_token) == seed
+    assert ABSeed.parse(old_token) == seed
     assert ABSeed.parse(compatibility_token).rng('node/axis').random() == seed.rng('node/axis').random()
+    assert ABSeed.parse(old_token).rng('node/axis').random() == seed.rng('node/axis').random()
 
 
 def test_independent_streams():

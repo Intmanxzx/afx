@@ -71,12 +71,23 @@ class ABSeed:
     @cached_property
     def short(self):
         payload = base64.urlsafe_b64encode(self.payload.encode()).decode().rstrip('=')
-        return ('B' if self.dynamic else 'A') + '-' + payload
+        # 0 is the public A/B spelling.  The protocol version remains in the
+        # payload; the digit is deliberately a type marker, not a version.
+        return ('B' if self.dynamic else 'A') + '0-' + payload
 
     @cached_property
     def identity_token(self):
-        """Stable protocol-1 hash input used by archived case IDs and RNGs."""
-        return self.short[0] + '1' + self.short[1:]
+        """Stable protocol-1 hash input used by archived IDs and RNGs.
+
+        Keep the A1/B1 identity so seeds emitted before the A0/B0 spelling
+        change retain their random streams and case IDs.
+        """
+        return self.short[0] + '1' + self.short[2:]
+
+    @cached_property
+    def old_short(self):
+        """The first public A/B spelling, accepted but never emitted."""
+        return self.short[0] + '-' + self.short[3:]
 
     def __str__(self):
         return self.short
@@ -85,7 +96,7 @@ class ABSeed:
     def parse(cls, token):
         if isinstance(token, cls):
             return token
-        if not isinstance(token, str) or len(token) > 3 + (MAX_PAYLOAD_BYTES + 2) // 3 * 4 or not re.fullmatch(r'[AB]1?-[A-Za-z0-9_-]+', token):
+        if not isinstance(token, str) or len(token) > 4 + (MAX_PAYLOAD_BYTES + 2) // 3 * 4 or not re.fullmatch(r'[AB](?:0|1)?-[A-Za-z0-9_-]+', token):
             raise ValueError('invalid A/B seed')
         encoded = token.split('-', 1)[1]
         try:
@@ -93,7 +104,7 @@ class ABSeed:
             result = cls(token[0] == 'B', raw.decode('utf-8'))
         except (ValueError, TypeError, KeyError, UnicodeError) as exc:
             raise ValueError('invalid A/B seed payload') from exc
-        if token not in (result.short, result.identity_token):
+        if token not in (result.short, result.identity_token, result.old_short):
             raise ValueError('noncanonical A/B encoding')
         return result
 
