@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from autofusex.server import db
 from autofusex.server.auth import Principal
+from autofusex.server.case_result_order import case_result_rank
 from autofusex.server.store import Store
 from autofusex.server.issues import IssueError
 
@@ -23,7 +24,7 @@ def round_tasks(store: Store, issue_id: str, round_no: int) -> list:
         "JOIN executions result ON result.exec_id=x.exec_id "
         "WHERE x.task_id=t.task_id AND result.backend=t.required_backend ORDER BY x.exec_id DESC LIMIT 1) "
         "WHERE t.issue_id=? AND t.round_no=? "
-        "ORDER BY t.task_id", (issue_id, round_no))]
+        f"ORDER BY {case_result_rank('t.result', status='t.status')}, t.task_id", (issue_id, round_no))]
     return environment_wait.annotate(conn, tasks)
 
 
@@ -72,11 +73,14 @@ def _retest_executions(conn, tasks: list[dict]) -> None:
     for task in tasks:
         task["executions"] = []
     for row in db.fetch_all(conn, 'retests.executions',
-        f"SELECT x.task_id, e.exec_uuid, e.backend FROM retest_task_execs x "
+        f"SELECT x.task_id, e.exec_uuid, e.backend, e.function_status, e.fail_stage, "
+        "e.accuracy_status, e.accuracy_ref, e.invalid_reason FROM retest_task_execs x "
         f"JOIN executions e ON e.exec_id=x.exec_id WHERE x.task_id IN ({marks}) "
         "ORDER BY x.task_id, e.exec_id", tuple(by_task)):
-        by_task[row["task_id"]]["executions"].append(
-            {"exec_uuid": row["exec_uuid"], "backend": row["backend"]})
+        task = by_task[row["task_id"]]
+        task["executions"].append({"exec_uuid": row["exec_uuid"], "backend": row["backend"]})
+        if row["backend"] == task["backend"]:
+            task.update({key: row[key] for key in ('function_status', 'fail_stage', 'accuracy_status', 'accuracy_ref', 'invalid_reason')})
 
 
 def list_manual(store: Store, principal: Principal, limit: int = 50) -> list:
@@ -183,9 +187,11 @@ def list_manual_batch(store: Store, principal: Principal, batch: str, page: int 
         pages = max(1, (result["tasks"] + limit - 1) // limit)
         page = min(page, pages)
         items = [dict(task) for task in db.fetch_all(conn, 'retests.batch_tasks',
-            "SELECT t.task_id, c.case_key, c.case_source, c.external_ref, t.backends, t.npu_arch, t.status, t.result, t.detail, t.assigned_user "
+            "SELECT t.task_id, c.case_key, c.case_source, c.external_ref, t.backends, t.required_backend AS backend, "
+            "t.npu_arch, t.status, t.result, t.detail, t.assigned_user "
             "FROM retest_tasks t JOIN cases c ON c.case_id=t.case_id "
-            "WHERE t.requested_by=? AND t.batch=? ORDER BY t.task_id LIMIT ? OFFSET ?", (requested_by, batch, limit, (page - 1) * limit))]
+            f"WHERE t.requested_by=? AND t.batch=? ORDER BY {case_result_rank('t.result', status='t.status')}, "
+            "t.task_id LIMIT ? OFFSET ?", (requested_by, batch, limit, (page - 1) * limit))]
         _retest_executions(conn, items)
         result.update(page=page, page_size=limit, pages=pages, items=items,
                       assignments=[dict(assignment) for assignment in db.fetch_all(conn, 'retests.task_assignments',

@@ -106,7 +106,7 @@ def test_receipt_keeps_submitted_scope_after_legacy_changes(env, status, accurac
     ], key='verify-upload', run='verify-run', kind='verify'))
     with store.write() as conn:
         execution = conn.execute("SELECT * FROM executions WHERE exec_uuid='receipt-mlir-002'").fetchone()
-        assert issues.reconcile(conn, execution, source_id=original) == original
+        assert not issues.verification_error_changed(conn, original, execution)
         assert conn.execute("SELECT result FROM issue_cases WHERE issue_id=?", (original,)).fetchone()[0] == 'fail'
 
 

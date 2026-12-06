@@ -5,7 +5,7 @@ import subprocess
 import pytest
 
 
-def test_round_retry_owner_permissions_and_request():
+def test_round_marking_permissions_and_inline_refresh():
     node = shutil.which('node')
     if not node:
         pytest.skip('node unavailable')
@@ -22,10 +22,11 @@ const all = n => n instanceof E ? [n,...n.children.flatMap(all)] : [];
 let me, calls=[];
 const isAdmin = () => me?.role === 'admin';
 const fmt=String,archLabel=String,rkey=()=> 'retry-test',issueDrawer=()=>{},alert=()=>{};
-const roundTaskStatus=t=>t.result,roundTaskDetail=t=>t.target_issue_id || '';
+const openCase=()=>{};
+const caseTable=(rows,{extra})=>el('table',{},rows.map(row=>el('tr',{},row.result,row.target_issue_id,...extra.map(([,render])=>render(row)))));
 const assignmentEditor=(id,done)=>el('button',{onclick:done},'标记问题');
 const tasks=[{task_id:1,case_key:'pass',status:'done',result:'pass'},
-  {task_id:2,case_key:'abnormal',status:'invalid',result:'invalid'}];
+  {task_id:2,case_id:2,case_key:'abnormal',status:'invalid',result:'invalid'}];
 let latest;
 const api=async (path, options)=> {
   calls.push({path,options});
@@ -52,18 +53,10 @@ const api=async (path, options)=> {
     me=user;
     const panel=roundPanel('MF1',{...round,...rpatch},{...issue,...patch});
     await Promise.resolve();
-    const nodes=all(panel),retry=nodes.find(n=>n.tag==='button' && n.children.includes('补跑选中异常（原环境）'));
-    assert.equal(retry.attrs.hidden,!allowed);
-    await nodes.find(n=>n.tag==='button' && n.children.includes('查看任务')).attrs.onclick();
-    const boxes=all(panel).filter(n=>n.tag==='input' && n.attrs['aria-label']);
-    assert.equal(boxes.length,allowed ? 1 : 0);
-    if (allowed) {
-      boxes[0].attrs.onchange({target:{checked:true}});
-      await retry.attrs.onclick();
-      const request=calls.at(-1);
-      assert.equal(request.path,'/api/issues/MF1/verify');
-      assert.deepEqual(request.options.body,{request_key:'retry-test',round_no:2,task_ids:[2],...(user?.role === 'admin' ? {user_ids:['admin']} : {})});
-    }
+    const toggle=all(panel).find(n=>n.attrs.class==='round-toggle');
+    await toggle.attrs.onclick();
+    assert.equal(all(panel).filter(n=>n.children.includes('标记问题')).length, allowed ? 1 : 0);
+    assert.ok(!all(panel).some(n=>n.tag==='input'));
   }
   me={user_id:'owner',role:'developer'};
   tasks[1].case_id=2;
@@ -77,7 +70,7 @@ const api=async (path, options)=> {
   assert.equal(toggle.attrs['aria-expanded'],'true');
   assert.equal(toggle.textContent,'收起任务');
   assert.equal(all(panel).find(n=>n.attrs.class==='round-tasks').hidden,false);
-  assert.ok(all(panel).some(n=>n.tag==='td' && n.children.includes('HF14846')));
+  assert.ok(all(panel).some(n=>n.tag==='tr' && n.children.includes('HF14846')));
   assert.ok(all(panel).some(n=>n.attrs.class==='chip ok' && n.children.includes('通过')));
   assert.ok(!all(panel).some(n=>n.children.includes('标记问题')));
 })().catch(e=>{console.error(e);process.exitCode=1;});

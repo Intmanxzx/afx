@@ -59,7 +59,7 @@ def test_historically_passing_target_requires_pass(tmp_path, kind, outcome):
             role = 'affected' if kind == 'verify' else 'regression'
             assert issues.issue_cases(w.store, iid, role=role)['cases'][0]['result'] == 'fail'
     if expected == 'skip':
-        assert result['detail'].startswith('→ ') and result['detail'][2:] != iid
+        assert result['detail'] == 'verification_error_changed'
 
 
 @pytest.mark.parametrize('kind', ['verify', 'regress'])
@@ -70,7 +70,7 @@ def test_previously_failing_target_can_transfer(tmp_path, kind):
     result = retests.complete(w.store, w.client, task['task_id'], dict(request_key=w.key(),
         lease_id=task['lease_id'], installed=INSTALLED, exec_uuids=['new-error']))
     if kind == 'verify':
-        assert result['result'] == 'skip' and result['detail'].startswith('→ ')
+        assert result['result'] == 'skip' and result['detail'] == 'verification_error_changed'
         assert w.issue(iid)['rounds'][0]['outcome'] == 'passed'
     else:
         assert result['result'] == 'fail' and not result['detail'].startswith('→ ')

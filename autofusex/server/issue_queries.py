@@ -6,6 +6,7 @@ existing callers, including reads within an active write transaction.
 from __future__ import annotations
 
 from autofusex.server import db
+from autofusex.server.case_result_order import case_result_rank
 from autofusex.server.store import Store
 from autofusex.server.issues import IssueError, _display_issue, REPRO_LIMIT
 
@@ -285,13 +286,13 @@ def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='
             "WHERE latest.case_id=c.case_id AND latest.case_revision=c.case_revision "
             "AND latest.backend=ic.backend AND latest.npu_arch=ic.npu_arch "
             "ORDER BY latest.created_at DESC,latest.exec_id DESC LIMIT 1) "
-            "WHERE ic.issue_id=? ORDER BY ic.case_id,ic.npu_arch,ic.backend LIMIT ? OFFSET ?",
+            f"WHERE ic.issue_id=? ORDER BY {case_result_rank('NULL', execution='he')}, "
+            "ic.case_id,ic.npu_arch,ic.backend LIMIT ? OFFSET ?",
             (issue_id, limit, offset))
         return dict(cases=[dict(r) for r in rows], next_cursor=offset+limit if len(rows)==limit else None)
     history = " AND (cur.issue_id IS NULL OR cur.issue_id<>ic.issue_id)" if scope == 'history' else ''
     rows = db.fetch_all(store.reader(), 'issues.history_cases',
-        "SELECT (SELECT t.task_id FROM retest_tasks t WHERE t.issue_id=ic.issue_id AND t.round_no=ic.round_no "
-        "AND t.case_id=ic.case_id AND t.npu_arch=ic.npu_arch AND t.required_backend=ic.backend ORDER BY t.task_id DESC LIMIT 1) AS task_id, "
+        "SELECT task.task_id,task.detail,tr.target_issue_id, "
         "ic.case_id,c.case_key,ic.npu_arch,ic.backend,ic.pick_reason,ic.stale,ic.round_no,ic.result,ic.added_at, "
         "e.function_status,e.fail_stage,e.accuracy_status,e.accuracy_ref,e.invalid_reason,e.exec_uuid,e.run_kind, "
         "cur.issue_id AS current_issue_id,COALESCE(cur.issue_id=ic.issue_id,0) AS is_current, "
@@ -299,13 +300,18 @@ def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='
         "he.accuracy_status AS head_accuracy_status,he.accuracy_ref AS head_accuracy_ref,he.invalid_reason AS head_invalid_reason, "
         "he.exec_uuid AS head_exec_uuid,he.run_kind AS head_run_kind "
         "FROM issue_cases ic JOIN cases c USING(case_id) LEFT JOIN executions e ON e.exec_id=ic.last_exec_id "
+        "LEFT JOIN retest_tasks task ON task.task_id=(SELECT t.task_id FROM retest_tasks t WHERE t.issue_id=ic.issue_id "
+        "AND t.round_no=ic.round_no AND t.case_id=ic.case_id AND t.npu_arch=ic.npu_arch "
+        "AND t.required_backend=ic.backend ORDER BY t.task_id DESC LIMIT 1) "
+        "LEFT JOIN round_transfers tr ON tr.task_id=task.task_id "
         "LEFT JOIN issue_current cur ON cur.case_id=ic.case_id AND cur.npu_arch=ic.npu_arch "
         "LEFT JOIN executions he ON he.exec_id=(SELECT latest.exec_id FROM executions latest "
         "WHERE latest.case_id=c.case_id AND latest.case_revision=c.case_revision "
         "AND latest.backend=ic.backend AND latest.npu_arch=ic.npu_arch "
         "ORDER BY latest.created_at DESC,latest.exec_id DESC LIMIT 1) "
         "WHERE ic.issue_id=? AND ic.role=? " + history +
-        "ORDER BY ic.case_id,ic.npu_arch,ic.backend LIMIT ? OFFSET ?", (issue_id, role, limit, offset))
+        f"ORDER BY {case_result_rank('ic.result', execution='he')}, "
+        "ic.case_id,ic.npu_arch,ic.backend LIMIT ? OFFSET ?", (issue_id, role, limit, offset))
     return dict(cases=[dict(r) for r in rows], next_cursor=offset+limit if len(rows)==limit else None)
 
 

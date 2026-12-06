@@ -15,7 +15,7 @@ def test_round_task_status_reports_waiting_environment():
 import assert from 'node:assert/strict';
 class E { constructor(tag, attrs, ...children) { this.tag=tag;this.attrs=attrs || {};this.children=children.flat(Infinity).filter(v=>v!=null); } }
 const el=(tag,attrs,...children)=>new E(tag,attrs,children);
-const archLabel=String,statusChip=()=>'';
+const archLabel=String,statusChip=t=>t.function_status+'/'+t.accuracy_ref;
 """ + re.sub(r'^import [^\n]*from "[^"]+";\n', '', source, flags=re.M) + r"""
 (async()=>{
   const waiting=roundTaskStatus({status:'pending',result:null,retry_environment_key:'abcdef1234567890',waiting_environment:true,
@@ -26,11 +26,13 @@ const archLabel=String,statusChip=()=>'';
   assert.match(waiting.attrs['data-tooltip'],/torch_npu: a → b/);
   assert.equal(roundTaskStatus({status:'pending',result:null}).children[0],'待执行');
   assert.equal(roundTaskStatus({status:'leased',result:null}).children[0],'执行中');
-  assert.equal(roundTaskDetail({status:'pending',detail:null,waiting_environment:true,
-    environment_diff:[{field:'torch_npu',original:'a',current:'b'}]}).children[0].children[0],'torch_npu: a → b');
+  const pass = {status:'done', result:'pass', function_status:'pass', accuracy_ref:'eager-npu'};
+  assert.equal(roundTaskDetail(pass), null);
+  assert.equal(roundTaskStatus(pass), 'pass/eager-npu');
   const noAF = {status:'done', function_status:'unsupported', detail:'no_autofuse_coverage',
     invalid_reason:'no_autofuse_coverage'};
   assert.equal(roundTaskStatus({...noAF, result:'fail'}).children[0], '无AF融合');
+  assert.equal(roundTaskDetail({result:'skip', detail:'verification_error_changed'}).children[0], '原错误已消失');
   for (const task of [
     {...noAF, result:'skip', target_issue_id:'HF14846'},
     {status:'done', result:'skip', detail:'→ MF123; reused skip from task 42'},
@@ -39,7 +41,7 @@ const archLabel=String,statusChip=()=>'';
     assert.equal(roundTaskStatus(task).children[0], '跳过');
     const detail = roundTaskDetail(task, id => assert.equal(id, destination));
     assert.equal(detail.tag, 'a');
-    assert.equal(detail.children[0], '转->' + destination);
+    assert.equal(detail.children[0], (task.target_issue_id ? '转->' : '当时匹配 ') + destination);
     detail.attrs.onclick({preventDefault() {}});
   }
   console.log('ok');

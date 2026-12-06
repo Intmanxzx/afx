@@ -194,6 +194,20 @@ def test_bulk_over_old_limits_and_bounded_listing(tmp_path):
     assert regression.add_pins(w.store, w.admin, dict(request_key='pins', scope='global', case_keys=keys))['pinned'] == 601
 
 
+def test_batch_result_order_is_applied_before_pagination(tmp_path):
+    w = World(tmp_path)
+    w.upload([item(f'ordered-{i}', i) for i in range(1, 6)])
+    retests.create_manual(w.store, w.admin, dict(request_key='ordered', case_keys=[seed(i) for i in range(1, 6)],
+        backends=['af-mlir'], user_ids=['dev']))
+    with w.store.write() as conn:
+        task_ids = [row[0] for row in conn.execute('SELECT task_id FROM retest_tasks ORDER BY task_id')]
+        conn.executemany("UPDATE retest_tasks SET status='done',result=? WHERE task_id=?",
+                         zip(['pass', 'skip', 'pass', 'fail'], task_ids))
+    batches = [retests.list_manual_batch(w.store, w.admin, 'ordered', page=page, limit=2) for page in (1, 2, 3)]
+    assert [[t['result'] for t in batch['items']] for batch in batches] == [['fail', 'skip'], [None, 'pass'], ['pass']]
+    assert [t['task_id'] for batch in batches for t in batch['items']] == [task_ids[i] for i in (3, 1, 4, 0, 2)]
+
+
 def test_http_bulk_selection_and_assignment(tmp_path):
     from fastapi.testclient import TestClient
     from autofusex.server.server import create_app

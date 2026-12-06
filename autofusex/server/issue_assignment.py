@@ -84,6 +84,8 @@ def assign(store, principal, case_id, body):
             if task is None or body.get('target_issue_id') == task['issue_id']:
                 raise issues.IssueError('conflict', 'select an unresolved target in the current round and a different issue', 409)
             owner = next(iter(members), {})
+            if owner.get('issue_id') not in (None, task['issue_id']):
+                raise issues.IssueError('conflict', 'case already belongs to another issue', 409)
             evidence = db.fetch_one(conn, 'issue_assignment.task_evidence',
                 'SELECT MAX(x.exec_id) FROM retest_task_execs x JOIN executions e USING(exec_id) '
                 'WHERE x.task_id=? AND e.backend=?', (task['task_id'], task['required_backend']))[0]
@@ -126,50 +128,122 @@ def assign(store, principal, case_id, body):
                  'manual', title, title, stamp, stamp, stamp, kind, 'mlir' if kind.startswith('M') else 'general'))
             target_id = kind + str(cursor.lastrowid)
             conn.execute('UPDATE issues SET issue_id=?,pair_no=? WHERE issue_no=?', (target_id, cursor.lastrowid, cursor.lastrowid))
-        conn.execute('INSERT INTO issue_operations(operation_id,actor,kind,target_issue_id,reason,at) VALUES(?,?,?,?,?,?)',
-                     (operation_id, principal.user_id, 'case_move', target_id, body.get('reason', ''), stamp))
+        conn.execute('INSERT INTO issue_operations(operation_id,actor,kind,source_issue_id,target_issue_id,reason,at) VALUES(?,?,?,?,?,?,?)',
+                     (operation_id, principal.user_id, 'mark_problem' if task else 'case_move', task['issue_id'] if task else None, target_id, body.get('reason', ''), stamp))
         if not body.get('target_issue_id') and body.get('report'):
             issue_reports.append_report(conn, target_id, body['report'], principal.user_id, operation_id)
-        changed = 0
-        for member in members:
-            exec_id = member['exec_id']
-            conn.execute('INSERT INTO issue_manual_assignments VALUES(?,?,?,?,?) '
-                         'ON CONFLICT(case_id,npu_arch) DO UPDATE SET backend=excluded.backend,exec_id=excluded.exec_id,issue_id=excluded.issue_id',
-                         (case_id, member['backend'], member['npu_arch'], exec_id, target_id))
-            evidence_exec_id = member.get('evidence_exec_id') or exec_id
-            conn.execute("INSERT INTO issue_cases(issue_id,case_id,role,npu_arch,backend,case_revision,first_exec_id,last_exec_id,added_at) "
-                "VALUES(?,?,'affected',?,?,?,?,?,?) ON CONFLICT(issue_id,role,case_id,npu_arch,backend) "
-                "DO UPDATE SET case_revision=excluded.case_revision,last_exec_id=excluded.last_exec_id,stale=0", (target_id, case_id, member['npu_arch'], member['backend'],
-                  case['case_revision'], evidence_exec_id, evidence_exec_id, stamp))
-            conn.execute('INSERT INTO issue_current(case_id,backend,npu_arch,issue_id,exec_id) VALUES(?,?,?,?,?) '
-                         'ON CONFLICT(case_id,npu_arch) DO UPDATE SET backend=excluded.backend,issue_id=excluded.issue_id,exec_id=excluded.exec_id',
-                         (case_id, member['backend'], member['npu_arch'], target_id, exec_id))
-            if member['issue_id'] == target_id:
-                continue
-            conn.execute('INSERT INTO issue_movements(operation_id,case_id,backend,npu_arch,from_issue_id,to_issue_id,exec_id,actor,source,at) '
-                'VALUES(?,?,?,?,?,?,?,?,?,?)', (operation_id, case_id, member['backend'], member['npu_arch'], member['issue_id'],
-                  target_id, member['exec_id'], principal.user_id, 'manual', stamp))
-            changed += 1
-        sources = {m['issue_id'] for m in members if m['issue_id']} - {target_id}
-        for identity in sources | {target_id}:
-            conn.execute("UPDATE issues SET membership_status=CASE WHEN duplicate_of IS NOT NULL THEN 'merged' "
-                "WHEN EXISTS(SELECT 1 FROM issue_current WHERE issue_id=?) THEN 'active' ELSE 'empty' END, "
-                "case_count=(SELECT COUNT(DISTINCT case_id) FROM issue_cases WHERE issue_id=? AND role='affected'),updated_at=? WHERE issue_id=?",
-                (identity, identity, stamp, identity))
-        for identity in sources:
-            issues.close_unclaimed_empty(conn, identity)
         if task:
             from autofusex.server.retests import _maybe_finish
             conn.execute('INSERT INTO round_transfers VALUES(?,?,?,?,?)',
                          (task['task_id'], target_id, principal.user_id, task['result'], task['detail']))
-            conn.execute("UPDATE retest_tasks SET status='done',result='skip' WHERE task_id=?", (task['task_id'],))
+            conn.execute("UPDATE retest_tasks SET status='done',result='skip',detail='pending_issue_assignment' WHERE task_id=?", (task['task_id'],))
             conn.execute("UPDATE issue_cases SET result='skip',pick_reason='transferred' WHERE issue_id=? AND round_no=? AND role=? AND case_id=? AND npu_arch=? AND backend=?",
                          (task['issue_id'], task['round_no'], 'regression' if task['kind']=='regress' else 'affected', case_id, task['npu_arch'], task['required_backend']))
             conn.execute('UPDATE issue_rounds SET finished_at=NULL,outcome=NULL WHERE issue_id=? AND round_no=?',
                          (task['issue_id'], task['round_no']))
             _maybe_finish(conn, task['issue_id'], task['round_no'])
+            return dict(case_id=case_id, issue_id=target_id, operation_id=operation_id, moved_memberships=0)
+        changed = move_members(conn, case_id, case['case_revision'], members, target_id, operation_id, principal.user_id, stamp)
         return dict(case_id=case_id, issue_id=target_id, operation_id=operation_id, moved_memberships=changed)
     return issues.idempotent(store, principal, 'assign:' + str(case_id), request_key, body, action)
+
+
+def move_members(conn, case_id, revision, members, target_id, operation_id, actor, stamp, *, movement_source='manual'):
+    changed = 0
+    for member in members:
+        exec_id = member['exec_id']
+        conn.execute('INSERT INTO issue_manual_assignments VALUES(?,?,?,?,?) '
+                     'ON CONFLICT(case_id,npu_arch) DO UPDATE SET backend=excluded.backend,exec_id=excluded.exec_id,issue_id=excluded.issue_id',
+                     (case_id, member['backend'], member['npu_arch'], exec_id, target_id))
+        evidence_exec_id = member.get('evidence_exec_id') or exec_id
+        conn.execute("INSERT INTO issue_cases(issue_id,case_id,role,npu_arch,backend,case_revision,first_exec_id,last_exec_id,added_at) "
+            "VALUES(?,?,'affected',?,?,?,?,?,?) ON CONFLICT(issue_id,role,case_id,npu_arch,backend) "
+            "DO UPDATE SET case_revision=excluded.case_revision,last_exec_id=excluded.last_exec_id,stale=0", (target_id, case_id, member['npu_arch'], member['backend'],
+              revision, evidence_exec_id, evidence_exec_id, stamp))
+        conn.execute('INSERT INTO issue_current(case_id,backend,npu_arch,issue_id,exec_id) VALUES(?,?,?,?,?) '
+                     'ON CONFLICT(case_id,npu_arch) DO UPDATE SET backend=excluded.backend,issue_id=excluded.issue_id,exec_id=excluded.exec_id',
+                     (case_id, member['backend'], member['npu_arch'], target_id, exec_id))
+        if member['issue_id'] == target_id:
+            continue
+        conn.execute('INSERT INTO issue_movements(operation_id,case_id,backend,npu_arch,from_issue_id,to_issue_id,exec_id,actor,source,at) '
+            'VALUES(?,?,?,?,?,?,?,?,?,?)', (operation_id, case_id, member['backend'], member['npu_arch'], member['issue_id'],
+              target_id, evidence_exec_id, actor, movement_source, stamp))
+        changed += 1
+    sources = {m['issue_id'] for m in members if m['issue_id']} - {target_id}
+    for identity in sources | {target_id}:
+        conn.execute("UPDATE issues SET membership_status=CASE WHEN duplicate_of IS NOT NULL THEN 'merged' "
+            "WHEN EXISTS(SELECT 1 FROM issue_current WHERE issue_id=?) THEN 'active' ELSE 'empty' END, "
+            "case_count=(SELECT COUNT(DISTINCT case_id) FROM issue_cases WHERE issue_id=? AND role='affected'),updated_at=? WHERE issue_id=?",
+            (identity, identity, stamp, identity))
+    for identity in sources:
+        issues.close_unclaimed_empty(conn, identity)
+    return changed
+
+
+def finalize_skips(conn, source, actor):
+    """Apply the latest valid case/chip decision in the closing transaction."""
+    rows = db.fetch_all(conn, 'issue_assignment.final_skips',
+        "WITH decisions AS (SELECT t.*,ROW_NUMBER() OVER(PARTITION BY t.case_id,t.npu_arch "
+        "ORDER BY t.round_no DESC,t.task_id DESC) AS position FROM retest_tasks t JOIN cases c USING(case_id) "
+        "WHERE t.issue_id=? AND t.case_revision=c.case_revision AND t.status='done' AND t.result IN ('pass','fail','skip')) "
+        "SELECT t.*,x.target_issue_id,cur.issue_id AS owner FROM decisions t "
+        "LEFT JOIN round_transfers x USING(task_id) LEFT JOIN issue_current cur USING(case_id,npu_arch) "
+        "WHERE position=1 AND result='skip' AND (detail IN ('pending_issue_assignment','verification_error_changed') OR detail LIKE '→ %') "
+        "AND (cur.issue_id=? OR (cur.issue_id IS NULL AND detail='pending_issue_assignment' "
+        "AND NOT EXISTS(SELECT 1 FROM issue_movements m WHERE m.case_id=t.case_id AND m.npu_arch=t.npu_arch AND m.at>t.finished_at)))",
+        (source, source))
+    cfg = issues.config(conn)
+    for task in rows:
+        key = task['case_id'], task['npu_arch']
+        executions = db.fetch_all(conn, 'issue_assignment.close_executions',
+            'SELECT e.* FROM retest_task_execs x JOIN executions e USING(exec_id) WHERE x.task_id=? ORDER BY e.exec_id',
+            (task['task_id'],))
+        results = {row['backend']: row for row in executions}
+        evidence = results.get(task['required_backend'])
+        head = db.fetch_one(conn, 'issue_assignment.close_head',
+            'SELECT e.* FROM execution_heads h JOIN executions e USING(exec_id) WHERE h.case_id=? AND h.npu_arch=? '
+            'AND h.backend=? AND e.case_revision=?', (*key, task['required_backend'], task['case_revision']))
+        newer_head = head is not None and evidence is not None and (head['created_at'], head['exec_id']) > (evidence['created_at'], evidence['exec_id'])
+        if newer_head or evidence is None:
+            evidence = head
+        if evidence is None:
+            continue
+        target = task['target_issue_id']
+        stamp = now_ms()
+        if issues.accuracy_pass(evidence) and newer_head:
+            target = None
+            if task['owner']:
+                conn.execute('DELETE FROM issue_current WHERE case_id=? AND npu_arch=? AND issue_id=?', (*key, source))
+                conn.execute('DELETE FROM issue_manual_assignments WHERE case_id=? AND npu_arch=? AND issue_id=?', (*key, source))
+                conn.execute('INSERT INTO issue_movements(case_id,npu_arch,backend,from_issue_id,exec_id,actor,source,at) '
+                             "VALUES(?,?,?,?,?,?,'issue_closed',?)", (*key, task['required_backend'], source, evidence['exec_id'], actor, stamp))
+        else:
+            if target is None:
+                traits = issues.case_traits(conn, key[0])
+                dimension, signature, summary, _ = issues._classify_execution(conn, evidence, results.get(cfg['anchor']), cfg, traits)
+                if not signature:
+                    continue
+                target = issues._attach(conn, dimension, evidence['backend'], *signature, summary, evidence, traits)
+            else:
+                # The chosen destination may have been merged while the source was open.
+                while True:
+                    merged = db.fetch_one(conn, 'issue_assignment.close_target', 'SELECT duplicate_of FROM issues WHERE issue_id=?', (target,))[0]
+                    if not merged:
+                        break
+                    target = merged
+            if target == source:
+                continue
+            member = dict(backend=evidence['backend'], npu_arch=key[1], issue_id=task['owner'],
+                          exec_id=head['exec_id'] if head else evidence['exec_id'], evidence_exec_id=evidence['exec_id'])
+            move_members(conn, key[0], task['case_revision'], [member], target, None, actor, stamp, movement_source='issue_closed')
+            if task['target_issue_id'] and target != task['target_issue_id']:
+                conn.execute('UPDATE round_transfers SET target_issue_id=? WHERE task_id=?', (target, task['task_id']))
+            elif not task['target_issue_id']:
+                conn.execute('INSERT INTO round_transfers VALUES(?,?,?,?,?)', (task['task_id'], target, actor, 'skip', task['detail']))
+        conn.execute("UPDATE retest_tasks SET detail=? WHERE task_id=?", ('close_assignment_finished' if target else 'close_assignment_pass', task['task_id']))
+    if rows:
+        conn.execute("UPDATE issues SET membership_status=CASE WHEN EXISTS(SELECT 1 FROM issue_current WHERE issue_id=?) "
+                     "THEN 'active' ELSE 'empty' END WHERE issue_id=?", (source, source))
 
 
 def history(store, *, case_id=None, issue_id=None, before=None, limit=20):

@@ -21,7 +21,7 @@ export const COLUMNS = [
   ["compile_ns", "编译"], ["kernel_ns", "Kernel"], ["e2e_ns", "E2E"], ["run", "批次"], ["created_at", "时间"],
 ];
 import { selectionStore, selectionControls } from './list-selection.js';
-import { roundTaskStatus, roundTaskDetail } from "./round-tasks.js";
+import { caseTable } from "./round-tasks.js";
 const discoverySelection = selectionStore();
 PAGES.discovery = async (root, params) => {
   const tabs = el("div", { class: "tabs" },
@@ -248,17 +248,10 @@ const expandedRetestBatches = new Set();
 const RETEST_PAGE_SIZE = 20;
 
 function retestTaskTable(items) {
-  return el("table", { class: "grid" },
-    el("thead", {}, el("tr", {}, ["用例名称 / Seed", "平台", "芯片", "执行用户", "状态", "结果详情"].map(t => el("th", {}, t)))),
-    el("tbody", {}, (items || []).map(t => el("tr", {},
-      el("td", {}, el("a", { class: "mono small", title: t.external_ref || t.case_key, href: "#case?key=" + encodeURIComponent(t.case_key), onclick: e => { e.preventDefault(); openCase(t.case_key); } }, caseLabel(t))),
-      el("td", {}, t.backends.split(",").map(label).join(" / ")),
-      el("td", {}, archLabel(t.npu_arch)),
-      el("td", {}, t.assigned_user || "—"),
-      el("td", {}, ({ pass: "通过", fail: "失败", unknown: "未知", invalid: "无效", skip: "跳过" }[t.result] || { pending: "待执行", leased: "执行中", done: "已完成", invalid: "无效", cancelled: "已取消" }[t.status] || t.status),
-        t.detail ? el("div", { class: "muted small" }, t.detail === "reference_worker_failed" ? "CPU参考异常" : t.detail) : null),
-      el("td", {}, t.executions.length ? t.executions.map(x => el("a", { href: "#case?key=" + encodeURIComponent(t.case_key) + "&exec=" + encodeURIComponent(x.exec_uuid), style: { marginRight: "10px" } }, label(x.backend) + " 详情")) : "暂无执行结果")
-    ))));
+  return caseTable(items || [], {openCase, extra:[
+    ['执行用户', task => task.assigned_user],
+    ['执行记录', task => task.executions.map(x => el('a', {href:'#case?key=' + encodeURIComponent(task.case_key) + '&exec=' + encodeURIComponent(x.exec_uuid), class:'small'}, label(x.backend) + '详情')), 'case-executions'],
+  ]});
 }
 
 function loadRetestBatch(container, batch, requestedBy) {
@@ -312,16 +305,12 @@ function loadIssueRoundTasks(container, r, done) {
           ? "勾选排队中的任务后取消。补跑产生的任务会恢复补跑前的结论；从未执行的任务取消后本轮记为无效，不会判定为通过。"
           : "本轮没有排队中的任务。"),
         submit,
-        tasks.length ? el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, ["取消", "用例", "芯片", "后端", "执行用户", "状态", "结果说明"].map(t => el("th", {}, t)))),
-          el("tbody", {}, tasks.map(t => el("tr", {},
-            el("td", {}, queued.includes(t) ? el("input", { type: "checkbox", "aria-label": "取消 " + t.case_key,
-              onchange: e => { if (e.target.checked) selected.add(t.task_id); else selected.delete(t.task_id); submit.disabled = !selected.size; } }) : "—"),
-            el("td", {}, el("a", { href: "#", class: "mono small", onclick: e => { e.preventDefault(); openCase(t.case_key); } }, t.case_key)),
-            el("td", { class: "small" }, archLabel(t.npu_arch)),
-            el("td", {}, label(t.backend)),
-            el("td", {}, t.assigned_user || "—"),
-            el("td", {}, roundTaskStatus(t)), el("td", { class: "small" }, roundTaskDetail(t, id => import("./page-repair.js").then(m => m.issueDrawer(id))))))))
+        tasks.length ? el('div', {class:'table-wrap'}, caseTable(tasks, {
+          openCase, openIssue: id => import('./page-repair.js').then(m => m.issueDrawer(id)),
+          extra:[['执行用户', task => task.assigned_user],
+            ...(queued.length ? [['取消', task => queued.includes(task) ? el('input', {type:'checkbox', 'aria-label':'取消 ' + task.case_key,
+              onchange:event => {if (event.target.checked) selected.add(task.task_id); else selected.delete(task.task_id); submit.disabled = !selected.size;}}) : null, 'case-select']] : [])],
+        }))
           : el("div", { class: "empty" }, "暂无任务"));
     } catch (err) {
       if (!container.isConnected || request !== requestNo) return;
