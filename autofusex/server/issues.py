@@ -40,12 +40,24 @@ _NORMALIZE = [
     (re.compile(r"\s+"), " "),
 ]
 
+# Generated AscendC sources and tiling-data types contain per-case names.
+# Keep the diagnostic shape while removing those unstable instance details so
+# equivalent compiler failures share one signature and title.
+_TILING_SOURCE = re.compile(r"(?:\S*/)?autofused_[^\s/:]+_tiling_func\.cpp")
+_TILING_MEMBER = re.compile(
+    r"no member named '([^']+)' in '([^']*TilingData)'; did you mean '([^']+)'", re.I)
+_TILING_DATA = re.compile(r"AscGraph[^'\s]+TilingData")
+
 
 def normalize(text: str | None) -> str:
     """Normalize metadata only; preserve op names, dtypes, codes and values."""
     text = next((line.strip() for line in (text or "").splitlines() if line.strip()), "")
     text = re.sub(r"(\[ERROR\]\s+\w+)\([^)]*\):", r"\1:", text)
     text = re.sub(r":\d+\]\d*", "]", text)
+    text = _TILING_SOURCE.sub("autofused_xxx_tiling_func.cpp", text)
+    text = _TILING_MEMBER.sub(
+        "no member named 'xxx' in 'AscGraphxxxTilingData'; did you mean 'xxx'", text)
+    text = _TILING_DATA.sub("AscGraphxxxTilingData", text)
     for pattern, replacement in _NORMALIZE:
         text = pattern.sub(replacement, text)
     return text.strip()
@@ -96,7 +108,7 @@ _PLOG_PREFIX = re.compile(
 
 def function_title(backend, stage, summary, primary):
     line = next((line.strip() for line in (summary or "").splitlines() if line.strip()), "")
-    body = _PLOG_PREFIX.sub("", line).strip() or stage
+    body = normalize(_PLOG_PREFIX.sub("", line)).strip() or stage
     prefix, suffix = f"[{backend}] {stage}: ", f" ({primary})"
     return prefix + body[:max(0, 300 - len(prefix) - len(suffix))] + suffix
 
