@@ -21,7 +21,28 @@ def migrate(store, *, apply=False):
                 "JOIN cases c USING(case_id) JOIN issues i USING(issue_id) "
                 "WHERE ic.role='affected' AND i.dimension='function' AND i.cluster_generation=2"):
             sources_by_issue[member['issue_id']].add(member['case_source'])
-        for row in conn.execute("SELECT * FROM issues WHERE dimension='function' AND cluster_generation=2"):
+        all_rows = list(conn.execute("SELECT * FROM issues WHERE dimension='function' AND cluster_generation=2"))
+        report = dict(applied=apply, updated=0, title_updated=0, merged=[], deferred=[])
+        # Titles are presentation metadata and may be corrected even after an
+        # issue is claimed. Membership and signatures of claimed/frozen issues
+        # remain untouched.
+        for row in all_rows:
+            if row['log_summary']:
+                title = issues.function_title(row['backend'], row['category'],
+                                              row['log_summary'], row['primary_category'])
+                if title != row['title']:
+                    conn.execute("UPDATE issues SET title=? WHERE issue_id=?",
+                                 (title[:300], row['issue_id']))
+                    report['title_updated'] += 1
+        # Only open, unfrozen automatic issues are eligible for reclustering.
+        # Claimed, verifying, terminal, manually merged, and frozen issues are
+        # retained under their existing IDs and signatures.
+        for row in all_rows:
+            if (row['status'] != 'open' or row['frozen_at'] is not None
+                    or row['duplicate_of']):
+                report['deferred'].append(dict(issue_id=row['issue_id'],
+                                               reason='claimed or frozen issue; title refreshed only'))
+                continue
             sources = sources_by_issue[row['issue_id']]
             # A legacy issue may contain both sources. It cannot be assigned a
             # single upgraded key without moving evidence, so leave it for an
@@ -38,7 +59,6 @@ def migrate(store, *, apply=False):
                                        issues.normalize(row['log_summary']) or 'No diagnostic evidence')
             signature = scoped_signature(signature, row['comparison_scope'])
             groups[signature].append(row)
-        report = dict(applied=apply, updated=0, merged=[], deferred=[])
         if mixed_source:
             report['deferred'].append(dict(issues=mixed_source,
                                            reason='mixed or missing case sources; current-state refresh required'))
