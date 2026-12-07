@@ -1208,6 +1208,22 @@ def test_issue_log_preserves_operator_dtype_and_error_code():
     assert issue_summary(None,None,'deprecated old API','timeout')=='Execution timed out'
 
 
+def test_normalize_generated_tiling_member_diagnostic():
+    line = (
+        "/home/worker/autofused_sub_414b983a93c297343a6ff4e31a865f9a/"
+        "b6a34e1b74aca98e3bbb97aeca9d6358/.build/2594386_816eeb6df6334e3eb7e6ce9b400ae922/"
+        "af_build/host/autofused_sub_414b983a93c297343a6ff4e31a865f9a_tiling_func.cpp:10690:151: "
+        "error: no member named 'get_ks1' in 'AscGraph0ScheduleResult0G0TilingData'; did you mean 'get_ks0'?"
+    )
+    assert issues.normalize(line) == (
+        "autofused_xxx_tiling_func.cpp:10690:151: error: no member named 'xxx' in "
+        "'AscGraphxxxTilingData'; did you mean 'xxx'?"
+    )
+    title = issues.function_title('af-mlir', 'compile', line, 'Elementwise')
+    assert "autofused_xxx_tiling_func.cpp:10690:151" in title
+    assert "AscGraphxxxTilingData" in title
+
+
 def test_classification_rollback_refreshes_issue_without_new_upload(world):
     from autofusex.server.reclassification import rollback, FIELDS
     world.upload([item('rollback-issue',801,status='compile_fail',fail_stage='schedule',summary='Schedule failed')])
