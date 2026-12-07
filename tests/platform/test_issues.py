@@ -1225,11 +1225,11 @@ def test_normalize_generated_tiling_member_diagnostic():
         "error: no member named 'get_ks1' in 'AscGraph0ScheduleResult0G0TilingData'; did you mean 'get_ks0'?"
     )
     assert issues.normalize(line) == (
-        "autofused_xxx_tiling_func.cpp: error: no member named 'xxx' in "
+        "tiling_func.cpp: error: no member named 'xxx' in "
         "'AscGraphxxxTilingData'; did you mean 'xxx'?"
     )
     title = issues.function_title('af-mlir', 'compile', line, 'Elementwise')
-    assert "autofused_xxx_tiling_func.cpp: error" in title
+    assert "tiling_func.cpp: error" in title
     assert "AscGraphxxxTilingData" in title
 
 

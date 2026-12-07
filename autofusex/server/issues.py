@@ -43,10 +43,10 @@ _NORMALIZE = [
 # Generated AscendC sources and tiling-data types contain per-case names.
 # Keep the diagnostic shape while removing those unstable instance details so
 # equivalent compiler failures share one signature and title.
-_TILING_SOURCE = re.compile(r"(?:\S*/)?autofused_[^\s/:]+_tiling_func\.cpp")
-_TILING_LOCATION = re.compile(r"(autofused_[^\s/:]+_tiling_func\.cpp):\d+:\d+")
+_TILING_SOURCE = re.compile(r"(?:\S*/)?[^\s/:]+_tiling_func\.cpp")
+_TILING_LOCATION = re.compile(r"(tiling_func\.cpp):\d+:\d+")
 _TILING_MEMBER = re.compile(
-    r"no member named '([^']+)' in '([^']*TilingData)'; did you mean '([^']+)'", re.I)
+    r"no member named '([^']+)' in '([^']*TilingData)'(?:; did you mean '([^']+)')?", re.I)
 _TILING_DATA = re.compile(r"AscGraph[^'\s]+TilingData")
 
 
@@ -55,10 +55,13 @@ def normalize(text: str | None) -> str:
     text = next((line.strip() for line in (text or "").splitlines() if line.strip()), "")
     text = re.sub(r"(\[ERROR\]\s+\w+)\([^)]*\):", r"\1:", text)
     text = re.sub(r":\d+\]\d*", "]", text)
-    text = _TILING_SOURCE.sub("autofused_xxx_tiling_func.cpp", text)
+    text = _TILING_SOURCE.sub("tiling_func.cpp", text)
     text = _TILING_LOCATION.sub(r"\1", text)
     text = _TILING_MEMBER.sub(
-        "no member named 'xxx' in 'AscGraphxxxTilingData'; did you mean 'xxx'", text)
+        lambda match: (
+            "no member named 'xxx' in 'AscGraphxxxTilingData'"
+            + ("; did you mean 'xxx'" if match.group(3) else "")
+        ), text)
     text = _TILING_DATA.sub("AscGraphxxxTilingData", text)
     for pattern, replacement in _NORMALIZE:
         text = pattern.sub(replacement, text)
