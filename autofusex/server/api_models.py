@@ -97,6 +97,7 @@ class ClaimRetests(RequestKey):
     installed: dict[str, Installed]
     limit: int = Field(default=5, ge=1, le=20)
     coverage_environment: Optional[dict[str, Any]] = None
+    seed_capabilities: Optional[dict[str, Any]] = None
 
 
 class CompleteRetest(Lease):
@@ -105,6 +106,7 @@ class CompleteRetest(Lease):
     terminal_reason: Optional[str] = Field(default=None, max_length=500)
     coverage_environment: Optional[dict[str, Any]] = None
     coverage_evidence: Optional[list[dict[str, Any]]] = None
+    seed_capabilities: Optional[dict[str, Any]] = None
 
 
 class DiscoveryFilters(BaseModel):

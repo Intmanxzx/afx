@@ -14,12 +14,23 @@ INTEGER = ('uint8', 'int8', 'int16', 'int32', 'int64')
 def choose(seed, target, supported, *, parameter='dtype'):
     import torch
     mode = json.loads(seed.payload)['sampling']['dtype_mode']
-    requested = {'float16': ('float16',), 'float32': ('float32',),
-                 'mixed': ('float16', 'float32')}.get(mode)
-    domain = tuple(dict.fromkeys(name for name in supported if requested is None or name in requested))
+    domain = tuple(dict.fromkeys(supported))
     if not domain:
-        raise ValueError(f'{target}: dtype_mode={mode} has no compatible {parameter}')
-    name = generate(parameter, seed, target + '/' + parameter, ParameterContext(0), candidates=domain)
+        raise ValueError(f'{target}: empty legal {parameter} domain')
+    # A/B profiles use one weighted legal-domain policy. E/F keeps its
+    # historical mode filtering for byte-compatible replay.
+    if mode == 'all' and getattr(seed, 'profile_code', '000') != '000' and 'dtype' not in json.loads(seed.payload).get('distributions', {}):
+        from .profiles import get_profile
+        name = get_profile(seed.profile_code).choose_dtype(
+            seed, target + '/' + parameter, domain)
+    else:
+        requested = {'float16': ('float16',), 'float32': ('float32',),
+                     'mixed': ('float16', 'float32')}.get(mode)
+        domain = tuple(name for name in domain if requested is None or name in requested)
+        if not domain:
+            raise ValueError(f'{target}: dtype_mode={mode} has no compatible {parameter}')
+        name = generate(parameter, seed, target + '/' + parameter,
+                        ParameterContext(0), candidates=domain)
     return getattr(torch, name)
 
 

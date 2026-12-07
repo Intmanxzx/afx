@@ -58,7 +58,10 @@ def main():
     counts = {'passed': 0, 'nonfinite': 0, 'failed': 0, 'unavailable': 0, 'connected_graphs': 0}
     with path.open('w') as output:
         for number in range(1 if args.seed else args.cases):
-            seed = ABSeed.parse(args.seed) if args.seed else ABSeed.create(number, dynamic=args.dynamic, sampling=config, targets=args.targets, distributions=policies)
+            seed = (ABSeed.parse(args.seed) if args.seed else
+                    ABSeed.create(number, dynamic=args.dynamic, sampling=config,
+                                  profile_code='001', targets=args.targets,
+                                  distributions=policies))
             row = {'seed': str(seed), 'torch': torch.__version__, 'compiler': args.compile, 'runtime': evidence, 'capture_dynamic_outputs': args.capture_dynamic_outputs}
             phase, sample_index = 'generation', None
             try:

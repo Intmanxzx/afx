@@ -43,7 +43,8 @@ def main(argv=None):
             sampling = SamplingConfig(**json.loads(args.sampling))
             policies = {k: Distribution.from_dict(v) for k, v in json.loads(args.distributions).items()}
             print(ABSeed.create(args.random_seed, dynamic=args.dynamic, sampling=sampling,
-                                distributions=policies, targets=args.targets, max_attempts=args.max_attempts))
+                                profile_code='001', distributions=policies,
+                                targets=args.targets, max_attempts=args.max_attempts))
             return 0
         seed = ABSeed.parse(args.seed)
         if args.command == 'case':

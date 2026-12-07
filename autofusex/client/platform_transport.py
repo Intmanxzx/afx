@@ -78,6 +78,13 @@ class API:
             time.sleep(min(60, 2 ** attempt * 2))
 
     def _call(self, method: str, path: str, body=None):
+        if isinstance(body, dict) and (path == '/api/client/retests/claim' or
+                                        (path.startswith('/api/client/retests/') and path.endswith('/complete'))):
+            # A/B replay compatibility is part of the request contract.  Keep
+            # it in the transport so all retest paths (including recovered
+            # receipts and backend-unavailable paths) advertise the same client.
+            body = dict(body)
+            body.setdefault('seed_capabilities', _seed_capabilities())
         data = json.dumps(body).encode() if body is not None else None
         request = urllib.request.Request(self.endpoint + path, data=data, method=method, headers={
             "Authorization": "Bearer " + self.token, "Content-Type": "application/json",
@@ -92,6 +99,11 @@ class API:
                 error = {}
             raise APIError(exc.code, error.get("code", "http_error"), error.get("message", str(exc))) from None
         return payload["data"]
+
+
+def _seed_capabilities():
+    from autofusex.workloads.fuzz.nnsmith.v3.profiles import client_capabilities
+    return client_capabilities()
 
 
 # -- mapping local results to platform items -----------------------------------------

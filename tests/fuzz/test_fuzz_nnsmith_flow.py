@@ -34,7 +34,8 @@ assert main(['doctor'])==0
 
 def test_run_campaign_and_replay_use_nnsmith(tmp_path, monkeypatch, capsys):
     pytest.importorskip('nnsmith');pytest.importorskip('torch')
-    from autofusex.workloads.fuzz.cli import main
+    from autofusex.workloads.fuzz.cli import main as fuzz_main
+    from autofusex.cli import main as afx_main
     from autofusex.workloads.fuzz.scheduling import hosting
     from autofusex.workloads.fuzz.scheduling.campaign import initialize,refill
     from autofusex.workloads.fuzz.generation import materialize
@@ -52,12 +53,13 @@ def test_run_campaign_and_replay_use_nnsmith(tmp_path, monkeypatch, capsys):
         return {'verified':True}
     monkeypatch.setattr('autofusex.execution.scheduling.devices.select_devices', lambda _: ['npu:0'])
     monkeypatch.setattr(hosting,'launch',launch)
-    assert main(['run','--count','1','--save','--fg'])==0
+    assert fuzz_main(['run','--count','1','--save','--fg'])==0
     capsys.readouterr()
-    assert main(['replay',CURRENT_SEED,'--backend','cpu','--save','--scheduling','combined','--standalone','--no-upload'])==0
+    # Replay is a top-level AFX command now; it was removed from afx fuzz.
+    assert afx_main(['replay',CURRENT_SEED,'--backend','cpu','--no-upload','--wait'])==0
     result=json.loads(capsys.readouterr().out)
-    assert result['status']=='ok'
-    assert json.loads(json.loads(result['execution']['case_spec'])['graph_json'])['generator']=='nnsmith.graph_gen.model_gen'
+    assert result['ok'] is True
+    assert result['data']['states']
     # CPU-only attempts are saved but intentionally absent from AF case summaries.
     assert ResultQueries(tmp_path/'results/results.sqlite').page()['items']
 

@@ -24,9 +24,18 @@ class GeneratedGraph:
 def generate(token):
     from nnsmith.stateful import StatefulGraph
     from autofusex.workloads.fuzz.nnsmith.operator_metadata import operators
+    from .profiles import get_profile
     seed = ABSeed.parse(token)
     data = json.loads(seed.payload)
-    targets = data['targets'] or [op.target for op in operators(data['catalog'])]
+    profile = get_profile(seed.profile_code)
+    legacy_selection = seed.profile_code == '000'
+    if legacy_selection:
+        targets = data['targets'] or [op.target for op in operators(data['catalog'])]
+    else:
+        targets = data['targets'] or list(profile.candidates())
+        if data['targets']:
+            by_target = {op.target: op for op in operators(data['catalog'])}
+            targets = [by_target[target] for target in data['targets']]
     rng = seed.rng('graph/topology')
     maximum = data['sampling']['max_nodes']
     count = seed.policy('node_count').choose(rng, range(1, maximum + 1), boundaries=(1, maximum))
@@ -35,7 +44,12 @@ def generate(token):
     reused = 0
     rejected = []
     for index in range(count):
-        target = seed.policy('operator').choose(rng, targets, boundaries=(targets[0], targets[-1]))
+        if legacy_selection:
+            target = seed.policy('operator').choose(rng, targets,
+                                                    boundaries=(targets[0], targets[-1]))
+        else:
+            target = profile.choose_target(seed, f'node/{index}/operator', targets,
+                                           explicit=bool(data['targets']))
         child = dict(data, random_seed=seed.rng(f'node/{index}/seed').getrandbits(64), targets=[target])
         # Earlier scalar-only fragments do not supply a dynamic tensor axis.
         # The first actual tensor split must still reserve a non-section axis.
@@ -44,7 +58,7 @@ def generate(token):
         scalar_types = {graph.values[n].type.dtype for n in leaves if graph.values[n].type.kind == 'scalar'}
         if scalar_types:
             options['scalar_types'] = scalar_types
-        fragment, inputs, outputs = make_case(ABSeed(False, canonical(child)), target, **options)
+        fragment, inputs, outputs = make_case(ABSeed(False, canonical(child), profile_code=seed.profile_code), target, **options)
         bindings = {}
         for name in fragment.inputs:
             value = fragment.values[name]
@@ -101,7 +115,7 @@ def generate(token):
             kind = graph.values[source].type.dtype
             target = 'aten.mul.Scalar'
             child = dict(data, random_seed=seed.rng('dynamic/scalar_consumer/seed').getrandbits(64), targets=[target])
-            fragment, values, outputs = make_case(ABSeed(False, canonical(child)), target,
+            fragment, values, outputs = make_case(ABSeed(False, canonical(child), profile_code=seed.profile_code), target,
                                                   scalar_types={kind}, dynamic_sizes=True)
             node, = fragment.nodes
             operand = node.inputs[node.attributes['bindings']['other']['input']]
