@@ -385,7 +385,8 @@ def test_no_coverage_preserves_original_execution_and_updates_statistics(tmp_pat
     w = World(tmp_path)
     w.upload([item('original-pass', 1)])
     before = queries.case_history(w.store, seed(1))['executions'][0]
-    retests.create_manual(w.store, w.client, dict(request_key='observe', case_keys=[seed(1)], backends=['af-mlir']))
+    retests.create_manual(w.store, w.client, dict(request_key='observe', case_keys=[seed(1)],
+        backends=['af-mlir'], update_latest_result=True))
     task = w.claim_tasks()[0]
     retests.complete(w.store, w.client, task['task_id'], dict(request_key='observed',
         lease_id=task['lease_id'], installed=INSTALLED, exec_uuids=[], terminal_reason='no_autofuse_coverage'))

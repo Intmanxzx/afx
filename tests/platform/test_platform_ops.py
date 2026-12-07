@@ -238,7 +238,7 @@ def test_admin_can_delete_offline_client_and_heartbeat_restores_it(world):
 def test_manual_retest_runs_on_any_build_and_updates_head(world):
     store, client, _ = world
     created = retests.create_manual(store, client, {"request_key": "b1", "case_keys": [seed(5)],
-                                                    "backends": ["af-mlir"]})
+                                                    "backends": ["af-mlir"], "update_latest_result": True})
     assert created["tasks"] == 1
     installed = {"af-mlir": {"version": "whatever", "sha256": "e" * 64}}
     tasks = retests.claim(store, client, {"request_key": "c1", "machine_id": "m1", "npu_arch": "910b",

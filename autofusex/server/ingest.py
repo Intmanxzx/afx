@@ -610,7 +610,10 @@ class Ingestor:
                 "INSERT INTO execution_shapes VALUES(?,?,?,?,?,?,?,?)",
                 [(exec_id, s["shape_index"], s["function_status"], s["accuracy_status"], s["max_abs_err"],
                   s["max_rel_err"], s["kernel_ns"], s["e2e_ns"]) for s in item["shapes"]])
-        if current and run_kind in HEAD_RUN_KINDS and self._advance_head(conn, case_id, exec_id, item, tie):
+        # Manual retest results are always saved in execution history. They
+        # replace the current result only when the submitter opted in.
+        updates_head = run_kind in HEAD_RUN_KINDS and (run_kind != "retest" or self._retest_updates_head(conn, run_id))
+        if current and updates_head and self._advance_head(conn, case_id, exec_id, item, tie):
             issues.on_head(conn, case_id, exec_id, self._issue_cfg)
             return "accepted", True
         if issues.failure_dimension(item) is not None:
@@ -619,6 +622,15 @@ class Ingestor:
                 conn.execute("UPDATE executions SET issue_signature=? WHERE exec_id=?",
                              (issues.execution_signature(conn, row), exec_id))
         return "accepted", False
+
+    def _retest_updates_head(self, conn, run_id) -> bool:
+        run = read_db.fetch_one(conn, 'ingest.retest_run', 'SELECT run_uuid FROM runs WHERE run_id=?', (run_id,))
+        run_uuid = run[0] if run else ''
+        if not run_uuid.startswith('retest-t'):
+            return True  # local replay and other retest uploads keep replacing the current result
+        task = read_db.fetch_one(conn, 'ingest.retest_update_latest',
+            'SELECT update_latest_result FROM retest_tasks WHERE task_id=?', (run_uuid[len('retest-t'):],))
+        return bool(task and task[0])
 
     def _advance_head(self, conn, case_id, exec_id, item, tie) -> bool:
         head = read_db.fetch_one(conn, 'ingest._advance_head.1', "SELECT h.exec_id, e.created_at FROM execution_heads h JOIN executions e ON e.exec_id=h.exec_id "

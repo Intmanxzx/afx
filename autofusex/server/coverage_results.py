@@ -13,7 +13,8 @@ REASON = 'no_autofuse_coverage'
 def record(conn, task, environment, evidence, *, update_stats=True):
     """A leased no-coverage result is unsupported, never a successful fix.
 
-    Candidate receipts stay in round history. Ordinary retests update current heads.
+    Candidate receipts stay in round history. A manual retest retires the current
+    result only when the submitter chose to update it.
     """
     if task['required_backend'] not in {'af-mlir', 'af-legacy'} or task['case_revision'] is None or task['client_id'] is None:
         return None
@@ -42,7 +43,9 @@ def record(conn, task, environment, evidence, *, update_stats=True):
          task['required_backend'], task['npu_arch'], owner[0], task['client_id'], run_id, kind,
          ingestor._env(conn, env), REASON, REASON, put_content(conn, payload), observed, now_ms())).lastrowid
     conn.execute('INSERT OR IGNORE INTO retest_task_execs VALUES(?,?)', (task['task_id'], exec_id))
-    if case[0] != task['case_revision'] or task['issue_id']:
+    # The observation is always recorded; only an opted-in retest may retire
+    # the current result.
+    if case[0] != task['case_revision'] or task['issue_id'] or not task['update_latest_result']:
         return exec_id
     item = dict(backend=task['required_backend'], npu_arch=task['npu_arch'], created_at=observed)
     if update_stats:
