@@ -89,7 +89,17 @@ export const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
 };
-export function token() { try { return sessionStorage.getItem(TOKEN_KEY); } catch { return null; } }
+export function token() { try { return localStorage.getItem(TOKEN_KEY) || null; } catch { return null; } }
+// Keep an empty value after logout so a tab with an old session token cannot restore it.
+export function setToken(value) { localStorage.setItem(TOKEN_KEY, value || ""); }
+export function migrateToken() {
+  try {
+    const legacy = sessionStorage.getItem(TOKEN_KEY);
+    if (legacy === null) return;
+    if (localStorage.getItem(TOKEN_KEY) === null) setToken(legacy);
+    sessionStorage.removeItem(TOKEN_KEY);
+  } catch { /* browser storage unavailable */ }
+}
 export function rkey() { return (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()).slice(0, 64); }
 
 // ---------- API ----------
@@ -109,9 +119,9 @@ export function cancelPageReads() {
   for (const controller of pageReads) controller.abort();
   pageReads.clear();
 }
-export async function api(path, { method = "GET", body, raw = false, signal } = {}) {
+export async function api(path, { method = "GET", body, raw = false, signal, credential = token(), handleUnauthorized = true } = {}) {
   const headers = {"X-AFX-Capabilities": "cleanup-v1,dump-v1"};
-  if (token()) headers["Authorization"] = "Bearer " + token();
+  if (credential) headers["Authorization"] = "Bearer " + credential;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const controller = method === "GET" && !signal ? new AbortController() : null;
   if (controller) pageReads.add(controller);
@@ -132,16 +142,19 @@ export async function api(path, { method = "GET", body, raw = false, signal } = 
   catch (err) { if (err.name === 'AbortError') throw err; }
   finally { if (controller) pageReads.delete(controller); }
   if (res.status === 401) {
-    const expired = !!token();
-    if (expired) {
-      try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+    if (handleUnauthorized && credential === token()) {
       // auth.js imports api() from this module; this is the one place that calls back into
       // it, and only once api() actually runs (well after both modules have finished loading),
       // so the circular import is safe — see the module comment at the top of this file.
-      const { clearSession } = await import("./auth.js");
-      clearSession();
+      const { clearSession, showLogin } = await import("./auth.js");
+      if (credential === token()) {
+        if (credential) {
+          try { setToken(null); } catch { /* ignore */ }
+          clearSession();
+        }
+        if (!quietRefresh) showLogin(credential ? "登录已失效，请重新输入 token；也可以返回以访客身份浏览" : "该操作需要登录：请输入 token，或申请加入平台");
+      }
     }
-    if (!quietRefresh) { const { showLogin } = await import("./auth.js"); showLogin(expired ? "登录已失效，请重新输入 token；也可以返回以访客身份浏览" : "该操作需要登录：请输入 token，或申请加入平台"); }
     throw new ApiError(401, "unauthorized", "需要登录");
   }
   if (!res.ok || !payload || !payload.ok) {
