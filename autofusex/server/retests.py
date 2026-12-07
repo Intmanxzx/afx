@@ -555,6 +555,8 @@ def create_manual(store: Store, principal: Principal, body: dict):
         raise IssueError("invalid", "repetitions must be 1..5")
     if type(body.get("force", False)) is not bool:
         raise IssueError("invalid", "force must be boolean")
+    if type(body.get("update_latest_result", False)) is not bool:
+        raise IssueError("invalid", "update_latest_result must be boolean")
     users = body.get("user_ids")
     if users is not None:
         principal.require_admin()
@@ -597,7 +599,8 @@ def create_manual(store: Store, principal: Principal, body: dict):
                             "required_version, required_sha256, status, created_at, task_kind, requested_by, batch, assigned_user) "
                             "VALUES('', 0, ?,?,?,?, '*', '*', 'pending', ?, 'retest', ?, ?, ?)",
                             (case_id, target_arch, f"cpu,{backend}", backend, now, principal.user_id, request_key, assigned_user))
-                        conn.execute("UPDATE retest_tasks SET case_revision=?,force_coverage=? WHERE task_id=last_insert_rowid()", (revision, int(body.get('force', False))))
+                        conn.execute("UPDATE retest_tasks SET case_revision=?,force_coverage=?,update_latest_result=? WHERE task_id=last_insert_rowid()",
+                                     (revision, int(body.get('force', False)), int(body.get('update_latest_result', False))))
                         created += 1
         return {"batch": request_key, "tasks": created, "skipped_without_arch": len(skipped), "skipped_no_coverage": excluded}
     return idempotent(store, principal, "retest-manual", body.pop("request_key", None), body, action)

@@ -1126,6 +1126,9 @@ UPDATE issues SET membership_status=CASE WHEN duplicate_of IS NOT NULL THEN 'mer
 CREATE TABLE round_transfers(task_id INTEGER PRIMARY KEY REFERENCES retest_tasks(task_id) ON DELETE CASCADE,
  target_issue_id TEXT NOT NULL, actor TEXT NOT NULL, original_result TEXT, original_detail TEXT);
 """))
+CORE.append((62, """
+ALTER TABLE retest_tasks ADD COLUMN update_latest_result INTEGER NOT NULL DEFAULT 0;
+"""))
 
 
 CONTENT = [
