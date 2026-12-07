@@ -22,7 +22,7 @@ PAGES.ops = async (root, params) => {
     el("td", {}, c.afx_version || "—", c.afx_version && data.latest_afx_version && c.afx_version !== data.latest_afx_version ? el("span", { class: "chip warn", style: { marginLeft: "4px" } }, "落后") : null,
       c.target_afx_version && c.update_status ? el("span", { class: "chip info" }, ({queued:"等待升级",running:"升级中",activating:"切换中"})[c.update_status.state] || "升级中") : null,
       c.target_afx_version ? el("span", { class: "chip info", style: { marginLeft: "4px" } }, "→ " + c.target_afx_version) : null),
-    el("td", { class: "small backend-versions", "data-tooltip": "AF = Autofuse（cann + pyautofuse.so sha256 前 3 位 + 更新时间）；Torch = TorchNPU；Triton = TritonNPU" },
+    el("td", { class: "small backend-versions", "data-tooltip": "AF = Autofuse（cann + pyautofuse/codegen 复合 sha256 前 3 位 + 较新更新时间）；Torch = TorchNPU；Triton = TritonNPU" },
       [["AF", "autofuse"], ["Torch", "torch-npu"], ["Triton", "triton-ascend", "triton-npu"]].map(([name, ...keys]) =>
         el("div", {}, name + ": " + (keys.map(k => c.backend_versions?.[k]).find(Boolean) || "未上报")))),
     el("td", {}, clientControls(c, data.latest_afx_version, "status")),

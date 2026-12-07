@@ -53,7 +53,7 @@ def normalize(result, environment):
     contexts = {
         'execution': _context(result.get('execution', {}), ('backend','device','compile_threads','scheduling','static_only','batch_id','save_results','dump','dump_group','dump_path','result_database','no_upload','round_id','capture_version')),
         'evaluation': _context(result.get('evaluation', {}), ('correctness','performance','warmup_steps','measured_steps')),
-        'environment': _context(environment, ('python','platform','machine','torch','torch_npu','triton','package_version','cann','autofuse_commit','autofuse_binary','device_name','user_id','installation_id','device_uuid','device_model')),
+        'environment': _context(environment, ('python','platform','machine','torch','torch_npu','triton','package_version','cann','autofuse_commit','autofuse_binary','autofuse_binary_mtime','codegen_binary','codegen_binary_path','codegen_binary_mtime','device_name','user_id','installation_id','device_uuid','device_model')),
     }
     expected = result.get('execution', {}).get('expected_backends')
     if expected is not None:
