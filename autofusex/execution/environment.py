@@ -150,7 +150,7 @@ def collect(home=None):
             result['autofuse_binary'] = _sha256_file(binary)
             # Local modification time of the selected binary: when this client
             # was last updated, shown next to the digest by the fleet page.
-            result['autofuse_binary_mtime'] = binary.stat().st_mtime
+            result['autofuse_binary_mtime'] = binary.stat().st_mtime_ns // 1_000_000_000
             manifest = binary.with_name('build-info.json')
             if manifest.is_file():
                 import json
@@ -164,7 +164,7 @@ def collect(home=None):
         try:
             result['codegen_binary'] = _sha256_file(codegen)
             result['codegen_binary_path'] = str(codegen)
-            result['codegen_binary_mtime'] = codegen.stat().st_mtime
+            result['codegen_binary_mtime'] = codegen.stat().st_mtime_ns // 1_000_000_000
         except OSError:
             pass
     # Include local lowering patches: a wheel version alone is not a build ID.
