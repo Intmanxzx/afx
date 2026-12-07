@@ -3,7 +3,7 @@ import hashlib
 import json
 
 
-FIELDS = ('cann', 'autofuse_binary', 'torch_npu', 'triton')
+FIELDS = ('cann', 'autofuse_binary', 'codegen_binary', 'torch_npu', 'triton')
 
 
 def environment_key(environment):

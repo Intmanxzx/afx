@@ -51,7 +51,7 @@ class Reporter:
         self.versions={}
         if self.enabled:
             from autofusex.execution.environment import collect
-            try:self.versions={k:str(v) for k,v in collect(self.home).items() if k in {'package_version','autofuse_binary','cann','torch','torch_npu'} and v}
+            try:self.versions={k:str(v) for k,v in collect(self.home).items() if k in {'package_version','autofuse_binary','codegen_binary','cann','torch','torch_npu'} and v}
             except Exception:pass
 
     def record(self,result,backend):

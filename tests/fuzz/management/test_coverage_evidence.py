@@ -30,9 +30,9 @@ def test_skip_audit_survives_until_receipt_and_matches_task(tmp_path):
 
 def test_environment_identity_uses_only_candidate_and_backend_versions():
     environment = dict(torch='2.10', torch_npu='post7', torch_npu_build='a'*64,
-                       cann='9.2', autofuse_binary='b'*64)
+                       cann='9.2', autofuse_binary='b'*64, codegen_binary='c'*64)
     for field in ('torch', 'torch_npu_build', 'compiler_flags', 'python', 'machine', 'installation_id'):
         assert environment_key(environment) == environment_key(dict(environment, **{field: 'changed'}))
-    for field in ('torch_npu', 'cann', 'autofuse_binary', 'triton'):
+    for field in ('torch_npu', 'cann', 'autofuse_binary', 'codegen_binary', 'triton'):
         assert environment_key(environment) != environment_key(dict(environment, **{field: 'changed'}))
     assert environment_key(dict(environment, autofuse_binary=None)) is None

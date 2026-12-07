@@ -7,11 +7,16 @@ from autofusex.server.store import now_ms
 
 
 def execution_key(environment):
+    from autofusex.execution.environment import autofuse_mlir_sha256
     required = ('cann', 'autofuse_binary', 'torch_npu')
     if not all(environment.get(k) for k in required):
         return None
-    fields = (*required, 'triton')
-    return hashlib.sha256(json.dumps({k: environment.get(k) for k in fields},
+    fields = ('cann', 'autofuse_mlir_sha256', 'torch_npu', 'triton')
+    values = {'cann': environment.get('cann'), 'autofuse_mlir_sha256': autofuse_mlir_sha256(environment),
+              'torch_npu': environment.get('torch_npu'), 'triton': environment.get('triton')}
+    if not values['autofuse_mlir_sha256']:
+        return None
+    return hashlib.sha256(json.dumps(values,
                                     sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
@@ -20,7 +25,7 @@ def legacy_execution_key(environment):
     required = ('torch', 'torch_npu', 'cann')
     if not all(environment.get(k) for k in required) or not execution_key(environment):
         return None
-    fields = (*required, 'torch_npu_build', 'triton', 'autofuse_binary',
+    fields = (*required, 'torch_npu_build', 'triton', 'autofuse_binary', 'codegen_binary',
               'compiler_flags', 'machine', 'python', 'device_model', 'installation_id')
     return hashlib.sha256(json.dumps({k: environment.get(k) for k in fields},
                                     sort_keys=True, separators=(',', ':')).encode()).hexdigest()

@@ -11,7 +11,7 @@ from autofusex.server import db
 from autofusex.server.store import now_ms
 
 ONLINE_MS = 5 * 60_000
-DIFF_FIELDS = ('cann', 'autofuse_binary', 'torch_npu', 'torch', 'triton', 'python', 'machine', 'device_name')
+DIFF_FIELDS = ('cann', 'autofuse_binary', 'codegen_binary', 'torch_npu', 'torch', 'triton', 'python', 'machine', 'device_name')
 
 
 def client_matches(client, key):
