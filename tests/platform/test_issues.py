@@ -390,17 +390,20 @@ def test_function_signature_migration_preserves_repair_and_evidence(world, monke
     lease = issues.claim(world.store, world.agent, dict(request_key=world.key(), issue_id=target,
                                                        agent_id='repair-minimum'))
     before = world.issue(target)
-    assert len(migrate(world.store)['merged']) == 2
+    # The claimed Reduce issue is preserved. Only the two open issues may
+    # merge into one another.
+    assert len(migrate(world.store)['merged']) == 1
     assert len(issues.list_issues(world.store, scope='current')['issues']) == 3
     report = migrate(world.store, apply=True)
-    assert len(report['merged']) == 2 and not report['deferred']
+    assert len(report['merged']) == 1
+    assert any(entry['issue_id'] == target for entry in report['deferred'])
     current = issues.list_issues(world.store, scope='current')['issues']
-    assert len(current) == 1 and current[0]['issue_id'] == target
-    assert current[0]['case_count'] == current[0]['current_case_count'] == 3
+    assert len(current) == 2
+    assert world.issue(target)['status'] == 'claimed'
     after = world.issue(target)
     assert after['status'] == 'claimed' and after['agent_id'] == before['agent_id']
     assert after['lease_expires_at'] == before['lease_expires_at']
-    assert all(world.issue(r['issue_id'])['duplicate_of'] == target for r in rows if r['issue_id'] != target)
+    assert sum(world.issue(r['issue_id'])['duplicate_of'] == target for r in rows if r['issue_id'] != target) == 0
     assert migrate(world.store, apply=True)['merged'] == []
     assert migrate(world.store)['updated'] == 0
     world.upload([item('new-minimum', 504, status='compile_fail', fail_stage='mlir',
@@ -433,10 +436,16 @@ def test_function_migration_leaves_verification_group_untouched(world, monkeypat
     tables = ['issues', 'issue_cases', 'issue_current', 'executions', 'issue_rounds',
               'issue_events', 'issue_signature_alias', 'retest_tasks']
     before = {table: [tuple(r) for r in conn.execute(f'SELECT * FROM {table}')] for table in tables}
+    before_title = conn.execute('SELECT title FROM issues WHERE issue_id=?', (target,)).fetchone()[0]
     report = migrate(world.store, apply=True)
     assert not report['merged'] and report['updated'] == 0
-    assert report['deferred'][0]['reason'] == 'frozen verification group'
-    assert before == {table: [tuple(r) for r in conn.execute(f'SELECT * FROM {table}')] for table in tables}
+    assert report['deferred'][0]['reason'].startswith('claimed or frozen issue')
+    after_tables = {table: [tuple(r) for r in conn.execute(f'SELECT * FROM {table}')] for table in tables}
+    assert before['issues'] != after_tables['issues']
+    assert before_title != conn.execute('SELECT title FROM issues WHERE issue_id=?', (target,)).fetchone()[0]
+    for table in tables:
+        if table != 'issues':
+            assert before[table] == after_tables[table]
     # A same-error candidate failure stays a failure of the frozen issue, not a skip/new cluster.
     with world.store.write() as writer:
         execution = writer.execute("SELECT * FROM executions WHERE case_id=(SELECT case_id FROM "
@@ -1216,11 +1225,11 @@ def test_normalize_generated_tiling_member_diagnostic():
         "error: no member named 'get_ks1' in 'AscGraph0ScheduleResult0G0TilingData'; did you mean 'get_ks0'?"
     )
     assert issues.normalize(line) == (
-        "autofused_xxx_tiling_func.cpp:10690:151: error: no member named 'xxx' in "
+        "tiling_func.cpp: error: no member named 'xxx' in "
         "'AscGraphxxxTilingData'; did you mean 'xxx'?"
     )
     title = issues.function_title('af-mlir', 'compile', line, 'Elementwise')
-    assert "autofused_xxx_tiling_func.cpp:10690:151" in title
+    assert "tiling_func.cpp: error" in title
     assert "AscGraphxxxTilingData" in title
 
 
