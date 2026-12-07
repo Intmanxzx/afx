@@ -299,113 +299,47 @@ async function settingsPanel(mode = "platform", selectTab = (tab,job) => go("ops
         try { await api("/api/regression/pins/" + p.pin_id, { method: "DELETE", body: { request_key: rkey() } }); render(); } catch (err) { alert(err.message); } } }, "移除")))))) : el("div", { class: "muted" }, "在问题发现页选中用例后可加入回归集"));
 }
 
-async function taskConfigurationPanel() {
-  const panel = el("section", {class:"panel config-panel"}, el("h2", {}, "测试任务配置"),
-    el("p", {class:"config-intro"}, "配置客户端下一次启动后执行什么任务。常用选项直接展示，生成细节收在“高级参数”中。"));
-  const target = el("select", {}, el("option", {value:"me"}, "我的配置"), isAdmin() ? el("option", {value:"default"}, "管理员默认配置") : null);
+async function profileConfigurationPanel() {
+  const panel = el("section", {class:"panel config-panel"},
+    el("h2", {}, "Fuzz Profile 配置"),
+    el("p", {class:"config-intro"}, "所有新 Fuzz 任务统一使用管理员选择的 profile。profile 内容由客户端内置并通过 digest 固定；页面只允许选择版本和查看信息，不允许编辑采样规则。"));
   const body = el("div", {}), notice = el("div", {role:"status"});
-  let config, collect;
-  async function load() {
-    try {
-      const [result, catalog] = await Promise.all([api("/api/config/"+target.value),api("/api/config/operators")]);
-      config = result.config;
-      const gen = config.workload.generation ||= {};
-      const cleanup = config.cleanup ||= {debug_days:2, runs_days:2};
-      const controls = [];
-      const common = el("div", {class:"config-grid"});
-      const details = el("details", {class:"config-advanced"}, el("summary", {}, "高级参数：生成范围、超时和性能"));
-      const advanced = el("div", {class:"config-grid"}); details.append(advanced);
-      const help = {
-        "静态 / 动态": "生成固定 Shape、动态 Shape，或两者混合。", "Tensor 规模": "一组预设范围，会联动生成范围参数。",
-        "数据类型（仅保留全部）": "当前统一使用全部数据类型，客户端会根据算子能力生成。", "最大节点数（上限 64）": "单个计算图最多包含多少个算子节点，最大不能超过 64。",
-        "后端（多选）": "选择要执行的后端，可同时选择多个。", "设备": "客户端使用的设备，例如 npu:0,npu:1。",
-        "任务规模": "continuous 持续执行；finite 执行指定数量后停止。", "有限任务用例数": "finite 模式下要执行的用例数。",
-        "算子（多选；不选表示全部）": "只生成选中的算子；不选择表示使用全部算子。", "性能测试": "是否额外采集性能数据，会增加执行时间。",
-        "上传结果": "是否把执行结果上传到平台。", "执行环境": "任务在哪类环境中执行。",
-        "保存本地结果": "是否在客户端本地保留结果数据库。",
-      };
-      function field(parent, title, object, key, values, fallback, multiple=false) {
-        const node = values ? el("select", {multiple}, ...values.map(v=>el("option",{value:v},v))) : el("input", {type:typeof fallback === "number" ? "number":"text"});
-        if (title.startsWith("最大节点数")) node.max = "64";
-        const value=object[key] ?? fallback;
-        if (multiple) for (const option of node.options) option.selected=value.includes(option.value);
-        else node.value=value;
-        controls.push(()=>object[key]=multiple ? [...node.selectedOptions].map(o=>o.value) : typeof fallback === "number" ? Number(node.value) : node.value);
-        parent.append(el("label",{class:"config-field"},el("span",{class:"config-label"},title),el("span",{class:"config-help"},help[title] || "高级生成参数，可按需要调整。"),node)); return node;
-      }
-      function checkboxGroup(parent, title, object, key, values, fallback) {
-        const current = object[key] || fallback;
-        const checks = values.map(([value, text]) => { const input=el("input",{type:"checkbox",value,checked:current.includes(value)}); return el("label",{class:"config-check"},input,el("span",{},text)); });
-        parent.append(el("div",{class:"config-field config-check-group"},el("span",{class:"config-label"},title),el("span",{class:"config-help"},help[title]),el("div",{class:"config-checks"},checks)));
-        controls.push(()=>object[key]=checks.map(x=>x.querySelector('input')).filter(x=>x.checked).map(x=>x.value));
-      }
-      field(common,"静态 / 动态",gen,"shape_mode",["static","dynamic","mixed"],"mixed");
-      const scale = field(common,"Tensor 规模",gen,"tensor_scale",["default","small","medium","large","16k","32k","64k","128k"],"128k");
-      field(common,"数据类型（仅保留全部）",gen,"dtype_mode",["all"],"all");
-      field(common,"最大节点数（上限 64）",gen,"max_nodes",null,10);
-      checkboxGroup(common,"后端（多选）",config.execution,"backends",Object.keys(BACKEND_LABEL).map(v=>[v,BACKEND_LABEL[v]]),["cpu","af-legacy","af-mlir"]);
-      const deviceValue=config.execution.devices.includes("all")?"all":(config.execution.devices[0]||"all");
-      const devices=el("select",{},[["all","全部本地设备（自适应）"],["npu:0","npu:0"],["npu:1","npu:1"]].map(([v,t])=>el("option",{value:v},t))); devices.value=deviceValue;
-      common.append(el("label",{class:"config-field"},el("span",{class:"config-label"},"设备"),el("span",{class:"config-help"},help["设备"]),devices));
-      controls.push(()=>config.execution.devices=[devices.value]);
-      const term=config.termination;
-      const taskMode=field(common,"任务规模",term,"mode",["continuous","finite"],"continuous");
-      const maxCases=field(common,"有限任务用例数",term,"max_cases",null,100);
-      const updateMaxCases=()=>{maxCases.disabled=taskMode.value==="continuous";}; taskMode.addEventListener("change",updateMaxCases); updateMaxCases();
-      const operatorCatalog = el("details", {}, el("summary", {}, `A/B 算子目录（${catalog.items.length}）`));
-      const lookup = el("input", {type:"search", placeholder:"搜索名称、类型或 ATen overload", "aria-label":"搜索算子目录"});
-      const results = el("tbody", {});
-      function renderOperators() {
-        const query = lookup.value.trim().toLowerCase();
-        const matches = catalog.items.filter(row => [row.name, row.category, row.id]
-          .some(value => value.toLowerCase().includes(query)));
-        results.replaceChildren(...matches.map(row => el("tr", {}, el("td", {}, row.name),
-          el("td", {}, row.category), el("td", {class:"mono"}, row.id))));
-      }
-      operatorCatalog.addEventListener("toggle", () => { if (operatorCatalog.open) renderOperators(); });
-      lookup.addEventListener("input", renderOperators);
-      operatorCatalog.append(lookup, el("table", {class:"grid"}, el("thead", {}, el("tr", {},
-        ["名称", "类型", "ATen overload"].map(title => el("th", {}, title)))), results));
-      advanced.append(operatorCatalog);
-      for (const [title,obj,key,values,fallback] of [["性能测试",config.evaluation.performance,"enabled",[["false","不启用"],["true","启用"]],"false"],["上传结果",config.results,"upload",[["true","上传"],["false","不上传"]],"true"]]) {
-        const select=el("select",{},values.map(([v,t])=>el("option",{value:v},t))); select.value=String(obj[key]??fallback); common.append(el("label",{class:"config-field"},el("span",{class:"config-label"},title),el("span",{class:"config-help"},help[title]),select)); controls.push(()=>obj[key]=select.value==="true");
-      }
-      for (const [title,key,value] of [["每个维度 Shape（最小）","dim_min",1],["每个维度 Shape（最大）","dim_max",131072],["单 Tensor 元素上限","max_elements_per_tensor",524288],["动态 Shape 数量","dynamic_variants",3]]) field(advanced,title,gen,key,null,value);
-      field(advanced,"维度分布",gen,"dim_dist_mode",["uniform","half_normal","log_normal"],"half_normal");
-      field(advanced,"数值分布",gen,"value_dist_mode",["log_scale","llm","recommendation"],"log_scale");
-      help["构图方法"] = "symbolic-cinit：符号构图并初始化；symbolic：纯符号构图；concolic：符号与具体值结合。";
-      field(advanced,"构图方法",gen,"method",["symbolic-cinit","symbolic","concolic"],"symbolic-cinit");
-      help["生成超时（秒）"] = "单个用例的 NNSmith 构图与生成阶段最长时间，不是整批任务时间。";
-      const generationTimeout=field(advanced,"生成超时（秒）",gen,"timeout",null,60); generationTimeout.value=parseInt(gen.timeout||60,10)||60; controls.push(()=>gen.timeout=Math.max(1,Number(generationTimeout.value))+"s");
-      help["执行环境"] = "客户端已安装的执行环境；local 表示客户端本地默认环境。"; field(advanced,"执行环境",config,"environment",["local"],"local");
-      help["执行超时（秒）"] = "单个用例从执行开始到结束的最长时间。"; const executionTimeout=field(advanced,"执行超时（秒）",config.execution,"timeout",null,120); executionTimeout.value=parseInt(config.execution.timeout||120,10)||120; controls.push(()=>config.execution.timeout=Math.max(1,Number(executionTimeout.value))+"s");
-      const save=el("select",{},[["true","保存"],["false","不保存"]].map(([v,t])=>el("option",{value:v},t))); save.value=String(config.results.save);
-      advanced.append(el("label",{class:"config-field"},el("span",{class:"config-label"},"保存本地结果"),el("span",{class:"config-help"},help["保存本地结果"]),save)); controls.push(()=>config.results.save=save.value==="true");
-      help["预热次数"] = "每个 Shape 先执行的预热次数，结果不计入性能统计。"; field(advanced,"预热次数",config.evaluation.performance,"warmup_steps",null,3);
-      help["测量次数"] = "预热后正式测量的次数；默认是预热 3 次、测量 50 次。"; field(advanced,"测量次数",config.evaluation.performance,"measured_steps",null,50);
-      const retention = el("div", {class:"config-grid"});
-      for (const [title, key] of [["Debug 保留天数", "debug_days"], ["Runs 保留天数", "runs_days"]]) {
-        help[title] = "默认保留最近 2 天；0 关闭清理。同步后生效，每小时检查。使用中的目录和未完成上传的任务会保留。";
-        const input = field(retention,title,cleanup,key,null,2); input.min="0"; input.max="3650"; input.step="1";
-      }
-      const presets={small:[1,64,65536,10,"uniform"],medium:[8,4096,1048576,30,"uniform"],large:[8,8192,16777216,60,"uniform"],"16k":[8,16384,65536,90,"log_normal"],"32k":[8,32768,131072,120,"log_normal"],"64k":[8,65536,262144,180,"log_normal"],"128k":[8,131072,524288,300,"log_normal"],default:[1,131072,524288,300,"half_normal"]};
-      scale.addEventListener("change",()=>{
-        const values=presets[scale.value];
-        const labels=[...advanced.querySelectorAll('label')];
-      for(const [label,value] of [["每个维度 Shape（最小）",values[0]],["每个维度 Shape（最大）",values[1]],["单 Tensor 元素上限",values[2]],["生成超时（秒）",values[3]],["维度分布",values[4]]]) {
-          const row=labels.find(x=>x.querySelector('.config-label')?.textContent===label);if(row)row.querySelector('input,select').value=value;
-        }
-      });
-      collect=()=>{controls.forEach(fn=>fn());if(term.mode==='continuous')delete term.max_cases;return config;};
-      body.replaceChildren(common,el("h3", {}, "客户端自动清理"),retention,details); notice.textContent=result.source==='personal' ? "使用个人配置":"继承管理员默认配置";
-    } catch(err) {notice.textContent=err.message;}
-  }
-  target.addEventListener("change",load);
-  const actions = el("div", {class:"config-actions"}, el("label", {class:"config-target"}, el("span", {}, "配置来源"), target),
-    el("button",{class:"primary",onclick:async()=>{try {await api("/api/config/"+target.value,{method:"POST",body:{config:collect()}});notice.textContent="已保存：清理配置同步后生效，任务参数下次启动生效";}catch(err){notice.textContent=err.message;}}},"保存配置"),
-    el("button",{onclick:async()=>{try {await api("/api/config/"+target.value,{method:"POST",body:{config:null}});await load();}catch(err){notice.textContent=err.message;}}},"恢复默认"));
-  panel.append(actions,body,notice);
-  await load();return panel;
+  try {
+    const [current, catalog] = await Promise.all([api("/api/config/profile"), api("/api/config/profiles")]);
+    const profiles = catalog.profiles || [];
+    const selected = current.profile_code || "001";
+    const select = el("select", {}, ...profiles.map(profile => el("option", {value: profile.profile_code}, profile.profile_code + " · " + profile.profile_id + " v" + profile.profile_version)));
+    select.value = profiles.some(profile => profile.profile_code === selected) ? selected : (profiles[0]?.profile_code || "001");
+    select.disabled = !isAdmin();
+    const summary = el("div", {class:"config-grid"});
+    const pairs = object => Object.entries(object || {}).map(([key, value]) => key + ": " + value).join(" · " ) || "—";
+    const render = () => {
+      const profile = profiles.find(item => item.profile_code === select.value);
+      if (!profile) { summary.replaceChildren(el("div", {class:"muted"}, "没有可用 profile")); return; }
+      const digest = String(profile.profile_digest || "");
+      summary.replaceChildren(
+        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Profile"), el("span", {}, profile.profile_id + " · code " + profile.profile_code + " · version " + profile.profile_version)),
+        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Catalog"), el("span", {}, profile.catalog_version + " · " + profile.target_count + " targets")),
+        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "最小客户端版本"), el("span", {}, profile.min_client_version || "—")),
+        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Digest"), el("span", {class:"mono"}, digest.slice(0, 20) + (digest.length > 20 ? "…" : ""))),
+        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Category 权重（只读）"), el("span", {class:"small"}, pairs(profile.category_weights))),
+        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Category target 数量（只读）"), el("span", {class:"small"}, pairs(profile.category_counts))),
+        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Dtype 权重（只读）"), el("span", {class:"small"}, pairs(profile.dtype_weights)))
+      );
+    };
+    select.addEventListener("change", render); render();
+    body.append(el("label", {class:"config-field"}, el("span", {class:"config-label"}, "当前统一 Profile"), el("span", {class:"config-help"}, isAdmin() ? "修改后对新启动的 Fuzz 任务生效；历史 seed 仍按自身 profile 回放。" : "当前由管理员统一设置。"), select), summary);
+    if (isAdmin()) body.append(el("div", {class:"config-actions"}, el("button", {class:"primary", onclick: async () => {
+      try { await api("/api/config/profile", {method:"POST", body:{profile_code: select.value}}); notice.textContent = "已保存：新启动的 Fuzz 任务将使用 profile " + select.value; }
+      catch (err) { notice.textContent = err.message; }
+    }}, "保存当前 Profile")));
+  } catch (err) { notice.textContent = err.message; }
+  panel.append(body, notice);
+  return panel;
+}
+
+async function taskConfigurationPanel() {
+  return profileConfigurationPanel();
 }
 
 async function classificationJobsPanel(jobId, selectTab) {

@@ -1,5 +1,5 @@
 """Immutable profile snapshots for the A/B generator."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import json
 from types import MappingProxyType
@@ -22,7 +22,7 @@ class Profile:
     catalog_version: int
     category_weights: dict
     excluded_targets: tuple = ()
-    dtype_weights: dict = COMMON_DTYPE_WEIGHTS
+    dtype_weights: dict = field(default_factory=lambda: dict(COMMON_DTYPE_WEIGHTS))
 
     def __post_init__(self):
         if len(self.code) != 3 or any(c not in '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ' for c in self.code):

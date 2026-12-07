@@ -799,6 +799,23 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success({'catalog_version': version, 'items': [
             {'id': r.target, 'name': r.display_name, 'category': r.category} for r in VERSIONS[version]]})
 
+    @route('/api/config/profiles')
+    def profiles(principal=Depends(writer)):
+        from autofusex.server import task_config
+        return _success({'profiles': task_config.profiles()})
+
+    @route('/api/config/profile')
+    def selected_profile(principal=Depends(writer)):
+        from autofusex.server import task_config
+        code = task_config.selected_profile(store, principal)
+        return _success({'profile_code': code, 'profile': next(p for p in task_config.profiles() if p['profile_code'] == code)})
+
+    @route('/api/config/profile', 'POST')
+    def put_selected_profile(body: m.ProfileSelection, principal=Depends(administrator)):
+        from autofusex.server import task_config
+        return _success({'profile_code': task_config.put_profile(store, principal, body.profile_code)
+                         ['config']['workload']['generation']['profile_code']})
+
     @route('/api/config/me')
     def config_me(request: Request, principal=Depends(writer)):
         from autofusex.server import task_config

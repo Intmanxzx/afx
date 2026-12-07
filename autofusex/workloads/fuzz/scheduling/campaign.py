@@ -8,7 +8,7 @@ from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
 from autofusex.contracts.serialization import canonical_json
 
 
-def initialize(ledger, configs, evaluation, count, devices=None, exclude_ops=None, sampling=None, ops=None, budget=None, shape_mode='mixed'):
+def initialize(ledger, configs, evaluation, count, devices=None, exclude_ops=None, sampling=None, ops=None, budget=None, shape_mode='mixed', profile_code='001'):
     """Persist the fully resolved launch config, not just what the operator typed:
     everything `--continue` (and `fuzz status`) need to reconstruct or show this
     exact campaign later, including flags that silently fell back to a default."""
@@ -20,8 +20,10 @@ def initialize(ledger, configs, evaluation, count, devices=None, exclude_ops=Non
         if not configs or len(configs) > conn.execute('SELECT max_active FROM queue_config').fetchone()[0]:
             raise ValueError('campaign backend matrix exceeds task capacity')
         conn.execute('CREATE TABLE IF NOT EXISTS campaign (id INTEGER PRIMARY KEY, payload TEXT NOT NULL, remaining INTEGER, stopped INTEGER NOT NULL)')
+        from autofusex.workloads.fuzz.nnsmith.v3.profiles import get_profile
+        get_profile(profile_code)
         conn.execute('INSERT OR REPLACE INTO campaign VALUES (1,?,?,0)',
-                     (canonical_json({'configs':[asdict(c) for c in configs],'evaluation':asdict(evaluation),'devices':devices or [],'next_device':0,'exclude_ops':exclude_ops or [],'ops':ops or [],'sampling':sampling if sampling is not None else asdict(SamplingConfig()),'shape_mode':shape_mode,'generation_protocol':'aten/2','budget':budget,'started_at':datetime.now(timezone.utc).isoformat()}),count))
+                     (canonical_json({'configs':[asdict(c) for c in configs],'evaluation':asdict(evaluation),'devices':devices or [],'next_device':0,'exclude_ops':exclude_ops or [],'ops':ops or [],'sampling':sampling if sampling is not None else asdict(SamplingConfig()),'shape_mode':shape_mode,'profile_code':profile_code,'generation_protocol':'aten/2','budget':budget,'started_at':datetime.now(timezone.utc).isoformat()}),count))
 
 
 def read(ledger):
@@ -68,6 +70,10 @@ def refill(ledger, target_pending=1):
         dynamic=not all(c.get('static_only') for c in config['configs']) and bool(entropy & 1)
         if config.get('shape_mode') in ('static','dynamic'):
             dynamic = config['shape_mode']=='dynamic'
+        # The staged production pipeline currently consumes the E/F CaseBundle
+        # contract.  Do not emit A/B here until that pipeline has an explicit
+        # ABCaseSpec adapter; otherwise a profile selection would create seeds
+        # that the generate stage cannot materialize.
         seed = str(SamplingConfig(**config['sampling']).seed(entropy % 2**32, dynamic))
         active = conn.execute("SELECT count(*) FROM tasks WHERE state NOT IN ('completed','cancelled')").fetchone()[0]
         capacity = conn.execute('SELECT max_active FROM queue_config').fetchone()[0]

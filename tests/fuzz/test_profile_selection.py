@@ -1,0 +1,52 @@
+import tempfile
+
+import pytest
+
+from autofusex.server import auth, task_config
+from autofusex.server.store import Store
+
+
+def principals(tmp_path):
+    store = Store(tmp_path)
+    auth.add_user(store, 'admin', 'admin')
+    auth.add_user(store, 'developer', 'developer')
+    return store, auth.Principal('admin', 'admin', 1), auth.Principal('developer', 'developer', 2)
+
+
+def test_profile_catalog_is_read_only_metadata():
+    profiles = task_config.profiles()
+    assert {item['profile_code'] for item in profiles} == {'000', '001'}
+    for item in profiles:
+        assert item['target_count'] > 0
+        assert item['profile_digest']
+        assert item['category_weights']
+        assert item['dtype_weights']
+        assert sum(item['category_counts'].values()) == item['target_count']
+
+
+def test_admin_profile_selection_is_global_and_validated(tmp_path):
+    store, admin, developer = principals(tmp_path)
+    assert task_config.selected_profile(store, developer) == '001'
+
+    saved = task_config.put_profile(store, admin, '000')
+    assert saved['config']['workload']['generation']['profile_code'] == '000'
+    assert task_config.selected_profile(store, developer) == '000'
+    assert task_config.get(store, developer)['config']['workload']['generation']['profile_code'] == '000'
+
+    with pytest.raises(auth.AuthError):
+        task_config.put_profile(store, developer, '001')
+    with pytest.raises(ValueError, match='unsupported A/B profile code'):
+        task_config.put_profile(store, admin, 'ZZZ')
+
+
+def test_legacy_task_fields_remain_readable_but_profile_is_overlaid(tmp_path):
+    store, admin, developer = principals(tmp_path)
+    legacy = task_config.default()
+    legacy['workload']['generation'].update({'shape_mode': 'dynamic', 'dtype_mode': 'float32'})
+    task_config.put(store, admin, {'config': legacy}, administrator=True)
+    task_config.put_profile(store, admin, '000')
+
+    visible = task_config.get(store, developer)['config']
+    assert visible['workload']['generation']['profile_code'] == '000'
+    assert visible['workload']['generation']['shape_mode'] == 'dynamic'
+    assert visible['workload']['generation']['dtype_mode'] == 'float32'

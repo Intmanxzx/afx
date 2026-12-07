@@ -7,6 +7,10 @@ class Payload(BaseModel):
     model_config = ConfigDict(extra='allow', strict=True)
 
 
+class ProfileSelection(Payload):
+    profile_code: str = Field(pattern='^[0-9A-Z]{3}$')
+
+
 class RequestKey(Payload):
     request_key: str = Field(min_length=1, max_length=128, description='Idempotency key: reuse only with the identical request.')
 
