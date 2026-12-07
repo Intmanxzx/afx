@@ -1,5 +1,6 @@
 import copy
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -30,6 +31,30 @@ def test_round_trip_idempotency_and_conflict(tmp_path):
     assert repo.detail(identity)['shape_results'][0]['correctness'] == 'pass'
     with sqlite3.connect(repo.path) as conn:
         assert conn.execute('SELECT count(*) FROM contexts').fetchone()[0] == 3
+
+
+def test_collected_binary_mtimes_can_be_saved(tmp_path, monkeypatch):
+    from importlib.machinery import ModuleSpec
+
+    from autofusex.execution import environment
+
+    spec = ModuleSpec('autofuse', loader=None, origin=str(tmp_path/'__init__.py'))
+    autofuse = tmp_path/'pyautofuse.so'
+    codegen = tmp_path/'libaihac_codegen.so'
+    for binary, mtime_ns in ((autofuse, 1_796_641_887_760_347_000),
+                             (codegen, 1_796_641_888_672_343_500)):
+        binary.write_bytes(binary.name.encode())
+        os.utime(binary, ns=(mtime_ns, mtime_ns))
+    monkeypatch.delenv('AFX_TASK_HOME', raising=False)
+    monkeypatch.setattr(environment.importlib.util, 'find_spec',
+                        lambda name: spec if name == 'autofuse' else None)
+    monkeypatch.setattr(environment, '_loaded_codegen_library', lambda: codegen)
+
+    repo = ResultRepository(tmp_path/'results.sqlite')
+    attempt_id = repo.save(result(), environment=environment.collect(tmp_path/'home'))
+    saved = repo.detail(attempt_id)['contexts']['environment']
+    assert saved['autofuse_binary_mtime'] == 1_796_641_887
+    assert saved['codegen_binary_mtime'] == 1_796_641_888
 
 
 def test_only_whitelisted_lightweight_fields_are_archived(tmp_path):
