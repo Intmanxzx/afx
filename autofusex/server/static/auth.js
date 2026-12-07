@@ -3,7 +3,7 @@
 // from here when a request 401s — see the comment in core.js for why that is
 // a dynamic (not static) import, so this module can statically import api()
 // from core.js without creating a real circular module graph.
-import { $, el, api, TOKEN_KEY } from "./core.js";
+import { $, el, api, ApiError, token, setToken } from "./core.js";
 import { closeDrawer, hideActionBar } from "./ui.js";
 import { render, go } from "./router.js";
 
@@ -11,16 +11,25 @@ export let me = null;
 
 export function clearSession() { me = null; updateWho(); }
 
+function readMe(credential) {
+  return api("/api/me", { credential, handleUnauthorized: false, signal: new AbortController().signal });
+}
+
 export function showLogin(message) {
   closeDrawer();
   hideActionBar();
   const input = el("textarea", { placeholder: "afx_…", "aria-label": "token" });
-  const msg = el("div", { class: "muted small" }, message || "使用审核后领取的 token 登录。token 只保存在当前标签页。");
+  const msg = el("div", { class: "muted small" }, message || "使用审核后领取的 token 登录。同一浏览器中的平台页签共享登录状态。");
   const submit = async () => {
     const value = input.value.trim();
     if (!value.startsWith("afx_")) { msg.textContent = "token 应以 afx_ 开头"; return; }
-    try { sessionStorage.setItem(TOKEN_KEY, value); } catch { msg.textContent = "浏览器禁止会话存储"; return; }
-    try { await loadMe(); render(); } catch (err) { try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ } msg.textContent = "登录失败：" + err.message; }
+    let identity;
+    try { identity = await readMe(value); } catch (err) { msg.textContent = "登录失败：" + err.message; return; }
+    if (!input.isConnected) return;
+    try { setToken(value); } catch { msg.textContent = "浏览器禁止保存登录状态"; return; }
+    me = identity;
+    updateWho();
+    render();
   };
   $("#main").replaceChildren(el("div", { class: "panel login" }, el("h2", {}, "登录 AutofuseX 平台"), input, msg,
     el("div", { class: "toolbar", style: { marginTop: "10px" } }, el("button", { class: "primary", onclick: submit }, "登录"),
@@ -28,7 +37,19 @@ export function showLogin(message) {
       el("button", { onclick: () => render() }, "返回浏览"))));
 }
 export async function loadMe() {
-  me = await api("/api/me");
+  const credential = token();
+  if (!credential) { clearSession(); return; }
+  let identity;
+  try { identity = await readMe(credential); } catch (err) {
+    if (credential !== token()) return;
+    if (err instanceof ApiError && err.status === 401) {
+      try { setToken(null); } catch { /* ignore */ }
+    }
+    clearSession();
+    return;
+  }
+  if (credential !== token()) return;
+  me = identity;
   updateWho();
 }
 export function updateWho() {

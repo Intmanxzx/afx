@@ -3,7 +3,7 @@
 // textContent. This file only wires up the page shell (search form, logout,
 // hashchange, boot); everything else lives in its own module — see core.js,
 // router.js, auth.js, ui.js, widgets.js, search-ui.js and the page-*.js files.
-import { $, token, TOKEN_KEY } from "./core.js";
+import { $, setToken, migrateToken, TOKEN_KEY } from "./core.js";
 import { route, go, render, initAutoRefresh } from "./router.js";
 import { me, loadMe, updateWho, showLogin, clearSession } from "./auth.js";
 import { hideSearchPanel } from "./search-ui.js";
@@ -37,14 +37,21 @@ $("#search-form").addEventListener("submit", e => {
 });
 $("#logout").addEventListener("click", () => {
   if (!me) return showLogin();
-  try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
+  try { setToken(null); } catch { /* ignore */ }
   clearSession();
   render();
 });
 if (matchMedia("(hover: none)").matches) document.body.classList.add("touch");
 initAutoRefresh();
-(async () => {
-  updateWho();
-  if (token()) { try { await loadMe(); } catch { clearSession(); } }
-  render();
-})();
+let sessionCheck = 0;
+async function syncSession() {
+  const check = ++sessionCheck;
+  await loadMe();
+  if (check === sessionCheck) render();
+}
+window.addEventListener("storage", event => {
+  if (event.storageArea === localStorage && (event.key === TOKEN_KEY || event.key === null)) void syncSession();
+});
+migrateToken();
+updateWho();
+void syncSession();
