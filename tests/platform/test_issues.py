@@ -562,7 +562,8 @@ def test_ingest_current_membership_tracks_head_separately_from_candidate(world):
     assert target and target != original
     assert issues.issue_cases(world.store, target, scope='current')['cases'][0]['exec_uuid'] == 'head-different-failure'
     assert len(issues.issue_cases(world.store, original)['cases']) == 2
-    for kwargs in [dict(scope='bad'), dict(role='regression', scope='current'), dict(after=-1), dict(limit=0)]:
+    for kwargs in [dict(scope='bad'), dict(role='regression', scope='current'), dict(after=-1),
+                   dict(limit=0), dict(page=0), dict(after=0, page=1)]:
         with pytest.raises(IssueError):
             issues.issue_cases(world.store, original, **kwargs)
 
@@ -932,7 +933,12 @@ def test_http_issue_flow(world):
         assert status == 200 and len(current['data']['cases']) == 1
         assert current['data']['cases'][0]['is_current'] == 1
         assert current['data']['next_cursor'] == 1
+        assert current['data']['page'] == 1 and current['data']['total_pages'] >= 2
+        assert current['data']['total'] >= 2 and current['data']['page_size'] == 1
+        status, second = call('GET', f'/api/issues/{issue_id}/cases?scope=current&page=2&limit=1')
+        assert status == 200 and second['data']['page'] == 2 and len(second['data']['cases']) == 1
         assert call('GET', f'/api/issues/{issue_id}/cases?scope=history')[1]['data']['cases'] == []
+        assert call('GET', f'/api/issues/{issue_id}/cases?scope=current&page=1&after=0')[0] == 400
         assert call('GET', f'/api/issues/{issue_id}/cases?scope=bad')[0] == 400
         assert call('GET', f'/api/issues/{issue_id}/cases?limit=0')[0] == 400
         status, verify = call("POST", f"/api/issues/{issue_id}/verify",

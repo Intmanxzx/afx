@@ -41,14 +41,15 @@ export function roundTaskDetail(task, openIssue) {
   return null;
 }
 
-export function caseTable(rows, {openCase, openIssue, result = roundTaskStatus, extra = []}) {
+export function caseTable(rows, {openCase, openIssue, result = roundTaskStatus,
+                                 detail = row => roundTaskDetail(row, openIssue), extra = []}) {
   const columns = [
     ['用例', row => el('a', {href:'#case?key=' + encodeURIComponent(row.case_key), class:'mono small',
       title:row.external_ref || row.case_key, onclick:event => {event.preventDefault(); openCase(row.case_key);}}, caseLabel(row)), 'case-key'],
     ['芯片', row => archLabel(row.npu_arch), 'case-chip'],
     ['后端', row => (row.backends || row.backend || '').split(',').filter(Boolean).map(label).join(' / '), 'case-backend'],
     ['结果', result, 'issue-case-status'],
-    ['结果说明', row => roundTaskDetail(row, openIssue), 'case-result-note'],
+    ['结果说明', detail, 'case-result-note'],
     ...extra,
   ];
   return el('table', {class:'grid case-result-table'},

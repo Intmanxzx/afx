@@ -62,6 +62,17 @@ def test_round_tasks_uuid_tracks_target_execution_and_empty_tasks(tmp_path):
         assert pending.status_code == 200
         assert {row["status"] for row in pending.json()["data"]} == {"pending"}
         assert all(row["exec_uuid"] is None for row in pending.json()["data"])
+        all_rows = pending.json()["data"]
+        first_page = client.get(path, params={"page": 1, "limit": 1}).json()["data"]
+        second_page = client.get(path, params={"page": 2, "limit": 1}).json()["data"]
+        assert first_page["page"] == 1 and first_page["page_size"] == 1
+        assert first_page["total"] == second_page["total"] == len(all_rows) == 2
+        assert first_page["total_pages"] == second_page["total_pages"] == 2
+        assert first_page["tasks"][0]["task_id"] == all_rows[0]["task_id"]
+        assert second_page["tasks"][0]["task_id"] == all_rows[1]["task_id"]
+        assert client.get(f"/api/issues/{iid}").json()["data"]["rounds"][0]["task_count"] == 2
+        assert client.get(path, params={"page": 0, "limit": 1}).status_code == 400
+        assert client.get(path, params={"limit": 0}).status_code == 400
         tasks = w.claim_tasks()
         assert all(row["exec_uuid"] is None for row in client.get(path).json()["data"])
         task = tasks[0]

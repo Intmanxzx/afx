@@ -12,10 +12,10 @@ from autofusex.server.store import Store
 from autofusex.server.issues import IssueError
 
 
-def round_tasks(store: Store, issue_id: str, round_no: int) -> list:
+def _round_tasks(conn, issue_id: str, round_no: int, limit: int | None = None,
+                 offset: int = 0) -> list:
     from autofusex.server import environment_wait
-    conn = store.reader()
-    tasks = [dict(row) for row in db.fetch_all(conn, 'retests.round_tasks',
+    sql = (
         "SELECT t.task_id, t.case_id, tr.target_issue_id, c.case_key, c.case_source, c.external_ref, t.npu_arch, t.required_backend AS backend, t.status, t.result, t.detail, t.attempts, t.finished_at, "
         "COALESCE(t.assigned_user,e.user_id) AS assigned_user, t.retry_environment_key, t.issue_id, t.round_no, "
         "e.exec_uuid, e.function_status, e.fail_stage, e.accuracy_status, e.accuracy_ref, e.invalid_reason "
@@ -24,8 +24,35 @@ def round_tasks(store: Store, issue_id: str, round_no: int) -> list:
         "JOIN executions result ON result.exec_id=x.exec_id "
         "WHERE x.task_id=t.task_id AND result.backend=t.required_backend ORDER BY x.exec_id DESC LIMIT 1) "
         "WHERE t.issue_id=? AND t.round_no=? "
-        f"ORDER BY {case_result_rank('t.result', status='t.status')}, t.task_id", (issue_id, round_no))]
+        f"ORDER BY {case_result_rank('t.result', status='t.status')}, t.task_id")
+    params = [issue_id, round_no]
+    if limit is not None:
+        sql += " LIMIT ? OFFSET ?"
+        params.extend((limit, offset))
+    tasks = [dict(row) for row in db.fetch_all(conn, 'retests.round_tasks', sql, tuple(params))]
     return environment_wait.annotate(conn, tasks)
+
+
+def round_tasks(store: Store, issue_id: str, round_no: int) -> list:
+    """Return the legacy unpaginated round-task list."""
+    return _round_tasks(store.reader(), issue_id, round_no)
+
+
+def round_task_page(store: Store, issue_id: str, round_no: int, page: int = 1,
+                    limit: int = 20) -> dict:
+    """Return one server-side page of round tasks for the issue detail drawer."""
+    if isinstance(page, bool) or not isinstance(page, int) or page < 1 \
+            or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
+        raise IssueError('invalid', 'page must be positive and limit must be 1..200')
+    conn = store.reader()
+    with db.snapshot(conn):
+        total = db.fetch_one(conn, 'retests.round_tasks_count',
+            "SELECT COUNT(*) FROM retest_tasks WHERE issue_id=? AND round_no=?",
+            (issue_id, round_no))[0]
+        total_pages = (total + limit - 1) // limit
+        page = min(page, total_pages) if total_pages else 1
+        tasks = _round_tasks(conn, issue_id, round_no, limit=limit, offset=(page - 1) * limit)
+    return dict(tasks=tasks, page=page, page_size=limit, total=total, total_pages=total_pages)
 
 
 def failed_selection(store: Store) -> dict:

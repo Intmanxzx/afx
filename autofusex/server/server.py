@@ -495,12 +495,18 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
 
     @route('/api/issues/{issue_id}/cases')
     def issue_cases(issue_id: str, role: RequiredValue = 'affected', after: Optional[int] = None,
-                    scope: str = 'all', limit: int = 100, principal=Depends(identity)):
-        return _success(issues.issue_cases(store, issue_id, role, after, limit, scope))
+                    scope: str = 'all', limit: int = 100, page: Optional[int] = None,
+                    principal=Depends(identity)):
+        return _success(issues.issue_cases(store, issue_id, role, after, limit, scope, page))
 
     @route('/api/issues/{issue_id}/rounds/{round_no}/tasks')
-    def round_tasks(issue_id: str, round_no: int, principal=Depends(identity)):
-        """Round tasks with exec_uuid of the latest linked target-backend execution, or null."""
+    def round_tasks(issue_id: str, round_no: int, page: Optional[int] = None,
+                    limit: Optional[int] = None, principal=Depends(identity)):
+        """Round tasks, optionally paginated; exec_uuid is the latest target-backend execution."""
+        if page is not None or limit is not None:
+            return _success(retests.round_task_page(store, issue_id, round_no,
+                                                    page=1 if page is None else page,
+                                                    limit=20 if limit is None else limit))
         return _success(retests.round_tasks(store, issue_id, round_no))
 
     @route('/api/issues/{issue_id}/rounds/{round_no}/cancel', 'POST')

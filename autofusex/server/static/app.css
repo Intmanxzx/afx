@@ -56,8 +56,9 @@ main { padding: 18px 20px 80px; max-width: 1500px; margin: 0 auto; }
 .panel h2 { margin: 0 0 12px; font-size: 16px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .panel h2 .spacer { flex: 1; }
 .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
-.issue-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.issue-pagination { display: flex; align-items: center; flex-wrap: wrap; gap: var(--pagination-gap, 6px); }
 .issue-pagination > span:first-child { margin-right: 8px; }
+.issue-pagination button { min-width: var(--pagination-button-min, 0); min-height: var(--pagination-button-height, 0); padding: var(--pagination-button-y, 5px) var(--pagination-button-x, 12px); font-size: var(--pagination-font-size, inherit); line-height: 1.2; }
 .issue-pagination button[aria-current="page"] { color: var(--accent); border-color: var(--accent); font-weight: 600; opacity: 1; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 14px; flex-wrap: wrap; }
 .tabs button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 8px 14px; color: var(--muted); }
@@ -588,7 +589,7 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 @media (max-width: 640px) { .issue-metadata-grid { grid-template-columns: 116px minmax(0, 1fr); } }
 .issue-error-summary { margin: 12px 0; border-left: 3px solid var(--bad); padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .drawer:has(.issue-detail-heading) > h3,
-.issue-current-cases > div > section > h3 { font-size: 14px; margin: 16px 0 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.issue-current-cases > h3 { font-size: 14px; margin: 16px 0 8px; padding-top: 10px; border-top: 1px solid var(--line); }
 .drawer:has(.issue-detail-heading) > details { border-top: 1px solid var(--line); padding: 8px 0; }
 .drawer:has(.issue-detail-heading) > details > summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .drawer:has(.issue-detail-heading) .round-card { margin-bottom: 8px; }

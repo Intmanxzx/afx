@@ -11,7 +11,7 @@ import { knowledgeDrawer } from "./page-knowledge.js";
 import { reportPanel, assignmentEditor, membershipHistory, operationHistory, retryableMutation, eventHistory, mergeEditor } from "./issue-actions.js";
 
 import {issueClassification, accuracyReason, treatmentChip, issueSummary} from "./issue-summary.js";
-import { caseTable, roundTaskStatus } from "./round-tasks.js";
+import { caseTable, roundTaskStatus, roundTaskDetail } from "./round-tasks.js";
 
 const STATIONS = [["claimed", "领取"], ["verifying", "验证"], ["regressing", "回归"], ["summarizing", "总结"], ["resolved", "关闭"]];
 function similarLink(issue) {
@@ -197,17 +197,25 @@ export async function issueDrawer(issueId) {
   void loadRelated();
 }
 function roundPanel(issueId, round, issue) {
+  const taskPageSize = 20;
   const canOperate = () => !!issue && (isAdmin() || me?.role === 'developer') &&
     round.round_no === issue.round_no && round.outcome !== 'passed' &&
     !['closed','resolved','summarizing'].includes(issue.status);
   let canMark = canOperate();
+  let currentPage = 1;
+  let taskRequest = 0;
+  const taskBody = el("div");
+  let taskPager;
   const tasks = el("div", {class:"round-tasks", hidden:true});
   let loaded = false;
-  const loadTasks = async ({refresh = false} = {}) => {
+  const loadTasks = async ({refresh = false, page = currentPage} = {}) => {
+    const requestNo = ++taskRequest;
     toggle.disabled = true; toggle.textContent = "加载中…";
     try {
-      const request = api("/api/issues/" + issueId + "/rounds/" + round.round_no + "/tasks");
+      const request = api("/api/issues/" + issueId + "/rounds/" + round.round_no + "/tasks" +
+        qs({page, limit: taskPageSize}));
       const [list, latest] = await Promise.all([request, refresh ? api("/api/issues/" + issueId + "?view=related") : null]);
+      if (requestNo !== taskRequest) return;
       if (latest) {
         round = latest.rounds.find(r => r.round_no === round.round_no) || round;
         issue = latest;
@@ -215,24 +223,34 @@ function roundPanel(issueId, round, issue) {
         heading.replaceChildren(...roundHeading());
         meta.replaceChildren(...roundMeta());
       }
+      currentPage = list.page;
+      const rows = list.tasks;
       const actionable = task => canMark && ['done','invalid','cancelled'].includes(task.status) && (!['pass','skip'].includes(task.result) || (task.detail === 'verification_error_changed' && !task.target_issue_id));
-      const extra = list.some(task => task.case_id && actionable(task)) ? [
+      const extra = rows.some(task => task.case_id && actionable(task)) ? [
         ['操作', task => task.case_id && actionable(task) ? assignmentEditor(task.case_id, refreshTasks, task) : null, 'issue-case-actions'],
       ] : [];
-      tasks.replaceChildren(list.length ? el('div', {class:'table-wrap'}, caseTable(list, {openCase, openIssue:issueDrawer, extra}))
+      taskBody.replaceChildren(rows.length ? el('div', {class:'table-wrap'}, caseTable(rows, {openCase, openIssue:issueDrawer, extra}))
         : el('div', {class:'empty'}, '暂无任务'));
+      if (rows.length) {
+        tasks.replaceChildren(taskPager.element);
+        taskPager.update(list.page, list.total_pages, list.total);
+      } else {
+        tasks.replaceChildren(taskBody);
+      }
       loaded = true; tasks.hidden = false;
       toggle.textContent = "收起任务"; toggle.setAttribute("aria-expanded", "true");
     } catch (err) {
+      if (requestNo !== taskRequest) return;
       loaded = false;
       tasks.hidden = false; tasks.replaceChildren(el("div", {class:"error-box", role:"alert"}, err.message));
       toggle.textContent = "重试加载"; toggle.setAttribute("aria-expanded", "true");
     } finally { toggle.disabled = false; }
   };
+  taskPager = paginatedList(taskBody, page => loadTasks({page}), "任务");
   let needsRefresh = false;
   const refreshTasks = async () => {
     needsRefresh = true;
-    await loadTasks({refresh:true});
+    await loadTasks({refresh:true, page:currentPage});
     if (loaded) needsRefresh = false;
   };
   const toggle = el("button", {class:"round-toggle", "aria-expanded":"false", onclick:async () => {
@@ -246,7 +264,8 @@ function roundPanel(issueId, round, issue) {
         el("span", {class:"chip " + ({passed:"ok", failed:"bad", invalid:"warn"}[round.outcome] || "info")},
           {passed:"通过", failed:"失败", invalid:"无效"}[round.outcome] || "进行中")];
   const roundMeta = () => [el("span", {}, "版本 " + (round.fix_version || "—")),
-      el("span", {}, "通过 " + fmt(round.pass_count) + " · 失败 " + fmt(round.fail_count) + " · 无效 " + fmt(round.invalid_count),
+      el("span", {}, " · 任务 " + fmt(round.task_count ?? ((round.pass_count || 0) + (round.fail_count || 0) + (round.invalid_count || 0))) +
+        " · 通过 " + fmt(round.pass_count) + " · 失败 " + fmt(round.fail_count) + " · 无效 " + fmt(round.invalid_count),
         " · ", el("span", {class:"round-no-autofuse"}, "无AF融合 " + fmt(round.no_autofuse_count || 0)),
         round.waiting_environment ? [" · ", el("span", {class:"chip warn", "data-tooltip": "这些补跑任务要求在原环境执行，但当前没有能提供该环境的在线客户端；展开任务列表查看差异，可在复测记录中取消。"}, "等待原环境 " + fmt(round.waiting_environment))] : null)];
   const heading = el("div", {class:"round-heading"}, ...roundHeading());
@@ -260,7 +279,6 @@ function evidenceVerdict(c) {
 }
 function caseList(cases, mode = "evidence") {
   const current = mode === "current";
-  const extra = [];
   const currentStatus = c => {
     if (c.result === 'skip') return roundTaskStatus(c);
     if (!c.head_function_status) return "暂无结果";
@@ -269,50 +287,45 @@ function caseList(cases, mode = "evidence") {
       invalid_reason:c.head_invalid_reason});
   };
   const source = c => ({verify:"候选包验证", regress:"候选包回归", fuzz:"普通执行", retest:"普通复测", import:"导入执行"}[c.run_kind] || "历史证据");
-  if (!current) extra.push(['历史记录', c => el('details', {}, el('summary', {}, '查看历史'),
+  const detail = c => current ? null : el('details', {}, el('summary', {}, '查看历史'),
     el('div', {class:'muted small issue-case-meta'}, source(c)),
     el('div', {class:'issue-case-status'}, c.function_status ? statusChip(c) : '暂无结果'),
     el('div', {class:'issue-case-meta small'}, '当时对本问题的结论：', evidenceVerdict(c)),
     c.current_issue_id ? el('a', {href:'#', onclick:e => {e.preventDefault(); issueDrawer(c.current_issue_id);}}, '当前问题 ' + c.current_issue_id) : null,
     c.stale ? el('div', {class:'muted small'}, '旧图') : null,
-    c.pick_reason ? el('div', {class:'muted small'}, c.pick_reason) : null), 'case-history']);
-  return caseTable(cases, {openCase, openIssue:issueDrawer, result:currentStatus, extra});
+    c.pick_reason ? el('div', {class:'muted small'}, c.pick_reason) : null);
+  return caseTable(cases, {openCase, openIssue:issueDrawer, result:currentStatus,
+    detail: row => detail(row) || roundTaskDetail(row, issueDrawer)});
 }
 function lazyCaseSection(issueId, scope, title, immediate = false) {
   const content = el("div");
-  const section = immediate ? el("section", {class:"issue-current-cases"}, content)
-    : el("details", {}, el("summary", {}, title), content);
-  let loading = false, loaded = false;
-  const load = async () => {
-    if (loading || loaded || (!immediate && !section.open)) return;
-    loading = true;
+  const pager = paginatedList(content, page => load(page), "用例");
+  const section = immediate ? el("section", {class:"issue-current-cases"}, el("h3", {}, title), pager.element)
+    : el("details", {}, el("summary", {}, title), pager.element);
+  let currentPage = 1, loaded = false, requestNo = 0;
+  const load = async (page = currentPage) => {
+    if (!immediate && !section.open) return;
+    const request = ++requestNo;
     content.replaceChildren(el("div", {class:"muted", role:"status"}, "加载中…"));
     try {
-      const query = scope === "regression" ? "role=regression" : "scope=" + scope;
-      const page = await api("/api/issues/" + issueId + "/cases?" + query + "&limit=20");
-      if (!section.isConnected) return;
-      content.replaceChildren(caseSection(issueId, page, scope, title));
+      const result = await api("/api/issues/" + issueId + "/cases" + qs({scope: scope === "regression" ? undefined : scope,
+        role: scope === "regression" ? "regression" : undefined, page, limit:20}));
+      if (!section.isConnected || request !== requestNo) return;
+      currentPage = result.page;
+      content.replaceChildren(result.cases.length
+        ? el("div", {class:"table-wrap"}, caseList(result.cases, scope === "current" ? "current" : "evidence"))
+        : el("div", {class:"muted"}, "无"));
+      if (result.total) pager.update(result.page, result.total_pages, result.total);
       loaded = true;
     } catch (err) {
-      if (section.isConnected) content.replaceChildren(errorBox(err), el("button", {onclick:load}, "重试"));
-    } finally { loading = false; }
+      if (section.isConnected && request === requestNo) content.replaceChildren(errorBox(err), el("button", {onclick:() => load(page)}, "重试"));
+    }
   };
-  section.addEventListener("toggle", load);
+  section.addEventListener("toggle", () => {
+    if (section.open && !loaded) return load();
+  });
   if (immediate) queueMicrotask(load);
   return section;
-}
-
-function caseSection(issueId, page, scope, title) {
-  const content = el("div", {class:"table-wrap"}, page.cases.length ? caseList(page.cases, scope === "current" ? "current" : "evidence")
-    : el("div", {class:"muted"}, "无"));
-  const next = el("button", {class:"icon-btn", onclick:async () => {
-    const query = scope === "regression" ? "role=regression" : "scope=" + scope;
-    const more = await api("/api/issues/" + issueId + "/cases?" + query + "&limit=20&after=" + page.next_cursor);
-    content.append(caseList(more.cases, scope === "current" ? "current" : "evidence"));
-    page = more; next.hidden = !page.next_cursor;
-  }}, "加载更多");
-  next.hidden = !page.next_cursor;
-  return el("section", {}, el("h3", {}, title), content, next);
 }
 
 function adminStatusEditor(issue) {
