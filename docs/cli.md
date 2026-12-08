@@ -60,11 +60,16 @@ afx task submit --help
 | `afx replay <SEED> [SEED ...] [--dump]` | 批量定向复测指定 seed |
 | `afx env list` | 列出本地托管环境 |
 | `afx env inspect` | 检测 Python、架构和已安装环境 |
+| `afx env versions` | 查询当前运行环境可用于平台复测的后端包身份 |
 | `afx env status [ENVIRONMENT_ID]` | 查看指定环境；省略时为 `local` |
 | `afx env prepare <FILE>` | 根据环境规格创建安装计划；`-` 从 stdin 读取 |
 | `afx env apply <PLAN_ID>` | 执行安装计划 |
 
 以上命令支持 `--data-dir DIR`。平台模式的 `config` 通过中心读取和更新配置，本地模式使用本地配置。
+
+加载目标 Python 和 CANN 环境后运行 `afx env versions`。该命令无需初始化客户端或启动 daemon。标准输出为一条 JSON，成功时 `schema_version` 为 `1`、`ok` 为 `true`，`data` 按后端名映射到 `{version, sha256}`。脚本可从 `data["af-mlir"]` 读取用于 issue 验证或回归任务的包身份。不可用的后端会从 `data` 中省略，全部不可用时返回空对象。查询失败时返回 `ok: false` 和 `error`，退出码为 2。
+
+`af-legacy` 和 `af-mlir` 使用相同的版本和 SHA256。将 `pyautofuse.so` 和 `libaihac_codegen.so` 的 SHA256 十六进制字符串按此顺序拼接，再计算一次 SHA256。缺少任一库的指纹时，两个后端均会省略。
 
 ```sh
 afx init --device npu:0 --device npu:1

@@ -279,7 +279,9 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                              and e['autofuse_coverage'].get('candidates') == 0
                              and e['autofuse_coverage'].get('scheduler_codegen_succeeded', 0) > 0
                              for e in evidence)
-                reusable_key = key if proven and environment.get('autofuse_binary') == installed.get(task['required_backend'], ('', ''))[1] else None
+                from autofusex.execution.environment import autofuse_mlir_sha256
+                installed_sha = installed.get(task['required_backend'], ('', ''))[1]
+                reusable_key = key if proven and autofuse_mlir_sha256(environment) == installed_sha else None
                 conn.execute("INSERT INTO coverage_observations VALUES(?,?,?,?,?,?,?,?,?,?)",
                              (task_id, task['case_id'], task['case_revision'], task['required_backend'], task['npu_arch'],
                               reusable_key, json.dumps(environment, sort_keys=True), json.dumps(installed, sort_keys=True),

@@ -85,13 +85,23 @@ def parser():
     replay.add_argument('--timeout', type=float, default=120)
     replay.add_argument('--request-id', help='query an existing request instead of submitting seeds')
     env = sub.add_parser("env")
-    env.add_argument("action", choices=("list", "status", "inspect", "prepare", "apply", "replace-local"))
+    env.add_argument("action", choices=("list", "status", "inspect", "versions", "prepare", "apply", "replace-local"))
     env.add_argument("value", nargs="?")
     return root
 
 
 def run(argv=None):
-    args = parser().parse_args(argv)
+    return _run(parser().parse_args(argv))
+
+
+def _run(args):
+    if args.command == "env" and args.action == "versions":
+        if args.value is not None:
+            raise ValueError("env versions takes no positional arguments")
+        from autofusex.client.platform_transport import installed_packages
+        from autofusex.execution.environment import collect
+        return installed_packages(collect(args.data_dir))
+
     home = _home(args)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
     if args.command == "init":
@@ -261,8 +271,8 @@ def run(argv=None):
 
 def main(argv=None):
     try:
-        result = run(argv)
         args = parser().parse_args(argv)
+        result = _run(args)
         if args.command == 'config' and args.action == 'export':
             print(canonical(result))
         else:
