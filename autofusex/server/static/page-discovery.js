@@ -290,8 +290,18 @@ function loadIssueRoundTasks(container, r, done) {
       if (!container.isConnected || request !== requestNo) return;
       const selected = new Set();
       const queued = tasks.filter(t => ["pending", "leased"].includes(t.status));
+      const canRetest = queued.length === 0 && tasks.length > 0;
+      const actionable = canRetest ? tasks : queued;
       const submit = el("button", { class: "primary", disabled: true, onclick: async () => {
         if (!selected.size) return;
+        if (canRetest) {
+          const chosen = tasks.filter(t => selected.has(t.task_id));
+          retestDrawer([...new Set(chosen.map(t => t.case_key))], [], {
+            selectedBackends: [...new Set(chosen.map(t => t.backend).filter(Boolean))],
+            userIds: r.participants || [],
+          });
+          return;
+        }
         const retried = tasks.filter(t => selected.has(t.task_id) && t.retry_environment_key).length;
         const message = retried && retried === selected.size
           ? `撤销 ${selected.size} 个补跑任务并恢复补跑前的结论？`
@@ -305,16 +315,17 @@ function loadIssueRoundTasks(container, r, done) {
           await done();
         } catch (err) { container.replaceChildren(errorBox(err), el("button", { class: "mini-btn", onclick: load }, "重试")); }
         finally { submit.disabled = !selected.size; }
-      } }, "取消选中任务");
+      } }, canRetest ? "批量复测选中用例" : "取消选中任务");
       container.replaceChildren(
         el("div", { class: "muted small" }, queued.length
           ? "勾选排队中的任务后取消。补跑产生的任务会恢复补跑前的结论；从未执行的任务取消后本轮记为无效，不会判定为通过。"
-          : "本轮没有排队中的任务。"),
-        submit,
+          : canRetest ? "勾选本轮用例后批量复测，查看它们在当前主线环境中的结果。复测会创建普通复测任务并作为新批次保留。"
+          : "本轮没有任务。"),
+        actionable.length ? submit : null,
         tasks.length ? el('div', {class:'table-wrap'}, caseTable(tasks, {
           openCase, openIssue: id => import('./page-repair.js').then(m => m.issueDrawer(id)),
           extra:[['执行用户', task => task.assigned_user],
-            ...(queued.length ? [['取消', task => queued.includes(task) ? el('input', {type:'checkbox', 'aria-label':'取消 ' + task.case_key,
+            ...(actionable.length ? [[canRetest ? '批量复测' : '取消', task => actionable.includes(task) ? el('input', {type:'checkbox', 'aria-label':(canRetest ? '复测 ' : '取消 ') + task.case_key,
               onchange:event => {if (event.target.checked) selected.add(task.task_id); else selected.delete(task.task_id); submit.disabled = !selected.size;}}) : null, 'case-select']] : [])],
         }))
           : el("div", { class: "empty" }, "暂无任务"));

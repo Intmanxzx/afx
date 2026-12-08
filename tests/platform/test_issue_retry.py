@@ -21,6 +21,15 @@ def setup_round(tmp_path):
     return w, iid, tasks
 
 
+def test_round_tasks_fall_back_to_execution_user(tmp_path):
+    w, iid, tasks = setup_round(tmp_path)
+    with w.store.write() as db:
+        db.execute('UPDATE retest_tasks SET assigned_user=NULL WHERE issue_id=?', (iid,))
+    rows = retests.round_tasks(w.store, iid, 1)
+    assert rows
+    assert {row['assigned_user'] for row in rows} == {'dev'}
+
+
 def test_retry_preserves_pass_and_scope_and_checks_environment(tmp_path):
     w, iid, tasks = setup_round(tmp_path)
     body = dict(request_key=w.key(), round_no=1, task_ids=[tasks[1]['task_id']], user_ids=['dev'])
