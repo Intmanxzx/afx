@@ -104,7 +104,7 @@ afx retest run --endpoint https://autofuse.online --token-file client.token \
 ```
 
 - `run`：持续上传，每 60 秒发送一次心跳（携带计数），使用 `afx retest run` 时还会领取复测任务（问题验证、回归和手动复测），通过 `afx fuzz replay` 执行后上传并回执结果。
-- `once`：上传一次并发送心跳；`status`：查看上传游标，以及可用于验证的已安装包（graph-autofusion Version 与 `pyautofuse.so` 的 SHA256）。
+- `once`：上传一次并发送心跳；`status`：查看上传游标与可用于验证的已安装包。两个 Autofuse 后端共用由 `pyautofuse.so` 和 `libaihac_codegen.so` 计算的指纹，详见 [CLI 文档](../../docs/cli.md)。
 - 管理员在“平台运维”页点击一键更新后，客户端在下一次心跳时 `pip install autofusex==版本` 并重启自身进程；正在进行的 fuzz 任务需另行重启。
 - 已知限制：当前执行引擎不支持严格的 NPU kernel 计时（replay `--perf` 会报 `strict NPU measurement requires a device lease; not implemented yet`），因此 Kernel 对比与能力画像暂时只能使用其他来源的 kernel 数据。
 

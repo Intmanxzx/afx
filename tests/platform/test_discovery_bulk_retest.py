@@ -1,4 +1,6 @@
 """Bulk discovery selection and durable per-user retest assignment."""
+import hashlib
+
 import pytest
 from test_issues import World, item, seed, INSTALLED
 from autofusex.server import auth, queries, retests, regression
@@ -320,22 +322,25 @@ def test_new_backend_explicit_chip_overrides_history(tmp_path):
 ENV = dict(torch='2.10', torch_npu='post7', torch_npu_build='b'*64, cann='9.2', autofuse_binary='a'*64)
 
 
-def test_no_coverage_skips_only_proven_matching_environment(tmp_path):
+@pytest.mark.parametrize('backend', ['af-legacy', 'af-mlir'])
+def test_no_coverage_skips_only_proven_matching_environment(tmp_path, backend):
     w = World(tmp_path)
-    w.upload([item('coverage-observation', 1, status='unsupported')])
+    w.upload([item('coverage-observation', 1, backend=backend, status='unsupported')])
+    environment = dict(ENV, codegen_binary='c'*64)
+    sha = hashlib.sha256((environment['autofuse_binary'] + environment['codegen_binary']).encode('ascii')).hexdigest()
+    installed = {backend: {'version': environment['cann'], 'sha256': sha}}
     def create(key, **extra):
         return retests.create_manual(w.store, w.client, dict(request_key=key,
-            case_keys=[seed(1)], backends=['af-mlir'], **extra))
+            case_keys=[seed(1)], backends=[backend], **extra))
     def claim(key, environment):
         return retests.claim(w.store, w.client, dict(request_key=key, machine_id='one',
-            npu_arch='910b', installed=INSTALLED, coverage_environment=environment))['tasks']
+            npu_arch='910b', installed=installed, coverage_environment=environment))['tasks']
     create('first')
-    task = claim('claim-first', ENV)[0]
-    environment = dict(ENV, autofuse_binary=INSTALLED['af-mlir']['sha256'])
-    evidence = [dict(backend='af-mlir', environment=environment,
+    task = claim('claim-first', environment)[0]
+    evidence = [dict(backend=backend, environment=environment,
         autofuse_coverage=dict(installed=True, no_coverage=True, candidates=0, scheduler_codegen_succeeded=1))]
     retests.complete(w.store, w.client, task['task_id'], dict(request_key='noaf',
-        lease_id=task['lease_id'], installed=INSTALLED, exec_uuids=[], terminal_reason='no_autofuse_coverage',
+        lease_id=task['lease_id'], installed=installed, exec_uuids=[], terminal_reason='no_autofuse_coverage',
         coverage_environment=environment, coverage_evidence=evidence))
     observations = queries.case_history(w.store, seed(1))['case']['coverage_exclusions']
     assert observations[0]['evidence'] == evidence
@@ -343,7 +348,7 @@ def test_no_coverage_skips_only_proven_matching_environment(tmp_path):
     assert create('same')['tasks'] == 1
     assert claim('claim-same', environment) == []
     assert create('changed')['tasks'] == 1
-    changed = claim('claim-changed', dict(environment, torch_npu='changed'))
+    changed = claim('claim-changed', dict(environment, codegen_binary='d'*64))
     assert len(changed) == 1
     assert create('force', force=True)['tasks'] == 1
     assert len(claim('claim-force', environment)) == 1

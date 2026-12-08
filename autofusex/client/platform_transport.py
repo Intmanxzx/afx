@@ -732,25 +732,18 @@ def environment_error(mapper, attempt) -> str | None:
 def installed_packages(env: dict | None = None) -> dict:
     """Return backend package identities accepted by the platform.
 
-    MLIR functionality is implemented by both pyautofuse.so and the loaded
-    codegen library, so its identity is a digest of both components. Legacy
-    Autofuse keeps the historical pyautofuse-only identity.
+    Both Autofuse backends advertise the same runtime identity, derived from
+    pyautofuse.so and libaihac_codegen.so.
     """
-    from autofusex.execution.environment import collect
+    from autofusex.execution.environment import autofuse_mlir_sha256, collect
     env = collect() if env is None else env
     from autofusex.client.backend_capabilities import optional_packages
     packages = optional_packages(env)
-    if env.get("cann") and env.get("autofuse_binary"):
+    sha = autofuse_mlir_sha256(env)
+    if env.get("cann") and sha:
         version = re.sub(r"[^A-Za-z0-9_.+-]", "_", env["cann"])[:64]
-        legacy = {"version": version, "sha256": env["autofuse_binary"]}
-        from autofusex.execution.environment import autofuse_mlir_sha256
-        codegen = env.get("codegen_binary")
-        packages["af-legacy"] = legacy
-        # An af-mlir identity is valid only after the actual codegen library
-        # has been loaded and hashed. Never fall back to pyautofuse-only here.
-        if codegen:
-            mlir_sha = autofuse_mlir_sha256(env)
-            packages["af-mlir"] = {"version": version, "sha256": mlir_sha}
+        for backend in AF_BACKENDS:
+            packages[backend] = {"version": version, "sha256": sha}
     return packages
 
 

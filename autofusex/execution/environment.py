@@ -38,7 +38,7 @@ def _sha256_file(path):
 
 
 def autofuse_mlir_sha256(environment):
-    """Identity shared by heartbeat display and AF-MLIR retest matching."""
+    """Fingerprint the two shared libraries used for the Autofuse package identity."""
     pyautofuse = environment.get('autofuse_binary')
     codegen = environment.get('codegen_binary')
     if not pyautofuse or not codegen:

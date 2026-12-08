@@ -165,7 +165,7 @@ def test_journal_task_rejected_before_enqueue_after_package_change(tmp_path, mon
 def test_fresh_package_collection_bypasses_client_cache(monkeypatch):
     from autofusex.client import platform_transport
     from autofusex.execution import environment
-    values = iter([dict(cann='8.2', autofuse_binary='a'*64), dict(cann='8.2', autofuse_binary='b'*64)])
+    values = iter(dict(cann='8.2', autofuse_binary='a'*64, codegen_binary=sha) for sha in ('b'*64, 'c'*64))
     monkeypatch.setattr(environment, 'collect', lambda: next(values))
     assert platform_transport.fresh_installed() != platform_transport.fresh_installed()
 
