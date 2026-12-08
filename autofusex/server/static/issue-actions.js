@@ -170,7 +170,7 @@ export function assignmentEditor(caseId, done, {npu_arch, task_id, reassign = fa
     dialog.show();
     document.addEventListener('keydown', escape);
     loadMembership();
-  }}, reassign ? '改绑' : '标记问题');
+  }}, reassign ? '修改' : '标记问题');
   return trigger;
 }
 
