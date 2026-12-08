@@ -331,6 +331,11 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
             if verification_error_changed(conn, task['issue_id'], target, anchor):
                 result, detail = 'skip', 'verification_error_changed'
 
+        if task['kind'] == 'verify' and target is not None and result in ('fail', 'skip'):
+            from autofusex.server.issue_assignment import inherit_transfer
+            if inherit_transfer(conn, task, current_revision, result, detail):
+                result, detail = 'skip', 'pending_issue_assignment'
+
         if task['baseline_pass'] and result not in ('pass','skip'):
             result = 'fail'
         conn.execute("UPDATE retest_tasks SET status=?, result=?, detail=?, finished_at=?, lease_id=NULL, "

@@ -272,7 +272,6 @@ afx replay <SEED> --device npu:0 --dump
 | `afx server token revoke <PREFIX>` | 撤销指定前缀的 token |
 | `afx server rebuild-stats` | 从 core.db 重建统计 |
 | `afx server backup --out <DIR> [--core-only] [--tmp DIR]` | 创建一致性备份归档；`--core-only` 跳过 content.db |
-| `afx server verify-backup <ARCHIVE> [--tmp DIR]` | 验证归档哈希及 SQLite 完整性 |
 | `afx server restore <ARCHIVE> [--content-from ARCHIVE]` | 恢复到空数据目录；可从完整备份补充 content.db |
 | `afx server client-access show` | 查看客户端准入策略 |
 | `afx server client-access apply <FILE>` | 启动前原子应用客户端准入策略 |

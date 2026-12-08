@@ -76,10 +76,13 @@ def assign(store, principal, case_id, body):
         if body.get('task_id') is not None:
             task = db.fetch_one(conn, 'issue_assignment.round_task',
                 "SELECT t.*,r.kind FROM retest_tasks t JOIN issues i ON i.issue_id=t.issue_id JOIN issue_rounds r ON r.issue_id=t.issue_id AND r.round_no=t.round_no "
-                "WHERE t.task_id=? AND t.case_id=? AND t.case_revision=? AND t.npu_arch=? AND t.round_no=i.round_no "
-                "AND t.status IN ('done','invalid','cancelled') AND COALESCE(t.result,'')<>'pass' "
-                "AND r.outcome IS NOT 'passed' AND i.status NOT IN ('closed','resolved','summarizing') "
-                "AND NOT EXISTS(SELECT 1 FROM round_transfers x WHERE x.task_id=t.task_id)",
+                "LEFT JOIN round_transfers x ON x.task_id=t.task_id "
+                "WHERE t.task_id=? AND t.case_id=? AND t.case_revision=? AND t.npu_arch=? "
+                "AND i.status NOT IN ('closed','resolved') AND i.duplicate_of IS NULL "
+                "AND t.status IN ('done','invalid','cancelled') "
+                "AND ((x.task_id IS NOT NULL AND t.detail='pending_issue_assignment') OR "
+                "(t.round_no=i.round_no AND (COALESCE(t.result,'')<>'pass') "
+                "AND r.outcome IS NOT 'passed' AND i.status<>'summarizing'))",
                 (body['task_id'], case_id, case['case_revision'], body.get('npu_arch')))
             if task is None or body.get('target_issue_id') == task['issue_id']:
                 raise issues.IssueError('conflict', 'select an unresolved target in the current round and a different issue', 409)
@@ -134,6 +137,15 @@ def assign(store, principal, case_id, body):
             issue_reports.append_report(conn, target_id, body['report'], principal.user_id, operation_id)
         if task:
             from autofusex.server.retests import _maybe_finish
+            if task['detail'] == 'pending_issue_assignment':
+                # Historical and current rounds can both show the pending decision.
+                conn.execute("UPDATE round_transfers SET target_issue_id=?,actor=? WHERE task_id IN ("
+                             "SELECT task_id FROM retest_tasks WHERE issue_id=? AND case_id=? "
+                             "AND case_revision=? AND npu_arch=? AND required_backend=? "
+                             "AND detail='pending_issue_assignment')",
+                             (target_id, principal.user_id, task['issue_id'], case_id,
+                              case['case_revision'], task['npu_arch'], task['required_backend']))
+                return dict(case_id=case_id, issue_id=target_id, operation_id=operation_id, moved_memberships=0)
             conn.execute('INSERT INTO round_transfers VALUES(?,?,?,?,?)',
                          (task['task_id'], target_id, principal.user_id, task['result'], task['detail']))
             conn.execute("UPDATE retest_tasks SET status='done',result='skip',detail='pending_issue_assignment' WHERE task_id=?", (task['task_id'],))
@@ -146,6 +158,20 @@ def assign(store, principal, case_id, body):
         changed = move_members(conn, case_id, case['case_revision'], members, target_id, operation_id, principal.user_id, stamp)
         return dict(case_id=case_id, issue_id=target_id, operation_id=operation_id, moved_memberships=changed)
     return issues.idempotent(store, principal, 'assign:' + str(case_id), request_key, body, action)
+
+
+def inherit_transfer(conn, task, revision, result, detail):
+    """Keep the new execution verdict as evidence for the pending transfer."""
+    return conn.execute(
+        "INSERT INTO round_transfers(task_id,target_issue_id,actor,original_result,original_detail) "
+        "SELECT ?,x.target_issue_id,x.actor,?,? FROM retest_tasks old JOIN round_transfers x USING(task_id) "
+        "JOIN issue_current cur ON cur.case_id=old.case_id AND cur.npu_arch=old.npu_arch "
+        "AND cur.backend=old.required_backend AND cur.issue_id=old.issue_id "
+        "WHERE old.issue_id=? AND old.case_id=? AND old.case_revision=? AND old.npu_arch=? "
+        "AND old.required_backend=? AND old.round_no<? AND old.status='done' "
+        "AND old.detail='pending_issue_assignment' ORDER BY old.round_no DESC,old.task_id DESC LIMIT 1",
+        (task['task_id'], result, detail, task['issue_id'], task['case_id'], revision,
+         task['npu_arch'], task['required_backend'], task['round_no'])).rowcount
 
 
 def move_members(conn, case_id, revision, members, target_id, operation_id, actor, stamp, *, movement_source='manual'):

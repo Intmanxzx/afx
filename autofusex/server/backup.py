@@ -144,21 +144,6 @@ def _extract(archive: Path, dest: Path) -> dict:
     return manifest
 
 
-def verify(archive, *, tmp_dir=None) -> dict:
-    """Extract to a temporary directory, check hashes and SQLite integrity."""
-    with tempfile.TemporaryDirectory(dir=tmp_dir) as work:
-        work = Path(work)
-        manifest = _extract(Path(archive), work)
-        for db in ("core.db", "content.db"):
-            if (work / db).exists():
-                with sqlite3.connect(work / db) as conn:
-                    result = conn.execute("PRAGMA integrity_check").fetchone()[0]
-                if result != "ok":
-                    raise ValueError(f"{db} integrity_check: {result}")
-        return {"created_at": manifest["created_at"], "ingest_seq": manifest.get("ingest_seq"),
-                "files": sorted(manifest["files"])}
-
-
 def restore(archive, data_dir, content_archive=None) -> dict:
     """Restore into an empty or missing data directory; stats.db is rebuilt on next start.
 

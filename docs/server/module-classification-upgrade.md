@@ -41,7 +41,7 @@ afx：/srv/afx-classification-test-1124 独立代码、venv、临时测试数据
 ## 发布顺序
 
 1. 固定候选版本与制品哈希，跑完客户端 NPU、服务端入库/查询和页面测试。发布前还需补齐真实 MLIR 失败验证，不能用注入替代。
-2. 在另一台机器保存私有一致备份：SQLite backup 先 core 后只追加的 content，保存 secret.key、部署版本/配置；校验 integrity_check、哈希和恢复演练。禁止直接复制运行中的 SQLite 主文件。
+2. 按[平台备份流程](../../deploy/platform/README.md)在另一台机器保存私有一致备份，并记录部署版本。
 3. 先升级服务端。新版本兼容旧 build_fail；新客户端的 gen_fail/ascgraph_fail 不能先发给旧服务端。服务端迁移不自动批量改历史结果。
 4. 灰度升级一个客户端：等待现有任务安全结束，保留身份、token、运行数据、上传游标；新建小批任务验证新状态、去重重传及统计守恒，再扩大升级。
 5. 历史重分类先在私有一致快照上运行 tools/classification_audit.py，输出版本、exec_id 示例、前后分类分布。当前脚本是预览工具，没有 apply 功能。
@@ -72,7 +72,7 @@ afx 最终针对上传/查询/HTTP 分类的测试为 66 passed、1 skipped（�
 本次允许停全部客户端，按以下顺序执行：
 
 1. 停止领取新任务，让在途任务结束并完成旧队列上传；记录每台客户端运行、上传与版本状态，再停止 daemon/worker。保留客户端数据目录和身份。
-2. 停止服务端写入，制作私有一致备份并验证。保留新旧 wheel、配置及 secret；复制快照进行升级演练。
+2. 停止服务端写入，按[平台备份流程](../../deploy/platform/README.md)制作私有一致备份。保留新旧 wheel、配置及 secret；复制快照进行升级演练。
 3. 部署新服务端制品，在离线数据上完成 schema 升级。使用 tools/classification_refresh.py DATA --batch BATCH --offline 预览；加 --apply 应用，加 --rollback 回滚同批。全批在事务中完成，重建统计；二次刷新跳过同 classifier_version。工具不会修改 capture_version、UUID、content_hash 或原始证据。
 4. 核对预览、执行头与分类统计。classification_changes 保存逐条旧/新值；回滚前检查当前值仍等于本批写入值，避免覆盖后续修改。问题聚类/标题仍需单独评估，刷新工具不会自动重写问题领取和修复状态。
 5. 启动新服务端，核对协议接口、API 和页面。升级全部客户端，确认新包及执行环境，再启动 daemon。未上传旧结果继续以 capture_version=1 补传，新执行为 2。

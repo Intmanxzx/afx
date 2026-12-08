@@ -315,6 +315,26 @@ def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='
                 f"WHERE ic.issue_id=? ORDER BY {case_result_rank('NULL', execution='he')}, "
                 "ic.case_id,ic.npu_arch,ic.backend LIMIT ? OFFSET ?",
                 (issue_id, limit, offset))
+            rows = [dict(row) for row in rows]
+            if rows:
+                case_ids = list(dict.fromkeys(row['case_id'] for row in rows))
+                placeholders = ','.join('?' for _ in case_ids)
+                # Visit the sparse transfer table once for the page.
+                transfers = db.fetch_all(conn, 'issues.current_case_transfers',
+                    "SELECT t.case_id,t.npu_arch,t.required_backend,t.task_id,x.target_issue_id "
+                    "FROM round_transfers x CROSS JOIN retest_tasks t ON t.task_id=x.task_id "
+                    "JOIN cases c ON c.case_id=t.case_id AND c.case_revision=t.case_revision "
+                    "WHERE t.issue_id=? AND t.detail='pending_issue_assignment' "
+                    "AND EXISTS(SELECT 1 FROM issues WHERE issue_id=? AND status NOT IN ('closed','resolved')) "
+                    f"AND t.case_id IN ({placeholders}) ORDER BY t.round_no DESC,t.task_id DESC",
+                    (issue_id, issue_id, *case_ids))
+                pending = {}
+                for transfer in transfers:
+                    pending.setdefault((transfer['case_id'], transfer['npu_arch'], transfer['required_backend']),
+                                       (transfer['task_id'], transfer['target_issue_id']))
+                for row in rows:
+                    row['pending_task_id'], row['pending_target_issue_id'] = pending.get(
+                        (row['case_id'], row['npu_arch'], row['backend']), (None, None))
         else:
             rows = db.fetch_all(conn, 'issues.history_cases',
                 "SELECT task.task_id,task.detail,tr.target_issue_id, "

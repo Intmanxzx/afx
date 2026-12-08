@@ -1,7 +1,7 @@
 # Content compaction operations
 
 The migration is resumable by execution ID. It never deletes content as part
-of updating an execution. Keep a verified off-host backup before applying.
+of updating an execution. Keep an off-host backup before applying.
 
 Run a bounded preview with:
 
@@ -39,10 +39,9 @@ Close all service connections before replacing a file. Validate SQLite integrity
 and repeat the reachability audit before restarting; verify task state and HTTP
 responses after restart. Do not delete WAL files from an open database.
 
-Backups previously relied on append-only content. Backup and collection must
-remain mutually exclusive for their full duration. Compare off-host archive
-length and SHA-256 before deleting the local archive; verify archive member
-hashes separately. Retain the off-host recovery point across the migration.
+Backup and collection must remain mutually exclusive for their full duration.
+Follow the [platform backup procedure](../../deploy/platform/README.md) and
+retain the off-host recovery point across the migration.
 
 ## Performance checks
 

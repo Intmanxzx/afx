@@ -50,9 +50,6 @@ def build_parser() -> argparse.ArgumentParser:
                         help="gzip level (default: 1, optimized for backup speed)")
     backup.add_argument("--config", action="append", default=[],
                         help="additional configuration file (repeatable)")
-    verify = sub.add_parser("verify-backup", help="check archive hashes and SQLite integrity")
-    verify.add_argument("archive")
-    verify.add_argument("--tmp")
     restore = sub.add_parser("restore", help="restore an archive into the empty --data directory")
     restore.add_argument("archive")
     restore.add_argument("--content-from", help="full archive supplying content.db for a core-only archive")
@@ -79,7 +76,7 @@ def main(argv=None) -> int:
         except (ValueError, OSError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
-    if args.command in ("backup", "verify-backup", "restore"):
+    if args.command in ("backup", "restore"):
         # Never open (and so never create or migrate) the data directory here.
         from autofusex.server import backup as backups
         try:
@@ -88,8 +85,6 @@ def main(argv=None) -> int:
                                       tmp_dir=args.tmp, compression_level=args.compression_level,
                                       config_files=args.config)
                 result = {"archive": str(path), "bytes": path.stat().st_size}
-            elif args.command == "verify-backup":
-                result = backups.verify(args.archive, tmp_dir=args.tmp)
             else:
                 result = backups.restore(args.archive, args.data, args.content_from)
         except (ValueError, OSError) as exc:

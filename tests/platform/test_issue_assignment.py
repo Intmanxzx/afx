@@ -306,3 +306,47 @@ def test_manual_membership_survives_new_unclassified_heads(tmp_path):
     assert db.scalar(conn, 'test.current', 'SELECT COUNT(*) FROM issue_current WHERE case_id=?', (cid,)) == 0
     assert issues.issue_detail(w.store, moved['issue_id'])['membership_status'] == 'empty'
     assert db.scalar(conn, 'test.other', 'SELECT COUNT(*) FROM issue_current WHERE issue_id=?', (other,)) == 0
+
+
+@pytest.mark.parametrize('rerun_result', ['compile_fail', 'pass'])
+def test_previous_round_transfer_inherits_after_execution_and_moves_only_on_close(tmp_path, rerun_result):
+    from autofusex.server import retests
+    from tests.platform.test_issues import FIX, INSTALLED, seed
+
+    w = World(tmp_path)
+    w.upload([item('affected', 1, status='compile_fail', fail_stage='schedule',
+                   summary='Schedule failed at 0x1f tile 32'),
+              item('regression-mlir', 2), item('regression-legacy', 2, backend='af-legacy')])
+    conn = w.store.reader()
+    source, cid = conn.execute('SELECT issue_id,case_id FROM issue_current').fetchone()
+    issues.claim(w.store, w.client, dict(request_key=w.key(), agent_id='dev', issue_id=source))
+    issues.verify(w.store, w.admin, source, dict(FIX, request_key=w.key()))
+    task = w.claim_tasks()[0]
+    assert w.run_tasks([task], lambda _: 'compile_fail')[0]['result'] == 'fail'
+    mark = dict(task_id=task['task_id'], npu_arch=task['npu_arch'], issue_type='F')
+    first = issue_assignment.assign(w.store, w.client, cid,
+        dict(mark, request_key=w.key(), title='original destination'))['issue_id']
+    assert w.issue(source)['status'] == 'regressing'
+    assert issues.issue_cases(w.store, source, scope='current')['cases'][0]['pending_target_issue_id'] == first
+    second = issue_assignment.assign(w.store, w.client, cid,
+        dict(mark, request_key=w.key(), title='updated destination'))['issue_id']
+    assert w.issue(source)['round_no'] == 2
+    regression = w.claim_tasks()
+    assert [row['case_key'] for row in regression] == [seed(2)]
+    w.run_tasks(regression, lambda _: 'compile_fail')
+    assert w.issue(source)['status'] == 'claimed'
+
+    candidate = dict(fix_version='9.3.1', fix_sha256='d'*64)
+    installed = dict(INSTALLED, **{'af-mlir': {'version': candidate['fix_version'], 'sha256': candidate['fix_sha256']}})
+    issues.verify(w.store, w.admin, source, dict(candidate, request_key=w.key()))
+    rerun = w.claim_tasks(installed)
+    assert [row['case_key'] for row in rerun] == [seed(1)]
+    result = w.run_tasks(rerun, lambda _: rerun_result, installed)[0]
+    assert result['result'] == ('pass' if rerun_result == 'pass' else 'skip')
+    row = retests.round_tasks(w.store, source, 3)[0]
+    assert row['exec_uuid']
+    assert row['target_issue_id'] == (None if rerun_result == 'pass' else second)
+    assert conn.execute('SELECT issue_id FROM issue_current WHERE case_id=?', (cid,)).fetchone()[0] == source
+    issues.close(w.store, w.admin, source, dict(request_key=w.key(), reason='done'))
+    assert conn.execute('SELECT issue_id FROM issue_current WHERE case_id=?', (cid,)).fetchone()[0] == (
+        source if rerun_result == 'pass' else second)
