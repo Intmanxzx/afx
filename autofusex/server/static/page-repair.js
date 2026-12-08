@@ -225,9 +225,11 @@ function roundPanel(issueId, round, issue) {
       }
       currentPage = list.page;
       const rows = list.tasks;
-      const actionable = task => canMark && ['done','invalid','cancelled'].includes(task.status) && (!['pass','skip'].includes(task.result) || (task.detail === 'verification_error_changed' && !task.target_issue_id));
+      const canReassign = task => (isAdmin() || me?.role === 'developer') &&
+        !['closed','resolved'].includes(issue?.status) && task.detail === 'pending_issue_assignment' && task.target_issue_id;
+      const actionable = task => canReassign(task) || canMark && ['done','invalid','cancelled'].includes(task.status) && (!['pass','skip'].includes(task.result) || (task.detail === 'verification_error_changed' && !task.target_issue_id));
       const extra = rows.some(task => task.case_id && actionable(task)) ? [
-        ['操作', task => task.case_id && actionable(task) ? assignmentEditor(task.case_id, refreshTasks, task) : null, 'issue-case-actions'],
+        ['操作', task => task.case_id && actionable(task) ? assignmentEditor(task.case_id, refreshTasks, {...task, reassign:!!canReassign(task)}) : null, 'issue-case-actions'],
       ] : [];
       taskBody.replaceChildren(rows.length ? el('div', {class:'table-wrap'}, caseTable(rows, {openCase, openIssue:issueDrawer, extra}))
         : el('div', {class:'empty'}, '暂无任务'));
@@ -294,8 +296,17 @@ function caseList(cases, mode = "evidence") {
     c.current_issue_id ? el('a', {href:'#', onclick:e => {e.preventDefault(); issueDrawer(c.current_issue_id);}}, '当前问题 ' + c.current_issue_id) : null,
     c.stale ? el('div', {class:'muted small'}, '旧图') : null,
     c.pick_reason ? el('div', {class:'muted small'}, c.pick_reason) : null);
+  const pending = row => {
+    if (!row.pending_task_id) return roundTaskDetail(row, issueDrawer);
+    const dest = roundTaskDetail({result:'skip', detail:'pending_issue_assignment',
+      target_issue_id:row.pending_target_issue_id}, issueDrawer);
+    const edit = (isAdmin() || me?.role === 'developer')
+      ? assignmentEditor(row.case_id, () => issueDrawer(row.current_issue_id),
+        {npu_arch:row.npu_arch, task_id:row.pending_task_id, reassign:true}) : null;
+    return el('span', {}, dest, edit ? [' ', edit] : null);
+  };
   return caseTable(cases, {openCase, openIssue:issueDrawer, result:currentStatus,
-    detail: row => detail(row) || roundTaskDetail(row, issueDrawer)});
+    detail: row => detail(row) || pending(row)});
 }
 function lazyCaseSection(issueId, scope, title, immediate = false) {
   const content = el("div");

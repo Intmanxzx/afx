@@ -77,7 +77,7 @@ export function reportPanel(issueId) {
   return panel;
 }
 
-export function assignmentEditor(caseId, done, {npu_arch, task_id} = {}) {
+export function assignmentEditor(caseId, done, {npu_arch, task_id, reassign = false} = {}) {
   const type = el('select', {'aria-label':'问题类型'}, [
     ['HF', '疑难功能问题'], ['HA', '疑难精度问题'], ['HP', '疑难性能问题'],
     ['F', '功能问题'], ['A', '精度问题'], ['P', '性能问题'],
@@ -128,17 +128,17 @@ export function assignmentEditor(caseId, done, {npu_arch, task_id} = {}) {
         ? [el("button", {onclick:loadMembership}, "重新加载归属")] : []));
     }
     finally { submit.disabled = expected === null; }
-  }}, '标记问题');
+  }}, reassign ? '重新关联 issue' : '标记问题');
   submit.disabled = true;
   const escape = event => { if (event.key === 'Escape') dialog.close(); };
   const close = el('button', {onclick:() => dialog.close(), 'aria-label':'关闭标记问题窗口'}, '关闭');
-  const dialog = el('dialog', {class:'assignment-dialog', 'aria-label':'标记问题',
+  const dialog = el('dialog', {class:'assignment-dialog', 'aria-label':reassign ? '重新关联 issue' : '标记问题',
     onclick:event => event.stopPropagation(), onclose:() => {
       document.removeEventListener('keydown', escape);
       picker.hide();
       dialog.remove();
     }},
-    el('div', {class:'assignment-dialog-header'}, el('h2', {}, '标记问题'), close),
+    el('div', {class:'assignment-dialog-header'}, el('h2', {}, reassign ? '重新关联 issue' : '标记问题'), close),
     el('div', {class:'assignment-body'},
       el('div', {class:'assignment-new-row'}, field('问题类型', type), picker.element),
       field('问题标题', title), field('分析报告', report),
@@ -170,7 +170,7 @@ export function assignmentEditor(caseId, done, {npu_arch, task_id} = {}) {
     dialog.show();
     document.addEventListener('keydown', escape);
     loadMembership();
-  }}, '标记问题');
+  }}, reassign ? '改绑' : '标记问题');
   return trigger;
 }
 
