@@ -141,8 +141,8 @@ export async function api(path, { method = "GET", body, raw = false, signal, cre
   try { payload = await res.json(); }
   catch (err) { if (err.name === 'AbortError') throw err; }
   finally { if (controller) pageReads.delete(controller); }
-  if (res.status === 401) {
-    if (handleUnauthorized && credential === token()) {
+  if (res.status === 401 && handleUnauthorized) {
+    if (credential === token()) {
       // auth.js imports api() from this module; this is the one place that calls back into
       // it, and only once api() actually runs (well after both modules have finished loading),
       // so the circular import is safe — see the module comment at the top of this file.
