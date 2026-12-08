@@ -52,7 +52,6 @@ ARCHIVE=$(printf '%s' "$OUT" | sed -n 's/.*"archive": *"\([^"]*\)".*/\1/p')
 [ -n "$ARCHIVE" ] && [ -f "$ARCHIVE" ] || { echo "backup failed: $OUT" >&2; exit 1; }
 NAME=$(basename "$ARCHIVE")
 REMOTE_PART="$BACKUP_REMOTE_DIR/.$NAME.part"
-# No post-backup extraction or database integrity scan.
 # shellcheck disable=SC2086
 ssh $SSH_OPTS "$BACKUP_REMOTE_HOST" "umask 077; mkdir -p '$BACKUP_REMOTE_DIR'"
 # shellcheck disable=SC2086

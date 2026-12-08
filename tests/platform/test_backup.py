@@ -52,10 +52,11 @@ def test_full_backup_restore_roundtrip(store, tmp_path):
     token = auth.issue_token(store, "alice")
     archive = backup.create(store.dir, tmp_path / "out")
     assert re.fullmatch(r"afx-platform-\d{8}T\d{6}\+0800\.tar", archive.name)
-    assert backup.verify(archive)["created_at"] == archive.name[len("afx-platform-"):-len(".tar")]
-    assert backup.verify(archive)["files"] == ["content.db.gz", "core.db.gz", "secret.key"]
+    with tarfile.open(archive) as tar:
+        assert set(tar.getnames()) == {"manifest.json", "content.db.gz", "core.db.gz", "secret.key"}
     target = tmp_path / "restored"
-    backup.restore(archive, target)
+    result = backup.restore(archive, target)
+    assert result["created_at"] == archive.stem.removeprefix("afx-platform-")
     restored = Store(target)
     assert check_stats(restored) is True  # stats.db is never in the archive
     assert queries.pipeline(restored) == queries.pipeline(store)
@@ -75,7 +76,7 @@ def test_core_only_restore_reports_missing_logs(store, tmp_path):
     assert queries.execution_detail(restored, "exec-000100")["log_missing"] is True
 
 
-def test_tampered_archive_rejected(store, tmp_path):
+def test_restore_rejects_tampered_archive(store, tmp_path):
     archive = backup.create(store.dir, tmp_path / "out")
     bad = tmp_path / "bad.tar"
     with tarfile.open(archive) as src, tarfile.open(bad, "w") as dst:
@@ -86,7 +87,7 @@ def test_tampered_archive_rejected(store, tmp_path):
             info.size = len(data)
             dst.addfile(info, __import__("io").BytesIO(data))
     with pytest.raises(ValueError, match="SHA-256"):
-        backup.verify(bad)
+        backup.restore(bad, tmp_path / "restored")
 
 
 def test_restore_refuses_non_empty_directory(store, tmp_path):
