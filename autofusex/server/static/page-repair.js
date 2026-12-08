@@ -260,7 +260,6 @@ function evidenceVerdict(c) {
 }
 function caseList(cases, mode = "evidence") {
   const current = mode === "current";
-  const assignable = c => current || c.result === 'fail';
   const extra = [];
   const currentStatus = c => {
     if (c.result === 'skip') return roundTaskStatus(c);
@@ -277,8 +276,6 @@ function caseList(cases, mode = "evidence") {
     c.current_issue_id ? el('a', {href:'#', onclick:e => {e.preventDefault(); issueDrawer(c.current_issue_id);}}, '当前问题 ' + c.current_issue_id) : null,
     c.stale ? el('div', {class:'muted small'}, '旧图') : null,
     c.pick_reason ? el('div', {class:'muted small'}, c.pick_reason) : null), 'case-history']);
-  if (me && cases.some(assignable)) extra.push(['操作', c => assignable(c)
-    ? assignmentEditor(c.case_id, issueDrawer, {npu_arch:c.npu_arch}) : null, 'issue-case-actions']);
   return caseTable(cases, {openCase, openIssue:issueDrawer, result:currentStatus, extra});
 }
 function lazyCaseSection(issueId, scope, title, immediate = false) {

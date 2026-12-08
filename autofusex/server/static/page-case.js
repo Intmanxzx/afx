@@ -3,8 +3,7 @@
 import { el, svg, api, errorBox, fmt, label, archLabel, time, ns } from "./core.js";
 import { statusChip, caseLabel } from "./widgets.js";
 import { PAGES, go } from "./router.js";
-import { isAdmin, me } from "./auth.js";
-import { assignmentEditor } from "./issue-actions.js";
+import { isAdmin } from "./auth.js";
 import { retestDrawer, pinGlobal, batchClasses, replayCommand } from "./page-discovery.js";
 
 const DTYPE_SHORT = { float16: "fp16", float32: "fp32", float64: "fp64", bfloat16: "bf16" };
@@ -32,10 +31,6 @@ PAGES.case = async (root, params) => {
     el("div", { class: "kv" }, [["来源", c.case_source], ["形态", c.is_dynamic ? `动态（${c.shape_count} 个 Shape）` : "静态"], ["节点数", c.node_count ?? "—"],
       ["算子", (c.op_display || c.op_types || "—").split(",").join(" · ")], ["数据类型", (c.dtypes || "—").split(",").join(" · ")], ["最大维度 / 张量元素", `${fmt(c.max_dim)} / ${fmt(c.max_numel)}`],
       ["首次出现", time(c.first_seen_at)], ["执行次数", fmt(history.total)]].flat().map(v => el("div", {}, v)))));
-  if (me) root.append(el("section", {class:"panel"}, assignmentEditor(c.case_id, async issueId => {
-    const { issueDrawer } = await import("./page-repair.js");
-    await issueDrawer(issueId);
-  })));
   // Shape selector + DAG
   const dagBox = el("section", { class: "panel" }, el("h2", {}, "用例节点 DAG"), el("div", {class:"muted"}, "加载中…"));
   root.append(dagBox);
