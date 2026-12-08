@@ -15,7 +15,18 @@ function readMe(credential) {
   return api("/api/me", { credential, handleUnauthorized: false, signal: new AbortController().signal });
 }
 
+function loginError(error) {
+  if (!(error instanceof ApiError) || error.status !== 401) return error.message;
+  switch (error.message) {
+    case "token expired": return "token 已过期，请使用当前有效的 token";
+    case "Bearer token required":
+    case "missing bearer token": return "服务器未收到 token，请刷新页面后重试";
+    default: return "token 无效或已撤销，或账号已停用。请确认使用的是该账号当前的 token";
+  }
+}
+
 export function showLogin(message) {
+  if ($("#main .login")) return;
   closeDrawer();
   hideActionBar();
   const input = el("textarea", { placeholder: "afx_…", "aria-label": "token" });
@@ -24,7 +35,7 @@ export function showLogin(message) {
     const value = input.value.trim();
     if (!value.startsWith("afx_")) { msg.textContent = "token 应以 afx_ 开头"; return; }
     let identity;
-    try { identity = await readMe(value); } catch (err) { msg.textContent = "登录失败：" + err.message; return; }
+    try { identity = await readMe(value); } catch (err) { msg.textContent = "登录失败：" + loginError(err); return; }
     if (!input.isConnected) return;
     try { setToken(value); } catch { msg.textContent = "浏览器禁止保存登录状态"; return; }
     me = identity;
