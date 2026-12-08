@@ -34,6 +34,8 @@ const openDrawer = (...nodes) => { drawerNodes = nodes; };
 const retryableMutation=()=>()=>{}, eventHistory=()=>el('details',{});
 const me = null, reportPanel=()=>el('section',{}), membershipHistory=()=>el('details',{}), operationHistory=()=>el('details',{});
 const isAdmin = () => false, STATUS_LABEL = {open:'未领取'}, time = String, fmt = String;
+const qs = value => '?' + new URLSearchParams(value).toString();
+const paginatedList = content => ({element:el('div', {class:'paginated-list'}, content), update(){}});
 const fixture = {issue_id:'F1', title:'DUPLICATE TITLE', dimension:'function', category:'af_fronted',
   treatment:'normal', status:'open', rounds:[], events:[], arches:[], backend:'af-mlir',
   classifications:[{function_status:'ascgraph_fail',fail_stage:'af_fronted'}], log_summary:'retained error'};
@@ -51,8 +53,8 @@ const subway = () => el('div', {});
     script += r'''
 for (const kind of ['verify', 'regress']) {
   const panel = roundPanel('F1', {round_no:1, kind, fix_version:'9.2.0', outcome:'passed',
-    pass_count:979, fail_count:0, invalid_count:0, no_autofuse_count:21});
-  assert(text(panel).includes('版本 9.2.0通过 979 · 失败 0 · 无效 0 · 无AF融合 21'));
+    task_count:1000, pass_count:979, fail_count:0, invalid_count:0, no_autofuse_count:21});
+  assert(text(panel).includes('版本 9.2.0 · 任务 1000 · 通过 979 · 失败 0 · 无效 0 · 无AF融合 21'));
   const count = panel.children[1].children[1].children.find(node => node instanceof E);
   assert.equal(count.attrs.class, 'round-no-autofuse');
   assert.equal(text(count), '无AF融合 21');
@@ -84,10 +86,12 @@ assert.equal(text(currentPass.children[1].children[0].children[3]), '通过');
 const history = caseList([{case_key:'one', backend:'af-mlir', npu_arch:'910b',
   head_function_status:'compile_fail', head_fail_stage:'mlir', function_status:'pass',
   run_kind:'verify', result:'pass', current_issue_id:'F2'}]);
+assert.deepEqual(history.children[0].children[0].children.map(text),
+  ['用例','芯片','后端','结果','结果说明']);
 const evidence = history.children[1].children[0].children;
-assert.equal(evidence.length, 6);
+assert.equal(evidence.length, 5);
 assert.equal(text(evidence[3]), text(statusChip(compile)));
-assert.equal(text(evidence[5]), '查看历史候选包验证功能通过当时对本问题的结论：通过当前问题 F2');
+assert.equal(text(evidence[4]), '查看历史候选包验证功能通过当时对本问题的结论：通过当前问题 F2');
 for (const [result, expected] of [['pass','通过'],['fail','失败'],['skip','跳过'],['invalid','无效'],[null,'未记录']]) {
   assert.equal(text(evidenceVerdict({result})), expected);
 }
@@ -99,8 +103,8 @@ assert.equal(text(mixed[0].children[3]), '通过');
 assert.equal(text(mixed[1].children[3]), '精度失败');
 assert.equal(mixed[0].children[3].children.length, 1);
 assert.equal(mixed[1].children[3].children.length, 1);
-assert.equal(mixed[0].children[5].children[0].tag, 'details');
-assert.equal(mixed[0].children[5].children[0].attrs.open, undefined);
+assert.equal(mixed[0].children[4].children[0].tag, 'details');
+assert.equal(mixed[0].children[4].children[0].attrs.open, undefined);
 for (const [dimension, expected, cls] of [['function','构图失败 · AF前端','bad'],
     ['accuracy','精度失败','warn'], ['performance','性能问题','bad']]) {
   const cell = issueCell({...fixture, dimension});

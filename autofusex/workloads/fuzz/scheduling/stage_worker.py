@@ -38,6 +38,19 @@ def send(sock, value):
     sock.sendall(struct.pack('!I', len(raw))+raw)
 
 
+def preload_torch():
+    """Load Torch before NNSmith/CANN imports can exhaust static TLS surplus.
+
+    Torch resolves libgomp through the configured toolchain path.  Loading it
+    only after generation imports can fail on some hosts with
+    ``cannot allocate memory in static TLS block`` even when the process has
+    ample RSS and heap headroom.  Keep the first import in the worker process
+    itself so every stage starts from a deterministic library order.
+    """
+    import torch
+    return torch
+
+
 def perform(job, device_transition=None):
     from autofusex.workloads.fuzz.scheduling.artifacts import bundle_from, write_arrays, read_arrays, write_bundle
     from autofusex.contracts.execution import ExecutionConfig, EvaluationConfig
@@ -229,6 +242,9 @@ def perform(job, device_transition=None):
 
 def main(fd):
     import faulthandler
+    # Keep this before NNSmith and backend imports. The reusable worker may run
+    # generation/reference first, and Torch must already own its static TLS.
+    preload_torch()
     # capture_tail redirects fd 2 during native execution. Keep a dedicated
     # descriptor to the parent so a crash stack survives helper termination.
     crash_log = os.fdopen(os.dup(2), 'w')

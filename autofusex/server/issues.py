@@ -911,9 +911,9 @@ def issue_detail(store: Store, issue_id: str, *, view="full") -> dict:
     return issue_queries.issue_detail(store, issue_id, view=view)
 
 
-def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='all'):
+def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='all', page=None):
     from autofusex.server import issue_queries
-    return issue_queries.issue_cases(store, issue_id, role, after, limit, scope)
+    return issue_queries.issue_cases(store, issue_id, role, after, limit, scope, page)
 
 
 def refresh_classified_executions(conn, exec_ids):

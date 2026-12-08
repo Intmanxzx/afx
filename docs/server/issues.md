@@ -356,6 +356,9 @@ torch_npu 变化）后，领取查询会静默过滤这些任务。平台现在�
   （执行用户的在线客户端及其指纹）和 environment_diff（原观察环境与当前客户端环境的字段差异，
   仅在存在无 AF 融合观察记录时提供）。issue 详情的 rounds 返回 waiting_environment 计数，
   轮次标题显示“等待原环境 N”，任务状态不再显示“待执行”。
+- GET /api/issues/{id}/rounds/{n}/tasks 默认保留原有数组响应；传 page（默认 1）和 limit（1–200，
+  页面使用 20）时返回 tasks、page、page_size、total 和 total_pages。issue 详情抽屉使用该分页参数，
+  避免一次渲染整轮任务。rounds[] 同时返回 task_count；同一 case 覆盖多个后端或芯片时会拆成多个任务。
 - GET /api/retests 除手动批次外，还按 issue 轮次返回记录（kind=issue，含 issue_id、round_no、
   round_kind、责任人、执行用户和 waiting_environment）；复测记录页同样显示“等待原环境 N”。
 - 平台运维页客户端行显示“环境已变化，N 个任务无法领取”。

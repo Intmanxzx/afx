@@ -222,6 +222,8 @@ def detail(conn, issue_id: str, *, repro: bool = False, view="full") -> dict:
         out["rounds"] = [dict(r) for r in db.fetch_all(conn, 'issues.rounds',
             "SELECT round_no, kind, fix_version, fix_sha256, started_at, finished_at, outcome, pass_count, fail_count, "
             "invalid_count, (SELECT COUNT(*) FROM retest_tasks t WHERE t.issue_id=r.issue_id "
+            "AND t.round_no=r.round_no) AS task_count, "
+            "(SELECT COUNT(*) FROM retest_tasks t WHERE t.issue_id=r.issue_id "
             "AND t.round_no=r.round_no AND t.status='done' AND t.result IN ('skip','fail') "
             "AND t.detail='no_autofuse_coverage') AS no_autofuse_count, "
             "(SELECT COUNT(*) FROM retest_tasks t WHERE t.issue_id=r.issue_id AND t.round_no=r.round_no "
@@ -265,53 +267,77 @@ def issue_detail(store: Store, issue_id: str, *, view="full") -> dict:
     return detail(store.reader(), issue_id, view=view)
 
 
-def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='all'):
+def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='all', page=None):
     if role not in {"affected", "regression"}:
         raise IssueError("invalid", "invalid role")
     if scope not in {'all', 'current', 'history'} or (role != 'affected' and scope != 'all'):
         raise IssueError('invalid', 'invalid case scope')
+    if page is not None and after is not None:
+        raise IssueError('invalid', 'page and after are mutually exclusive')
+    if page is not None and (isinstance(page, bool) or not isinstance(page, int) or page < 1):
+        raise IssueError('invalid', 'page must be positive')
     offset = int(after or 0)
-    if not 0 <= offset or not 1 <= limit <= 200:
+    if not 0 <= offset or isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 200:
         raise IssueError('invalid', 'invalid pagination')
-    if scope == 'current':
-        rows = db.fetch_all(store.reader(), 'issues.current_cases',
-            "SELECT ic.case_id,c.case_key,ic.npu_arch,ic.backend,e.exec_uuid,e.run_kind, "
-            "e.function_status,e.fail_stage,e.accuracy_status,e.accuracy_ref,e.invalid_reason, "
-            "ic.issue_id AS current_issue_id,1 AS is_current,NULL AS result, "
-            "he.function_status AS head_function_status,he.fail_stage AS head_fail_stage, "
-            "he.accuracy_status AS head_accuracy_status,he.accuracy_ref AS head_accuracy_ref, "
-            "he.invalid_reason AS head_invalid_reason,he.exec_uuid AS head_exec_uuid,he.run_kind AS head_run_kind "
-            "FROM issue_current ic JOIN cases c USING(case_id) JOIN executions e ON e.exec_id=ic.exec_id "
-            "LEFT JOIN executions he ON he.exec_id=(SELECT latest.exec_id FROM executions latest "
-            "WHERE latest.case_id=c.case_id AND latest.case_revision=c.case_revision "
-            "AND latest.backend=ic.backend AND latest.npu_arch=ic.npu_arch "
-            "ORDER BY latest.created_at DESC,latest.exec_id DESC LIMIT 1) "
-            f"WHERE ic.issue_id=? ORDER BY {case_result_rank('NULL', execution='he')}, "
-            "ic.case_id,ic.npu_arch,ic.backend LIMIT ? OFFSET ?",
-            (issue_id, limit, offset))
-        return dict(cases=[dict(r) for r in rows], next_cursor=offset+limit if len(rows)==limit else None)
+
     history = " AND (cur.issue_id IS NULL OR cur.issue_id<>ic.issue_id)" if scope == 'history' else ''
-    rows = db.fetch_all(store.reader(), 'issues.history_cases',
-        "SELECT task.task_id,task.detail,tr.target_issue_id, "
-        "ic.case_id,c.case_key,ic.npu_arch,ic.backend,ic.pick_reason,ic.stale,ic.round_no,ic.result,ic.added_at, "
-        "e.function_status,e.fail_stage,e.accuracy_status,e.accuracy_ref,e.invalid_reason,e.exec_uuid,e.run_kind, "
-        "cur.issue_id AS current_issue_id,COALESCE(cur.issue_id=ic.issue_id,0) AS is_current, "
-        "he.function_status AS head_function_status,he.fail_stage AS head_fail_stage, "
-        "he.accuracy_status AS head_accuracy_status,he.accuracy_ref AS head_accuracy_ref,he.invalid_reason AS head_invalid_reason, "
-        "he.exec_uuid AS head_exec_uuid,he.run_kind AS head_run_kind "
-        "FROM issue_cases ic JOIN cases c USING(case_id) LEFT JOIN executions e ON e.exec_id=ic.last_exec_id "
-        "LEFT JOIN retest_tasks task ON task.task_id=(SELECT t.task_id FROM retest_tasks t WHERE t.issue_id=ic.issue_id "
-        "AND t.round_no=ic.round_no AND t.case_id=ic.case_id AND t.npu_arch=ic.npu_arch "
-        "AND t.required_backend=ic.backend ORDER BY t.task_id DESC LIMIT 1) "
-        "LEFT JOIN round_transfers tr ON tr.task_id=task.task_id "
-        "LEFT JOIN issue_current cur ON cur.case_id=ic.case_id AND cur.npu_arch=ic.npu_arch "
-        "LEFT JOIN executions he ON he.exec_id=(SELECT latest.exec_id FROM executions latest "
-        "WHERE latest.case_id=c.case_id AND latest.case_revision=c.case_revision "
-        "AND latest.backend=ic.backend AND latest.npu_arch=ic.npu_arch "
-        "ORDER BY latest.created_at DESC,latest.exec_id DESC LIMIT 1) "
-        "WHERE ic.issue_id=? AND ic.role=? " + history +
-        f"ORDER BY {case_result_rank('ic.result', execution='he')}, "
-        "ic.case_id,ic.npu_arch,ic.backend LIMIT ? OFFSET ?", (issue_id, role, limit, offset))
-    return dict(cases=[dict(r) for r in rows], next_cursor=offset+limit if len(rows)==limit else None)
+    conn = store.reader()
+    with db.snapshot(conn):
+        if scope == 'current':
+            total = db.fetch_one(conn, 'issues.current_cases_count',
+                "SELECT COUNT(*) FROM issue_current WHERE issue_id=?", (issue_id,))[0]
+        else:
+            total_sql = "SELECT COUNT(*) FROM issue_cases ic WHERE ic.issue_id=? AND ic.role=?"
+            if scope == 'history':
+                total_sql += (" AND NOT EXISTS(SELECT 1 FROM issue_current cur "
+                              "WHERE cur.case_id=ic.case_id AND cur.npu_arch=ic.npu_arch "
+                              "AND cur.backend=ic.backend AND cur.issue_id=ic.issue_id)")
+            total = db.fetch_one(conn, 'issues.issue_cases_count', total_sql, (issue_id, role))[0]
+        total_pages = (total + limit - 1) // limit
+        if page is not None:
+            page = min(page, total_pages) if total_pages else 1
+            offset = (page - 1) * limit
 
-
+        next_cursor = offset + limit
+        if scope == 'current':
+            rows = db.fetch_all(conn, 'issues.current_cases',
+                "SELECT ic.case_id,c.case_key,ic.npu_arch,ic.backend,e.exec_uuid,e.run_kind, "
+                "e.function_status,e.fail_stage,e.accuracy_status,e.accuracy_ref,e.invalid_reason, "
+                "ic.issue_id AS current_issue_id,1 AS is_current,NULL AS result, "
+                "he.function_status AS head_function_status,he.fail_stage AS head_fail_stage, "
+                "he.accuracy_status AS head_accuracy_status,he.accuracy_ref AS head_accuracy_ref, "
+                "he.invalid_reason AS head_invalid_reason,he.exec_uuid AS head_exec_uuid,he.run_kind AS head_run_kind "
+                "FROM issue_current ic JOIN cases c USING(case_id) JOIN executions e ON e.exec_id=ic.exec_id "
+                "LEFT JOIN executions he ON he.exec_id=(SELECT latest.exec_id FROM executions latest "
+                "WHERE latest.case_id=c.case_id AND latest.case_revision=c.case_revision "
+                "AND latest.backend=ic.backend AND latest.npu_arch=ic.npu_arch "
+                "ORDER BY latest.created_at DESC,latest.exec_id DESC LIMIT 1) "
+                f"WHERE ic.issue_id=? ORDER BY {case_result_rank('NULL', execution='he')}, "
+                "ic.case_id,ic.npu_arch,ic.backend LIMIT ? OFFSET ?",
+                (issue_id, limit, offset))
+        else:
+            rows = db.fetch_all(conn, 'issues.history_cases',
+                "SELECT task.task_id,task.detail,tr.target_issue_id, "
+                "ic.case_id,c.case_key,ic.npu_arch,ic.backend,ic.pick_reason,ic.stale,ic.round_no,ic.result,ic.added_at, "
+                "e.function_status,e.fail_stage,e.accuracy_status,e.accuracy_ref,e.invalid_reason,e.exec_uuid,e.run_kind, "
+                "cur.issue_id AS current_issue_id,COALESCE(cur.issue_id=ic.issue_id,0) AS is_current, "
+                "he.function_status AS head_function_status,he.fail_stage AS head_fail_stage, "
+                "he.accuracy_status AS head_accuracy_status,he.accuracy_ref AS head_accuracy_ref,he.invalid_reason AS head_invalid_reason, "
+                "he.exec_uuid AS head_exec_uuid,he.run_kind AS head_run_kind "
+                "FROM issue_cases ic JOIN cases c USING(case_id) LEFT JOIN executions e ON e.exec_id=ic.last_exec_id "
+                "LEFT JOIN retest_tasks task ON task.task_id=(SELECT t.task_id FROM retest_tasks t WHERE t.issue_id=ic.issue_id "
+                "AND t.round_no=ic.round_no AND t.case_id=ic.case_id AND t.npu_arch=ic.npu_arch "
+                "AND t.required_backend=ic.backend ORDER BY t.task_id DESC LIMIT 1) "
+                "LEFT JOIN round_transfers tr ON tr.task_id=task.task_id "
+                "LEFT JOIN issue_current cur ON cur.case_id=ic.case_id AND cur.npu_arch=ic.npu_arch "
+                "LEFT JOIN executions he ON he.exec_id=(SELECT latest.exec_id FROM executions latest "
+                "WHERE latest.case_id=c.case_id AND latest.case_revision=c.case_revision "
+                "AND latest.backend=ic.backend AND latest.npu_arch=ic.npu_arch "
+                "ORDER BY latest.created_at DESC,latest.exec_id DESC LIMIT 1) "
+                "WHERE ic.issue_id=? AND ic.role=? " + history +
+                f"ORDER BY {case_result_rank('ic.result', execution='he')}, "
+                "ic.case_id,ic.npu_arch,ic.backend LIMIT ? OFFSET ?", (issue_id, role, limit, offset))
+    return dict(cases=[dict(r) for r in rows],
+                page=page if page is not None else offset // limit + 1,
+                page_size=limit, total=total, total_pages=total_pages,
+                next_cursor=next_cursor if len(rows) == limit and next_cursor < total else None)

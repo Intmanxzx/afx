@@ -534,6 +534,12 @@ def round_tasks(store: Store, issue_id: str, round_no: int) -> list:
     return retest_queries.round_tasks(store, issue_id, round_no)
 
 
+def round_task_page(store: Store, issue_id: str, round_no: int, page: int = 1,
+                    limit: int = 20) -> dict:
+    from autofusex.server import retest_queries
+    return retest_queries.round_task_page(store, issue_id, round_no, page, limit)
+
+
 # -- manual retests from the discovery page (design 6.3) -------------------------
 def failed_selection(store: Store) -> dict:
     from autofusex.server import retest_queries

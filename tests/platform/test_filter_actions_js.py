@@ -18,7 +18,7 @@ def test_panel_actions_select_clear_and_restore_defaults():
     repair = (root / "page-repair.js").read_text()
     repair = repair[repair.index("PAGES.repair ="):repair.index("export async function issueDrawer")]
     widgets = (root / 'widgets.js').read_text()
-    shared_list = widgets[widgets.index('export function paginatedList'):widgets.index('export function pagination')].replace('export ', '')
+    shared_list = widgets[widgets.index('export function paginationLayout'):widgets.index('export function pagination(')].replace('export ', '')
     script = r'''
 const assert = require('node:assert/strict');
 let timers = new Map(), nextTimer = 0;

@@ -20,9 +20,12 @@ class E {
 const el = (tag, attrs, ...children) => new E(tag, attrs, children);
 const all = n => n instanceof E ? [n,...n.children.flatMap(all)] : [];
 let me, calls=[];
+let pager;
 const isAdmin = () => me?.role === 'admin';
 const fmt=String,archLabel=String,rkey=()=> 'retry-test',issueDrawer=()=>{},alert=()=>{};
 const openCase=()=>{};
+const qs=value=>'?'+new URLSearchParams(value).toString();
+const paginatedList=(content,onchange,subject)=>({element:el('div',{class:'paginated-list'},content),update:(page,pages,total)=>{pager={page,pages,total,onchange,subject};}});
 const caseTable=(rows,{extra})=>el('table',{},rows.map(row=>el('tr',{},row.result,row.target_issue_id,...extra.map(([,render])=>render(row)))));
 const assignmentEditor=(id,done)=>el('button',{onclick:done},'标记问题');
 const tasks=[{task_id:1,case_key:'pass',status:'done',result:'pass'},
@@ -32,6 +35,7 @@ const api=async (path, options)=> {
   calls.push({path,options});
   if (path === '/api/admin/users') return {users:[{user_id:'admin',role:'admin',status:'active'}]};
   if (path.endsWith('?view=related')) return latest;
+  if (path.includes('/tasks?')) return {tasks,page:1,page_size:20,total:tasks.length,total_pages:1};
   return tasks;
 };
 ''' + source[source.index('function roundPanel('):source.index('function evidenceVerdict(')]
@@ -55,6 +59,11 @@ const api=async (path, options)=> {
     await Promise.resolve();
     const toggle=all(panel).find(n=>n.attrs.class==='round-toggle');
     await toggle.attrs.onclick();
+        const taskCall=calls.find(c=>c.path.includes('/tasks?'));
+        assert.ok(taskCall, JSON.stringify(calls));
+        assert.match(taskCall.path, /page=1&limit=20/);
+        assert.equal(pager.page, 1); assert.equal(pager.pages, 1);
+        assert.equal(pager.total, tasks.length); assert.equal(pager.subject, '任务');
     assert.equal(all(panel).filter(n=>n.children.includes('标记问题')).length, allowed ? 1 : 0);
     assert.ok(!all(panel).some(n=>n.tag==='input'));
   }
