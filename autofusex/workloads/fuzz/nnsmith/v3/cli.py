@@ -7,7 +7,7 @@ from .distributions import Distribution
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog='afx fuzz ab', description='Experimental A/B seed tools; local CPU only')
+    parser = argparse.ArgumentParser(prog='afx fuzz', description='Local seed tools; CPU only')
     commands = parser.add_subparsers(dest='command', required=True)
     create = commands.add_parser('seed', help='encode a self-contained seed without executing')
     create.add_argument('--random-seed', type=int, required=True)

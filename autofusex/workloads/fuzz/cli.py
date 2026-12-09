@@ -34,11 +34,7 @@ def doctor(home):
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     # A/B is an implementation/protocol detail, not a user-facing mode.
-    # Keep the v3 command set at the normal fuzz command level.
-    if argv and argv[0] == 'ab':
-        # Temporary compatibility for scripts written during the experimental
-        # rollout; new help and documentation use the flat form below.
-        argv = argv[1:]
+    # There is deliberately no `afx fuzz ab` compatibility alias.
     if argv and argv[0] == 'replay' and len(argv) > 1:
         from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
         try:

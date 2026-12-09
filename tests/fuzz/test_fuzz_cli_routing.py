@@ -28,8 +28,9 @@ def test_legacy_seed_preview_remains_on_original_path(capsys, monkeypatch):
     assert json.loads(capsys.readouterr().out)['preview'] is True
 
 
-def test_experimental_ab_prefix_remains_only_a_compatibility_alias(capsys):
+def test_ab_prefix_is_not_a_supported_command():
     from autofusex.workloads.fuzz.cli import main
+    import pytest
 
-    assert main(['ab', 'seed', '--random-seed', '7']) == 0
-    assert capsys.readouterr().out.startswith('A')
+    with pytest.raises(SystemExit):
+        main(['ab', 'seed', '--random-seed', '7'])
