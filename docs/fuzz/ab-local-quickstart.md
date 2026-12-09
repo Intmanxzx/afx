@@ -8,13 +8,13 @@
 
 ```bash
 export PYTHONPATH="/path/to/afx:/path/to/nnsmith"
-seed=$(python -m afx fuzz ab seed --random-seed 17 --dynamic \
+seed=$(python -m afx fuzz seed --random-seed 17 --dynamic \
   --targets aten.sum.dim_IntList \
   --sampling '{"max_nodes":1,"dim_min":2,"dim_max":8,"max_elem_per_tensor":512,"dynamic_variants":3,"dtype_mode":"all"}' \
   --distributions '{"keepdim":{"kind":"categorical","weights":[0,1]},"axes":{"kind":"boundary_weighted","boundary_probability":0.8}}')
 printf '%s\n' "$seed" > seeds.txt
-python -m afx fuzz ab inspect "$seed"
-python -m afx fuzz ab replay "$seed"
+python -m afx fuzz inspect "$seed"
+python -m afx fuzz replay "$seed"
 ```
 
 - 默认配置下，不加 `--dynamic` 得到静态 `A` + 26 位大写 Base36（27 字符），加上得到动态 `B` + 26 位大写 Base36。指定 targets、sampling、distributions 或非默认 max-attempts 时，会得到自包含的 `A0…`/`B0…` 扩展 seed。请保存**完整字符串**，单独的整数 17 不包含采样配置。回放无须另存参数、张量或图，也无须再传生成选项。做字节级比较时请使用相同版本的生成器和运行时。
@@ -24,8 +24,8 @@ python -m afx fuzz ab replay "$seed"
 ## 全图编译与批量回放
 
 ```bash
-python -m afx fuzz ab replay "$seed" --compile inductor
-python -m afx fuzz ab batch --seeds seeds.txt --output results.jsonl
+python -m afx fuzz replay "$seed" --compile inductor
+python -m afx fuzz batch --seeds seeds.txt --output results.jsonl
 ```
 
 批量模式每行读取一个完整 seed，输出文件必须不存在。Inductor 是本机 CPU 的 fullgraph 编译，不允许通过 graph break 回退。动态输入与动态输出捕获是两件事；后者需显式加 `--capture-dynamic-outputs`，对照时应分别保留结果。`nonfinite`、`unavailable` 和 `failed` 均不是通过。CPU 结果不证明 TorchAir 已生成 ASCIR 或 NPU 已通过。

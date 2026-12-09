@@ -128,9 +128,9 @@ foundation. Do not merge or publish as complete 975-op support.
 Use the feature branch and the matching nnsmith source tree (stateful module
 and composition changes are not available in the released 0.1.2.post1 wheel):
 
-    afx fuzz ab seed --random-seed 7 --targets aten.relu.default
-    afx fuzz ab inspect <A/B-or-extension-seed>
-    afx fuzz ab replay <A/B-or-extension-seed> --compile inductor
+    afx fuzz seed --random-seed 7 --targets aten.relu.default
+    afx fuzz inspect <A/B-or-extension-seed>
+    afx fuzz replay <A/B-or-extension-seed> --compile inductor
 
 Alternatively, in a disposable environment with the runtime dependencies
 already installed, build both feature-branch wheels locally. Run the wheels
@@ -645,7 +645,7 @@ accepts executable serialized graphs. Decoding imports neither Torch nor
 nnsmith. rebuild regenerates typed state/containers and shapes from the seed.
 case_id hashes the canonical envelope and is a seed identity, not runtime
 numerical proof. Derived describe() reads display_name/category from the sole
-operator metadata source. `afx fuzz ab case SEED` emits this envelope without
+operator metadata source. `afx fuzz case SEED` emits this envelope without
 generating or uploading anything. Legacy CaseSpec remains unchanged. This is
 the exchange foundation only; service scheduling/UI transport integration is
 still outstanding.
@@ -1146,7 +1146,7 @@ Git diff --check clean. Both repository changes remain local/unpushed.
 
 ### Local seed-file batch CLI
 
-afx fuzz ab batch --seeds <local-file> --output <new-jsonl> now provides
+afx fuzz batch --seeds <local-file> --output <new-jsonl> now provides
 sequential local replay/archive without a custom Python driver. Optional
 --compile eager|inductor and --capture-dynamic-outputs use the shared runner.
 Each bounded input line is a complete seed; no generated parameter sidecar is

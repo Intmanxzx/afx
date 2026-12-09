@@ -33,16 +33,33 @@ def doctor(home):
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
+    # A/B is an implementation/protocol detail, not a user-facing mode.
+    # Keep the v3 command set at the normal fuzz command level.
     if argv and argv[0] == 'ab':
+        # Temporary compatibility for scripts written during the experimental
+        # rollout; new help and documentation use the flat form below.
+        argv = argv[1:]
+    if argv and argv[0] == 'replay' and len(argv) > 1:
+        from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+        try:
+            ABSeed.parse(argv[1])
+        except (TypeError, ValueError):
+            # Keep the historical E/F path on the regular parser. The top-level
+            # targeted replay entry is `afx replay`; `afx fuzz replay` is A/B-only.
+            pass
+        else:
+            from autofusex.workloads.fuzz.nnsmith.v3.cli import main as ab_main
+            return ab_main(['replay', *argv[1:]])
+    if argv and (argv[0] in {'inspect', 'case', 'batch'} or
+                 (argv[0] == 'seed' and '--random-seed' in argv)):
         from autofusex.workloads.fuzz.nnsmith.v3.cli import main as ab_main
-        return ab_main(argv[1:])
-    if argv and argv[0] == "replay":
-        return replay(argv[1:])
+        command = 'seed' if argv[0] == 'seed' else argv[0]
+        return ab_main([command, *argv[1:]])
     from autofusex.workloads.fuzz.help import ScenarioParser
     parser = ScenarioParser(prog="afx fuzz")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=argparse.ArgumentParser)
     maintenance = sub
-    seed = maintenance.add_parser("seed", help="inspect a frozen short-seed case without execution")
+    seed = maintenance.add_parser("seed", help="preview a frozen E/F seed without execution")
     seed.add_argument("token")
     seed.add_argument("--show-spec", action="store_true")
     compare = maintenance.add_parser("diagnose", help="compare two opt-in generation traces")
