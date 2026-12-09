@@ -4,6 +4,7 @@ import json
 import sys
 from .seed import ABSeed
 from .distributions import Distribution
+from autofusex.contracts.profile import DEFAULT_PROFILE_CODE
 
 
 def main(argv=None):
@@ -43,7 +44,7 @@ def main(argv=None):
             sampling = SamplingConfig(**json.loads(args.sampling))
             policies = {k: Distribution.from_dict(v) for k, v in json.loads(args.distributions).items()}
             print(ABSeed.create(args.random_seed, dynamic=args.dynamic, sampling=sampling,
-                                profile_code='001', distributions=policies,
+                                profile_code=DEFAULT_PROFILE_CODE, distributions=policies,
                                 targets=args.targets, max_attempts=args.max_attempts))
             return 0
         seed = ABSeed.parse(args.seed)

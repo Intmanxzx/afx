@@ -299,7 +299,7 @@ async function settingsPanel(mode = "platform", selectTab = (tab,job) => go("ops
         try { await api("/api/regression/pins/" + p.pin_id, { method: "DELETE", body: { request_key: rkey() } }); render(); } catch (err) { alert(err.message); } } }, "移除")))))) : el("div", { class: "muted" }, "在问题发现页选中用例后可加入回归集"));
 }
 
-async function profileConfigurationPanel() {
+async function taskConfigurationPanel() {
   const panel = el("section", {class:"panel config-panel"},
     el("h2", {}, "Fuzz Profile 配置"),
     el("p", {class:"config-intro"}, "所有新 Fuzz 任务统一使用管理员选择的 profile。profile 内容由客户端内置并通过 digest 固定；页面只允许选择版本和查看信息，不允许编辑采样规则。"));
@@ -307,9 +307,9 @@ async function profileConfigurationPanel() {
   try {
     const [current, catalog] = await Promise.all([api("/api/config/profile"), api("/api/config/profiles")]);
     const profiles = catalog.profiles || [];
-    const selected = current.profile_code || "001";
-    const select = el("select", {}, ...profiles.map(profile => el("option", {value: profile.profile_code}, profile.profile_code + " · " + profile.profile_id + " v" + profile.profile_version)));
-    select.value = profiles.some(profile => profile.profile_code === selected) ? selected : (profiles[0]?.profile_code || "001");
+    const selected = current.profile_code || "000";
+    const select = el("select", {}, ...profiles.map(profile => el("option", {value: profile.profile_code, disabled: !profile.production_enabled}, profile.profile_code + " · " + profile.profile_id + " v" + profile.profile_version + (profile.production_enabled ? "" : " · 暂不可用于生产 Fuzz"))));
+    select.value = profiles.some(profile => profile.profile_code === selected) ? selected : (profiles[0]?.profile_code || "000");
     select.disabled = !isAdmin();
     const summary = el("div", {class:"config-grid"});
     const pairs = object => Object.entries(object || {}).map(([key, value]) => key + ": " + value).join(" · " ) || "—";
@@ -336,10 +336,6 @@ async function profileConfigurationPanel() {
   } catch (err) { notice.textContent = err.message; }
   panel.append(body, notice);
   return panel;
-}
-
-async function taskConfigurationPanel() {
-  return profileConfigurationPanel();
 }
 
 async function classificationJobsPanel(jobId, selectTab) {

@@ -4,6 +4,7 @@ import copy
 from dataclasses import dataclass, field
 from .seed import ABSeed, canonical
 from .registry import make_case
+from autofusex.contracts.profile import LEGACY_PROFILE_CODE
 
 
 @dataclass
@@ -28,7 +29,7 @@ def generate(token):
     seed = ABSeed.parse(token)
     data = json.loads(seed.payload)
     profile = get_profile(seed.profile_code)
-    legacy_selection = seed.profile_code == '000'
+    legacy_selection = seed.profile_code == LEGACY_PROFILE_CODE
     if legacy_selection:
         targets = data['targets'] or [op.target for op in operators(data['catalog'])]
     else:

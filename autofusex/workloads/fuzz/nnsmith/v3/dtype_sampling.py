@@ -19,7 +19,8 @@ def choose(seed, target, supported, *, parameter='dtype'):
         raise ValueError(f'{target}: empty legal {parameter} domain')
     # A/B profiles use one weighted legal-domain policy. E/F keeps its
     # historical mode filtering for byte-compatible replay.
-    if mode == 'all' and getattr(seed, 'profile_code', '000') != '000' and 'dtype' not in json.loads(seed.payload).get('distributions', {}):
+    from autofusex.contracts.profile import LEGACY_PROFILE_CODE
+    if mode == 'all' and getattr(seed, 'profile_code', LEGACY_PROFILE_CODE) != LEGACY_PROFILE_CODE and 'dtype' not in json.loads(seed.payload).get('distributions', {}):
         from .profiles import get_profile
         name = get_profile(seed.profile_code).choose_dtype(
             seed, target + '/' + parameter, domain)

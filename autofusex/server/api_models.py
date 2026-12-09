@@ -1,6 +1,7 @@
 """Wire models shared by FastAPI validation and its generated OpenAPI schema."""
 from typing import Any, Optional, Literal
 from pydantic import BaseModel, ConfigDict, Field
+from autofusex.contracts.profile import PROFILE_CODE_PATTERN
 
 
 class Payload(BaseModel):
@@ -8,7 +9,7 @@ class Payload(BaseModel):
 
 
 class ProfileSelection(Payload):
-    profile_code: str = Field(pattern='^[0-9A-Z]{3}$')
+    profile_code: str = Field(pattern=f'^{PROFILE_CODE_PATTERN}$')
 
 
 class RequestKey(Payload):

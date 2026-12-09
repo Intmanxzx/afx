@@ -13,7 +13,7 @@ dtype weights, or parameter policy requires a new code. The profile is shipped
 with the client, so a user can replay one seed without supplying another
 version or profile file.
 
-Profile `001` currently applies the following selection hierarchy:
+Profile `001` currently applies the following selection hierarchy for local A/B generation:
 
 ```text
 catalog 2 targets -> positive category weights -> category
@@ -59,3 +59,7 @@ E/F-only, preserving old E/F replay while making A/B incompatibility explicit.
 The 27-character A/B format emitted during development remains read-only
 legacy compatibility and maps to profile `000`. It is not emitted by the
 profile-aware CLI path.
+The current production staged Fuzz path remains on legacy profile `000` until an
+A/B-to-CaseBundle adapter is enabled. The server therefore rejects selecting
+`001` as the production profile instead of silently saving it while continuing
+to generate E/F seeds.

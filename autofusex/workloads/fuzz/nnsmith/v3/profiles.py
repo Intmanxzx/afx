@@ -6,6 +6,8 @@ from types import MappingProxyType
 
 from autofusex.workloads.fuzz.nnsmith.operator_metadata import operators
 from .distributions import Distribution
+from autofusex.contracts.profile import (DEFAULT_PROFILE_CODE, LEGACY_PROFILE_CODE,
+                                         validate_profile_code)
 
 COMMON_DTYPE_WEIGHTS = MappingProxyType({
     'float16': 30, 'bfloat16': 25, 'float32': 30, 'float64': 5,
@@ -23,10 +25,10 @@ class Profile:
     category_weights: dict
     excluded_targets: tuple = ()
     dtype_weights: dict = field(default_factory=lambda: dict(COMMON_DTYPE_WEIGHTS))
+    production_enabled: bool = False
 
     def __post_init__(self):
-        if len(self.code) != 3 or any(c not in '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ' for c in self.code):
-            raise ValueError('profile code must be three uppercase Base36 characters')
+        validate_profile_code(self.code)
         if self.version < 0 or self.catalog_version < 1:
             raise ValueError('invalid profile version')
         object.__setattr__(self, 'category_weights', MappingProxyType(dict(self.category_weights)))
@@ -68,7 +70,7 @@ class Profile:
         candidates = tuple(targets or self.candidates())
         if not candidates:
             raise ValueError('profile has no eligible operator targets')
-        if self.code == '000' or explicit:
+        if self.code == LEGACY_PROFILE_CODE or explicit:
             return seed.policy('operator').choose(seed.rng(stream), candidates,
                                                   boundaries=(candidates[0], candidates[-1])).target
         by_category = {}
@@ -89,6 +91,7 @@ class Profile:
         return {'profile_code': self.code, 'profile_id': self.profile_id,
                 'profile_version': self.version, 'min_client_version': self.min_client_version,
                 'catalog_version': self.catalog_version,
+                'production_enabled': self.production_enabled,
                 'category_weights': dict(self.category_weights),
                 'excluded_targets': list(self.excluded_targets),
                 'dtype_weights': dict(self.dtype_weights), 'profile_digest': self.digest}
@@ -100,8 +103,8 @@ _COMMON = {
     'Scatter': 4, 'Concat': 3, 'Split': 3, 'Broadcast': 3, 'Cast': 3,
 }
 PROFILES = MappingProxyType({
-    '000': Profile('000', 'legacy-uniform', 0, '0.0.0', 2, _ALL),
-    '001': Profile('001', 'ab-common', 1, '0.10.0', 2, _COMMON),
+    LEGACY_PROFILE_CODE: Profile(LEGACY_PROFILE_CODE, 'legacy-uniform', 0, '0.0.0', 2, _ALL, production_enabled=True),
+    DEFAULT_PROFILE_CODE: Profile(DEFAULT_PROFILE_CODE, 'ab-common', 1, '0.10.0', 2, _COMMON),
 })
 
 def get_profile(code):
@@ -118,6 +121,6 @@ def client_capabilities():
         'protocols': {'EF': 1, 'AB': 1},
         'profiles': {
             code: {'version': get_profile(code).version, 'digest': get_profile(code).digest}
-            for code in ('000', '001')
+            for code in PROFILES
         },
     }

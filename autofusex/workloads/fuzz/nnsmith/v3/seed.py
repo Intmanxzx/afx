@@ -13,11 +13,12 @@ from functools import cached_property
 
 from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
 from .distributions import Distribution
+from autofusex.contracts.profile import PROFILE_CODE_LENGTH, PROFILE_CODE_PATTERN, LEGACY_PROFILE_CODE
 
 # Explicit selections can contain all 975 overload names (~24 KiB), plus
 # per-operator weights. Old seeds retain their exact encodings and hashes.
 MAX_PAYLOAD_BYTES = 64 * 1024
-PROFILE_DIGITS = 3
+PROFILE_DIGITS = PROFILE_CODE_LENGTH
 COMPACT_DIGITS = 13
 LEGACY_COMPACT_DIGITS = 26
 COMPACT_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
@@ -34,7 +35,7 @@ class ABSeed:
     dynamic: bool
     payload: str
     _legacy_identity: str | None = field(default=None, compare=False, repr=False)
-    profile_code: str = field(default='000')
+    profile_code: str = field(default=LEGACY_PROFILE_CODE)
 
     def __post_init__(self):
         if type(self.dynamic) is not bool or not isinstance(self.payload, str):
@@ -55,7 +56,7 @@ class ABSeed:
             raise ValueError('seed profile code mismatch')
         if profile.catalog_version != data['catalog']:
             raise ValueError('seed profile catalog mismatch')
-        limit = 36 ** (LEGACY_COMPACT_DIGITS if self.profile_code == '000' else COMPACT_DIGITS)
+        limit = 36 ** (LEGACY_COMPACT_DIGITS if self.profile_code == LEGACY_PROFILE_CODE else COMPACT_DIGITS)
         if type(data['random_seed']) is not int or not 0 <= data['random_seed'] < limit:
             raise ValueError('random_seed does not fit the profile seed encoding')
         if type(data['max_attempts']) is not int or not 1 <= data['max_attempts'] <= 10000:
@@ -77,28 +78,28 @@ class ABSeed:
 
     @classmethod
     def create(cls, random_seed, *, dynamic=False, sampling=None,
-               distributions=None, max_attempts=100, targets=(), profile_code='000'):
+               distributions=None, max_attempts=100, targets=(), profile_code=LEGACY_PROFILE_CODE):
         from .profiles import get_profile
         get_profile(str(profile_code))
         data = dict(protocol=1, catalog=2, random_seed=random_seed,
                     sampling=asdict(sampling if sampling is not None else SamplingConfig()),
                     distributions={name: policy.to_dict() for name, policy in (distributions or {}).items()},
                     max_attempts=max_attempts, targets=sorted(set(targets)))
-        if str(profile_code) != '000':
+        if str(profile_code) != LEGACY_PROFILE_CODE:
             data['profile_code'] = str(profile_code)
         return cls(dynamic, canonical(data), profile_code=str(profile_code))
 
     @cached_property
     def short(self):
         data = json.loads(self.payload)
-        if self.profile_code == '000' and self._is_default(data):
+        if self.profile_code == LEGACY_PROFILE_CODE and self._is_default(data):
             number = data['random_seed']
             digits = ''
             while number:
                 number, digit = divmod(number, 36)
                 digits = COMPACT_ALPHABET[digit] + digits
             return ('B' if self.dynamic else 'A') + (digits or '0').zfill(LEGACY_COMPACT_DIGITS)
-        if self._is_default(data) and self.profile_code == '001':
+        if self._is_default(data) and self.profile_code != LEGACY_PROFILE_CODE:
             if data['random_seed'] >= COMPACT_LIMIT:
                 raise ValueError('random_seed does not fit compact A/B encoding')
             number = data['random_seed']
@@ -140,7 +141,8 @@ class ABSeed:
     def parse(cls, token):
         if isinstance(token, cls):
             return token
-        if not isinstance(token, str) or len(token) > 3 + (MAX_PAYLOAD_BYTES + 2) // 3 * 4 or not re.fullmatch(r'(?:[AB][0-9A-Z]{16}|[AB][0-9A-Z]{26}|[AB]0[A-Za-z0-9_-]+|[AB]1?-[A-Za-z0-9_-]+)', token):
+        pattern = rf'(?:[AB][0-9A-Z]{{{COMPACT_DIGITS + PROFILE_CODE_LENGTH}}}|[AB][0-9A-Z]{{{LEGACY_COMPACT_DIGITS}}}|[AB]0[A-Za-z0-9_-]+|[AB]1?-[A-Za-z0-9_-]+)'
+        if not isinstance(token, str) or len(token) > 3 + (MAX_PAYLOAD_BYTES + 2) // 3 * 4 or not re.fullmatch(pattern, token):
             raise ValueError('invalid A/B seed')
         if len(token) == COMPACT_DIGITS + PROFILE_DIGITS + 1 and token[0] in PROTOCOLS:
             profile_code = token[1:1 + PROFILE_DIGITS]
@@ -155,7 +157,7 @@ class ABSeed:
             return result
         if len(token) == 27 and token[0] in PROTOCOLS:
             number = int(token[1:], 36)
-            result = cls.create(number, dynamic=token[0] == 'B', profile_code='000')
+            result = cls.create(number, dynamic=token[0] == 'B', profile_code=LEGACY_PROFILE_CODE)
             return result
         encoded = token[2:] if token[1] == '0' else token.split('-', 1)[1]
         try:
@@ -166,7 +168,7 @@ class ABSeed:
             legacy = token[0] + '1-' + encoded if token[1] != '0' else None
             payload = raw.decode('utf-8')
             data = json.loads(payload)
-            profile_code = data.get('profile_code', '000')
+            profile_code = data.get('profile_code', LEGACY_PROFILE_CODE)
             result = cls(token[0] == 'B', payload, _legacy_identity=legacy,
                          profile_code=profile_code)
         except (ValueError, TypeError, KeyError, UnicodeError) as exc:
@@ -191,7 +193,7 @@ class ABSeed:
         """Stable per-node/per-parameter stream, never Python hash/global RNG."""
         if not isinstance(stream, str) or not stream:
             raise ValueError('explicit stream name required')
-        material = (self.identity_token + ':' + stream if self.profile_code == '000'
+        material = (self.identity_token + ':' + stream if self.profile_code == LEGACY_PROFILE_CODE
                     else self.identity_token + ':' + self.profile_code + ':' + stream)
         digest = hashlib.sha256(material.encode()).digest()
         return random.Random(int.from_bytes(digest, 'big'))

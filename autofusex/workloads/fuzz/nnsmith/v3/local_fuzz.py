@@ -4,6 +4,7 @@ import copy
 import json
 from pathlib import Path
 import traceback
+from autofusex.contracts.profile import DEFAULT_PROFILE_CODE
 
 
 def main():
@@ -60,7 +61,7 @@ def main():
         for number in range(1 if args.seed else args.cases):
             seed = (ABSeed.parse(args.seed) if args.seed else
                     ABSeed.create(number, dynamic=args.dynamic, sampling=config,
-                                  profile_code='001', targets=args.targets,
+                                  profile_code=DEFAULT_PROFILE_CODE, targets=args.targets,
                                   distributions=policies))
             row = {'seed': str(seed), 'torch': torch.__version__, 'compiler': args.compile, 'runtime': evidence, 'capture_dynamic_outputs': args.capture_dynamic_outputs}
             phase, sample_index = 'generation', None

@@ -11,6 +11,7 @@ from autofusex.contracts.configuration import (
 )
 
 from autofusex.contracts.retention import CLEANUP, DEFAULT_CLEANUP
+from autofusex.contracts.profile import DEFAULT_PRODUCTION_PROFILE_CODE
 
 SCHEMAS = {
     'fuzz_task': obj(dict(schema_version=enum(1), kind=enum('fuzz_task'), name=TEXT, environment=NAME,
@@ -32,7 +33,7 @@ SCHEMAS = {
 
 
 DEFAULTS = {
-    'fuzz_task': dict(workload=dict(mode='generate', generation=dict(tensor_scale='128k', dtype_mode='all', max_nodes=10, profile_code='001')),
+    'fuzz_task': dict(workload=dict(mode='generate', generation=dict(tensor_scale='128k', dtype_mode='all', max_nodes=10, profile_code=DEFAULT_PRODUCTION_PROFILE_CODE)),
                       execution=dict(backends=['cpu', 'af-legacy', 'af-mlir'], devices=['all'], scheduling='staged', static_only=False, dump=False,
                       timeout='120s', resources=dict(policy='auto')),
                       evaluation=dict(performance=dict(enabled=False, warmup_steps=3, measured_steps=50)),
@@ -69,7 +70,7 @@ def validate(value):
             from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
             generation = result['workload'].get('generation', {})
             from autofusex.workloads.fuzz.nnsmith.v3.profiles import get_profile
-            get_profile(generation.get('profile_code', '001'))
+            get_profile(generation.get('profile_code', DEFAULT_PRODUCTION_PROFILE_CODE))
             seconds = quantity(generation['timeout']) if generation.get('timeout') else None
             if seconds is not None and (seconds != int(seconds) or seconds > 511):
                 raise ValueError('generation timeout must be whole seconds <= 511')
