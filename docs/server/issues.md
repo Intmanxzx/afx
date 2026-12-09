@@ -197,6 +197,14 @@ issue_current 是当前 case/backend/芯片到 issue 的派生关联，独立于
 变化时更新该 case 同芯片下的目标后端。累计 case 数增量维护，不逐条扫描整个 issue。
 生产规模耗时需用一致快照验证。
 
+### Ascend kernel build 尝试身份
+
+torch_npu 的 `Failed to build ascend kernel` 异常会携带本次生成的 `asc_kernel.py` 命令，
+其中 runtime 目录、host id、graph hash 和临时路径每次执行都不同。功能签名会将这些尝试
+身份归一化为 `RuntimeError: Failed to build ascend kernel`，只保留失败类型。若日志中已有
+具体编译诊断（例如 `error: redefinition ...`），该诊断仍优先参与聚类，不会与仅有外层包装
+的记录合并。
+
 ## 显式重建存量
 
 功能签名移除主类别后，使用保留历史的专用迁移，不能用下方的清空重建替代：

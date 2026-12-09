@@ -48,6 +48,14 @@ _TILING_LOCATION = re.compile(r"(tiling_func\.cpp):\d+:\d+")
 _TILING_MEMBER = re.compile(
     r"no member named '([^']+)' in '([^']*TilingData)'(?:; did you mean '([^']+)')?", re.I)
 _TILING_DATA = re.compile(r"AscGraph[^'\s]+TilingData")
+# torch_npu reports the generated asc_kernel.py command in the exception. The
+# runtime path, worker id, graph hash and launch command are per-attempt data;
+# retaining them partitions one build failure into one issue per execution.
+_ASCEND_KERNEL_BUILD = re.compile(
+    r"^(?:(?:torch\._inductor\.exc\.)?InductorError:\s*)?"
+    r"RuntimeError:\s*Failed to build ascend kernel(?:, trigger bug)?"
+    r"(?: by following command(?::.*)?)?$", re.I)
+ASCEND_KERNEL_BUILD_SUMMARY = "RuntimeError: Failed to build ascend kernel"
 
 
 def normalize(text: str | None) -> str:
@@ -63,6 +71,8 @@ def normalize(text: str | None) -> str:
             + ("; did you mean 'xxx'" if match.group(3) else "")
         ), text)
     text = _TILING_DATA.sub("AscGraphxxxTilingData", text)
+    if _ASCEND_KERNEL_BUILD.fullmatch(text):
+        return ASCEND_KERNEL_BUILD_SUMMARY
     for pattern, replacement in _NORMALIZE:
         text = pattern.sub(replacement, text)
     return text.strip()
