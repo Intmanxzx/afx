@@ -249,6 +249,9 @@ def refresh_case_state(conn, case_id, arch, cfg=None, *, preserve_evidence=False
     if target is not None:
         reconcile(conn, target, heads.get(anchor), cfg=cfg, preserve_evidence=preserve_evidence)
 
+    from autofusex.server import regression
+    regression.refresh(conn, case_id, arch)
+
 
 def _classify_execution(conn, execution, anchor, cfg, traits):
     dimension = failure_dimension(execution)
@@ -501,6 +504,8 @@ def mark_stale(conn, case_id: int, revision: int) -> None:
     conn.execute("UPDATE issue_cases SET stale=1 WHERE case_id=? AND case_revision<? AND issue_id IN (SELECT issue_id FROM issues WHERE frozen_at IS NULL)", (case_id, revision))
     for row in rows:
         event(conn, row[0], "system", "case_stale", None, None, f"case {case_id} graph replaced (rev {revision})")
+    from autofusex.server import regression
+    regression.refresh(conn, case_id)
     for identity in old_ids:
         close_unclaimed_empty(conn, identity)
 

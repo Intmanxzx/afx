@@ -350,3 +350,65 @@ def test_previous_round_transfer_inherits_after_execution_and_moves_only_on_clos
     issues.close(w.store, w.admin, source, dict(request_key=w.key(), reason='done'))
     assert conn.execute('SELECT issue_id FROM issue_current WHERE case_id=?', (cid,)).fetchone()[0] == (
         source if rerun_result == 'pass' else second)
+
+
+@pytest.mark.parametrize('peer_state', ['pending', 'leased', 'expired', 'passed'])
+def test_pending_mark_refreshes_other_frozen_regression(tmp_path, peer_state):
+    from tests.platform.test_issues import FIX, seed
+    from autofusex.server import regression
+
+    w = World(tmp_path)
+    w.upload([item('source-failure', 1, status='runtime_fail', summary='source'),
+              item('peer-failure', 2, status='compile_fail', fail_stage='mlir', summary='peer'),
+              item('shared-mlir', 3), item('shared-legacy', 3, backend='af-legacy')])
+    conn = w.store.reader()
+    source, peer = [r[0] for r in conn.execute('SELECT issue_id FROM issue_current ORDER BY case_id')]
+    for identity, principal in ((source, w.client), (peer, w.admin)):
+        issues.claim(w.store, principal, dict(issue_id=identity, agent_id=identity, request_key=w.key()))
+        issues.verify(w.store, w.admin, identity, dict(FIX, request_key=w.key(), user_ids=['dev']))
+    w.run_tasks(w.claim_tasks(), lambda _: 'pass')
+    source_task, = w.claim_tasks(limit=1)
+    peer_tasks = [] if peer_state == 'pending' else w.claim_tasks()
+    if peer_state == 'passed':
+        w.run_tasks(peer_tasks, lambda _: 'pass')
+    assert source_task['issue_id'] == source and source_task['case_key'] == seed(3)
+    w.run_tasks([source_task], lambda _: 'compile_fail')
+    cid = conn.execute('SELECT case_id FROM cases WHERE case_key=?', (seed(3),)).fetchone()[0]
+    issue_assignment.assign(w.store, w.client, cid, dict(task_id=source_task['task_id'], npu_arch='910b',
+        issue_type='F', title='pending target', request_key=w.key()))
+    assert conn.execute('SELECT 1 FROM issue_current WHERE case_id=?', (cid,)).fetchone() is None
+    if peer_state == 'expired':
+        with w.store.write() as writer:
+            writer.execute('UPDATE retest_tasks SET lease_expires_at=0 WHERE task_id=?', (peer_tasks[0]['task_id'],))
+        assert w.claim_tasks() == []
+    if peer_state == 'leased':
+        assert w.run_tasks(peer_tasks, lambda _: 'compile_fail')[0]['result'] == 'skip'
+    row, = issues.issue_cases(w.store, peer, role='regression')['cases']
+    assert row['result'] == ('pass' if peer_state == 'passed' else 'skip')
+    assert row['regression_exclusion'] == 'case_assignment_pending'
+    assert regression.preview(w.store, peer)['cases'] == []
+    assert w.issue(peer)['status'] == 'summarizing'
+
+
+def test_unfrozen_sentinel_replaced_in_same_category_on_head_change(tmp_path):
+    from autofusex.server import regression
+    from autofusex.server.ingest import update_settings
+    from tests.platform.test_issues import case, seed
+
+    w = World(tmp_path)
+    w.upload([item('origin-failure', 1, status='compile_fail', fail_stage='mlir', summary='origin')])
+    iid = w.store.reader().execute('SELECT issue_id FROM issue_current').fetchone()[0]
+    for n in (2, 3):
+        for backend in ('af-mlir', 'af-legacy'):
+            w.upload([item(f'{backend}-{n}', n, backend=backend, c=case(n, category='reduce'))])
+    update_settings(w.store, 'root', {'regression.shares': dict(neighbor=0, sentinel=100, history=0, random=0),
+                                      'regression.budget': 1}, {'regression.shares': 1, 'regression.budget': 1})
+
+    def pick():
+        selected, = regression.preview(w.store, iid)['cases']
+        return selected['case_key'], selected['reason']
+
+    assert pick() == (seed(3), 'sentinel')
+    w.upload([item('changed-legacy', 3, backend='af-legacy', status='runtime_fail', created=2000,
+                   summary='environment failure', c=case(3, category='reduce'))])
+    assert pick() == (seed(2), 'sentinel')

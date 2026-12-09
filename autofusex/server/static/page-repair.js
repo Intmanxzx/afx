@@ -282,6 +282,7 @@ function evidenceVerdict(c) {
 function caseList(cases, mode = "evidence") {
   const current = mode === "current";
   const currentStatus = c => {
+    if (c.regression_exclusion) return el('span', {class:'chip gray'}, '跳过');
     if (c.result === 'skip') return roundTaskStatus(c);
     if (!c.head_function_status) return "暂无结果";
     return roundTaskStatus({backend:c.backend, function_status:c.head_function_status,

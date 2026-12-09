@@ -253,7 +253,7 @@ def test_issue_pass_reuse_is_per_target(world, change):
     task = world.claim_tasks()[0]
     world.run_tasks([task], lambda key: 'pass')
     from autofusex.server.issue_retry import execution_key
-    environment = dict(torch='2.9', torch_npu='2.9', cann='9.2', autofuse_binary='a'*64)
+    environment = dict(torch='2.9', torch_npu='2.9', cann='9.2', autofuse_binary='a'*64, codegen_binary='c'*64)
     with world.store.write() as conn:
         conn.execute('UPDATE retest_tasks SET execution_environment_key=? WHERE task_id=?', (execution_key(environment), task['task_id']))
         if change in ('skip', 'fail', 'invalid'):

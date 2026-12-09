@@ -52,6 +52,14 @@ def create_tasks(conn, issue, round_no: int, targets, version: str, sha: str, ro
 
 def _expire(conn) -> None:
     now = now_ms()
+    expired = conn.execute("""
+        UPDATE retest_tasks SET status='done',result='skip',detail=regression_exclusion,finished_at=?,
+               lease_id=NULL,lease_expires_at=NULL WHERE status='leased' AND lease_expires_at<=?
+               AND regression_exclusion IS NOT NULL RETURNING *""", (now, now)).fetchall()
+    for task in expired:
+        record_issue_result(conn, task, 'regression', 'skip')
+    for issue_id, number in {(t['issue_id'], t['round_no']) for t in expired}:
+        _maybe_finish(conn, issue_id, number)
     conn.execute("UPDATE retest_tasks SET status=CASE WHEN attempts>=? THEN 'invalid' ELSE 'pending' END, "
                  "result=CASE WHEN attempts>=? THEN 'invalid' ELSE result END, "
                  "detail=CASE WHEN attempts>=? THEN 'lease expired too often' ELSE detail END, "
@@ -215,6 +223,23 @@ def _task_payload(conn, row, lease_id):
                          "sha256": row["required_sha256"]}}
 
 
+def record_issue_result(conn, task, role, result, exec_id=None):
+    conn.execute("UPDATE issue_cases SET result=?,last_exec_id=COALESCE(?,last_exec_id) WHERE issue_id=? "
+                 "AND role=? AND case_id=? AND npu_arch=? AND backend=? AND round_no=?",
+                 (result, exec_id, task['issue_id'], role, task['case_id'], task['npu_arch'],
+                  task['required_backend'], task['round_no']))
+
+
+def finish_receipt(conn, task, result, detail, exec_id=None):
+    from autofusex.server import regression
+    if task['issue_id']:
+        role = 'affected' if task['kind'] == 'verify' else 'regression'
+        record_issue_result(conn, task, role, result, exec_id)
+        regression.refresh(conn, task['case_id'], task['npu_arch'])
+        _maybe_finish(conn, task['issue_id'], task['round_no'])
+    return dict(task_id=task['task_id'], result=result, detail=detail)
+
+
 def complete(store: Store, principal: Principal, task_id: int, body: dict):
     principal.require_write()
     terminal_reason = body.get("terminal_reason")
@@ -244,15 +269,16 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
         if task['retry_environment_key'] and task['retry_environment_key'] not in (execution_key_value, legacy_key_value):
             raise IssueError('environment_changed', 'retry requires the original execution environment', 409)
         conn.execute("UPDATE retest_tasks SET coverage_environment_key=?,execution_environment_key=? WHERE task_id=?", (key, execution_key_value, task_id))
+        excluded = task['regression_exclusion']
         if terminal_reason:
             if exec_uuids:
                 raise IssueError("invalid", "terminal_reason cannot accompany executions")
-            if re.search(r'device busy|owns this physical NPU', terminal_reason, re.I):
+            if not excluded and re.search(r'device busy|owns this physical NPU', terminal_reason, re.I):
                 conn.execute("UPDATE retest_tasks SET status='pending',result=NULL,detail='device busy: retry pending',"
                              "client_id=NULL,lease_id=NULL,lease_expires_at=?,finished_at=NULL,"
                              "attempts=MAX(0,attempts-1) WHERE task_id=?", (now_ms() + 30_000, task_id))
                 return dict(task_id=task_id, result='requeued', detail='device_busy')
-            if terminal_reason == 'backend_unavailable':
+            if not excluded and terminal_reason == 'backend_unavailable':
                 backend = task['required_backend']
                 version, sha = installed.get(backend, ('', ''))
                 conn.execute('INSERT OR REPLACE INTO retest_backend_rejections VALUES(?,?,?,?,?)',
@@ -264,11 +290,14 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
             result = {'reference_worker_failed': 'unknown', 'no_autofuse_coverage': 'skip'}.get(terminal_reason, 'invalid')
             if task['issue_id'] and terminal_reason == 'no_autofuse_coverage':
                 result = 'fail'
-            if task['baseline_pass'] and result != 'pass':
+            if task['baseline_pass'] and terminal_reason != 'environment_changed':
                 result = 'fail'
+            detail = terminal_reason
+            if excluded and terminal_reason != 'environment_changed':
+                result, detail = 'skip', excluded
             conn.execute("UPDATE retest_tasks SET status=?,result=?,detail=?,finished_at=?, "
                          "lease_id=NULL,lease_expires_at=NULL WHERE task_id=?",
-                         ('invalid' if result == 'invalid' else 'done', result, terminal_reason, now_ms(), task_id))
+                         ('invalid' if result == 'invalid' else 'done', result, detail, now_ms(), task_id))
             if terminal_reason == 'no_autofuse_coverage' and task['required_backend'] in {'af-mlir', 'af-legacy'} and task['case_revision'] is not None:
                 # A receipt is a new observation, never a rewrite of an execution.
                 proven = any(isinstance(e.get('autofuse_coverage'), dict)
@@ -291,11 +320,6 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                 record(conn, finished, environment, evidence)
 
             if task["issue_id"]:
-                if result == 'fail':
-                    conn.execute("UPDATE issue_cases SET result='fail' WHERE issue_id=? AND role=? "
-                                 "AND case_id=? AND npu_arch=? AND backend=? AND round_no=?",
-                                 (task['issue_id'], 'affected' if task['kind'] == 'verify' else 'regression', task['case_id'], task['npu_arch'],
-                                  task['required_backend'], task['round_no']))
                 if terminal_reason == 'environment_changed':
                     conn.execute("UPDATE retest_tasks SET status='invalid',result='invalid',detail=?,finished_at=?, "
                                  "lease_id=NULL,lease_expires_at=NULL WHERE issue_id=? AND round_no=? "
@@ -303,8 +327,7 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                                  (terminal_reason, now_ms(), task['issue_id'], task['round_no']))
                     event(conn, task['issue_id'], principal.user_id, 'environment_changed', None, None,
                           f"round {task['round_no']}: remaining tasks invalidated; submit a new verification")
-                _maybe_finish(conn, task["issue_id"], task["round_no"])
-            return {"task_id": task_id, "result": result, "detail": terminal_reason}
+            return finish_receipt(conn, task, result, detail)
         rows = []
         for exec_uuid in dict.fromkeys(exec_uuids):
             row = read_db.fetch_one(conn, 'retests.action.6', "SELECT * FROM executions WHERE exec_uuid=?", (exec_uuid,))
@@ -321,7 +344,7 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                 raise IssueError("mismatch", "execution belongs to another retest run", 409)
             rows.append(row)
         current_revision = read_db.fetch_one(conn, 'retests.action.7', "SELECT case_revision FROM cases WHERE case_id=?", (task["case_id"],))[0]
-        if any(r["case_revision"] != current_revision for r in rows):
+        if any(r["case_revision"] != current_revision for r in rows) and not excluded:
             raise IssueError("mismatch", "execution uses an obsolete case revision", 409)
         result, detail = _judge(conn, task, rows, installed)
         target = next((r for r in rows if r["backend"] == task["required_backend"]), None)
@@ -336,22 +359,15 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
             if inherit_transfer(conn, task, current_revision, result, detail):
                 result, detail = 'skip', 'pending_issue_assignment'
 
-        if task['baseline_pass'] and result not in ('pass','skip'):
+        if task['baseline_pass'] and result not in ('pass', 'skip'):
             result = 'fail'
+        if excluded:
+            result, detail = 'skip', excluded
         conn.execute("UPDATE retest_tasks SET status=?, result=?, detail=?, finished_at=?, lease_id=NULL, "
                      "lease_expires_at=NULL WHERE task_id=?",
                      ("invalid" if result == "invalid" else "done", result, detail, now_ms(), task_id))
         conn.executemany("INSERT OR IGNORE INTO retest_task_execs VALUES(?,?)", [(task_id, r["exec_id"]) for r in rows])
-        if not task["issue_id"]:
-            return {"task_id": task_id, "result": result, "detail": detail}
-        role = "affected" if task["kind"] == "verify" else "regression"
-        target = next((r for r in rows if r["backend"] == task["required_backend"]), None)
-        conn.execute("UPDATE issue_cases SET result=?, last_exec_id=COALESCE(?, last_exec_id) WHERE issue_id=? "
-                     "AND role=? AND case_id=? AND npu_arch=? AND backend=? AND round_no=?",
-                     (result, target["exec_id"] if target else None, task["issue_id"], role, task["case_id"],
-                      task["npu_arch"], task["required_backend"], task["round_no"]))
-        _maybe_finish(conn, task["issue_id"], task["round_no"])
-        return {"task_id": task_id, "result": result, "detail": detail}
+        return finish_receipt(conn, task, result, detail, target['exec_id'] if target else None)
     return idempotent(store, principal, f"retest-complete:{task_id}", body.pop("request_key", None), body, action)
 
 

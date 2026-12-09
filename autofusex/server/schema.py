@@ -1131,6 +1131,12 @@ ALTER TABLE retest_tasks ADD COLUMN update_latest_result INTEGER NOT NULL DEFAUL
 """))
 
 
+CORE.append((63, """
+ALTER TABLE retest_tasks ADD COLUMN regression_exclusion TEXT;
+CREATE INDEX retest_pending_assignments ON retest_tasks(case_id,npu_arch,case_revision)
+ WHERE detail='pending_issue_assignment';
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

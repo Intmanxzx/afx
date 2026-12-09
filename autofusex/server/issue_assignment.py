@@ -1,7 +1,7 @@
 """Explicit user-directed membership changes; automatic clustering stays separate."""
 import uuid
 
-from autofusex.server import db, issue_reports, issues
+from autofusex.server import db, issue_reports, issues, regression
 from autofusex.server.store import now_ms
 
 TYPES = {'F', 'A', 'P', 'MF', 'MA', 'MP', 'HF', 'HA', 'HP'}
@@ -153,6 +153,7 @@ def assign(store, principal, case_id, body):
                          (task['issue_id'], task['round_no'], 'regression' if task['kind']=='regress' else 'affected', case_id, task['npu_arch'], task['required_backend']))
             conn.execute('UPDATE issue_rounds SET finished_at=NULL,outcome=NULL WHERE issue_id=? AND round_no=?',
                          (task['issue_id'], task['round_no']))
+            regression.refresh(conn, case_id, task['npu_arch'])
             _maybe_finish(conn, task['issue_id'], task['round_no'])
             return dict(case_id=case_id, issue_id=target_id, operation_id=operation_id, moved_memberships=0)
         changed = move_members(conn, case_id, case['case_revision'], members, target_id, operation_id, principal.user_id, stamp)
@@ -203,6 +204,8 @@ def move_members(conn, case_id, revision, members, target_id, operation_id, acto
             (identity, identity, stamp, identity))
     for identity in sources:
         issues.close_unclaimed_empty(conn, identity)
+    for arch in {member['npu_arch'] for member in members}:
+        regression.refresh(conn, case_id, arch)
     return changed
 
 

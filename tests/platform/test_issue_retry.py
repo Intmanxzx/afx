@@ -6,7 +6,7 @@ from autofusex.server import auth, issue_retry, issues, retests
 from autofusex.server.issue_retry import execution_key
 from autofusex.server.issues import IssueError
 
-ENV = dict(torch='2.10', torch_npu='2.10', cann='9.3', autofuse_binary='a'*64, triton='3.6', installation_id='host1')
+ENV = dict(torch='2.10', torch_npu='2.10', cann='9.3', autofuse_binary='a'*64, codegen_binary='c'*64, triton='3.6', installation_id='host1')
 
 
 def setup_round(tmp_path):
@@ -69,7 +69,7 @@ def test_execution_identity_ignores_diagnostic_fields(field):
     assert execution_key(ENV) == execution_key(dict(ENV, **{field: 'changed'}))
 
 
-@pytest.mark.parametrize('field', ['cann', 'autofuse_binary', 'torch_npu', 'triton'])
+@pytest.mark.parametrize('field', ['cann', 'autofuse_binary', 'codegen_binary', 'torch_npu', 'triton'])
 def test_execution_identity_tracks_package_changes(field):
     assert execution_key(ENV) != execution_key(dict(ENV, **{field: 'changed'}))
 
@@ -77,6 +77,7 @@ def test_execution_identity_tracks_package_changes(field):
 def test_execution_identity_allows_absent_triton_but_requires_af_sha():
     assert execution_key(dict(ENV, triton=None))
     assert execution_key(dict(ENV, autofuse_binary=None)) is None
+    assert execution_key(dict(ENV, codegen_binary=None)) is None
 
 
 @pytest.mark.parametrize('with_lease', [False, True])

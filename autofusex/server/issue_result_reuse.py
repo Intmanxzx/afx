@@ -27,6 +27,7 @@ def reuse_pending(conn, issue_id, round_no, backend, arch, version, sha, environ
         "AND t.retry_environment_key IS NULL "
         "AND (r.kind<>'verify' OR i.dimension<>'performance' OR p.issue_id=t.issue_id)",
         (environment_key, legacy_key, issue_id, round_no, backend, arch, version, sha))
+    from autofusex.server.retests import record_issue_result, _maybe_finish
     reused = 0
     for row in rows:
         if row['previous_status'] != 'done' or row['previous_result'] != 'pass':
@@ -41,12 +42,8 @@ def reuse_pending(conn, issue_id, round_no, backend, arch, version, sha, environ
         conn.execute('INSERT INTO retest_task_execs SELECT ?,exec_id FROM retest_task_execs WHERE task_id=?',
                      (row['task_id'], row['previous_id']))
         role = 'affected' if row['kind'] == 'verify' else 'regression'
-        conn.execute(
-            "UPDATE issue_cases SET result=? WHERE issue_id=? AND round_no=? AND role=? "
-            "AND case_id=? AND npu_arch=? AND backend=?",
-            (result, issue_id, round_no, role, row['case_id'], arch, backend))
+        record_issue_result(conn, row, role, result)
         reused += 1
     if reused:
-        from autofusex.server.retests import _maybe_finish
         _maybe_finish(conn, issue_id, round_no)
     return reused
