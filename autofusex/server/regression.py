@@ -26,19 +26,70 @@ def selection_seed(issue_id: str, round_no: int) -> int:
     return int.from_bytes(hashlib.sha256(f"{issue_id}:{round_no}".encode()).digest()[:8], "big") >> 2
 
 
+def exclusion(conn, issue_id, case_id, arch, revision):
+    """Explain eligibility using committed ownership, pending marks and ordinary heads."""
+    row = read_db.fetch_one(conn, 'regression.exclusion', """
+        WITH required(backend) AS (
+            SELECT backend FROM issue_cases WHERE issue_id=:issue AND role='affected' AND npu_arch=:arch
+            UNION SELECT 'af-mlir' UNION SELECT 'af-legacy'
+        )
+        SELECT CASE
+            WHEN :revision IS NOT NULL AND case_revision<>:revision THEN 'case_revision_changed'
+            WHEN EXISTS (SELECT 1 FROM issue_current WHERE case_id=:cid AND npu_arch=:arch)
+                THEN 'case_assigned'
+            WHEN EXISTS (SELECT 1 FROM retest_tasks t JOIN issues i USING(issue_id)
+                WHERE t.case_id=:cid AND t.npu_arch=:arch AND t.case_revision=cases.case_revision
+                  AND t.detail='pending_issue_assignment' AND i.status NOT IN ('resolved','closed')
+                  AND NOT EXISTS (SELECT 1 FROM retest_tasks newer WHERE newer.issue_id=t.issue_id
+                      AND newer.case_id=t.case_id AND newer.case_revision=t.case_revision
+                      AND newer.npu_arch=t.npu_arch AND newer.task_id>t.task_id
+                      AND newer.status='done' AND newer.result IN ('pass','fail','skip')))
+                THEN 'case_assignment_pending'
+            WHEN EXISTS (SELECT 1 FROM required r WHERE NOT EXISTS (
+                SELECT 1 FROM execution_heads h JOIN executions e USING(exec_id)
+                WHERE h.case_id=:cid AND h.npu_arch=:arch AND h.backend=r.backend
+                  AND e.case_revision=cases.case_revision AND e.function_status='pass' AND e.accuracy_status='pass'))
+                THEN 'baseline_unavailable'
+        END FROM cases WHERE case_id=:cid""", dict(issue=issue_id, cid=case_id, arch=arch, revision=revision))
+    return row[0] if row else "case_missing"
+
+
+def refresh(conn, case_id, arch=None):
+    """Settle pending regression work. Keep leased work reportable until receipt or expiry."""
+    from autofusex.server import retests
+    from autofusex.server.store import now_ms
+    tasks = read_db.fetch_all(conn, 'regression.pending_references', """
+        SELECT t.* FROM issue_cases c CROSS JOIN issue_rounds r USING(issue_id,round_no)
+        CROSS JOIN retest_tasks t USING(issue_id,round_no,case_id,npu_arch)
+        WHERE c.case_id=? AND c.role='regression' AND r.kind='regress' AND r.finished_at IS NULL
+          AND t.required_backend=c.backend AND t.status IN ('pending','leased') AND (? IS NULL OR c.npu_arch=?)""",
+        (case_id, arch, arch))
+    rounds = set()
+    for task in tasks:
+        reason = exclusion(conn, task['issue_id'], case_id, task['npu_arch'], task['case_revision'])
+        if task['status'] == 'leased':
+            conn.execute('UPDATE retest_tasks SET regression_exclusion=? WHERE task_id=?',
+                         (reason, task['task_id']))
+        elif reason:
+            conn.execute("UPDATE retest_tasks SET status='done', result='skip', detail=?, finished_at=? WHERE task_id=?",
+                         (reason, now_ms(), task['task_id']))
+            retests.record_issue_result(conn, task, 'regression', 'skip')
+            rounds.add((task['issue_id'], task['round_no']))
+    for issue_id, number in sorted(rounds):
+        retests._maybe_finish(conn, issue_id, number)
+
+
 def round_plan(conn, issue, number):
-    """Return (task target, pick reason). A saved but exhausted scope stays empty."""
-    evidence = read_db.fetch_all(conn, 'regression.round_plan',
-        "SELECT c.case_id,c.npu_arch,c.backend,c.pick_reason,c.stale,c.case_revision=graph.case_revision AS current_revision, "
-        "EXISTS(SELECT 1 FROM issue_current owner WHERE owner.case_id=c.case_id AND owner.npu_arch=c.npu_arch) AS owned "
-        "FROM issue_cases c JOIN cases graph USING(case_id) WHERE c.issue_id=? AND c.role='regression' "
-        "ORDER BY c.case_id,c.npu_arch,c.backend", (issue['issue_id'],))
-    if evidence or issue['frozen_at'] is not None:
-        retired = {(r['case_id'], r['npu_arch']) for r in evidence if r['pick_reason'] == 'transferred'}
-        return [((r['case_id'], r['npu_arch'], r['backend']), r['pick_reason']) for r in evidence
-                if not r['owned'] and not r['stale'] and r['current_revision']
-                and (r['case_id'], r['npu_arch']) not in retired]
-    return [((case_id, arch), reason) for case_id, arch, reason in select(conn, issue, number)]
+    if issue['frozen_at'] is None:
+        return [((cid, arch), reason) for cid, arch, reason in select(conn, issue, number)]
+    rows = read_db.fetch_all(conn, 'regression.round_plan', """
+        SELECT case_id,npu_arch,backend,case_revision,pick_reason FROM issue_cases c
+        WHERE issue_id=? AND role='regression' AND stale=0 AND NOT EXISTS (
+            SELECT 1 FROM issue_cases retired WHERE retired.issue_id=c.issue_id AND retired.role=c.role
+              AND retired.case_id=c.case_id AND retired.npu_arch=c.npu_arch AND retired.pick_reason='transferred')
+        ORDER BY case_id,npu_arch,backend""", (issue['issue_id'],))
+    return [((r['case_id'], r['npu_arch'], r['backend']), r['pick_reason']) for r in rows
+            if not exclusion(conn, issue['issue_id'], r['case_id'], r['npu_arch'], r['case_revision'])]
 
 
 def select(conn, issue, round_no: int, budget: int | None = None):
@@ -52,22 +103,13 @@ def select(conn, issue, round_no: int, budget: int | None = None):
         return []
     affected = {r[0] for r in read_db.fetch_all(conn, 'regression.select.2', "SELECT case_id FROM issue_cases WHERE issue_id=? AND role='affected'", (issue["issue_id"],))}
     picked: dict = {}
+    eligible_arches = {}
 
-    def passing_arch(case_id):
-        for arch in arches:
-            row = read_db.fetch_one(conn, 'regression.passing_arch.1', "SELECT e.function_status, e.accuracy_status FROM execution_heads h JOIN executions e "
-                "ON e.exec_id=h.exec_id JOIN cases c ON c.case_id=h.case_id AND c.case_revision=e.case_revision "
-                "WHERE h.case_id=? AND h.npu_arch=? AND NOT EXISTS (SELECT 1 FROM issue_current owner "
-                "WHERE owner.case_id=h.case_id AND owner.npu_arch=h.npu_arch) AND h.backend IN "
-                "(SELECT backend FROM issue_cases WHERE issue_id=? AND role='affected' AND npu_arch=? "
-                "UNION SELECT 'af-legacy' UNION SELECT 'af-mlir') "
-                "GROUP BY h.case_id HAVING MIN(e.function_status='pass' AND COALESCE(e.accuracy_status,'')='pass')=1 "
-                "AND COUNT(DISTINCT h.backend)=(SELECT COUNT(*) FROM (SELECT backend FROM issue_cases WHERE issue_id=? "
-                "AND role='affected' AND npu_arch=? UNION SELECT 'af-legacy' UNION SELECT 'af-mlir'))",
-                (case_id, arch, issue["issue_id"], arch, issue["issue_id"], arch))
-            if row is not None and row[0] == "pass" and row[1] == "pass":
-                return arch
-        return None
+    def eligible_arch(case_id):
+        if case_id not in eligible_arches:
+            eligible_arches[case_id] = next((chip for chip in arches if not exclusion(
+                conn, issue["issue_id"], case_id, chip, None)), None)
+        return eligible_arches[case_id]
 
     def take(case_ids, reason, quota):
         taken = 0
@@ -76,7 +118,7 @@ def select(conn, issue, round_no: int, budget: int | None = None):
                 break
             if case_id in picked or case_id in affected:
                 continue
-            arch = passing_arch(case_id)
+            arch = eligible_arch(case_id)
             if arch is None:
                 continue
             picked[case_id] = (arch, reason)
@@ -86,14 +128,20 @@ def select(conn, issue, round_no: int, budget: int | None = None):
     for case_id in _pins(conn, issue["issue_id"], affected):
         take([case_id], "pinned", 1)
 
+    def available(cid):
+        return cid not in picked and cid not in affected and eligible_arch(cid) is not None
+
+    candidates = {"neighbor": lambda: _neighbors(conn, issue, affected, rng),
+                  "sentinel": lambda: _sentinels(conn, available),
+                  "history": lambda: _history(conn, issue, affected, rng),
+                  "random": lambda: _random(conn, rng, available)}
     leftover = 0
     for layer in LAYERS:
         quota = budget * shares[layer] // 100 + leftover
         if layer == LAYERS[-1]:
             quota = budget - sum(1 for _, reason in picked.values() if reason != "pinned")
-        candidates = {"neighbor": _neighbors, "sentinel": _sentinels, "history": _history,
-                      "random": _random}[layer](conn, issue, affected, rng)
-        leftover = quota - take(candidates, layer, max(0, quota))
+        if quota > 0:
+            leftover = quota - take(candidates[layer](), layer, quota)
     return [(case_id, arch, reason) for case_id, (arch, reason) in picked.items()]
 
 
@@ -123,18 +171,16 @@ def _neighbors(conn, issue, affected, rng):
     return sorted(scores, key=lambda c: (-scores[c], -c))
 
 
-def _sentinels(conn, issue, affected, rng):
+def _sentinels(conn, available):
     """One recent case per op_category x dtype combination."""
     categories = _values(conn, "op_category")
     dtypes = {value_id: set(_recent(conn, value_id)) for value_id in _values(conn, "dtype")}
-    out = []
     for category in categories:
         recent = _recent(conn, category)
         for members in dtypes.values():
-            hit = next((c for c in recent if c in members), None)
+            hit = next((c for c in recent if c in members and available(c)), None)
             if hit is not None:
-                out.append(hit)
-    return out
+                yield hit
 
 
 def _values(conn, name):
@@ -154,19 +200,20 @@ def _history(conn, issue, affected, rng):
     return filtered
 
 
-def _random(conn, issue, affected, rng):
+def _random(conn, rng, available):
     """Round-robin over op categories, random order inside each category."""
     pools = []
     for category in _values(conn, "op_category"):
         pool = _recent(conn, category)
         rng.shuffle(pool)
         pools.append(pool)
-    out = []
     while any(pools):
         for pool in pools:
-            if pool:
-                out.append(pool.pop())
-    return out
+            while pool:
+                candidate = pool.pop()
+                if available(candidate):
+                    yield candidate
+                    break
 
 
 def preview(store, issue_id: str) -> dict:
@@ -177,7 +224,7 @@ def preview(store, issue_id: str) -> dict:
             from autofusex.server.issues import IssueError
             raise IssueError("not_found", "issue not found", 404)
         round_no = issue["round_no"] + (2 if issue["status"] in ("open", "claimed") else 1)
-        picks = select(conn, issue, round_no)
+        picks = list(dict.fromkeys((target[0], target[1], reason) for target, reason in round_plan(conn, issue, round_no)))
         keys = {r[0]: r[1] for r in read_db.fetch_all(conn, 'regression.preview.2', f"SELECT case_id, case_key FROM cases WHERE case_id IN ({','.join('?' * len(picks))})", [p[0] for p in picks])} if picks else {}
         counts: dict = {}
         for _, _, reason in picks:

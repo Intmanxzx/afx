@@ -8,14 +8,11 @@ from autofusex.server.store import now_ms
 
 def execution_key(environment):
     from autofusex.execution.environment import autofuse_mlir_sha256
-    required = ('cann', 'autofuse_binary', 'torch_npu')
-    if not all(environment.get(k) for k in required):
+    identity = autofuse_mlir_sha256(environment)
+    if not (identity and environment.get('cann') and environment.get('torch_npu')):
         return None
-    fields = ('cann', 'autofuse_mlir_sha256', 'torch_npu', 'triton')
-    values = {'cann': environment.get('cann'), 'autofuse_mlir_sha256': autofuse_mlir_sha256(environment),
-              'torch_npu': environment.get('torch_npu'), 'triton': environment.get('triton')}
-    if not values['autofuse_mlir_sha256']:
-        return None
+    values = dict(cann=environment['cann'], autofuse_mlir_sha256=identity,
+                  torch_npu=environment['torch_npu'], triton=environment.get('triton'))
     return hashlib.sha256(json.dumps(values,
                                     sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 

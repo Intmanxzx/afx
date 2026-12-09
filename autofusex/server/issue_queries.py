@@ -338,7 +338,7 @@ def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='
         else:
             rows = db.fetch_all(conn, 'issues.history_cases',
                 "SELECT task.task_id,task.detail,tr.target_issue_id, "
-                "ic.case_id,c.case_key,ic.npu_arch,ic.backend,ic.pick_reason,ic.stale,ic.round_no,ic.result,ic.added_at, "
+                "ic.case_id,c.case_key,ic.npu_arch,ic.backend,ic.case_revision,ic.pick_reason,ic.stale,ic.round_no,ic.result,ic.added_at, "
                 "e.function_status,e.fail_stage,e.accuracy_status,e.accuracy_ref,e.invalid_reason,e.exec_uuid,e.run_kind, "
                 "cur.issue_id AS current_issue_id,COALESCE(cur.issue_id=ic.issue_id,0) AS is_current, "
                 "he.function_status AS head_function_status,he.fail_stage AS head_fail_stage, "
@@ -357,6 +357,10 @@ def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='
                 "WHERE ic.issue_id=? AND ic.role=? " + history +
                 f"ORDER BY {case_result_rank('ic.result', execution='he')}, "
                 "ic.case_id,ic.npu_arch,ic.backend LIMIT ? OFFSET ?", (issue_id, role, limit, offset))
+        if role == 'regression':
+            from autofusex.server import regression
+            rows = [dict(r, regression_exclusion=regression.exclusion(
+                conn, issue_id, r['case_id'], r['npu_arch'], r['case_revision'])) for r in rows]
     return dict(cases=[dict(r) for r in rows],
                 page=page if page is not None else offset // limit + 1,
                 page_size=limit, total=total, total_pages=total_pages,

@@ -5,7 +5,7 @@ from autofusex.server.issue_retry import execution_key
 from test_issues import FIX, INSTALLED, World, item
 
 
-ENV = dict(torch='2.10', torch_npu='2.10', cann='9.3', autofuse_binary='a'*64, installation_id='host1')
+ENV = dict(torch='2.10', torch_npu='2.10', cann='9.3', autofuse_binary='a'*64, codegen_binary='c'*64, installation_id='host1')
 
 
 def two_rounds(tmp_path, count=30):
