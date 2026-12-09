@@ -1223,6 +1223,32 @@ def test_issue_log_preserves_operator_dtype_and_error_code():
     assert issue_summary(None,None,'deprecated old API','timeout')=='Execution timed out'
 
 
+def test_normalize_ascend_kernel_build_command_discards_attempt_identity():
+    first = ("torch._inductor.exc.InductorError: RuntimeError: Failed to build ascend kernel, "
+             "trigger bug by following command: '/venv/python /runtime-a/autofused_add_123/"
+             "static_kernel/a/asc_kernel.py'")
+    second = ("RuntimeError: Failed to build ascend kernel, trigger bug by following command: "
+              "'/other/python /runtime-b/autofused_mul_456/static_kernel/b/asc_kernel.py'")
+    expected = "RuntimeError: Failed to build ascend kernel"
+    assert issues.normalize(first) == expected
+    assert issues.normalize(second) == expected
+    # A concrete compiler diagnostic remains distinct from the build wrapper.
+    assert issues.normalize("error: redefinition of 'v121_reduce_shape'") != expected
+
+
+def test_clustering_groups_ascend_kernel_build_attempts(world):
+    summaries = [
+        "RuntimeError: Failed to build ascend kernel, trigger bug by following command: '/venv/python /run-a/asc_kernel.py'",
+        "RuntimeError: Failed to build ascend kernel, trigger bug by following command: '/venv/python /run-b/asc_kernel.py'",
+    ]
+    world.upload([item(f'kernel-build-{n}', 800+n, status='compile_fail', fail_stage='fused_kernel',
+                       summary=summary) for n, summary in enumerate(summaries)])
+    rows = issues.list_issues(world.store, scope='current')['issues']
+    assert len(rows) == 1
+    assert rows[0]['current_case_count'] == 2
+    assert 'Failed to build ascend kernel' in rows[0]['title']
+
+
 def test_normalize_generated_tiling_member_diagnostic():
     line = (
         "/home/worker/autofused_sub_414b983a93c297343a6ff4e31a865f9a/"

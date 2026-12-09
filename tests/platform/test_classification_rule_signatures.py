@@ -11,6 +11,9 @@ from autofusex.server.classification_rules import merge_builtins, match
     ("torch._dynamo.exc.BackendCompilerFailed: backend='inductor' raised:\nTypeError: int_noop() got an unexpected keyword argument 'decimals'", 'triton-npu', ('gen_fail','inductor','torch')),
     ("torch._dynamo.exc.BackendCompilerFailed: backend='inductor' raised:\nAttributeError: 'SymInt' object has no attribute 'size'", 'af-legacy', ('gen_fail','inductor','torch')),
     ('torch._inductor.exc.InductorError: UnsupportedIndexExpr: Unsupported index_expr (torch.float32): ToFloat(ks1); unknown SymPy node ToFloat', 'af-mlir', ('gen_fail','inductor','torch')),
+    ("RuntimeError: Failed to build ascend kernel, trigger bug by following command: 'asc_kernel.py'", 'af-legacy', ('compile_fail','fused_kernel','npu_runtime')),
+    ("RuntimeError: Failed to build ascend kernel, trigger bug by following command: 'asc_kernel.py'", 'af-mlir', ('compile_fail','fused_kernel','npu_runtime')),
+    ("RuntimeError: Failed to build ascend kernel", 'af-legacy', ('compile_fail','fused_kernel','npu_runtime')),
 ])
 def test_reported_signatures(text, backend, expected):
     assert match(merge_builtins([]), backend, text)[:3] == expected

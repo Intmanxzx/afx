@@ -20,7 +20,7 @@ BUILTIN_RULES = [
     {'id': 'triton-graph-assert', 'pattern': r'AssertionError: n=copy_,.*graph=graph\(\):', 'backend': 'triton-npu', 'result': {'function_status': 'gen_fail', 'fail_stage': 'inductor', 'failure_owner': 'torch'}},
     {'id': 'att-ge-autofuse', 'pattern': r'autofuse/att/.*ErrorNo:.*(?:failed|unsatisfied)|ERROR GE', 'result': {'function_status': 'compile_fail', 'fail_stage': 'af_common', 'failure_owner': 'autofuse'}},
     {'id': 'mlir-vector-core', 'pattern': r'\[Error\]: The vector core execution is abnormal\.', 'backend': 'af-mlir', 'result': {'function_status': 'runtime_fail', 'fail_stage': 'fused_kernel', 'failure_owner': 'npu_runtime'}},
-    {'id': 'ascend-kernel-build', 'pattern': r'Failed to build ascend kernel, trigger bug', 'backend': 'af-mlir', 'result': {'function_status': 'compile_fail', 'fail_stage': 'fused_kernel', 'failure_owner': 'npu_runtime'}},
+    {'id': 'ascend-kernel-build', 'pattern': r'Failed to build ascend kernel(?:, trigger bug)?', 'result': {'function_status': 'compile_fail', 'fail_stage': 'fused_kernel', 'failure_owner': 'npu_runtime'}},
     {'id': 'compiler-static-assert', 'pattern': r'error: static assertion failed.*SupportType.*Adds', 'result': {'function_status': 'compile_fail', 'fail_stage': 'af_common', 'failure_owner': 'autofuse'}},
     {'id': MLIR_FALLBACK, 'pattern': r'AF_MLIR_STRICT\s+gate=none\s+shortfall=no\s+graph=autofused_\w+', 'backend': 'af-mlir', 'result': {'function_status': 'runtime_fail', 'fail_stage': 'fused_kernel', 'failure_owner': 'npu_runtime'}},
 ]
