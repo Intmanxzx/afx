@@ -79,14 +79,17 @@ def manual_configuration(store: Store, principal: Principal, batch: str) -> dict
     principal.require_write()
     conn = store.reader()
     with db.snapshot(conn):
-        rows = db.fetch_all(conn, 'retests.configuration',
-            "SELECT c.case_key,t.required_backend,t.force_coverage FROM retest_tasks t "
-            "JOIN cases c ON c.case_id=t.case_id WHERE t.requested_by=? AND t.batch=? AND t.issue_id=''", (principal.user_id, batch))
-        if not rows:
-            raise IssueError('not_found', 'retest batch not found', 404)
-        return dict(case_keys=list(dict.fromkeys(r['case_key'] for r in rows)),
-                    backends=list(dict.fromkeys(r['required_backend'] for r in rows)),
-                    force=any(r['force_coverage'] for r in rows),
+        row = db.fetch_one(conn, 'retests.configuration', 'SELECT options,plan_id FROM retest_producers WHERE owner=? AND batch=?', (principal.user_id,batch))
+        if row:
+            import json
+            options = json.loads(row['options'])
+            backends, force = options['backends'], options.get('force', False)
+        else:
+            rows = db.fetch_all(conn, 'retests.legacy_configuration', 'SELECT required_backend,MAX(force_coverage) FROM retest_tasks WHERE requested_by=? AND batch=? GROUP BY required_backend', (principal.user_id,batch))
+            if not rows:
+                raise IssueError('not_found', 'retest batch not found', 404)
+            backends, force = [r[0] for r in rows], any(r[1] for r in rows)
+        return dict(previous_batch=batch,backends=backends,force=force,
                     user_ids=[r[0] for r in db.fetch_all(conn, 'retests.configuration_users',
                         'SELECT user_id FROM retest_batch_users WHERE requested_by=? AND batch=? ORDER BY user_id', (principal.user_id, batch))])
 
@@ -110,25 +113,25 @@ def _retest_executions(conn, tasks: list[dict]) -> None:
             task.update({key: row[key] for key in ('function_status', 'fail_stage', 'accuracy_status', 'accuracy_ref', 'invalid_reason')})
 
 
-def list_manual(store: Store, principal: Principal, limit: int = 50) -> list:
+def list_manual(store: Store, principal: Principal, limit: int = 50, before: int | None = None) -> list:
     """Return compact batch summaries; task details are fetched per expanded batch."""
     conn = store.reader()
     with db.snapshot(conn):
+        records = db.fetch_all(conn, 'retests.records', 'SELECT * FROM retest_records WHERE record_id<? ORDER BY record_id DESC LIMIT ?', (before or 2**63-1,limit))
+        order = {(r['owner'],r['batch'],r['issue_id'],r['round_no']): r['record_id'] for r in records}
+        manual = [(r['owner'],r['batch']) for r in records if not r['issue_id']]
+        rounds = [(r['issue_id'],r['round_no']) for r in records if r['issue_id']]
+        marks = ','.join('(?,?)' for _ in manual)
         batches = [dict(r) for r in db.fetch_all(conn, 'retests.batches',
-            "SELECT requested_by, batch, MIN(created_at) AS created_at, MIN(task_id) AS first_task, COUNT(*) AS tasks, "
-            "SUM(status IN ('pending','leased')) AS running, SUM(result='pass') AS passed, "
-            "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, SUM(result='skip') AS skipped, "
-            "SUM(result='invalid' OR status='invalid') AS invalid "
-            ", SUM(status='cancelled') AS cancelled FROM retest_tasks INDEXED BY retest_manual_summary WHERE issue_id='' AND batch IS NOT NULL GROUP BY requested_by,batch "
-            "ORDER BY MIN(task_id) DESC LIMIT ?", (limit,))]
+            "SELECT t.*,b.processed,b.state,b.skipped AS skipped_without_arch,p.cases FROM retest_batch_totals t LEFT JOIN retest_producers b "
+            "ON b.owner=t.requested_by AND b.batch=t.batch LEFT JOIN retest_plans p USING(plan_id) "
+            f"WHERE (t.requested_by,t.batch) IN (VALUES {marks})", [v for key in manual for v in key])] if manual else []
         assignments = {(b['requested_by'], b['batch']): [] for b in batches}
         participants = {(b['requested_by'], b['batch']): [] for b in batches}
         if batches:
             marks = ",".join("?" for _ in batches)
             for row in db.fetch_all(conn, 'retests.batch_assignments',
-                "SELECT requested_by,batch, assigned_user AS user_id, COUNT(*) AS tasks FROM retest_tasks INDEXED BY retest_manual_summary "
-                f"WHERE issue_id='' AND batch IS NOT NULL AND batch IN ({marks}) GROUP BY requested_by,batch, assigned_user "
-                "ORDER BY assigned_user", tuple(b['batch'] for b in batches)):
+                f"SELECT requested_by,batch,NULLIF(user_id,'') AS user_id,tasks FROM retest_assignee_counts WHERE batch IN ({marks}) AND tasks>0 ORDER BY user_id", tuple(b['batch'] for b in batches)):
                 key = (row['requested_by'], row['batch'])
                 if key in assignments:
                     assignments[key].append(dict(row))
@@ -144,13 +147,20 @@ def list_manual(store: Store, principal: Principal, limit: int = 50) -> list:
             batch["items"] = []
             batch["items_truncated"] = batch["tasks"] > 100
             batch.update(waiting_environment=0, kind='manual', round_no=None, issue_id=None, round_kind=None, issue_status=None)
-        rounds = issue_rounds(conn, limit)
-        return sorted([*batches, *rounds], key=lambda row: -row.pop('first_task'))[:limit]
+            batch['record_id'] = order[(*key,'',0)]
+        issues = issue_rounds(conn, rounds)
+        for issue in issues:
+            issue['record_id'] = order['','',issue['issue_id'],issue['round_no']]
+        return sorted([*batches,*issues], key=lambda row: -row['record_id'])
 
 
-def issue_rounds(conn, limit: int) -> list:
+def issue_rounds(conn, keys) -> list:
     """Verify/regression rounds as retest records, one entry per issue round."""
     from autofusex.server import environment_wait
+    if not keys:
+        return []
+    flat = [v for key in keys for v in key]
+    values = ','.join('(?,?)' for _ in keys)
     rounds = [dict(r) for r in db.fetch_all(conn, 'retests.issue_rounds',
         "SELECT t.issue_id, t.round_no, r.kind AS round_kind, i.owner_user, i.status AS issue_status, i.title, "
         "MIN(t.created_at) AS created_at, MIN(t.task_id) AS first_task, COUNT(*) AS tasks, "
@@ -159,7 +169,7 @@ def issue_rounds(conn, limit: int) -> list:
         "SUM(t.result='invalid' OR t.status='invalid') AS invalid, SUM(t.status='cancelled') AS cancelled "
         "FROM retest_tasks t INDEXED BY retest_tasks_round JOIN issues i USING(issue_id) "
         "LEFT JOIN issue_rounds r ON r.issue_id=t.issue_id AND r.round_no=t.round_no "
-        "WHERE t.issue_id<>'' GROUP BY t.issue_id, t.round_no ORDER BY MIN(t.task_id) DESC LIMIT ?", (limit,))]
+        f"WHERE (t.issue_id,t.round_no) IN (VALUES {values}) GROUP BY t.issue_id,t.round_no", flat)]
     if not rounds:
         return rounds
     keys = [(r['issue_id'], r['round_no']) for r in rounds]
@@ -174,16 +184,17 @@ def issue_rounds(conn, limit: int) -> list:
         f"SELECT issue_id, round_no, assigned_user AS user_id, COUNT(*) AS tasks FROM retest_tasks INDEXED BY retest_tasks_round "
         f"WHERE (issue_id, round_no) IN (VALUES {values}) GROUP BY issue_id, round_no, assigned_user ORDER BY assigned_user", flat):
         assignments[(row['issue_id'], row['round_no'])].append(dict(row))
+    # Group identical environment requirements before checking live capabilities.
     waiting = [dict(r) for r in db.fetch_all(conn, 'retests.issue_round_waiting',
-        f"SELECT t.task_id, t.issue_id, t.round_no, t.status, t.assigned_user, t.retry_environment_key FROM retest_tasks t INDEXED BY retest_tasks_round "
-        f"WHERE (t.issue_id, t.round_no) IN (VALUES {values}) "
-        "AND t.status IN ('pending','leased') AND t.retry_environment_key IS NOT NULL", flat)]
+        f"SELECT MIN(task_id) AS task_id,issue_id,round_no,status,assigned_user,retry_environment_key,COUNT(*) AS n "
+        f"FROM retest_tasks WHERE (issue_id,round_no) IN (VALUES {values}) AND status IN ('pending','leased') "
+        "AND retry_environment_key IS NOT NULL GROUP BY issue_id,round_no,status,assigned_user,retry_environment_key", flat)]
     environment_wait.annotate(conn, waiting)
     for rnd in rounds:
         key = (rnd['issue_id'], rnd['round_no'])
         rnd.update(kind='issue', batch=None, requested_by=rnd['owner_user'], participants=users[key],
                    assignments=assignments[key], items=[], items_truncated=rnd['tasks'] > 100,
-                   waiting_environment=sum(1 for t in waiting if (t['issue_id'], t['round_no']) == key and t['waiting_environment']))
+                   waiting_environment=sum(t['n'] for t in waiting if (t['issue_id'], t['round_no']) == key and t['waiting_environment']))
     return rounds
 
 
@@ -198,16 +209,12 @@ def list_manual_batch(store: Store, principal: Principal, batch: str, page: int 
     with db.snapshot(conn):
         if requested_by is None:
             owners = db.fetch_all(conn, 'retests.batch_owners',
-                "SELECT DISTINCT requested_by FROM retest_tasks WHERE batch=? AND issue_id=''", (batch,))
+                "SELECT requested_by FROM retest_batch_totals WHERE batch=?", (batch,))
             if len(owners) > 1:
                 raise IssueError('invalid', 'requested_by is required for an ambiguous batch', 400)
             requested_by = owners[0][0] if owners else ''
         row = db.fetch_one(conn, 'retests.batch_summary',
-            "SELECT requested_by,batch, MIN(created_at) AS created_at, COUNT(*) AS tasks, "
-            "SUM(status IN ('pending','leased')) AS running, SUM(result='pass') AS passed, "
-            "SUM(result='fail') AS failed, SUM(result='unknown') AS unknown, SUM(result='skip') AS skipped, "
-            "SUM(result='invalid' OR status='invalid') AS invalid "
-            ", SUM(status='cancelled') AS cancelled FROM retest_tasks WHERE requested_by=? AND batch=? GROUP BY batch", (requested_by, batch))
+            "SELECT * FROM retest_batch_totals WHERE requested_by=? AND batch=?", (requested_by, batch))
         if row is None:
             raise IssueError("not_found", "retest batch not found", 404)
         result = dict(row)
@@ -222,6 +229,6 @@ def list_manual_batch(store: Store, principal: Principal, batch: str, page: int 
         _retest_executions(conn, items)
         result.update(page=page, page_size=limit, pages=pages, items=items,
                       assignments=[dict(assignment) for assignment in db.fetch_all(conn, 'retests.task_assignments',
-                          "SELECT assigned_user AS user_id, COUNT(*) AS tasks FROM retest_tasks "
-                          "WHERE requested_by=? AND batch=? GROUP BY assigned_user ORDER BY assigned_user", (requested_by, batch))])
+                          "SELECT NULLIF(user_id,'') AS user_id,tasks FROM retest_assignee_counts "
+                          "WHERE requested_by=? AND batch=? AND tasks>0 ORDER BY user_id", (requested_by, batch))])
         return result

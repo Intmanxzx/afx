@@ -194,7 +194,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
             if length is not None and not length.isdigit():
                 raise HTTPError(400, 'invalid', 'invalid Content-Length')
             path = request.url.path
-            limit = (16 * 1024 * 1024 if path in {'/api/retests', '/api/regression/pins'} else MAX_UPLOAD_BODY if path in {'/api/client/batch','/api/client/executions','/api/source-cases','/api/baize/imports'} or path.startswith('/api/source-jobs/') else
+            limit = (16 * 1024 * 1024 if path in {'/api/retest-plans', '/api/retests', '/api/regression/pins'} else MAX_UPLOAD_BODY if path in {'/api/client/batch','/api/client/executions','/api/source-cases','/api/baize/imports'} or path.startswith('/api/source-jobs/') else
                      MAX_HEARTBEAT_BODY if path == '/api/client/heartbeat' else MAX_BODY)
             if length is not None and int(length) > limit:
                 raise HTTPError(413, 'too_large', f'body exceeds {limit} bytes')
@@ -306,7 +306,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
                 extra['x-required-role'] = 'admin'
             elif writer in dependencies:
                 extra['x-required-role'] = 'developer'
-            return app.api_route(path, methods=[method], response_model=m.Success,
+            return app.api_route(path, methods=[method], response_model=kwargs.pop('response_model',m.Success),
                                  responses={400: {'model': m.Error}, 401: {'model': m.Error},
                                             403: {'model': m.Error}, 404: {'model': m.Error},
                                             409: {'model': m.Error}, 429: {'model': m.Error},
@@ -353,12 +353,11 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return Response(response(store, 'cases', parameters, lambda: queries.case_page(store, **parameters)),
                         media_type='application/json')
 
-    @route('/api/cases/selection')
-    def case_selection(q: QueryText = None, results: QuerySelection = None,
-                       selected_backends: QuerySelection = None, chips: QuerySelection = None,
-                       principal=Depends(writer)):
-        return _success(queries.case_page(store, q=q, results=results,
-                         selected_backends=selected_backends, chips=chips, keys_only=True))
+    @route('/api/retest-plans', 'POST', response_model=m.RetestPlanResponse)
+    def prepare_retest_plan(body: m.FilteredCases | m.SelectedCases | m.PreviousBatch, principal=Depends(writer)):
+        """Freeze matching cases for a retest. Returns plan_id and count without creating tasks."""
+        from autofusex.server.retest_plans import prepare
+        return _success(prepare(store, principal, data(body)))
 
     @route('/api/cases/{case_key:path}/history')
     def case_history(case_key: str, after: Optional[int] = None, limit: int = 50,
@@ -683,11 +682,13 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(retests.list_manual_batch(store, principal, batch, page, limit, requested_by))
 
     @route('/api/retests')
-    def retest_list(principal=Depends(identity)):
-        return _success(retests.list_manual(store, principal))
+    def retest_list(before: int | None = Query(None,gt=0), limit: int = Query(50,ge=1,le=100), principal=Depends(identity)):
+        from autofusex.server import retest_queries
+        return _success(retest_queries.list_manual(store, principal, limit, before))
 
-    @route('/api/retests', 'POST')
+    @route('/api/retests', 'POST', response_model=m.RetestBatchResponse)
     def manual_retest(body: m.ManualRetest, principal=Depends(writer)):
+        """Start one batch from a frozen plan. tasks counts initial queued tasks. Client claims refill the queue."""
         return _success(retests.create_manual(store, principal, data(body)))
 
     @route('/api/client/retests/claim', 'POST')

@@ -2,6 +2,7 @@ import http.client as httpclient
 import json
 import threading
 
+
 def _short(n):
     digits, alphabet = "", "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     while n:
@@ -12,6 +13,7 @@ def _short(n):
 
 import pytest
 
+from retest_plan_helpers import queue_cases
 from autofusex.server import auth
 from autofusex.server import ops
 from autofusex.server import profile
@@ -237,7 +239,7 @@ def test_admin_can_delete_offline_client_and_heartbeat_restores_it(world):
 
 def test_manual_retest_runs_on_any_build_and_updates_head(world):
     store, client, _ = world
-    created = retests.create_manual(store, client, {"request_key": "b1", "case_keys": [seed(5)],
+    created = queue_cases(store, client, {"request_key": "b1", "case_keys": [seed(5)],
                                                     "backends": ["af-mlir"], "update_latest_result": True})
     assert created["tasks"] == 1
     installed = {"af-mlir": {"version": "whatever", "sha256": "e" * 64}}
@@ -268,7 +270,7 @@ def test_manual_retest_only_requester_can_claim_even_after_expiry(world, request
     auth.add_user(store, 'requester', 'developer')
     requester = admin if requester_is_admin else auth.authenticate(
         store, 'Bearer ' + auth.issue_token(store, 'requester'))
-    retests.create_manual(store, requester, {'request_key': 'own-batch',
+    queue_cases(store, requester, {'request_key': 'own-batch',
         'case_keys': [seed(5)], 'backends': ['af-mlir']})
 
     def claim(user, key, arch='910b', backend='af-mlir'):

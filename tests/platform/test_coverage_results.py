@@ -3,6 +3,7 @@ import json
 import pytest
 
 from test_issues import FIX, INSTALLED, World, item, seed
+from retest_plan_helpers import queue_cases
 from autofusex.server import issues, queries, retests, schema
 from autofusex.server.issues import IssueError
 from autofusex.server.ingest import check_stats
@@ -14,7 +15,7 @@ def test_coverage_receipt_retires_current_failure_and_preserves_history(tmp_path
     w.upload([item('original-failure', 1, status='compile_fail', fail_stage='schedule', summary='Schedule failed')])
     issue_id = issues.list_issues(w.store)['issues'][0]['issue_id']
     if kind == 'retest':
-        retests.create_manual(w.store, w.client, dict(request_key=w.key(), case_keys=[seed(1)], backends=['af-mlir'],
+        queue_cases(w.store, w.client, dict(request_key=w.key(), case_keys=[seed(1)], backends=['af-mlir'],
         update_latest_result=True))
     else:
         lease = issues.claim(w.store, w.agent, dict(request_key=w.key(), issue_id=issue_id, agent_id='coverage'))
@@ -48,7 +49,7 @@ def test_coverage_receipt_retires_current_failure_and_preserves_history(tmp_path
 def test_late_coverage_cannot_replace_newer_or_changed_case(tmp_path, changed):
     w = World(tmp_path)
     w.upload([item('initial-failure', 1, status='compile_fail', summary='Schedule failed')])
-    retests.create_manual(w.store, w.client, dict(request_key=w.key(), case_keys=[seed(1)], backends=['af-mlir']))
+    queue_cases(w.store, w.client, dict(request_key=w.key(), case_keys=[seed(1)], backends=['af-mlir']))
     task = w.claim_tasks()[0]
     if changed == 'newer_result':
         w.upload([item('future-result', 1, created=10**13)], kind='retest')
@@ -66,7 +67,7 @@ def test_upgrade_backfills_all_coverage_receipts_once(tmp_path):
     w = World(tmp_path)
     w.upload([item('backfill-failure', 1, status='compile_fail', summary='Schedule failed')])
     issue_id = issues.list_issues(w.store)['issues'][0]['issue_id']
-    retests.create_manual(w.store, w.client, dict(request_key=w.key(), case_keys=[seed(1)], backends=['af-mlir'],
+    queue_cases(w.store, w.client, dict(request_key=w.key(), case_keys=[seed(1)], backends=['af-mlir'],
     update_latest_result=True))
     task = w.claim_tasks()[0]
     with patch('autofusex.server.coverage_results.record'):
@@ -94,7 +95,7 @@ def test_manual_retest_updates_current_result_only_when_requested(tmp_path, cove
     head = tuple(w.store.reader().execute('SELECT * FROM execution_heads').fetchone())
 
     def retest(request_key, **options):
-        retests.create_manual(w.store, w.client, dict(request_key=request_key, case_keys=[seed(1)],
+        queue_cases(w.store, w.client, dict(request_key=request_key, case_keys=[seed(1)],
             backends=['af-mlir'], **options))
         return w.claim_tasks()[0]
 
@@ -141,5 +142,5 @@ def test_manual_retest_rejects_non_boolean_update_option(tmp_path):
     w = World(tmp_path)
     w.upload([item('invalid-option', 1)])
     with pytest.raises(IssueError, match='update_latest_result'):
-        retests.create_manual(w.store, w.client, dict(request_key='invalid', case_keys=[seed(1)],
+        queue_cases(w.store, w.client, dict(request_key='invalid', case_keys=[seed(1)],
             backends=['af-mlir'], update_latest_result='yes'))
