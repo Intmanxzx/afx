@@ -24,6 +24,23 @@ def test_profile_catalog_is_read_only_metadata():
         assert sum(item['category_counts'].values()) == item['target_count']
 
 
+def test_profile_sampling_metadata_matches_effective_candidates():
+    from autofusex.workloads.fuzz.nnsmith.v3.profiles import get_profile
+
+    profile = get_profile('001')
+    metadata = task_config.profile_metadata('001')
+    sampling = metadata['category_sampling']
+    categories = {row['category']: row for row in sampling['categories']}
+    assert sampling['total_weight'] == sum(profile.category_weights[c] for c in metadata['category_counts'])
+    assert sum(row['probability'] for row in categories.values()) == pytest.approx(1)
+    assert categories['MatMul']['probability'] == 0
+    assert not categories['MatMul']['operators']
+    assert {target for row in categories.values() for op in row['operators'] for target in op['targets']} == {
+        op.target for op in profile.candidates()}
+    assert metadata['configuration']['category_weights']['Elementwise(238)'] == profile.category_weights['Elementwise']
+    assert 'category_sampling' not in task_config.profile_metadata('000')
+
+
 def test_admin_profile_selection_is_global_and_validated(tmp_path):
     store, admin, developer = principals(tmp_path)
     assert task_config.selected_profile(store, developer) == '000'

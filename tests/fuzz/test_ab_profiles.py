@@ -1,9 +1,11 @@
 import json
+from dataclasses import replace
 from importlib.resources import files
 
 import pytest
 
-from autofusex.workloads.fuzz.nnsmith.v3.profiles import PROFILES, _load_profiles, get_profile
+from autofusex.workloads.fuzz.nnsmith.operator_metadata import CURRENT_BY_TARGET
+from autofusex.workloads.fuzz.nnsmith.v3.profiles import PROFILES, _category_weights, _load_profiles, get_profile
 from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
 from autofusex.workloads.fuzz.nnsmith.v3.graph_gen import generate
 
@@ -22,7 +24,9 @@ def test_profile_snapshot_is_addressed_and_digest_stable():
     profile = get_profile('001')
     assert profile.to_dict()['profile_digest'] == profile.digest
     assert profile.candidates()
-    assert profile.category_weights['MatMul'] > profile.category_weights['Concat']
+    assert profile.category_weights.get('MatMul', 0) == 0
+    assert all(op.category != 'MatMul' for op in profile.candidates())
+    assert any(op.category == 'MatMul' for op in get_profile('000').candidates())
 
 
 def test_profile_files_are_the_registry_source(tmp_path):
@@ -31,7 +35,9 @@ def test_profile_files_are_the_registry_source(tmp_path):
         raw = directory.joinpath(code + '.json').read_text(encoding='utf-8')
         metadata = profile.to_dict()
         del metadata['profile_digest']
-        assert json.loads(raw) == metadata
+        config = json.loads(raw)
+        config['category_weights'] = _category_weights(config)
+        assert config == metadata
         (tmp_path / (code + '.json')).write_text(raw)
 
     # Adding a snapshot does not require adding an entry in profiles.py.
@@ -45,6 +51,52 @@ def test_profile_files_are_the_registry_source(tmp_path):
     path.write_text(json.dumps(clone))
     with pytest.raises(ValueError, match='filename must match profile_code'):
         _load_profiles(tmp_path)
+
+
+def test_category_count_labels_do_not_change_profile_identity():
+    profile = get_profile('001')
+    config = profile.to_dict()
+    config['category_weights'] = {'Squeeze(1)': 8}
+    assert _category_weights(config) == {'Squeeze': 8}
+    assert replace(profile, category_weights=_category_weights(config)).digest == replace(
+        profile, category_weights={'Squeeze': 8}).digest
+    config['category_weights']['Squeeze'] = 8
+    with pytest.raises(ValueError, match='duplicate profile category'):
+        _category_weights(config)
+    config['category_weights'] = {'Squeeze(3)': 8}
+    with pytest.raises(ValueError, match=r'expected Squeeze\(1\)'):
+        _category_weights(config)
+
+
+def test_zero_category_weights_and_target_blacklist():
+    profile = get_profile('001')
+    disabled = {'MatMul', 'Random', 'Other', 'Factory'}
+    assert all(profile.category_weights[category] == 0 for category in disabled)
+    assert not disabled.intersection(op.category for op in profile.candidates())
+
+    target = profile.candidates()[0].target
+    excluded = replace(profile, excluded_targets=(*profile.excluded_targets, target))
+    assert excluded.candidates() == tuple(op for op in profile.candidates() if op.target != target)
+    for invalid in ({'Elementwise': -1}, {'Elementwise': 0}):
+        with pytest.raises(ValueError, match='category weights'):
+            replace(profile, category_weights=invalid)
+
+
+def test_reclassified_targets_follow_their_computational_category_in_001():
+    profile = get_profile('001')
+    expected = {
+        'aten._fused_rms_norm_backward.default': 'Norm',
+        'aten.native_batch_norm_backward.default': 'Norm',
+        'aten.native_layer_norm_backward.default': 'Norm',
+        'aten._softmax_backward_data.default': 'Reduce',
+    }
+    eligible = {op.target for op in profile.candidates()}
+    for target, category in expected.items():
+        assert CURRENT_BY_TARGET[target].category == category
+        assert profile.category_weights[category] > 0
+        assert target not in profile.excluded_targets
+        assert target in eligible
+    assert CURRENT_BY_TARGET['aten.gelu_backward.default'].category == 'Elementwise'
 
 
 def test_profile_uses_category_weight_then_display_name_and_overload():

@@ -597,3 +597,11 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .drawer:has(.issue-detail-heading) .round-meta { padding: 0 12px 8px; gap: 4px 12px; }
 .execution-error-log > .log, .execution-error-log pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 640px) { .drawer:has(.issue-detail-heading) { padding: 14px 12px; } }
+
+.profile-distribution { display: grid; gap: 10px; margin-top: 16px; }
+.profile-distribution h3, .profile-distribution p { margin: 0; }
+.profile-distribution details > summary { padding: 6px 0; }
+.profile-distribution .profile-probability { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.profile-probability progress { width: clamp(50px, 10vw, 120px); margin-right: 8px; accent-color: var(--accent); }
+.profile-targets { margin: 0; padding-left: 1.25em; overflow-wrap: anywhere; }
+.profile-config-source { overflow: auto; margin: 6px 0; padding: 12px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; }

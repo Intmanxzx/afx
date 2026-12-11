@@ -33,12 +33,32 @@ def _profile_metadata(code):
     from autofusex.workloads.fuzz.nnsmith.v3.profiles import get_profile
     profile = get_profile(code)
     candidates = profile.candidates()
-    category_counts = {}
+    from importlib.resources import files
+    from autofusex.contracts.profile import LEGACY_PROFILE_CODE
+    by_category = {}
     for operator in candidates:
-        category_counts[operator.category] = category_counts.get(operator.category, 0) + 1
+        by_category.setdefault(operator.category, {}).setdefault(operator.display_name, []).append(operator.target)
+    category_counts = {category: sum(map(len, names.values())) for category, names in by_category.items()}
     item = profile.to_dict()
     item['target_count'] = len(candidates)
     item['category_counts'] = category_counts
+    item['configuration'] = json.loads(files('autofusex.workloads.fuzz.nnsmith.v3')
+                                       .joinpath('profiles', code + '.json').read_text(encoding='utf-8'))
+    # The legacy production profile drives E/F, not this weighted A/B sampler.
+    if code != LEGACY_PROFILE_CODE:
+        total = sum(profile.category_weights[category] for category in by_category)
+        item['category_sampling'] = {
+            'total_weight': total,
+            'categories': [
+                {'category': category, 'weight': weight,
+                 'probability': weight / total if names else 0,
+                 'display_name_count': len(names), 'target_count': category_counts.get(category, 0),
+                 'operators': [{'display_name': name, 'targets': sorted(targets)}
+                               for name, targets in sorted(names.items())]}
+                for category, weight in sorted(profile.category_weights.items(), key=lambda pair: (-pair[1], pair[0]))
+                for names in [by_category.get(category, {})]
+            ],
+        }
     return item
 
 
