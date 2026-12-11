@@ -1,5 +1,7 @@
-"""Import-light current ATen names; whitelist filtering never changes generation."""
-from autofusex.workloads.fuzz.nnsmith.aten_catalog import RULES
+"""Import-light filters for current and historical cases, not generation membership."""
+from autofusex.workloads.fuzz.nnsmith.operator_metadata import BY_TARGET
+
+RULES = tuple(BY_TARGET.values())
 
 OP_ALIASES = {rule.target: rule.target for rule in RULES}
 OP_ALIASES.update({rule.target.split('.')[1]: rule.target.split('.')[1] for rule in RULES})
@@ -20,11 +22,13 @@ def operator_metadata(op):
     """Shared display/category lookup for ATen identities and Torch source names."""
     from autofusex.workloads.fuzz.generation.categories import OP_CATEGORY
     name = op.removeprefix('torch.ops.').removeprefix('torch.')
-    exact = [rule for rule in RULES if rule.target == name]
+    exact = BY_TARGET.get(name)
+    if exact is not None:
+        return {'display_names': [exact.display_name], 'categories': [exact.category]}
     packet = name.split('.')[1] if name.startswith('aten.') else name.split('.')[-1]
     packet = {'multiply':'mul', 'subtract':'sub', 'divide':'div', 'concat':'cat',
               'concatenate':'cat', 'absolute':'abs', 'negative':'neg'}.get(packet, packet)
-    matches = exact or [rule for rule in RULES if rule.target.split('.')[1] == packet]
+    matches = [rule for rule in RULES if rule.target.split('.')[1] == packet]
     return {'display_names': sorted({rule.display_name for rule in matches}) or [packet],
             'categories': sorted({rule.category for rule in matches}) or [OP_CATEGORY.get(name, OP_CATEGORY.get(packet, 'Other'))]}
 
@@ -53,7 +57,6 @@ def normalize_ops(values):
 def matches_ops(op, accepted):
     if op in accepted or (op.startswith('aten.') and op.split('.')[1] in accepted):
         return True
-    from autofusex.workloads.fuzz.nnsmith.aten_catalog import BY_TARGET
     rule = BY_TARGET.get(op)
     return bool(rule and (rule.display_name in accepted or
                          any(value.lower() == rule.category.lower() for value in accepted)))

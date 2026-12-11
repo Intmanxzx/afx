@@ -1,0 +1,95 @@
+import tempfile
+
+import pytest
+
+from autofusex.server import auth, task_config
+from autofusex.server.store import Store
+
+
+def principals(tmp_path):
+    store = Store(tmp_path)
+    auth.add_user(store, 'admin', 'admin')
+    auth.add_user(store, 'developer', 'developer')
+    return store, auth.Principal('admin', 'admin', 1), auth.Principal('developer', 'developer', 2)
+
+
+def test_profile_catalog_is_read_only_metadata():
+    profiles = task_config.profiles()
+    assert {item['profile_code'] for item in profiles} == {'000', '001'}
+    for item in profiles:
+        assert item['target_count'] > 0
+        assert item['profile_digest']
+        assert item['category_weights']
+        assert item['dtype_weights']
+        assert sum(item['category_counts'].values()) == item['target_count']
+
+
+def test_admin_profile_selection_is_global_and_validated(tmp_path):
+    store, admin, developer = principals(tmp_path)
+    assert task_config.selected_profile(store, developer) == '000'
+
+    saved = task_config.put_profile(store, admin, '000')
+    assert saved['config']['workload']['generation']['profile_code'] == '000'
+    assert task_config.selected_profile(store, developer) == '000'
+    assert task_config.get(store, developer)['config']['workload']['generation']['profile_code'] == '000'
+
+    with pytest.raises(auth.AuthError):
+        task_config.put_profile(store, developer, '001')
+    with pytest.raises(ValueError, match='unsupported A/B profile code'):
+        task_config.put_profile(store, admin, 'ZZZ')
+    with pytest.raises(task_config.ProfileCompatibilityError, match='not enabled for production'):
+        task_config.put_profile(store, admin, '001')
+    unsupported = task_config.default()
+    unsupported['workload']['generation']['profile_code'] = '001'
+    with pytest.raises(task_config.ProfileCompatibilityError):
+        task_config.put(store, admin, {'config': unsupported}, administrator=True)
+
+
+def test_profile_config_requires_new_client_capability():
+    result = {'config': task_config.default()}
+    result['config']['workload']['generation']['profile_code'] = '001'
+    with pytest.raises(task_config.ProfileCompatibilityError, match='does not support'):
+        task_config.for_client(result, 'cleanup-v1,dump-v1')
+    with pytest.raises(task_config.ProfileCompatibilityError, match='too old'):
+        task_config.for_client(result, 'cleanup-v1,dump-v1,profile-v1,client-version=0.9.0')
+    compatible = task_config.for_client(result, 'cleanup-v1,dump-v1,profile-v1,client-version=0.13.10')
+    assert compatible['config']['workload']['generation']['profile_code'] == '001'
+
+
+def test_legacy_client_does_not_receive_profile_code():
+    from autofusex.contracts.configuration import fingerprint
+
+    result = {'config': task_config.default()}
+    generation = result['config']['workload']['generation']
+    old = task_config.for_client(result, 'cleanup-v1,dump-v1')
+    assert old['config']['workload']['generation'] == {
+        key: value for key, value in generation.items() if key != 'profile_code'
+    }
+    assert old['revision'] == fingerprint(old['config'])
+    assert generation['profile_code'] == '000'
+    new = task_config.for_client(result, 'cleanup-v1,dump-v1,profile-v1')
+    assert new['config']['workload']['generation']['profile_code'] == '000'
+
+
+def test_legacy_task_fields_remain_readable_but_profile_is_overlaid(tmp_path):
+    store, admin, developer = principals(tmp_path)
+    legacy = task_config.default()
+    legacy['workload']['generation'].update({'shape_mode': 'dynamic', 'dtype_mode': 'float32'})
+    task_config.put(store, admin, {'config': legacy}, administrator=True)
+    task_config.put_profile(store, admin, '000')
+
+    visible = task_config.get(store, developer)['config']
+    assert visible['workload']['generation']['profile_code'] == '000'
+    assert visible['workload']['generation']['shape_mode'] == 'dynamic'
+    assert visible['workload']['generation']['dtype_mode'] == 'float32'
+
+
+def test_production_campaign_rejects_unadapted_ab_profile(tmp_path):
+    from autofusex.contracts.execution import EvaluationConfig, ExecutionConfig
+    from autofusex.workloads.fuzz.scheduling.campaign import initialize
+    from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
+
+    ledger = TaskLedger(tmp_path / 'queue')
+    with pytest.raises(ValueError, match='not enabled for production'):
+        initialize(ledger, [ExecutionConfig('cpu', 'cpu')], EvaluationConfig(), 1,
+                   profile_code='001')

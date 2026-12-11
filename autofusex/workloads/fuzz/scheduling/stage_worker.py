@@ -52,6 +52,17 @@ def preload_torch():
 
 
 def perform(job, device_transition=None):
+    if job.get('kind') == 'ab_replay':
+        # Separate seed-only stage; no legacy bundle coercion or persistence.
+        allowed = {'kind', 'case', 'compiler', 'capture_dynamic_outputs'}
+        if set(job) - allowed:
+            raise ValueError('unknown A/B replay job fields')
+        from autofusex.workloads.fuzz.nnsmith.v3.case_spec import decode
+        from autofusex.workloads.fuzz.nnsmith.v3.runner import replay
+        spec = decode(job['case'])
+        return replay(spec.seed, compiler=job.get('compiler', 'none'),
+                      capture_dynamic_outputs=job.get('capture_dynamic_outputs', False))
+
     from autofusex.workloads.fuzz.scheduling.artifacts import bundle_from, write_arrays, read_arrays, write_bundle
     from autofusex.contracts.execution import ExecutionConfig, EvaluationConfig
     from autofusex.execution.backends import create_backend

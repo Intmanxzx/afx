@@ -1,0 +1,43 @@
+import pytest
+
+from autofusex.server.seed_compat import (classify_seed, check_compatibility,
+                                           client_capabilities, normalize_capabilities)
+
+
+def test_classifies_legacy_and_profile_aware_seeds():
+    assert classify_seed('E' + '0' * 26).protocol == 'EF'
+    req = classify_seed('B001' + '0' * 13)
+    assert req.protocol == 'AB' and req.profile_code == '001' and req.shape_mode == 'dynamic'
+    assert classify_seed('A' + '0' * 26).profile_code == '000'
+
+
+def test_old_client_is_rejected_before_execution():
+    req = classify_seed('B001' + '0' * 13)
+    error = check_compatibility(req, {'protocols': {'EF': 1}, 'profiles': {}, 'client_version': '0.1.0'})
+    assert error['code'] == 'unsupported_seed_protocol'
+
+
+def test_profile_and_minimum_version_are_checked():
+    req = classify_seed('B001' + '0' * 13)
+    error = check_compatibility(req, {'protocols': {'AB': 1}, 'profiles': {}, 'client_version': '0.1.0'})
+    assert error['code'] == 'unsupported_seed_profile'
+
+
+def test_current_client_advertises_the_registered_profile_digest():
+    capabilities = client_capabilities()
+    assert capabilities['protocols'] == {'EF': 1, 'AB': 1}
+    assert set(capabilities['profiles']) == {'000', '001'}
+    req = classify_seed('B001' + '0' * 13)
+    assert check_compatibility(req, capabilities) is None
+
+
+def test_unknown_profile_is_rejected_even_if_protocol_is_supported():
+    req = classify_seed('BZZZ' + '0' * 13)
+    error = check_compatibility(req, client_capabilities())
+    assert error['code'] == 'unsupported_seed_profile'
+
+
+def test_capability_payload_is_strict_and_legacy_is_empty():
+    assert normalize_capabilities(None)['protocols'] == {'EF': 1}
+    with pytest.raises(ValueError):
+        normalize_capabilities({'protocols': {'AB': '1'}})

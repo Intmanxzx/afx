@@ -121,8 +121,11 @@ class HTTPError(Exception):
 
 
 
-def _error(code, message):
-    return {'schema_version': 1, 'ok': False, 'error': {'code': code, 'message': message}}
+def _error(code, message, details=None):
+    error = {'code': code, 'message': message}
+    if details:
+        error.update(details)
+    return {'schema_version': 1, 'ok': False, 'error': error}
 
 
 def _success(data):
@@ -261,9 +264,11 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return JSONResponse(_error('account_error', str(exc)), exc.status)
 
     async def business_error(request, exc):
-        return JSONResponse(_error(exc.code, str(exc)), exc.status)
+        return JSONResponse(_error(exc.code, str(exc), getattr(exc, 'details', None)),
+                            getattr(exc, 'status', 400))
     from autofusex.server.db import QueryTimeout
-    for error_type in (UploadError, issues.IssueError, search.SearchError, QueryTimeout):
+    from autofusex.server.task_config import ProfileCompatibilityError
+    for error_type in (UploadError, issues.IssueError, search.SearchError, QueryTimeout, ProfileCompatibilityError):
         app.add_exception_handler(error_type, business_error)
 
     @app.exception_handler(ValueError)
@@ -791,9 +796,30 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(refresh_jobs.get(job_id))
 
     @route('/api/config/operators')
-    def operators(principal=Depends(writer)):
-        from autofusex.workloads.fuzz.nnsmith.aten_catalog import RULES
-        return _success({'items': [{'id': r.target, 'name': r.display_name, 'category': r.category} for r in RULES]})
+    def operators(catalog_version: Optional[int] = None, principal=Depends(writer)):
+        from autofusex.workloads.fuzz.nnsmith.operator_metadata import CATALOG_VERSION, VERSIONS
+        version = CATALOG_VERSION if catalog_version is None else catalog_version
+        if version not in VERSIONS:
+            raise HTTPError(422, 'unknown_catalog_version', '未知算子目录版本')
+        return _success({'catalog_version': version, 'items': [
+            {'id': r.target, 'name': r.display_name, 'category': r.category} for r in VERSIONS[version]]})
+
+    @route('/api/config/profiles')
+    def profiles(principal=Depends(writer)):
+        from autofusex.server import task_config
+        return _success({'profiles': task_config.profiles()})
+
+    @route('/api/config/profile')
+    def selected_profile(principal=Depends(writer)):
+        from autofusex.server import task_config
+        code = task_config.selected_profile(store, principal)
+        return _success({'profile_code': code, 'profile': task_config.profile_metadata(code)})
+
+    @route('/api/config/profile', 'POST')
+    def put_selected_profile(body: m.ProfileSelection, principal=Depends(administrator)):
+        from autofusex.server import task_config
+        return _success({'profile_code': task_config.put_profile(store, principal, body.profile_code)
+                         ['config']['workload']['generation']['profile_code']})
 
     @route('/api/config/me')
     def config_me(request: Request, principal=Depends(writer)):

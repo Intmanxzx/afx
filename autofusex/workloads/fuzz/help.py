@@ -11,7 +11,12 @@ class ScenarioParser(argparse.ArgumentParser):
   status                                 查看任务状态
   stop                                   停止当前测试
   resume                                 恢复中断任务
-  seed TOKEN [--show-spec]                查看固定 seed 规格
+  seed TOKEN [--show-spec]                查看固定 E/F seed 规格
+  seed --random-seed N [OPTIONS]          生成固定 A/B seed
+  inspect TOKEN [--show-spec]             查看固定 seed 规格
+  case TOKEN                               编码 seed-only case
+  replay TOKEN [OPTIONS]                  本地重建并执行 seed
+  batch --seeds FILE --output FILE        批量本地重放 seed
   diagnose EXPECTED ACTUAL               比较生成轨迹
 
 定向复测 · afx replay SEED [SEED ...]（由 client 队列调度）

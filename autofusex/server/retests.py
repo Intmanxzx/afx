@@ -25,6 +25,24 @@ _INFRA = re.compile(r"device busy|owns this physical NPU|device lease|out of mem
 MAX_ATTEMPTS = 3
 
 
+def _seed_compatibility(conn, case_id, capabilities):
+    """Return a compatibility error for an nnsmith case, or None."""
+    case = read_db.fetch_one(conn, 'retests.seed_compat.case',
+                             'SELECT case_key,case_source FROM cases WHERE case_id=?', (case_id,))
+    if case is None or case['case_source'] != 'nnsmith':
+        return None
+    from autofusex.server.seed_compat import classify_seed, check_compatibility, normalize_capabilities
+    try:
+        requirement = classify_seed(case['case_key'])
+    except ValueError:
+        return {'code': 'invalid_seed', 'message': 'case has an invalid seed format', 'executed': False, 'uploaded': False}
+    try:
+        normalized = normalize_capabilities(capabilities)
+    except ValueError as exc:
+        return {'code': 'invalid_seed_capabilities', 'message': str(exc), 'executed': False, 'uploaded': False}
+    return check_compatibility(requirement, normalized)
+
+
 def create_tasks(conn, issue, round_no: int, targets, version: str, sha: str, role: str = "affected") -> int:
     now, count = now_ms(), 0
     for target in targets:
@@ -126,6 +144,7 @@ def claim(store: Store, principal: Principal, body: dict):
     if not isinstance(arch, str) or not 1 <= len(arch) <= 32:
         raise IssueError("invalid", "npu_arch is required")
     installed = _installed(body)
+    seed_capabilities = body.get('seed_capabilities')
     environment, _ = coverage_context(body)
     key = environment_key(environment)
     from autofusex.server.issue_retry import execution_key, legacy_execution_key
@@ -151,6 +170,7 @@ def claim(store: Store, principal: Principal, body: dict):
         tasks = []
         candidates = []
         eligible = {}
+        incompatible = {}
         for backend, (version, sha) in installed.items():
             rejected = read_db.fetch_one(conn, 'retests.action.4', 'SELECT version,sha256,rejected_at FROM retest_backend_rejections WHERE client_id=? AND backend=?', (client_id, backend))
             if rejected and (tuple(rejected)[:2] == (version, sha) or
@@ -184,9 +204,13 @@ def claim(store: Store, principal: Principal, body: dict):
                 "OR t.required_version='*') AND ((t.issue_id<>'' AND (t.assigned_user=? OR (t.assigned_user IS NULL AND EXISTS (SELECT 1 FROM issue_round_users ru WHERE ru.issue_id=t.issue_id AND ru.round_no=t.round_no AND ru.user_id=?)))) OR (t.issue_id='' AND EXISTS (SELECT 1 FROM retest_batch_users u "
                 "WHERE u.requested_by=t.requested_by AND u.batch=t.batch AND u.user_id=?))) "
                 "AND EXISTS (SELECT 1 FROM cases c WHERE c.case_id=t.case_id AND c.case_source IN (" + ','.join('?' for _ in sources) + ")) "
-                "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id LIMIT ?", (arch, now_ms(), execution_key_value, legacy_key_value, backend, version, sha, principal.user_id, principal.user_id, principal.user_id, *sources, priorities['verify'], priorities['regress'], priorities['retest'], limit))
+                "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id", (arch, now_ms(), execution_key_value, legacy_key_value, backend, version, sha, principal.user_id, principal.user_id, principal.user_id, *sources, priorities['verify'], priorities['regress'], priorities['retest']))
             candidates.extend(rows)
         for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
+            compatibility = _seed_compatibility(conn, row['case_id'], seed_capabilities)
+            if compatibility:
+                incompatible[compatibility['code']] = incompatible.get(compatibility['code'], 0) + 1
+                continue
             if len(tasks) >= limit:
                 break
             execution_group = None
@@ -211,7 +235,14 @@ def claim(store: Store, principal: Principal, body: dict):
                 payload['execution_group'] = execution_group
             payload['priority'] = priorities[task_class(row['kind'])]
             tasks.append(payload)
-        return {"tasks": tasks, "priorities": priorities}
+        result = {"tasks": tasks, "priorities": priorities}
+        if incompatible and not tasks:
+            result["seed_compatibility"] = {
+                "claimable": False,
+                "rejected": incompatible,
+                "message": "no compatible seed tasks are available for this client; upgrade the client or use a compatible seed profile",
+            }
+        return result
     return idempotent(store, principal, "retest-claim", body.pop("request_key", None), body, action)
 
 
@@ -258,6 +289,7 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
             or not all(isinstance(u, str) and len(u) <= 64 for u in exec_uuids):
         raise IssueError("invalid", "exec_uuids must list 1..8 uploaded execution ids")
     installed = {} if terminal_reason == 'backend_unavailable' and body.get('installed') == {} else _installed(body)
+    seed_capabilities = body.get('seed_capabilities')
     environment, evidence = coverage_context(body)
     key = environment_key(environment)
     from autofusex.server.issue_retry import execution_key, legacy_execution_key
@@ -270,6 +302,9 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                             "WHERE t.task_id=?", (task_id,))
         if task is None:
             raise IssueError("not_found", "task not found", 404)
+        compatibility = _seed_compatibility(conn, task['case_id'], seed_capabilities)
+        if compatibility:
+            raise IssueError(compatibility['code'], compatibility['message'], 409)
         client = read_db.fetch_one(conn, 'retests.action.2', "SELECT user_id FROM clients WHERE client_id=?", (task["client_id"],))
         if task["status"] != "leased" or task["lease_id"] != body.get("lease_id") or client is None \
                 or client["user_id"] != principal.user_id:

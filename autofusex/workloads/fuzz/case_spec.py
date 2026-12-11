@@ -60,7 +60,16 @@ def decode(raw):
             'broadcast': rule.target.split('.')[1],
             'permute': 'permute' if rule.mode == 'permute' else 'transpose',
         }.get(rule.display_name, rule.display_name)
-        if 'display_name' in node and node.get('display_name') not in {rule.display_name, legacy_name}:
+        # E/F labels captured before the workbook became authoritative remain
+        # valid presentation hints. They never change executable identities.
+        previous_label = {'aten.select_copy.int': 'select_copy',
+                          'aten.squeeze_copy.default': 'squeeze_copy',
+                          'aten.squeeze_copy.dim': 'squeeze_copy',
+                          'aten.squeeze_copy.dims': 'squeeze_copy'}.get(rule.target)
+        accepted_labels = {rule.display_name, legacy_name}
+        if previous_label:
+            accepted_labels.add(previous_label)
+        if 'display_name' in node and node.get('display_name') not in accepted_labels:
             raise ValueError('invalid ATen display name')
         outputs = node.get('outputs')
         if (not isinstance(outputs, list) or len(outputs) != rule.outputs

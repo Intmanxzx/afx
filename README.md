@@ -61,6 +61,8 @@ afx replay SEED --dump     # 重放指定 seed 并开启编译调试 dump
 
 更多详细介绍，参考：[客户端使用说明](docs/client/configuration.md)。
 
+在参数生成器开发分支上测试新版 NNSmith，可使用[本地 A/B 构图与回放](docs/fuzz/ab-local-quickstart.md)。这个入口不启动客户端，不上传数据，也不改变 E/F 的默认执行路径。
+
 ## 3. 平台能力
 
 - 自动化验证：生成测试用例，执行多后端对比并保存结果。

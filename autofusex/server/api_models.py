@@ -1,10 +1,15 @@
 """Wire models shared by FastAPI validation and its generated OpenAPI schema."""
 from typing import Any, Optional, Literal
 from pydantic import BaseModel, ConfigDict, Field
+from autofusex.contracts.profile import PROFILE_CODE_PATTERN
 
 
 class Payload(BaseModel):
     model_config = ConfigDict(extra='allow', strict=True)
+
+
+class ProfileSelection(Payload):
+    profile_code: str = Field(pattern=f'^{PROFILE_CODE_PATTERN}$')
 
 
 class RequestKey(Payload):
@@ -97,6 +102,7 @@ class ClaimRetests(RequestKey):
     installed: dict[str, Installed]
     limit: int = Field(default=5, ge=1, le=20)
     coverage_environment: Optional[dict[str, Any]] = None
+    seed_capabilities: Optional[dict[str, Any]] = None
 
 
 class CompleteRetest(Lease):
@@ -105,6 +111,7 @@ class CompleteRetest(Lease):
     terminal_reason: Optional[str] = Field(default=None, max_length=500)
     coverage_environment: Optional[dict[str, Any]] = None
     coverage_evidence: Optional[list[dict[str, Any]]] = None
+    seed_capabilities: Optional[dict[str, Any]] = None
 
 
 class DiscoveryFilters(BaseModel):

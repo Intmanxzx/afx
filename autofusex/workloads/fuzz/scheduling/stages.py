@@ -5,6 +5,7 @@ import uuid
 
 
 class Kind(str, Enum):
+    AB_REPLAY = 'ab_replay'
     GENERATE = 'generate'
     REFERENCE = 'reference'
     COMBINED = 'first_call_combined'

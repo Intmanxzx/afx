@@ -3,7 +3,7 @@ import json
 import math
 def spec_metadata(spec):
     graph = json.loads(spec.graph_json)
-    from autofusex.workloads.fuzz.nnsmith.aten_catalog import BY_TARGET
+    from autofusex.workloads.fuzz.nnsmith.operator_metadata import BY_TARGET
     for node in graph['nodes']:
         rule = BY_TARGET.get(node['op'])
         node['display_name'] = rule.display_name if rule else node.get('display_name', node['op'])

@@ -204,8 +204,10 @@ class Pool:
         # Runs in an I/O thread: startup, socket IO, termination, log cleanup
         # cannot block the supervisor's timeout/cancellation loop.
         lease = self.leases[stage.identity]
-        job = dict(job, compile_overlap=(job['kind']=='first_call_combined' and
-                   job.get('config',{}).get('backend') in {'af-mlir','af-legacy'}))
+        job = dict(job)
+        if job['kind'] != 'ab_replay':
+            job['compile_overlap'] = (job['kind']=='first_call_combined' and
+                   job.get('config',{}).get('backend') in {'af-mlir','af-legacy'})
         key = (job.get('config',{}).get('backend','cpu') if job['kind']=='first_call_combined' else 'cpu',
                lease['device'], job.get('config',{}).get('compile_threads', self.budget.compile_threads),
                bool(job.get('config',{}).get('dump',False)) if job['kind']=='first_call_combined' else False)

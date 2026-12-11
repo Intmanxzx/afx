@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sys
 import traceback
+from autofusex.contracts.profile import DEFAULT_PRODUCTION_PROFILE_CODE
 
 
 def main(path):
@@ -57,7 +58,7 @@ def main(path):
             sampling=SamplingConfig.profile(generation.get('tensor_scale','default'),
                     **{k:generation[k] for k in ('dim_min','dim_max','dim_dist_mode','value_dist_mode','dtype_mode','dynamic_variants','method') if k in generation},max_nodes=generation.get('max_nodes'),
                     max_elem_per_tensor=generation.get('max_elements_per_tensor'),timeout_seconds=int(quantity(generation['timeout'])) if generation.get('timeout') else None)
-            campaign=(configs,evaluation,spec['termination'].get('max_cases'),ex['devices'] if any(c.backend!='cpu' for c in configs) else [],generation.get('exclude_ops',[]),asdict(sampling),generation.get('ops',[]),None,generation.get('shape_mode','mixed'))
+            campaign=(configs,evaluation,spec['termination'].get('max_cases'),ex['devices'] if any(c.backend!='cpu' for c in configs) else [],generation.get('exclude_ops',[]),asdict(sampling),generation.get('ops',[]),None,generation.get('shape_mode','mixed'),generation.get('profile_code',DEFAULT_PRODUCTION_PROFILE_CODE))
         if prepared.get('resume_queue'):
             tasks=[]; campaign=None
         atomic(state,dict(state='running'))

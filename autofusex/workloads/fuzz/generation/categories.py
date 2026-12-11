@@ -1,28 +1,15 @@
 """Stable operator categories for reporting and filtering."""
 
-_OP_CATEGORY = {
-    'add': 'Elementwise', 'sub': 'Elementwise', 'mul': 'Elementwise',
-    'max': 'Elementwise', 'min': 'Elementwise', 'div': 'Elementwise',
-    'pow': 'Elementwise', 'abs': 'Elementwise', 'neg': 'Elementwise',
-    'sigmoid': 'Elementwise', 'clip': 'Elementwise', 'equal': 'Elementwise',
-    'and': 'Elementwise', 'or': 'Elementwise', 'where': 'Elementwise',
-    'greater': 'Elementwise', 'less': 'Elementwise', 'ceil': 'Elementwise',
-    'floor': 'Elementwise', 'round': 'Elementwise', 'sin': 'Elementwise',
-    'cos': 'Elementwise', 'tan': 'Elementwise', 'atan': 'Elementwise',
-    'asin': 'Elementwise', 'acos': 'Elementwise', 'gelu': 'Elementwise',
-    'leaky_relu': 'Elementwise', 'sqrt': 'Elementwise', 'relu': 'Elementwise',
-    'sum': 'Reduce', 'mean': 'Reduce', 'amin': 'Reduce', 'amax': 'Reduce',
-    'transpose': 'Transpose', 'reshape': 'View', 'squeeze': 'View',
-    'concat': 'View', 'cast': 'View', 'slice': 'View',
-    'expandLast1': 'View', 'expandLast2': 'View', 'expandLast3': 'View',
-    'expandLast4': 'View', 'tril': 'View', 'triu': 'View',
-    'index_select': 'Gather', 'gather': 'Gather', 'layer_norm': 'Norm',
-    'matmul': 'MatMul', 'linear': 'MatMul',
-}
-# Import-light metadata: never consult device/backend support for categories.
-from autofusex.workloads.fuzz.nnsmith.aten_catalog import RULES
-for _rule in RULES:
-    _OP_CATEGORY[_rule.target] = _rule.category
+from autofusex.workloads.fuzz.nnsmith.operator_metadata import BY_TARGET
+
+_OP_CATEGORY = {target: row.category for target, row in BY_TARGET.items()}
+# A packet may contain distinct categories. Prefer its default overload for
+# legacy source-only records; exact ATen identities always retain their category.
+for _target, _row in BY_TARGET.items():
+    _packet = _target.split('.')[1]
+    _OP_CATEGORY.setdefault(_packet, _row.category)
+    if _target.endswith('.default'):
+        _OP_CATEGORY[_packet] = _row.category
 
 OP_CATEGORY = _OP_CATEGORY
 SUPPORTED_CATEGORIES = tuple(sorted(set(_OP_CATEGORY.values())))
