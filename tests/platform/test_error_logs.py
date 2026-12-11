@@ -63,6 +63,19 @@ def test_summary_prefers_concrete_compiler_error_over_qualified_inductor_wrapper
     assert summary(detail).startswith('error: static assertion failed')
 
 
+def test_summary_prefers_the_cann_reason_next_to_the_acl_api_error():
+    wrapper = '[ERROR] (PID:17, Device:0, RankID:-1) ERR00100 PTA call acl api failed'
+    reason = '[Error]: The vector core execution is abnormal.'
+    log = f'RuntimeError: Traceback (most recent call last):\n{wrapper}\n  {reason}  \nEE9999: Internal error!'
+    assert summary(log=log) == reason
+    assert summary({'error_summary': wrapper}, log=log) == reason
+    assert summary(log=f'{wrapper}\n[Error]:   ') == wrapper
+    assert summary(log=f'{wrapper}\n[INFO] another event\n{reason}') == wrapper
+    assert summary({'error_summary': wrapper}, log=reason) == wrapper
+    assert summary({'error_summary': wrapper}, log=log.replace('PID:17', 'PID:18')) == wrapper
+    assert summary(log=f'{log}\n/tmp/kernel.cpp:12:5: error: bad kernel type') == 'error: bad kernel type'
+
+
 def test_execution_api_exposes_sources_independent_of_error_logs(env):
     store, ingestor, principal = env
     rows = [{'shape_index': 0, 'graph': 'g', 'source': construction_source(SOURCE)}]

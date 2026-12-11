@@ -3,7 +3,7 @@ from autofusex.server import db as read_db
 import json
 import re
 
-EXTRACTOR_VERSION = 1
+EXTRACTOR_VERSION = 2
 
 _ERROR = re.compile(r'(?<![A-Za-z])ERROR(?![A-Za-z])')
 
