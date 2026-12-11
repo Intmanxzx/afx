@@ -68,7 +68,7 @@ def test_profile_config_requires_new_client_capability():
     with pytest.raises(task_config.ProfileCompatibilityError, match='does not support'):
         task_config.for_client(result, 'cleanup-v1,dump-v1')
     with pytest.raises(task_config.ProfileCompatibilityError, match='does not support'):
-        task_config.for_client(result, 'profile-v1,client-version=0.14.0')
+        task_config.for_client(result, 'profile-v1,client-version=0.14.1')
     with pytest.raises(task_config.ProfileCompatibilityError, match='too old'):
         task_config.for_client(result, 'profile-v1,ab-staged-v1,client-version=0.9.0')
     from autofusex.workloads.fuzz.nnsmith.v3.profiles import get_profile

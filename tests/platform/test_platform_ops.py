@@ -837,7 +837,7 @@ def test_ab_retest_claim_negotiates_staged_capability_and_batches_queries(world,
 
     monkeypatch.setattr(seed_compat, 'normalize_capabilities', tracked_normalize)
     capabilities = _seed_capabilities()
-    capabilities['client_version'] = '0.14.0'
+    capabilities['client_version'] = '0.14.1'
     capabilities['protocols'].pop(AB_STAGED_CAPABILITY)
     installed = {'af-mlir': {'version': 'test', 'sha256': 'e' * 64}}
     claim = dict(machine_id='m1', npu_arch='910b', installed=installed, limit=3)
