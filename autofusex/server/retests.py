@@ -25,9 +25,8 @@ _INFRA = re.compile(r"device busy|owns this physical NPU|device lease|out of mem
 MAX_ATTEMPTS = 3
 
 
-def _seed_compatibility(conn, task_or_case_id, capabilities):
+def _seed_compatibility(conn, case_id, capabilities):
     """Return a compatibility error for an nnsmith case, or None."""
-    case_id = task_or_case_id['case_id'] if isinstance(task_or_case_id, dict) else task_or_case_id
     case = read_db.fetch_one(conn, 'retests.seed_compat.case',
                              'SELECT case_key,case_source FROM cases WHERE case_id=?', (case_id,))
     if case is None or case['case_source'] != 'nnsmith':
@@ -208,7 +207,7 @@ def claim(store: Store, principal: Principal, body: dict):
                 "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id", (arch, now_ms(), execution_key_value, legacy_key_value, backend, version, sha, principal.user_id, principal.user_id, principal.user_id, *sources, priorities['verify'], priorities['regress'], priorities['retest']))
             candidates.extend(rows)
         for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
-            compatibility = _seed_compatibility(conn, row, seed_capabilities)
+            compatibility = _seed_compatibility(conn, row['case_id'], seed_capabilities)
             if compatibility:
                 incompatible[compatibility['code']] = incompatible.get(compatibility['code'], 0) + 1
                 continue
@@ -303,7 +302,7 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                             "WHERE t.task_id=?", (task_id,))
         if task is None:
             raise IssueError("not_found", "task not found", 404)
-        compatibility = _seed_compatibility(conn, task, seed_capabilities)
+        compatibility = _seed_compatibility(conn, task['case_id'], seed_capabilities)
         if compatibility:
             raise IssueError(compatibility['code'], compatibility['message'], 409)
         client = read_db.fetch_one(conn, 'retests.action.2', "SELECT user_id FROM clients WHERE client_id=?", (task["client_id"],))

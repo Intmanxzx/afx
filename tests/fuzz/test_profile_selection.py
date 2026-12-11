@@ -56,6 +56,21 @@ def test_profile_config_requires_new_client_capability():
     assert compatible['config']['workload']['generation']['profile_code'] == '001'
 
 
+def test_legacy_client_does_not_receive_profile_code():
+    from autofusex.contracts.configuration import fingerprint
+
+    result = {'config': task_config.default()}
+    generation = result['config']['workload']['generation']
+    old = task_config.for_client(result, 'cleanup-v1,dump-v1')
+    assert old['config']['workload']['generation'] == {
+        key: value for key, value in generation.items() if key != 'profile_code'
+    }
+    assert old['revision'] == fingerprint(old['config'])
+    assert generation['profile_code'] == '000'
+    new = task_config.for_client(result, 'cleanup-v1,dump-v1,profile-v1')
+    assert new['config']['workload']['generation']['profile_code'] == '000'
+
+
 def test_legacy_task_fields_remain_readable_but_profile_is_overlaid(tmp_path):
     store, admin, developer = principals(tmp_path)
     legacy = task_config.default()

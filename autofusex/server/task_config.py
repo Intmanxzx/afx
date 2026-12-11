@@ -173,6 +173,13 @@ def for_client(result, capabilities):
                 'client version is too old for the selected fuzz profile',
                 profile_code=profile_code, required_version=profile.min_client_version)
     result = dict(result, config=dict(result['config']))
+    if 'profile-v1' not in supported:
+        workload = result['config'].get('workload', {})
+        generation = workload.get('generation', {})
+        if 'profile_code' in generation:
+            result['config']['workload'] = dict(workload, generation={
+                key: value for key, value in generation.items() if key != 'profile_code'
+            })
     if 'cleanup-v1' not in supported:
         result['config'].pop('cleanup', None)
     if 'dump-v1' not in supported:
