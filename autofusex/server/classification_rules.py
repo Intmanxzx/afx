@@ -4,6 +4,7 @@ import json
 import re
 from .store import get_content
 from .failure_attribution import VERSION
+from .plog_summary import EXTRACTOR_VERSION, attach
 
 KEY = 'classification.rules'
 MLIR_FALLBACK = 'mlir-fused-runtime-fallback'
@@ -86,13 +87,12 @@ def plan(store, rules, *, summary_only=True, progress=None):
         # Rules are corrective evidence and must be able to repair records
         # already stamped with the current classifier version.  Restricting
         # this scan to old versions would preserve earlier misclassifications.
-        with read_db.scan(conn, 'classification_rules.scan_89', "SELECT e.*,c.case_key,s.exec_id AS summary_id,s.summary AS persisted_summary FROM executions e JOIN cases c ON c.case_id=e.case_id LEFT JOIN execution_error_summaries s ON s.exec_id=e.exec_id AND s.detail_content_id IS e.detail_content_id AND s.log_content_id IS e.log_content_id AND s.fallback IS e.log_summary AND s.extractor_version=1 WHERE function_status IN ('gen_fail','ascgraph_fail','compile_fail','runtime_fail','build_fail','timeout')") as scan_rows:
+        with read_db.scan(conn, 'classification_rules.scan_89', "SELECT e.*,c.case_key,s.exec_id AS summary_id,s.summary AS persisted_summary FROM executions e JOIN cases c ON c.case_id=e.case_id LEFT JOIN execution_error_summaries s ON s.exec_id=e.exec_id AND s.detail_content_id IS e.detail_content_id AND s.log_content_id IS e.log_content_id AND s.fallback IS e.log_summary AND s.extractor_version=? WHERE function_status IN ('gen_fail','ascgraph_fail','compile_fail','runtime_fail','build_fail','timeout')", (EXTRACTOR_VERSION,)) as scan_rows:
             for scanned, row in enumerate(scan_rows, 1):
                 if progress and scanned % 1000 == 0: progress(scanned, len(changes))
                 # The public detail/list APIs derive the displayed summary from
                 # saved Shape evidence; the originally reported summary may only
                 # contain an outer SubprocException/InductorError wrapper.
-                from .plog_summary import attach
                 displayed = dict(row)
                 if row['summary_id'] is not None:
                     displayed['log_summary'] = row['persisted_summary']
