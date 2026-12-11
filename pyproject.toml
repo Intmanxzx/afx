@@ -29,3 +29,4 @@ include = ["afx*", "autofusex*"]
 autofusex = ["server/static/*"]
 
 "autofusex.workloads.fuzz.nnsmith" = ["operators.json"]
+"autofusex.workloads.fuzz.nnsmith.v3" = ["profiles/*.json"]

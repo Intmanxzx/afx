@@ -1,6 +1,7 @@
 """Immutable profile snapshots for the A/B generator."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import hashlib
+from importlib.resources import files
 import json
 from types import MappingProxyType
 
@@ -8,12 +9,6 @@ from autofusex.workloads.fuzz.nnsmith.operator_metadata import operators
 from .distributions import Distribution
 from autofusex.contracts.profile import (DEFAULT_PROFILE_CODE, LEGACY_PROFILE_CODE,
                                          validate_profile_code)
-
-COMMON_DTYPE_WEIGHTS = MappingProxyType({
-    'float16': 30, 'bfloat16': 25, 'float32': 30, 'float64': 5,
-    'complex64': 3, 'complex128': 1, 'uint8': 2, 'int8': 2,
-    'int16': 1, 'int32': 3, 'int64': 3, 'bool': 1,
-})
 
 @dataclass(frozen=True)
 class Profile:
@@ -23,20 +18,23 @@ class Profile:
     min_client_version: str
     catalog_version: int
     category_weights: dict
+    dtype_weights: dict
     excluded_targets: tuple = ()
-    dtype_weights: dict = field(default_factory=lambda: dict(COMMON_DTYPE_WEIGHTS))
     production_enabled: bool = False
 
     def __post_init__(self):
         validate_profile_code(self.code)
-        if self.version < 0 or self.catalog_version < 1:
+        if (type(self.version) is not int or self.version < 0
+                or type(self.catalog_version) is not int or self.catalog_version < 1):
             raise ValueError('invalid profile version')
+        if type(self.production_enabled) is not bool:
+            raise ValueError('production_enabled must be boolean')
         object.__setattr__(self, 'category_weights', MappingProxyType(dict(self.category_weights)))
         object.__setattr__(self, 'dtype_weights', MappingProxyType(dict(self.dtype_weights)))
         object.__setattr__(self, 'excluded_targets', tuple(self.excluded_targets))
         if not self.category_weights or any(type(w) is not int or w <= 0 for w in self.category_weights.values()):
             raise ValueError('profile category weights must be positive integers')
-        if any(type(w) is not int or w <= 0 for w in self.dtype_weights.values()):
+        if not self.dtype_weights or any(type(w) is not int or w <= 0 for w in self.dtype_weights.values()):
             raise ValueError('profile dtype weights must be positive integers')
 
     @property
@@ -96,16 +94,29 @@ class Profile:
                 'excluded_targets': list(self.excluded_targets),
                 'dtype_weights': dict(self.dtype_weights), 'profile_digest': self.digest}
 
-_ALL = {category: 1 for category in sorted({op.category for op in operators(2)})}
-_COMMON = {
-    'Elementwise': 18, 'MatMul': 18, 'Reduce': 12, 'Norm': 12,
-    'View': 9, 'Reshape': 8, 'Transpose': 7, 'Gather': 6,
-    'Scatter': 4, 'Concat': 3, 'Split': 3, 'Broadcast': 3, 'Cast': 3,
-}
-PROFILES = MappingProxyType({
-    LEGACY_PROFILE_CODE: Profile(LEGACY_PROFILE_CODE, 'legacy-uniform', 0, '0.0.0', 2, _ALL, production_enabled=True),
-    DEFAULT_PROFILE_CODE: Profile(DEFAULT_PROFILE_CODE, 'ab-common', 1, '0.10.0', 2, _COMMON),
-})
+
+def _load_profiles(directory):
+    profiles = {}
+    for resource in sorted(directory.iterdir(), key=lambda entry: entry.name):
+        if not resource.is_file() or not resource.name.endswith('.json'):
+            continue
+        try:
+            config = json.loads(resource.read_text(encoding='utf-8'))
+            profile = Profile(code=config.pop('profile_code'), version=config.pop('profile_version'), **config)
+            if resource.name != profile.code + '.json':
+                raise ValueError('filename must match profile_code')
+            if not profile.candidates():
+                raise ValueError('profile has no eligible targets')
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f'invalid bundled profile {resource.name}: {exc}') from exc
+        profiles[profile.code] = profile
+    missing = {LEGACY_PROFILE_CODE, DEFAULT_PROFILE_CODE} - profiles.keys()
+    if missing:
+        raise ValueError('missing bundled profiles: ' + ', '.join(sorted(missing)))
+    return MappingProxyType(profiles)
+
+
+PROFILES = _load_profiles(files(__package__).joinpath('profiles'))
 
 def get_profile(code):
     try:
