@@ -34,6 +34,15 @@ DEFAULT_SETTINGS = {
     "issue.lease_days": 5,
     "retest.lease_minutes": 60,
     "verify.max_cases": 200,
+    # Unified runtime component versions used by managed clients.
+    "environment.cann_toolkit": "20261210",
+    "environment.cann_ops": "20261210",
+    "environment.graph_autofusion": {"source": "cann_toolkit", "version": "20261210"},
+    "environment.python": "3.11",
+    "environment.torch": "2.10",
+    "environment.torch_npu": "20261201",
+    "environment.triton": "3.6",
+    "environment.triton_ascend": "20261202",
 }
 
 BUSY_TIMEOUT_MS = 10_000
