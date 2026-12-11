@@ -32,8 +32,15 @@ def initialize(ledger, configs, evaluation, count, devices=None, exclude_ops=Non
         profile = get_profile(profile_code)
         if not profile.production_enabled:
             raise ValueError(f'profile {profile_code} is not enabled for production fuzz generation')
-        conn.execute('INSERT OR REPLACE INTO campaign VALUES (1,?,?,0)',
-                     (canonical_json({'configs':[asdict(c) for c in configs],'evaluation':asdict(evaluation),'devices':devices or [],'next_device':0,'exclude_ops':exclude_ops or [],'ops':ops or [],'sampling':sampling if sampling is not None else asdict(SamplingConfig()),'shape_mode':shape_mode,'profile_code':profile_code,'generation_protocol':'aten/ab-staged/1' if is_ab else 'aten/2', 'profile_digest':profile.digest if is_ab else None,'budget':budget,'started_at':datetime.now(timezone.utc).isoformat()}),count))
+        payload = dict(configs=[asdict(c) for c in configs], evaluation=asdict(evaluation),
+                       devices=devices or [], next_device=0, exclude_ops=exclude_ops or [], ops=ops or [],
+                       sampling=asdict(SamplingConfig()) if is_ab or sampling is None else sampling,
+                       shape_mode=shape_mode, profile_code=profile_code, budget=budget,
+                       generation_protocol='aten/ab-staged/1' if is_ab else 'aten/2',
+                       started_at=datetime.now(timezone.utc).isoformat())
+        if is_ab:
+            payload['profile_digest'] = profile.digest
+        conn.execute('INSERT OR REPLACE INTO campaign VALUES (1,?,?,0)', (canonical_json(payload), count))
 
 
 def read(ledger):

@@ -147,7 +147,7 @@ def perform(job, device_transition=None):
     import torch
     torch.set_num_threads(config.compile_threads)
     evaluation = EvaluationConfig(**job['evaluation'])
-    is_ab = job.get('bundle') is not None and 'storage_file' not in job['bundle']
+    is_ab = set(job.get('bundle') or {}) == {'spec', 'workload_id'}
     if is_ab:
         from autofusex.workloads.fuzz.nnsmith.v3.staged_backend import StagedABAdapter
         from autofusex.workloads.fuzz.scheduling.artifacts import read_observations, write_observations

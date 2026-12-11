@@ -91,7 +91,7 @@ def launch(ledger, database, specifications, *, timeout=120, foreground=False, s
         if len(prepared) >= 10000:
             raise ValueError('batch exceeds 10000 tasks')
         seed, execution, evaluation, identity = specification
-        _validate_task({'execution': canonical_json(asdict(execution)),
+        _validate_task({'seed': seed, 'execution': canonical_json(asdict(execution)),
                         'evaluation': canonical_json(asdict(evaluation))})
         prepared.append(specification)
     from autofusex.execution.scheduling.budgets import Budget, read_policy, write_policy

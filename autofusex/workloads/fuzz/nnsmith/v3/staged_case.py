@@ -60,7 +60,8 @@ def decode(value):
         raise ValueError('invalid A/B staged seed')
     if get_profile(seed.profile_code).digest != value['profile_digest']:
         raise ValueError('A/B staged profile digest mismatch')
-    if not isinstance(value['metadata'], dict):
+    metadata = value['metadata']
+    if not isinstance(metadata, dict) or metadata.get('profile_digest') != value['profile_digest']:
         raise ValueError('invalid A/B staged reporting metadata')
     return StagedSpec(seed, value['profile_digest'], json.dumps(value['metadata'], sort_keys=True, allow_nan=False))
 
@@ -114,6 +115,8 @@ def materialize(seed, *, spec=None):
     profile = get_profile(seed.profile_code)
     if spec is None:
         spec = StagedSpec(seed, profile.digest, json.dumps(_metadata(generated), sort_keys=True, allow_nan=False))
+        # Reject excessive reporting metadata as a generation skip, not a worker failure.
+        encode(spec)
     inputs = []
     for sample in generated.shape_samples:
         header, tensors = pack(sample)
