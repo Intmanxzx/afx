@@ -120,7 +120,7 @@ export function cancelPageReads() {
   pageReads.clear();
 }
 export async function api(path, { method = "GET", body, raw = false, signal, credential = token(), handleUnauthorized = true } = {}) {
-  const headers = {"X-AFX-Capabilities": "cleanup-v1,dump-v1,profile-v1,client-version=0.13.10"};
+  const headers = {"X-AFX-Capabilities": "cleanup-v1,dump-v1,profile-v1,client-version=0.14.0"};
   if (credential) headers["Authorization"] = "Bearer " + credential;
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const controller = method === "GET" && !signal ? new AbortController() : null;

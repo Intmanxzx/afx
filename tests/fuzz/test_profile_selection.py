@@ -1,7 +1,9 @@
 import tempfile
+from pathlib import Path
 
 import pytest
 
+from autofusex import __version__
 from autofusex.server import auth, task_config
 from autofusex.server.store import Store
 
@@ -73,6 +75,11 @@ def test_profile_config_requires_new_client_capability():
     minimum = get_profile('001').min_client_version
     compatible = task_config.for_client(result, 'cleanup-v1,dump-v1,profile-v1,client-version=' + minimum)
     assert compatible['config']['workload']['generation']['profile_code'] == '001'
+
+
+def test_frontend_client_capability_matches_package_version():
+    core = Path('autofusex/server/static/core.js').read_text()
+    assert f'client-version={__version__}' in core
 
 
 def test_legacy_client_does_not_receive_profile_code():
