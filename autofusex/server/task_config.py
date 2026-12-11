@@ -177,17 +177,22 @@ def for_client(result, capabilities):
         'profile_code', DEFAULT_PRODUCTION_PROFILE_CODE)
     profile = get_profile(profile_code)
     if profile_code != DEFAULT_PRODUCTION_PROFILE_CODE:
-        if 'profile-v1' not in supported:
+        from autofusex.contracts.profile import AB_STAGED_CAPABILITY
+        if 'profile-v1' not in supported or AB_STAGED_CAPABILITY not in supported:
             raise ProfileCompatibilityError(
                 'unsupported_profile',
                 'client does not support the selected fuzz profile',
-                profile_code=profile_code, required_capability='profile-v1')
+                profile_code=profile_code, required_capability=AB_STAGED_CAPABILITY)
         from autofusex.server.seed_compat import meets_minimum_client_version
         if not meets_minimum_client_version(client_version, profile.min_client_version):
             raise ProfileCompatibilityError(
                 'client_version_too_old',
                 'client version is too old for the selected fuzz profile',
                 profile_code=profile_code, required_version=profile.min_client_version)
+        if f'profile-{profile_code}={profile.digest}' not in supported:
+            raise ProfileCompatibilityError(
+                'seed_profile_mismatch', 'client profile digest does not match the selected fuzz profile',
+                profile_code=profile_code)
     result = dict(result, config=dict(result['config']))
     if 'profile-v1' not in supported:
         workload = result['config'].get('workload', {})

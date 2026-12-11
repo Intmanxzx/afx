@@ -41,10 +41,9 @@ def _context(raw, fields):
 
 def normalize(result, environment):
     seed = result['seed']
-    if not isinstance(seed, str) or len(seed) > 128 or not re.fullmatch(r'0|[1-9][0-9]*', seed):
-        raise ValueError('result seed must be canonical decimal text')
-    from autofusex.workloads.fuzz.contracts import Seed
-    Seed.parse(seed)
+    from autofusex.workloads.fuzz.seed_dispatch import managed_seed
+    if not isinstance(seed, str) or len(seed) > 128 or str(managed_seed(seed)) != seed:
+        raise ValueError('result seed must be canonical text')
     workload = result['workload_id']
     if not isinstance(workload, str) or not re.fullmatch(r'[0-9a-f]{64}', workload):
         raise ValueError('invalid workload fingerprint')

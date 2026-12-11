@@ -9,7 +9,7 @@ from autofusex.client.artifacts import atomic
 from autofusex.client.cleanup import reader
 from autofusex.client.paths import retest_directory
 from autofusex.execution.scheduling.budgets import read_policy, write_policy
-from autofusex.workloads.fuzz.contracts import Seed
+from autofusex.workloads.fuzz.seed_dispatch import managed_seed
 from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
 
 
@@ -29,7 +29,7 @@ def _submit(store, seeds, *, dump, backends, database, no_upload, device, static
         raise ValueError('replay requires 1..1000 explicit seeds')
     if backends is not None and (not isinstance(backends, list) or not backends):
         raise ValueError('backends must be a nonempty list')
-    seeds = list(dict.fromkeys(str(Seed.parse(seed)) for seed in seeds))
+    seeds = list(dict.fromkeys(str(managed_seed(seed)) for seed in seeds))
     path = store.home / 'task.json'
     if not path.exists():
         raise ValueError('run afx init first')
@@ -68,7 +68,7 @@ def _submit(store, seeds, *, dump, backends, database, no_upload, device, static
     tasks = []
     for seed in seeds:
         for backend in selected:
-            config = execution_for(spec, backend, budget, request_id, seed=Seed.parse(seed))
+            config = execution_for(spec, backend, budget, request_id, seed=managed_seed(seed))
             config = replace(config, dump=dump, save_results=True,
                              static_only=static_only or config.static_only,
                              result_database=str(result_database), no_upload=exclude_upload)

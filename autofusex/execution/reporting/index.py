@@ -110,10 +110,10 @@ def index_attempt(conn, identity, source_id=None, device_name=None, user_id=None
         pairs += [(r[0],'first_call_combined',r[1]) for r in conn.execute('SELECT shape_index,first_call_combined_ns FROM shapes WHERE attempt_id=? AND first_call_combined_ns IS NOT NULL',(identity,))]
     conn.executemany('INSERT INTO stage_metrics VALUES (?,?,?,?)',[(identity,*pair) for pair in pairs])
     metadata = conn.execute('SELECT metadata FROM case_facts WHERE workload_id=?',(row['workload_id'],)).fetchone()
-    from autofusex.workloads.fuzz.contracts import Seed
+    from autofusex.workloads.fuzz.seed_dispatch import managed_seed
     from autofusex.execution.backend_names import display_backend
     from datetime import datetime, timezone, timedelta
-    text = ' '.join(str(v) for v in [Seed.parse(row['seed']).short, display_backend(row['backend']), device_name, user_id, source_id, batch, row['created_at'], datetime.fromisoformat(row['created_at']).astimezone(timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S'), canonical(versions), row['error_stage'], row['error_summary'], ('Pass' if row['status']=='ok' else 'Failed' if row['status'] in {'fail','error'} else 'Unkown'), 'static 静态' if ex.get('static_only') else 'dynamic 动态', str(round(total/1e9,1))+' s' if total is not None else 'Unkown'])
+    text = ' '.join(str(v) for v in [managed_seed(row['seed']).short, display_backend(row['backend']), device_name, user_id, source_id, batch, row['created_at'], datetime.fromisoformat(row['created_at']).astimezone(timezone(timedelta(hours=8))).strftime('%Y-%m-%d %H:%M:%S'), canonical(versions), row['error_stage'], row['error_summary'], ('Pass' if row['status']=='ok' else 'Failed' if row['status'] in {'fail','error'} else 'Unkown'), 'static 静态' if ex.get('static_only') else 'dynamic 动态', str(round(total/1e9,1))+' s' if total is not None else 'Unkown'])
     # Include displayed precise metric values and independent correctness states.
     for _, stage, value in pairs:
         if stage in {'compile','kernel_mean'}:
@@ -133,10 +133,15 @@ def index_attempt(conn, identity, source_id=None, device_name=None, user_id=None
             metadata=spec_metadata(spec)
         else:
             raise ValueError('record has no captured graph specification')
-        shapes=[t.shape for sample in (*spec.shape_samples,*spec.output_samples) for t in sample]
-        import math
-        max_dim=max((max(shape,default=0) for shape in shapes),default=0)
-        max_elements=max((math.prod(shape) for shape in shapes),default=0)
+        if hasattr(spec, 'profile_digest'):
+            variants = metadata['shape_variants']
+            max_dim = max((v['max_dim'] for v in variants), default=0)
+            max_elements = max((v['max_elements'] for v in variants), default=0)
+        else:
+            shapes=[t.shape for sample in (*spec.shape_samples,*spec.output_samples) for t in sample]
+            import math
+            max_dim=max((max(shape,default=0) for shape in shapes),default=0)
+            max_elements=max((math.prod(shape) for shape in shapes),default=0)
     except (ValueError,KeyError):
         metadata={};max_dim=max_elements=None
     conn.execute('INSERT INTO case_facts VALUES (?,?,?,?,?,?,?)',(row['workload_id'],row['seed'],canonical(metadata),metadata.get('n_nodes'),max_dim,max_elements,len(metadata.get('shape_variants',[]))))
@@ -147,8 +152,11 @@ def index_attempt(conn, identity, source_id=None, device_name=None, user_id=None
     # so display aliases never discard or misclassify an operator category.
     graph = metadata.get('graph', {})
     targets = [node['op'] for node in graph.get('nodes', [])]
-    dimensions['category'] = sorted({OP_CATEGORY[op] for op in targets if op in OP_CATEGORY} |
-        ({'Reduce'} if graph.get('reduce_axis') is not None else set()))
+    if graph.get('dialect') == 'nnsmith-aten/ab-staged/1':
+        dimensions['category'] = sorted({node['category'] for node in graph['nodes'] if 'category' in node})
+    else:
+        dimensions['category'] = sorted({OP_CATEGORY[op] for op in targets if op in OP_CATEGORY} |
+            ({'Reduce'} if graph.get('reduce_axis') is not None else set()))
     for dimension,values in dimensions.items():
         conn.executemany('INSERT INTO case_dimensions VALUES (?,?,?)',[(row['workload_id'],dimension,value) for value in values])
 

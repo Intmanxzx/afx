@@ -70,7 +70,8 @@ def _execute(bundle, adapter, evaluation, *, deferred=False, outputs=None, shape
                       error_stage=stage, error_summary=error_summary(exc))
         return result
     static_only = getattr(getattr(adapter, "config", None), "static_only", False)
-    indices = range(1 if static_only else len(bundle.spec.shape_samples))
+    sample_count = bundle.shape_count if hasattr(bundle, 'shape_count') else len(bundle.spec.shape_samples)
+    indices = range(1 if static_only else sample_count)
     result["sample_selection"] = "base_only" if static_only else "all"
     for index in indices:
         row = {"shape_index": index, "correctness": "not_checked", "performance": "not_requested", "_timings": {}}
@@ -116,7 +117,10 @@ def _execute(bundle, adapter, evaluation, *, deferred=False, outputs=None, shape
             row['_timings']['first_call_combined']=row['first_call_combined_ns']
             if outputs is not None:
                 transfer_started = time.perf_counter_ns()
-                outputs[index] = tuple(t.detach().cpu().clone() for t in output)
+                if hasattr(adapter, 'capture_output'):
+                    outputs[index] = adapter.capture_output(output)
+                else:
+                    outputs[index] = tuple(t.detach().cpu().clone() for t in output)
                 adapter.synchronize()
                 row['_timings']['output_transfer'] = time.perf_counter_ns() - transfer_started
             if evaluation.correctness and not deferred:

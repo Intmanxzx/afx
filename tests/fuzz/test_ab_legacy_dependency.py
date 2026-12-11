@@ -30,4 +30,4 @@ def test_frozen_core_gate_rejects_modifications_and_unknown_additions(tmp_path, 
 def test_real_frozen_core_fingerprint_with_ab_extensions():
     pytest.importorskip('nnsmith')
     evidence = runtime.source_evidence()
-    assert evidence['source_sha256'] == '053edee84dd8d5af1622620335373c6e272f33843c2568527ec21e1f24672794'
+    assert evidence['source_sha256'] in {runtime.SOURCE_SHA256, runtime.POST2_CORE_SHA256}

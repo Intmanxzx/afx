@@ -162,6 +162,8 @@ test = [
     { name = "openapi-spec-validator", version = "0.9.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
     { name = "pytest", version = "8.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
     { name = "pytest", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
+    { name = "setuptools" },
+    { name = "wheel" },
 ]
 
 [package.metadata]
@@ -170,13 +172,15 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115,<0.129" },
     { name = "httpx", marker = "extra == 'test'", specifier = ">=0.27,<1" },
     { name = "jsonschema", specifier = ">=4.18,<5" },
-    { name = "nnsmith-autofusex", marker = "extra == 'execution'", specifier = "==0.1.2.post1" },
+    { name = "nnsmith-autofusex", marker = "extra == 'execution'", specifier = "==0.1.2.post2" },
     { name = "numpy", marker = "extra == 'execution'" },
     { name = "openapi-spec-validator", marker = "extra == 'test'", specifier = ">=0.7,<1" },
     { name = "pydantic", specifier = ">=2.10,<3" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=7" },
     { name = "pyyaml", specifier = ">=6.0,<7" },
+    { name = "setuptools", marker = "extra == 'test'", specifier = ">=61" },
     { name = "uvicorn", specifier = ">=0.30,<0.40" },
+    { name = "wheel", marker = "extra == 'test'" },
 ]
 provides-extras = ["test", "execution"]
 
@@ -1141,7 +1145,7 @@ wheels = [
 
 [[package]]
 name = "nnsmith-autofusex"
-version = "0.1.2.post1"
+version = "0.1.2.post2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "appdirs" },
@@ -1152,9 +1156,9 @@ dependencies = [
     { name = "setuptools" },
     { name = "z3-solver" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/55/9a/37b03e62b1adaeafa75ee75eda277d1df43af15f77dd3175ca0a7786c6a2/nnsmith_autofusex-0.1.2.post1.tar.gz", hash = "sha256:e81386d761d3647b90ff3d041f1b261038e2e6760c8182aaabc2bbd9f69ffbdf", size = 97336, upload-time = "2026-11-16T12:52:40.466Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/84/85/67f97cabe13ed4a856963060d292af0752798342aeedaa08f0b66d0bb0ad/nnsmith_autofusex-0.1.2.post2.tar.gz", hash = "sha256:831c0e53a45e7ebb51b957cf768b85590d0ea6b2a8e85b8881ef42d3a0268c57", size = 104338, upload-time = "2026-12-08T10:08:27.055Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/03/4d/ac57eba0d4827edc1c6f9b80af6d9d8ffaa8bb23e791aada9a24c08c88bd/nnsmith_autofusex-0.1.2.post1-py3-none-any.whl", hash = "sha256:903cb41c6bd447961866ab805525887b34edfaf6df43755961ada655f7e1de1c", size = 112493, upload-time = "2026-11-16T12:52:39.13Z" },
+    { url = "https://files.pythonhosted.org/packages/1e/5e/9c798c4376895cb29f215ad9e635da0e455be794b56496b023a01a985784/nnsmith_autofusex-0.1.2.post2-py3-none-any.whl", hash = "sha256:bb9f21d06a9a5fac1717aa27910957537452a767f65328bde6b32372c55e600a", size = 120456, upload-time = "2026-12-08T10:08:26.139Z" },
 ]
 
 [[package]]
@@ -2582,6 +2586,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ae/4f/f9fdac7cf6dd79790eb165639b5c452ceeabc7bbabbba4569155470a287d/uvicorn-0.39.0.tar.gz", hash = "sha256:610512b19baa93423d2892d7823741f6d27717b642c8964000d7194dded19302", size = 82001, upload-time = "2025-12-21T13:05:17.973Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/6b/25/db2b1c6c35bf22e17fe5412d2ee5d3fd7a20d07ebc9dac8b58f7db2e23a0/uvicorn-0.39.0-py3-none-any.whl", hash = "sha256:7beec21bd2693562b386285b188a7963b06853c0d006302b3e4cfed950c9929a", size = 68491, upload-time = "2025-12-21T13:05:16.291Z" },
+]
+
+[[package]]
+name = "wheel"
+version = "0.48.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "packaging" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d0/20/50ed6bdf27dec98b568a8ae25dc599f35baa3d9709f9e83fd1edb56b9a90/wheel-0.48.0.tar.gz", hash = "sha256:94800765601e9171bf5d58d066e640662842bcedcbab982b2c90787a2c987322", size = 66471, upload-time = "2026-08-11T22:02:27.327Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2e/29/69cfbb602cd91690c55d38ba9fe53e6a7e76a6fa647bf38f19c138d25449/wheel-0.48.0-py3-none-any.whl", hash = "sha256:3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab", size = 33320, upload-time = "2026-08-11T22:02:26.1Z" },
 ]
 
 [[package]]

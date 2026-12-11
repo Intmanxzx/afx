@@ -6,6 +6,9 @@ from autofusex.workloads.fuzz.contracts import CaseSpec, Seed, TensorSpec, canon
 
 
 def encode(spec):
+    if not isinstance(spec, CaseSpec):
+        from autofusex.workloads.fuzz.nnsmith.v3.staged_case import encode as encode_staged
+        return encode_staged(spec)
     if (len(json.loads(spec.graph_json).get('nodes', [])) > MAX_NODES or
             len(spec.shape_samples) > MAX_SHAPES or
             any(len(group) > MAX_TENSORS for group in
@@ -23,7 +26,10 @@ def decode(raw):
     if not isinstance(raw, str) or len(raw.encode()) > MAX_CASE_BYTES:
         raise ValueError('case specification exceeds limit')
     value = json.loads(raw)
-    if set(value) != {'seed','graph_json','inputs','weights','shape_samples','output_samples'}:
+    if isinstance(value, dict) and value.get('dialect') == 'nnsmith-aten/ab-staged/1':
+        from autofusex.workloads.fuzz.nnsmith.v3.staged_case import decode as decode_staged
+        return decode_staged(value)
+    if not isinstance(value, dict) or set(value) != {'seed','graph_json','inputs','weights','shape_samples','output_samples'}:
         raise ValueError('invalid case specification fields')
     def tensors(rows):
         if not isinstance(rows,list) or len(rows)>MAX_TENSORS: raise ValueError('too many tensors')

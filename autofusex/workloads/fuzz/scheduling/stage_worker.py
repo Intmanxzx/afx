@@ -109,7 +109,10 @@ def perform(job, device_transition=None):
         from autofusex.workloads.fuzz.generation.runtime import source_evidence
         # Broken/mismatched runtime is not a property of the generated case.
         # Fail the stage instead of silently skipping the whole campaign.
-        source_evidence()
+        if str(job['seed']).startswith(('A', 'B')):
+            source_evidence(ab=True)
+        else:
+            source_evidence()
         try:
             bundle = materialize(job['seed'])
         except (ImportError, MemoryError):
@@ -144,7 +147,13 @@ def perform(job, device_transition=None):
     import torch
     torch.set_num_threads(config.compile_threads)
     evaluation = EvaluationConfig(**job['evaluation'])
-    adapter = create_backend(config)
+    is_ab = job.get('bundle') is not None and 'storage_file' not in job['bundle']
+    if is_ab:
+        from autofusex.workloads.fuzz.nnsmith.v3.staged_backend import StagedABAdapter
+        from autofusex.workloads.fuzz.scheduling.artifacts import read_observations, write_observations
+        adapter = StagedABAdapter(config)
+    else:
+        adapter = create_backend(config)
     adapter.device_lease_wait=job.get('device_lease_wait',30)
     adapter.validated_shared_case = True
     if job.get('compile_overlap'):
@@ -152,8 +161,9 @@ def perform(job, device_transition=None):
     if kind == 'compare':
         import torch
         adapter.torch = torch
-        actual = read_arrays(job['directory'], job['outputs'])
-        expected = read_arrays(job['directory'], job['reference'])
+        read = read_observations if is_ab else read_arrays
+        actual = read(job['directory'], job['outputs'])
+        expected = read(job['directory'], job['reference'])
         result = job['result']
         reference_backend = job.get('reference_backend', 'cpu')
         comparison = {'reference': reference_backend, 'reference_exec_uuid': job.get('reference_exec_uuid'), 'shapes': []}
@@ -210,7 +220,8 @@ def perform(job, device_transition=None):
     if result['status'] in {'error','unsupported'} and log():
         diag = json.loads(result['execution']['diagnostics']); diag['error'] = log()
         result['execution']['diagnostics'] = json.dumps(diag)
-    artifact = write_arrays(Path(job['directory'])/job['output_file'], outputs)
+    write = write_observations if is_ab else write_arrays
+    artifact = write(Path(job['directory'])/job['output_file'], outputs)
     # execute finally closes the physical lease only after all .cpu() transfers.
     # Drop callable/tensors and compiler state before publishing availability.
     compile_observations = getattr(adapter, 'compile_observations', [])

@@ -8,7 +8,7 @@ from pathlib import Path
 from autofusex.client.store import Store
 from autofusex.client.artifacts import atomic
 from autofusex.contracts.execution import ExecutionConfig, EvaluationConfig
-from autofusex.workloads.fuzz.contracts import Seed
+from autofusex.workloads.fuzz.seed_dispatch import managed_seed
 from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
 from autofusex.execution.scheduling.budgets import read_policy
 from autofusex.client.paths import retest_directory
@@ -91,7 +91,7 @@ def _submit(home, task, *, independent=False):
     if budget is None:
         raise ValueError('run is not ready')
     binding = json.loads((directory / 'tasks.sqlite.results.json').read_text())
-    seed = Seed.parse(task['case_key'])
+    seed = managed_seed(task['case_key'])
     ex = spec['execution']; perf = spec['evaluation']['performance']
     from autofusex.execution.task_policy import evaluation_for, execution_for
     evaluation = evaluation_for(spec)
@@ -139,7 +139,7 @@ def standalone(store, task, record):
         resolve_resources(store.home, spec)
         budget = budget_for(spec)
         write_policy(ledger, budget)
-    seed = Seed.parse(task['case_key'])
+    seed = managed_seed(task['case_key'])
     evaluation = evaluation_for(spec)
     tasks = []
     for backend in task['backends']:

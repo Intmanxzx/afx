@@ -55,8 +55,8 @@ def compile_where(text, *, columns=None):
             raise ValueError('quote text values with single quotes')
         value = int(value) if value_kind == 'num' else value[1:-1].replace("''", "'")
         if field.lower() == 'seed' and op in {'=', '!=', '<>'}:
-            from autofusex.workloads.fuzz.contracts import Seed
-            value = str(Seed.parse(value))
+            from autofusex.workloads.fuzz.seed_dispatch import managed_seed
+            value = str(managed_seed(value))
         values.append(value)
         index += 3
         column = ('p."' + field.lower() + '"') if columns is None else columns[field.lower()]
@@ -101,8 +101,8 @@ def condition(q):
             return "p.status IN ('function_failed','accuracy_failed')", []
         return 'p.status=? COLLATE NOCASE', [state]
     if re.fullmatch(r'[EF][0-9A-Z]{26}', q):
-        from autofusex.workloads.fuzz.contracts import Seed
-        return 'p.seed=?', [str(Seed.parse(q))]
+        from autofusex.workloads.fuzz.seed_dispatch import managed_seed
+        return 'p.seed=?', [str(managed_seed(q))]
     return 'instr(lower(p.search),lower(?))>0', [q]
 
 
@@ -131,6 +131,6 @@ def case_condition(q):
 def exact_seed(q):
     """Recognize the existing exact short-seed search, not fuzzy numeric text."""
     if isinstance(q, str) and re.fullmatch(r'[EF][0-9A-Z]{26}', q.strip()):
-        from autofusex.workloads.fuzz.contracts import Seed
-        return str(Seed.parse(q.strip()))
+        from autofusex.workloads.fuzz.seed_dispatch import managed_seed
+        return str(managed_seed(q.strip()))
     return None

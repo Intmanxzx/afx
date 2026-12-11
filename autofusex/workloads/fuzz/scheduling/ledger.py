@@ -14,7 +14,7 @@ import tempfile
 import uuid
 
 from autofusex.contracts.execution import ExecutionConfig, EvaluationConfig
-from autofusex.workloads.fuzz.contracts import Seed
+from autofusex.workloads.fuzz.seed_dispatch import managed_seed
 from autofusex.contracts.serialization import canonical_json
 
 APPLICATION_ID = 0x41465451
@@ -104,7 +104,7 @@ class TaskLedger:
                 raise ValueError('batch exceeds 10000 tasks')
             if not isinstance(execution, ExecutionConfig) or not isinstance(evaluation, EvaluationConfig):
                 raise TypeError('task requires execution/evaluation contracts')
-            value = (str(Seed.parse(seed)), canonical_json(asdict(execution)), canonical_json(asdict(evaluation)))
+            value = (str(managed_seed(seed)), canonical_json(asdict(execution)), canonical_json(asdict(evaluation)))
             identity = str(uuid.UUID(task_id)) if task_id else str(uuid.uuid4())
             if identity in prepared and prepared[identity] != value:
                 raise ValueError('task ID conflicts within batch')
