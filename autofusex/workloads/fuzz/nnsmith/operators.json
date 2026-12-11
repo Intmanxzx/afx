@@ -705,7 +705,7 @@
     {
       "target": "aten._fused_rms_norm_backward.default",
       "display_name": "fused_rms_norm_backward",
-      "category": "Backward"
+      "category": "Norm"
     },
     {
       "target": "aten._fused_sgd.default",
@@ -800,7 +800,7 @@
     {
       "target": "aten._softmax_backward_data.default",
       "display_name": "softmax_backward_data",
-      "category": "Backward"
+      "category": "Reduce"
     },
     {
       "target": "aten._stack.default",
@@ -3240,7 +3240,7 @@
     {
       "target": "aten.native_batch_norm_backward.default",
       "display_name": "native_batch_norm_backward",
-      "category": "Backward"
+      "category": "Norm"
     },
     {
       "target": "aten.native_dropout.default",
@@ -3265,7 +3265,7 @@
     {
       "target": "aten.native_layer_norm_backward.default",
       "display_name": "native_layer_norm_backward",
-      "category": "Backward"
+      "category": "Norm"
     },
     {
       "target": "aten.ne.Scalar",

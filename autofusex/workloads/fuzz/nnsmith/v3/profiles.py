@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import hashlib
 from importlib.resources import files
 import json
+import re
 from types import MappingProxyType
 
 from autofusex.workloads.fuzz.nnsmith.operator_metadata import operators
@@ -32,8 +33,9 @@ class Profile:
         object.__setattr__(self, 'category_weights', MappingProxyType(dict(self.category_weights)))
         object.__setattr__(self, 'dtype_weights', MappingProxyType(dict(self.dtype_weights)))
         object.__setattr__(self, 'excluded_targets', tuple(self.excluded_targets))
-        if not self.category_weights or any(type(w) is not int or w <= 0 for w in self.category_weights.values()):
-            raise ValueError('profile category weights must be positive integers')
+        if (any(type(w) is not int or w < 0 for w in self.category_weights.values())
+                or not any(self.category_weights.values())):
+            raise ValueError('profile category weights must be nonnegative integers with at least one positive weight')
         if not self.dtype_weights or any(type(w) is not int or w <= 0 for w in self.dtype_weights.values()):
             raise ValueError('profile dtype weights must be positive integers')
 
@@ -95,6 +97,29 @@ class Profile:
                 'dtype_weights': dict(self.dtype_weights), 'profile_digest': self.digest}
 
 
+def _category_weights(config):
+    """Strip optional logical-name counts from keys before digesting or sampling."""
+    categories = {}
+    counts = None
+    for label, weight in config['category_weights'].items():
+        match = re.fullmatch(r'(.+)\(([0-9]+)\)', label)
+        category = match[1] if match else label
+        if category in categories:
+            raise ValueError('duplicate profile category: ' + category)
+        if match:
+            if counts is None:
+                counts = {}
+                excluded = set(config.get('excluded_targets', ()))
+                for op in operators(config['catalog_version']):
+                    if op.target not in excluded:
+                        counts.setdefault(op.category, set()).add(op.display_name)
+            count = len(counts.get(category, ()))
+            if count != int(match[2]):
+                raise ValueError(f'{label}: expected {category}({count}) after target exclusions')
+        categories[category] = weight
+    return categories
+
+
 def _load_profiles(directory):
     profiles = {}
     for resource in sorted(directory.iterdir(), key=lambda entry: entry.name):
@@ -102,6 +127,7 @@ def _load_profiles(directory):
             continue
         try:
             config = json.loads(resource.read_text(encoding='utf-8'))
+            config['category_weights'] = _category_weights(config)
             profile = Profile(code=config.pop('profile_code'), version=config.pop('profile_version'), **config)
             if resource.name != profile.code + '.json':
                 raise ValueError('filename must match profile_code')
