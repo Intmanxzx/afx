@@ -354,7 +354,50 @@ async function taskConfigurationPanel() {
     select.value = profiles.some(profile => profile.profile_code === selected) ? selected : (profiles[0]?.profile_code || "000");
     const active = el("strong", {});
     const summary = el("div", {class:"config-grid"});
-    const pairs = object => Object.entries(object || {}).map(([key, value]) => key + ": " + value).join(" · " ) || "—";
+    const distribution = el("div", {class:"profile-distribution"});
+    const table = (headers, rows) => el("div", {class:"table-wrap"}, el("table", {class:"grid"},
+      el("thead", {}, el("tr", {}, headers.map(label => el("th", {scope:"col"}, label)))),
+      el("tbody", {}, rows)));
+    const percent = value => value === 0 ? "0%" : value < 0.000001 ? "<0.0001%" :
+      (value * 100).toFixed(value < 0.01 ? 4 : 2).replace(/0+$/, "").replace(/\.$/, "") + "%";
+    const showDistribution = profile => {
+      const sampling = profile.category_sampling;
+      const children = [el("h3", {}, "类别抽样概率")];
+      if (sampling) {
+        const rows = sampling.categories.map(({category, weight, probability, display_name_count, target_count}) =>
+          el("tr", {}, el("th", {scope:"row"}, category), el("td", {}, String(weight)),
+            el("td", {}, String(display_name_count)), el("td", {}, String(target_count)),
+            el("td", {class:"profile-probability"},
+              el("progress", {value:probability, max:1, "aria-label":category + "抽样概率"}),
+              el("span", {}, percent(probability)))));
+        children.push(el("p", {class:"config-intro"}, "单次默认算子抽样的理论概率，不是每张图出现的概率。有效权重合计：" + sampling.total_weight),
+          table(["类别", "权重", "有效逻辑名", "有效 ATen 入口", "类别概率"], rows));
+        children.push(...sampling.categories.filter(row => row.display_name_count).map(category => {
+          const details = el("details", {}, el("summary", {}, category.category + " · " + category.display_name_count + " 个逻辑名"));
+          details.addEventListener("toggle", () => {
+            if (!details.open || details.dataset.loaded) return;
+            details.dataset.loaded = "true";
+            const probability = category.probability / category.display_name_count;
+            details.append(table(["逻辑算子名", "逻辑名概率", "ATen 入口", "每个入口概率"], category.operators.map(op =>
+              el("tr", {}, el("th", {scope:"row"}, op.display_name), el("td", {}, percent(probability)),
+                el("td", {}, el("ul", {class:"profile-targets mono"}, op.targets.map(target => el("li", {}, target)))),
+                el("td", {}, percent(probability / op.targets.length))))));
+          });
+          return details;
+        }));
+      } else {
+        children.push(el("p", {class:"config-intro"}, "此版本不使用加权 A/B 抽样，不显示类别概率。"));
+      }
+      children.push(el("details", {}, el("summary", {}, "Dtype 权重"),
+        el("p", {class:"config-intro"}, "实际概率按各算子的合法 dtype 候选重新归一化。"),
+        table(["Dtype", "权重"], Object.entries(profile.dtype_weights || {}).map(([dtype, weight]) =>
+          el("tr", {}, el("th", {scope:"row"}, dtype), el("td", {}, String(weight)))))),
+        el("details", {}, el("summary", {}, "排除算子（" + (profile.excluded_targets || []).length + "）"),
+          (profile.excluded_targets || []).length ? el("ul", {class:"profile-targets mono"}, profile.excluded_targets.map(target => el("li", {}, target))) : el("p", {}, "无")));
+      if (profile.configuration) children.push(el("details", {}, el("summary", {}, "查看 " + profile.profile_code + ".json（只读）"),
+        el("pre", {class:"profile-config-source"}, JSON.stringify(profile.configuration, null, 2))));
+      distribution.replaceChildren(...children);
+    };
     const preview = () => profiles.find(item => item.profile_code === select.value);
     const save = el("button", {class:"primary", onclick: async () => {
       const profile = preview();
@@ -372,23 +415,20 @@ async function taskConfigurationPanel() {
       const profile = preview();
       active.textContent = selected;
       save.disabled = !admin || saving || !profile?.production_enabled || profile.profile_code === selected;
-      if (!profile) { summary.replaceChildren(el("div", {class:"muted"}, "没有可用 profile")); return; }
+      if (!profile) { summary.replaceChildren(el("div", {class:"muted"}, "没有可用 profile")); distribution.replaceChildren(); return; }
       const digest = String(profile.profile_digest || "");
       summary.replaceChildren(
         el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Profile"), el("span", {}, profile.profile_id + " · code " + profile.profile_code + " · version " + profile.profile_version)),
         el("div", {class:"config-field"}, el("span", {class:"config-label"}, "生产状态"), el("span", {}, profile.production_enabled ? "可用于生产 Fuzz" : "仅供查看，暂不可用于生产 Fuzz")),
         el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Catalog"), el("span", {}, profile.catalog_version + " · " + profile.target_count + " targets")),
         el("div", {class:"config-field"}, el("span", {class:"config-label"}, "最小客户端版本"), el("span", {}, profile.min_client_version || "—")),
-        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Digest"), el("span", {class:"mono"}, digest.slice(0, 20) + (digest.length > 20 ? "…" : ""))),
-        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Category 权重（只读）"), el("span", {class:"small"}, pairs(profile.category_weights))),
-        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Category target 数量（只读）"), el("span", {class:"small"}, pairs(profile.category_counts))),
-        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Dtype 权重（只读）"), el("span", {class:"small"}, pairs(profile.dtype_weights))),
-        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "排除算子（只读）"), el("span", {class:"small"}, (profile.excluded_targets || []).join(" · ") || "无"))
+        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Digest"), el("span", {class:"mono"}, digest.slice(0, 20) + (digest.length > 20 ? "…" : "")))
       );
+      showDistribution(profile);
     };
     select.addEventListener("change", () => { notice.textContent = ""; render(); }); render();
     body.append(el("div", {class:"config-field"}, el("span", {class:"config-label"}, "当前统一 Profile"), active),
-      el("label", {class:"config-field"}, el("span", {class:"config-label"}, "查看 Profile 版本"), el("span", {class:"config-help"}, "切换预览不会修改当前配置；保存只影响新启动的 Fuzz 任务。"), select), summary);
+      el("label", {class:"config-field"}, el("span", {class:"config-label"}, "查看 Profile 版本"), el("span", {class:"config-help"}, "切换预览不会修改当前配置；保存只影响新启动的 Fuzz 任务。"), select), summary, distribution);
     if (admin) actions.append(save);
   } catch (err) { notice.textContent = err.message; }
   actions.append(notice);
