@@ -349,9 +349,12 @@ async function taskConfigurationPanel() {
     const [current, catalog] = await Promise.all([api("/api/config/profile"), api("/api/config/profiles")]);
     const profiles = catalog.profiles || [];
     const admin = isAdmin();
-    let selected = current.profile_code || "000", saving = false;
+    let selected = current.profile_code, saving = false;
+    if (!selected || !profiles.some(profile => profile.profile_code === selected)) {
+      throw new Error("服务端未返回有效的当前 Fuzz Profile");
+    }
     const select = el("select", {}, ...profiles.map(profile => el("option", {value: profile.profile_code}, profile.profile_code + " · " + profile.profile_id + " v" + profile.profile_version + (profile.production_enabled ? "" : " · 仅预览"))));
-    select.value = profiles.some(profile => profile.profile_code === selected) ? selected : (profiles[0]?.profile_code || "000");
+    select.value = selected;
     const active = el("strong", {});
     const summary = el("div", {class:"config-grid"});
     const distribution = el("div", {class:"profile-distribution"});

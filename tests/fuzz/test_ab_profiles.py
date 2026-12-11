@@ -119,3 +119,22 @@ def test_legacy_27_character_seed_is_read_only_compatible():
     restored = ABSeed.parse(token)
     assert restored.profile_code == '000'
     assert len(token) == 27
+
+
+def test_seed_uses_the_catalog_pinned_by_its_profile(monkeypatch):
+    from autofusex.workloads.fuzz.nnsmith import operator_metadata as catalog
+    from autofusex.workloads.fuzz.nnsmith.v3 import profiles
+
+    # Use a small new catalog snapshot without changing the current catalog.
+    included, excluded = 'aten.relu.default', 'aten.add.Tensor'
+    future = replace(get_profile('001'), code='002', catalog_version=3)
+    monkeypatch.setattr(catalog, 'VERSIONS', {**catalog.VERSIONS, 3: (CURRENT_BY_TARGET[included],)})
+    monkeypatch.setattr(profiles, 'PROFILES', {**PROFILES, future.code: future})
+
+    for targets in ([], [included]):
+        seed = ABSeed.create(7, profile_code=future.code, targets=targets)
+        assert json.loads(seed.payload)['catalog'] == 3
+        assert ABSeed.parse(str(seed)) == seed
+    with pytest.raises(ValueError, match='invalid target selection'):
+        ABSeed.create(7, profile_code=future.code, targets=[excluded])
+    assert ABSeed.create(7, profile_code='001', targets=[excluded])

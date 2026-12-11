@@ -22,13 +22,13 @@ const profiles = [
   {profile_code:'001', profile_id:'ab-common', production_enabled:false, configuration:{category_weights:{'MatMul(1)':18}}, category_sampling:{total_weight:36,categories:[{category:'MatMul',weight:18,probability:.5,display_name_count:1,target_count:2,operators:[{display_name:'mm',targets:['aten.mm.default','aten.mm.dtype']}]}]}},
   {profile_code:'002', profile_id:'future', production_enabled:true},
 ];
-let admin = true;
+let admin = true, selectedCode = '000';
 const isAdmin = () => admin;
 const writes = [];
 const api = async (path, request) => {
   if (request) writes.push(request.body.profile_code);
   if (path.endsWith('/profiles')) return {profiles};
-  return {profile_code:'000'};
+  return {profile_code:selectedCode};
 };
 const nodes = root => [root, ...(root.children || []).flatMap(nodes)];
 const find = (root, tag) => nodes(root).find(x => x?.tag === tag);
@@ -63,6 +63,15 @@ assert(nodes(panel).some(x => typeof x === 'string' && x.includes('MatMul(1)')))
   preview.value = '001'; preview.change();
   assert(nodes(reader).includes('50%'));
   assert.equal(find(reader, 'button'), undefined);
+  selectedCode = '002';
+  const nonLegacy = await taskConfigurationPanel();
+  assert.equal(find(nonLegacy, 'select').value, '002');
+  assert.equal(find(nonLegacy, 'strong').textContent, '002');
+  for (selectedCode of [undefined, 'ZZZ']) {
+    const invalid = await taskConfigurationPanel();
+    assert.equal(find(invalid, 'select'), undefined);
+    assert(nodes(invalid).some(x => x?.textContent === '服务端未返回有效的当前 Fuzz Profile'));
+  }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 '''
     result = subprocess.run([node, '-e', script], capture_output=True, text=True)
