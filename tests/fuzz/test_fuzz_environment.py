@@ -91,3 +91,14 @@ def test_fleet_autofuse_version_uses_latest_component_mtime(monkeypatch):
            'codegen_binary_mtime': 1799003600}
     assert environment.backend_versions(env)['autofuse'].startswith('9.2.0+')
     assert seen == [1799003600 + 8 * 3600]
+
+
+def test_lightweight_version_collection_does_not_scan_torch_or_triton(tmp_path, monkeypatch):
+    import autofusex.execution.environment as environment
+    monkeypatch.setattr(environment.importlib.util, 'find_spec', lambda name: None)
+    monkeypatch.setattr(environment, '_file_digest',
+                        lambda *args: pytest.fail('version inventory must not hash torch/triton files'))
+    result = environment.collect_versions(tmp_path)
+    assert result['python']
+    assert 'torch_npu_build' not in result
+    assert 'triton_build' not in result

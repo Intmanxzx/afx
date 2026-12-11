@@ -49,5 +49,5 @@ def replace_local(store, value):
             raise ValueError('environment_in_use: client upgrade is in progress')
         with store.connect() as db:
             db.execute("INSERT OR REPLACE INTO environments VALUES ('local','local',?,'ready')", (canonical(manifest),))
-            db.execute("DELETE FROM metadata WHERE key='execution_facts'")
+            db.execute("DELETE FROM metadata WHERE key IN ('execution_facts','environment_versions')")
     return manifest

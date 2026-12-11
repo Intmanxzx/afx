@@ -42,6 +42,7 @@ EXIT_UNAVAILABLE = 3
 def _common(parent: argparse.ArgumentParser) -> None:
     parent.add_argument("--data-dir", metavar="DIR", help="client data directory")
     parent.add_argument("--json", action="store_true", help="emit the stable JSON envelope (default)")
+    parent.add_argument("--format", action="store_true", help="pretty-print JSON output")
     parent.add_argument("--timeout", type=float, default=300.0, help="wait timeout in seconds (default: 300)")
     parent.add_argument("--request-key", help="idempotency key; reuse only with the same payload")
 
@@ -332,6 +333,22 @@ def _run(args):
     raise ValueError(f"unsupported command: {group} {action}")
 
 
+
+def _extract_format(argv):
+    """Accept --format anywhere before a literal ``--`` separator."""
+    values = []
+    pretty = False
+    for index, value in enumerate(argv):
+        if value == '--':
+            values.extend(argv[index:])
+            break
+        if value == '--format':
+            pretty = True
+        else:
+            values.append(value)
+    return values, pretty
+
+
 def _exit_for_result(result):
     if isinstance(result, dict) and result.get("state") in {"failed", "needs_attention", "cancelled", "interrupted", "stopped"}:
         return EXIT_OPERATION_FAILED
@@ -339,12 +356,21 @@ def _exit_for_result(result):
 
 
 def main(argv=None, *, public_daemon=False):
-    args = _build_parser(public_daemon=public_daemon).parse_args(argv)
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    raw_argv, pretty = _extract_format(raw_argv)
+    args = _build_parser(public_daemon=public_daemon).parse_args(raw_argv)
+    if pretty:
+        args.format = True
     try:
         result = _run(args)
-        print(canonical(dict(schema_version=1, ok=True, data=result)))
+        value = dict(schema_version=1, ok=True, data=result)
+        print(json.dumps(value, indent=2, ensure_ascii=False)
+              if getattr(args, "format", False) else canonical(value))
         return _exit_for_result(result)
     except (ValueError, TypeError, OSError, LookupError, PermissionError, TimeoutError, RuntimeError, sqlite3.Error) as exc:
         code = EXIT_UNAVAILABLE if isinstance(exc, OSError) and not isinstance(exc, TimeoutError) else EXIT_USAGE
-        print(canonical(dict(schema_version=1, ok=False, error={"code": type(exc).__name__, "message": str(exc)[:400]})))
+        value = dict(schema_version=1, ok=False,
+                     error={"code": type(exc).__name__, "message": str(exc)[:400]})
+        print(json.dumps(value, indent=2, ensure_ascii=False)
+              if getattr(args, "format", False) else canonical(value))
         return code

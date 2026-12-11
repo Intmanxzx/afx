@@ -55,8 +55,15 @@ def parser():
     root = argparse.ArgumentParser(prog="afx", description="AutofuseX client")
     root.add_argument("-v", "--version", action="version", version=f"%(prog)s {release}")
     root.add_argument("--data-dir", dest="data_dir")
+    root.add_argument("--format", action="store_true", help="pretty-print JSON output")
+
+    def format_option(parent):
+        parent.add_argument("--format", action="store_true", default=argparse.SUPPRESS,
+                            help="pretty-print JSON output")
+
     sub = root.add_subparsers(dest="command", required=True)
     init = sub.add_parser("init", help="initialize local or managed client")
+    format_option(init)
     init.add_argument("--endpoint", default="https://autofuse.online")
     init.add_argument("--token", default=None)
     init.add_argument("--local", action="store_true")
@@ -64,14 +71,17 @@ def parser():
     for name in ("start", "status", "stop", "restart"):
         child = sub.add_parser(name, help={"start": "start the configured client", "status": "show client status",
                                    "stop": "stop the client", "restart": "restart after environment/package changes"}[name])
+        format_option(child)
 
         if name in {'start','restart'}:
             child.add_argument('--dump', action='store_true', default=None, help='enable compiler debug dumps for this session (default: off)')
 
     cfg = sub.add_parser("config")
+    format_option(cfg)
     cfg.add_argument("action", choices=("show", "edit", "reset", "validate", "export"), nargs="?", default="show")
     cfg.add_argument("file", nargs="?")
     replay = sub.add_parser("replay")
+    format_option(replay)
     replay.add_argument("seeds", nargs="*")
     replay.add_argument('--dump', action='store_true', help='enable compiler debug dumps for this replay (default: off)')
     from autofusex.execution.backends import BACKEND_NAMES
@@ -85,8 +95,10 @@ def parser():
     replay.add_argument('--timeout', type=float, default=120)
     replay.add_argument('--request-id', help='query an existing request instead of submitting seeds')
     env = sub.add_parser("env")
+    format_option(env)
     env.add_argument("action", choices=("list", "status", "inspect", "versions", "prepare", "apply", "replace-local"))
     env.add_argument("value", nargs="?")
+    env.add_argument("--refresh", action="store_true", help="rerun environment probes instead of reading the cached inventory")
     return root
 
 
@@ -98,9 +110,8 @@ def _run(args):
     if args.command == "env" and args.action == "versions":
         if args.value is not None:
             raise ValueError("env versions takes no positional arguments")
-        from autofusex.client.platform_transport import installed_packages
-        from autofusex.execution.environment import collect
-        return installed_packages(collect(args.data_dir))
+        from autofusex.client.environment_versions import inventory
+        return inventory(args.data_dir, refresh_cache=args.refresh)
 
     home = _home(args)
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -196,25 +207,32 @@ def _run(args):
     if args.command == "start":
         if not (home / "client.json").exists():
             raise ValueError("run afx init first")
-        result = _legacy(["daemon", "start", "--data-dir", str(home)])
         client_path = home / "client.json"
         client = json.loads(client_path.read_text())
-        from autofusex.client.daemon import request
         if client['mode'] == 'managed':
             from autofusex.client.platform_transport import API
             from autofusex.client.artifacts import atomic
             effective = API(client['endpoint'], client['token']).call('GET','/api/config/me')
             config = effective['config']
             atomic(home/'task.json', config)
+        # Probe once per start generation, before the daemon can claim retests.
+        from autofusex.client.environment_versions import refresh
+        refresh(home)
+        _legacy(["daemon", "start", "--data-dir", str(home)])
+        from autofusex.client.daemon import request
         return request(home, {"action": "start_session", "dump": args.dump})
     if args.command == "status":
         result = _legacy(["daemon", "status", "--data-dir", str(home)])
         client = json.loads((home / "client.json").read_text()) if (home / "client.json").exists() else {}
-        from autofusex.execution.environment import collect
-        env = collect(home)
+        from autofusex.client.environment_versions import inventory
+        snapshot = inventory(home)
+        env = snapshot.get("environment") or {}
         result["environment"] = {"cann_version": env.get("cann"),
                                      "pyautofuse_sha256": env.get("autofuse_binary"),
-                                     "autofuse_path": _autofuse_path()}
+                                     "autofuse_path": _autofuse_path(),
+                                     "components": snapshot.get("components", {}),
+                                     "probed_at": snapshot.get("probed_at"),
+                                     "cached": snapshot.get("cached", False)}
         result["platform_client"] = client.get("platform", {})
         marker = home / "platform-client.json"
         if marker.exists():
@@ -274,10 +292,22 @@ def main(argv=None):
         args = parser().parse_args(argv)
         result = _run(args)
         if args.command == 'config' and args.action == 'export':
-            print(canonical(result))
+            value = result
+        elif args.command == 'env' and args.action == 'versions':
+            value = {"schema_version": 1, "ok": True, "data": result["backends"],
+                     "components": result["components"], "probed_at": result["probed_at"],
+                     "cached": result.get("cached", False),
+                     "probe_duration_ms": result.get("probe_duration_ms")}
         else:
-            print(canonical({"schema_version": 1, "ok": True, "data": result}))
+            value = {"schema_version": 1, "ok": True, "data": result}
+        text = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        if args.format:
+            text = json.dumps(value, indent=2, ensure_ascii=False)
+        print(text)
         return 0
     except Exception as exc:
-        print(canonical({"schema_version": 1, "ok": False, "error": {"code": type(exc).__name__, "message": str(exc)[:400]}}))
+        value = {"schema_version": 1, "ok": False,
+                 "error": {"code": type(exc).__name__, "message": str(exc)[:400]}}
+        print(json.dumps(value, indent=2, ensure_ascii=False) if 'args' in locals() and args.format
+              else canonical(value))
         return 2

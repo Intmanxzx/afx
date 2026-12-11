@@ -15,6 +15,8 @@ afx task submit --help
 
 客户端数据目录由 `AUTOFUSEX_HOME` 或对应命令的 `--data-dir DIR` 指定。它不是所有命令通用的根参数：日常客户端命令和 `case` 支持放在命令末尾；任务管理参数放在具体动作后；服务端使用 `afx server --data DIR ...`。
 
+所有命令都接受全局 `--format`（可放在命令前或命令后），用于把原本单行输出的 JSON 信封缩进为易读格式。由外层脚本处理 JSON 时不要加该参数；`--` 之后传给模型脚本的参数不会被当成 AFX 的 `--format`。
+
 ## 顶层命令导航
 
 | 命令 | 用途 |
@@ -60,16 +62,18 @@ afx task submit --help
 | `afx replay <SEED> [SEED ...] [--dump]` | 批量定向复测指定 seed |
 | `afx env list` | 列出本地托管环境 |
 | `afx env inspect` | 检测 Python、架构和已安装环境 |
-| `afx env versions` | 查询当前运行环境可用于平台复测的后端包身份 |
+| `afx env versions [--refresh]` | 查看组件版本、可用状态和平台复测后端身份；默认读取启动缓存 |
 | `afx env status [ENVIRONMENT_ID]` | 查看指定环境；省略时为 `local` |
 | `afx env prepare <FILE>` | 根据环境规格创建安装计划；`-` 从 stdin 读取 |
 | `afx env apply <PLAN_ID>` | 执行安装计划 |
 
 以上命令支持 `--data-dir DIR`。平台模式的 `config` 通过中心读取和更新配置，本地模式使用本地配置。
 
-加载目标 Python 和 CANN 环境后运行 `afx env versions`。该命令无需初始化客户端或启动 daemon。标准输出为一条 JSON，成功时 `schema_version` 为 `1`、`ok` 为 `true`，`data` 按后端名映射到 `{version, sha256}`。脚本可从 `data["af-mlir"]` 读取用于 issue 验证或回归任务的包身份。不可用的后端会从 `data` 中省略，全部不可用时返回空对象。查询失败时返回 `ok: false` 和 `error`，退出码为 2。
+加载目标 Python 和 CANN 环境后运行 `afx env versions`。该命令无需初始化客户端或启动 daemon。第一次探测会检查各组件是否可导入、NPU/Triton 是否可用，并把结果写入客户端数据目录；后续查询直接读取缓存。`afx start` 和 `afx restart` 会重新探测一次，因此更新 torch-npu、triton-ascend 或 graph-autofusion 后应重启客户端。显式要求重新探测时加 `--refresh`。
 
-`af-legacy` 和 `af-mlir` 使用相同的版本和 SHA256。将 `pyautofuse.so` 和 `libaihac_codegen.so` 的 SHA256 十六进制字符串按此顺序拼接，再计算一次 SHA256。缺少任一库的指纹时，两个后端均会省略。
+标准输出为一条 JSON。`components` 提供 Python、torch、torch-npu、triton-ascend、CANN、graph-autofusion 和 AFX 的 `{version, usable, sha256, reason}`；包版本直接读取 Python distribution metadata。`data` 按后端名映射到平台复测使用的 `{version, sha256}`，不可用后端会省略。`probed_at`、`cached` 和 `probe_duration_ms` 说明缓存来源；需要人类可读格式时追加 `--format`。
+
+`af-legacy` 和 `af-mlir` 使用相同的版本和 SHA256。Graph-autofusion 没有可靠的 distribution 版本时，身份来自实际的 `pyautofuse.so` 和 `libaihac_codegen.so`：将两个文件的 SHA256 十六进制字符串按此顺序拼接，再计算一次 SHA256。缺少任一库的指纹时，两个后端均会省略。
 
 ```sh
 afx init --device npu:0 --device npu:1
@@ -77,6 +81,7 @@ afx config validate task.yaml
 afx config edit task.yaml
 afx start
 afx status
+afx env versions --format
 ```
 
 ## 托管任务与异步操作
