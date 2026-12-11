@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sqlite3
 import sys
@@ -551,6 +552,7 @@ def build_parser() -> argparse.ArgumentParser:
 def root_help():
     parser = argparse.ArgumentParser(prog='afx', description='AFX unified testing platform')
     parser.add_argument('-v', '--version', action='store_true', help='show installed version')
+    parser.add_argument('--format', action='store_true', help='pretty-print JSON output')
     sub = parser.add_subparsers(title='commands')
     for name, help_text in (
         ('init', 'initialize a local or managed client'), ('start', 'start testing'),
@@ -571,8 +573,55 @@ def root_help():
     return parser
 
 
+def _extract_format(argv):
+    """Accept --format before or after the command without forwarding it.
+
+    Everything after ``--`` belongs to a wrapped model script and is left
+    untouched.
+    """
+    values = []
+    pretty = False
+    wrapped = False
+    for value in argv:
+        if value == '--' and not wrapped:
+            wrapped = True
+            values.append(value)
+        elif value == '--format' and not wrapped:
+            pretty = True
+        else:
+            values.append(value)
+    return values, pretty
+
+
+def _format_json_output(text):
+    """Pretty-print a complete JSON response; preserve non-JSON command output."""
+    stripped = text.strip()
+    if not stripped:
+        return text
+    try:
+        value = json.loads(stripped)
+    except (TypeError, ValueError):
+        return text
+    return json.dumps(value, indent=2, ensure_ascii=False) + "\n"
+
+
 def main(argv: list[str] | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
+    raw_argv, pretty = _extract_format(raw_argv)
+    if pretty:
+        import contextlib
+        import io
+        output = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(output):
+                code = _main(raw_argv)
+        finally:
+            sys.stdout.write(_format_json_output(output.getvalue()))
+        return code
+    return _main(raw_argv)
+
+
+def _main(raw_argv: list[str]) -> int:
     if not raw_argv or raw_argv in (["-h"], ["--help"]):
         root_help().print_help()
         return 0

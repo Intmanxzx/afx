@@ -105,8 +105,18 @@ def synchronize(manager, client):
     # Use the same deterministic identity as the standalone platform client.
     # The old daemon path generated a random UUID, so `afx start` and
     # `afx sync run` on the same host appeared as two clients.
-    from autofusex.execution.environment import collect, backend_versions
-    env = collect(store.home)
+    from autofusex.execution.environment import backend_versions
+    from autofusex.client.environment_versions import inventory
+    snapshot = inventory(store.home)
+    env = snapshot.get('environment') or {}
+    # The cached inventory intentionally contains only lightweight facts. Keep
+    # the full collector as the compatibility fallback for installations whose
+    # identity/config is not available through the managed cache.
+    if not env.get('installation_id'):
+        from autofusex.execution.environment import collect
+        fallback = collect(store.home)
+        if fallback:
+            env = {**env, **fallback}
     home = str(store.home.resolve())
     identity = env.get('installation_id')
     if not identity:
