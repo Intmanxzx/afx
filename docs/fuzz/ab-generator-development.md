@@ -1586,3 +1586,39 @@ produce nonnegative lengths whose sum is the extent; repeated or endpoint
 cuts produce empty sections. The first fixed-length split of a B graph keeps
 a non-split axis available even if other overloads are eligible. Copy overloads
 allocate their parts; ordinary split overloads expose views.
+
+## Managed staged generation: opt-in
+
+- The default remains **000**, which still generates E/F. An administrator
+  must explicitly select **001** to generate compact A/B. Resuming an A/B
+  campaign reuses its saved protocol and checks the saved profile digest.
+- A/B uses the profile catalog and weights and the compact seed's frozen
+  sampling defaults. E/F sampling overrides do not apply. Task shape mode
+  still chooses A or B. Managed replay uses the existing afx replay command
+  for compact A/B and E/F; extended seeds remain local diagnostics.
+- Clients must advertise staged A/B capability in addition to seed codec
+  support and pass the profile/version checks. The execution extra uses the
+  published nnsmith-autofusex 0.1.2.post2 stateful runtime. The original E/F
+  wire fingerprint is unchanged: five static and five dynamic E/F cases had
+  identical serialized specs and workload IDs under post1 and post2.
+- The staged adapter compares nested scalars, dense tensor outputs, post-call
+  input state and alias topology. Sparse/quantized artifacts and cross-device
+  random or explicit device-placement semantics are not yet supported.
+
+### Pruning smoke test (2026-12-11)
+
+Real af-mlir execution on npussh mlir, npu:1, Torch 2.10.0+cpu and
+Torch NPU 2.10.0.post8.dev20261201, one compile thread, fresh per-case cache:
+12 seeds per snapshot (entropy 0–11, alternating static and dynamic).
+This ran in an isolated scratch directory; no results were uploaded to AFX.
+
+| Profile 001 snapshot | Eligible ATen targets | Reached AF codegen | Passed CPU comparison | No AF coverage | Elapsed |
+|---|---:|---:|---:|---:|---:|
+| Before pruning | 852 | 4/12 | 1/12 | 3/12 | 27.06 s |
+| After pruning | 770 | 7/12 | 4/12 | 2/12 | 51.62 s |
+
+The pruned snapshot reached AF and passed more often, but did not increase AF
+candidates per unit time (532 vs. 488 per hour when extrapolated). This is a
+smoke test, not a throughput estimate: the groups ran sequentially and are
+small. A report-size rejection in the baseline is included in its elapsed
+budget and did not count as an AF candidate.

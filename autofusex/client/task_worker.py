@@ -55,10 +55,18 @@ def main(path):
         else:
             from dataclasses import asdict
             # Legacy sampling controls apply only to E/F generation.
-            sampling = None if profile_code != DEFAULT_PRODUCTION_PROFILE_CODE else SamplingConfig.profile(generation.get('tensor_scale','default'),
-                    **{k:generation[k] for k in ('dim_min','dim_max','dim_dist_mode','value_dist_mode','dtype_mode','dynamic_variants','method') if k in generation},max_nodes=generation.get('max_nodes'),
-                    max_elem_per_tensor=generation.get('max_elements_per_tensor'),timeout_seconds=int(quantity(generation['timeout'])) if generation.get('timeout') else None)
-            campaign=(configs,evaluation,spec['termination'].get('max_cases'),ex['devices'] if any(c.backend!='cpu' for c in configs) else [],generation.get('exclude_ops',[]),asdict(sampling) if sampling else None,generation.get('ops',[]),None,generation.get('shape_mode','mixed'),profile_code)
+            sampling = None
+            if profile_code == DEFAULT_PRODUCTION_PROFILE_CODE:
+                sampling = asdict(SamplingConfig.profile(
+                    generation.get('tensor_scale', 'default'),
+                    **{k: generation[k] for k in ('dim_min', 'dim_max', 'dim_dist_mode', 'value_dist_mode',
+                                                   'dtype_mode', 'dynamic_variants', 'method') if k in generation},
+                    max_nodes=generation.get('max_nodes'), max_elem_per_tensor=generation.get('max_elements_per_tensor'),
+                    timeout_seconds=int(quantity(generation['timeout'])) if generation.get('timeout') else None))
+            campaign = (configs, evaluation, spec['termination'].get('max_cases'),
+                        ex['devices'] if any(c.backend != 'cpu' for c in configs) else [],
+                        generation.get('exclude_ops', []), sampling, generation.get('ops', []), None,
+                        generation.get('shape_mode', 'mixed'), profile_code)
         if prepared.get('resume_queue'):
             tasks=[]; campaign=None
         atomic(state,dict(state='running'))
