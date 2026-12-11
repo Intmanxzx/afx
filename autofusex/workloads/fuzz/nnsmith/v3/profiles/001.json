@@ -2,7 +2,7 @@
   "profile_code": "001",
   "profile_id": "ab-all-vv-001",
   "profile_version": 1,
-  "min_client_version": "0.14.0",
+  "min_client_version": "0.14.1",
   "catalog_version": 2,
   "production_enabled": true,
   "category_weights": {

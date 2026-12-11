@@ -6,7 +6,7 @@ def test_resumed_worker_records_installed_wheel_version(tmp_path, monkeypatch):
     from autofusex.client.task_worker import main
     from autofusex.contracts.profile import metadata
 
-    version = '0.14.0+git.abc'
+    version = '0.14.1+git.abc'
     monkeypatch.setattr(metadata, 'version', lambda package: version)
     prepared = tmp_path / 'prepared.json'
     prepared.write_text(json.dumps({'directory': str(tmp_path), 'resume_queue': True,

@@ -86,7 +86,7 @@ def classify_seed(token: str) -> SeedRequirement:
 
 def meets_minimum_client_version(actual, minimum):
     def release(value):
-        # Published releases and local test wheels (e.g. 0.14.0+git.abc).
+        # Published releases and local test wheels (e.g. 0.14.1+git.abc).
         if not isinstance(value, str) or not re.fullmatch(r'[0-9]+(?:\.[0-9]+){2}(?:\+[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)*)?', value):
             return None
         return tuple(int(part) for part in value.split('+', 1)[0].split('.'))

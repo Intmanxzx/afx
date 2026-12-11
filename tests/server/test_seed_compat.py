@@ -23,8 +23,9 @@ def test_profile_and_minimum_version_are_checked():
     assert error['code'] == 'unsupported_seed_profile'
 
 
-@pytest.mark.parametrize(('version', 'compatible'), [('0.13.10', False), ('0.14.0', True),
-                                                    ('0.14.0+git.abc', True), ('0.14.0rc1', False)])
+@pytest.mark.parametrize(('version', 'compatible'), [('0.13.10', False), ('0.14.0', False),
+                                                    ('0.14.1', True), ('0.14.1+git.abc', True),
+                                                    ('0.14.1rc1', False)])
 def test_current_client_advertises_the_registered_profile_digest(monkeypatch, version, compatible):
     from autofusex.contracts.profile import metadata
     monkeypatch.setattr(metadata, 'version', lambda package: version)
