@@ -300,41 +300,60 @@ async function settingsPanel(mode = "platform", selectTab = (tab,job) => go("ops
 }
 
 async function taskConfigurationPanel() {
+  const actions = el("div", {class:"config-actions config-actions-top"});
+  const body = el("div", {}), notice = el("div", {role:"status"});
   const panel = el("section", {class:"panel config-panel"},
     el("h2", {}, "Fuzz Profile 配置"),
+    actions,
     el("p", {class:"config-intro"}, "所有新 Fuzz 任务统一使用管理员选择的 profile。profile 内容由客户端内置并通过 digest 固定；页面只允许选择版本和查看信息，不允许编辑采样规则。"));
-  const body = el("div", {}), notice = el("div", {role:"status"});
   try {
     const [current, catalog] = await Promise.all([api("/api/config/profile"), api("/api/config/profiles")]);
     const profiles = catalog.profiles || [];
-    const selected = current.profile_code || "000";
-    const select = el("select", {}, ...profiles.map(profile => el("option", {value: profile.profile_code, disabled: !profile.production_enabled}, profile.profile_code + " · " + profile.profile_id + " v" + profile.profile_version + (profile.production_enabled ? "" : " · 暂不可用于生产 Fuzz"))));
+    const admin = isAdmin();
+    let selected = current.profile_code || "000", saving = false;
+    const select = el("select", {}, ...profiles.map(profile => el("option", {value: profile.profile_code}, profile.profile_code + " · " + profile.profile_id + " v" + profile.profile_version + (profile.production_enabled ? "" : " · 仅预览"))));
     select.value = profiles.some(profile => profile.profile_code === selected) ? selected : (profiles[0]?.profile_code || "000");
-    select.disabled = !isAdmin();
+    const active = el("strong", {});
     const summary = el("div", {class:"config-grid"});
     const pairs = object => Object.entries(object || {}).map(([key, value]) => key + ": " + value).join(" · " ) || "—";
+    const preview = () => profiles.find(item => item.profile_code === select.value);
+    const save = el("button", {class:"primary", onclick: async () => {
+      const profile = preview();
+      if (!admin || saving || !profile?.production_enabled || profile.profile_code === selected) return;
+      const code = profile.profile_code;
+      saving = true; render();
+      try {
+        await api("/api/config/profile", {method:"POST", body:{profile_code: code}});
+        selected = code;
+        notice.textContent = "已保存：新启动的 Fuzz 任务将使用 profile " + code;
+      } catch (err) { notice.textContent = err.message; }
+      finally { saving = false; render(); }
+    }}, "设为当前 Profile");
     const render = () => {
-      const profile = profiles.find(item => item.profile_code === select.value);
+      const profile = preview();
+      active.textContent = selected;
+      save.disabled = !admin || saving || !profile?.production_enabled || profile.profile_code === selected;
       if (!profile) { summary.replaceChildren(el("div", {class:"muted"}, "没有可用 profile")); return; }
       const digest = String(profile.profile_digest || "");
       summary.replaceChildren(
         el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Profile"), el("span", {}, profile.profile_id + " · code " + profile.profile_code + " · version " + profile.profile_version)),
+        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "生产状态"), el("span", {}, profile.production_enabled ? "可用于生产 Fuzz" : "仅供查看，暂不可用于生产 Fuzz")),
         el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Catalog"), el("span", {}, profile.catalog_version + " · " + profile.target_count + " targets")),
         el("div", {class:"config-field"}, el("span", {class:"config-label"}, "最小客户端版本"), el("span", {}, profile.min_client_version || "—")),
         el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Digest"), el("span", {class:"mono"}, digest.slice(0, 20) + (digest.length > 20 ? "…" : ""))),
         el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Category 权重（只读）"), el("span", {class:"small"}, pairs(profile.category_weights))),
         el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Category target 数量（只读）"), el("span", {class:"small"}, pairs(profile.category_counts))),
-        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Dtype 权重（只读）"), el("span", {class:"small"}, pairs(profile.dtype_weights)))
+        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Dtype 权重（只读）"), el("span", {class:"small"}, pairs(profile.dtype_weights))),
+        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "排除算子（只读）"), el("span", {class:"small"}, (profile.excluded_targets || []).join(" · ") || "无"))
       );
     };
-    select.addEventListener("change", render); render();
-    body.append(el("label", {class:"config-field"}, el("span", {class:"config-label"}, "当前统一 Profile"), el("span", {class:"config-help"}, isAdmin() ? "修改后对新启动的 Fuzz 任务生效；历史 seed 仍按自身 profile 回放。" : "当前由管理员统一设置。"), select), summary);
-    if (isAdmin()) body.append(el("div", {class:"config-actions"}, el("button", {class:"primary", onclick: async () => {
-      try { await api("/api/config/profile", {method:"POST", body:{profile_code: select.value}}); notice.textContent = "已保存：新启动的 Fuzz 任务将使用 profile " + select.value; }
-      catch (err) { notice.textContent = err.message; }
-    }}, "保存当前 Profile")));
+    select.addEventListener("change", () => { notice.textContent = ""; render(); }); render();
+    body.append(el("div", {class:"config-field"}, el("span", {class:"config-label"}, "当前统一 Profile"), active),
+      el("label", {class:"config-field"}, el("span", {class:"config-label"}, "查看 Profile 版本"), el("span", {class:"config-help"}, "切换预览不会修改当前配置；保存只影响新启动的 Fuzz 任务。"), select), summary);
+    if (admin) actions.append(save);
   } catch (err) { notice.textContent = err.message; }
-  panel.append(body, notice);
+  actions.append(notice);
+  panel.append(body);
   return panel;
 }
 
