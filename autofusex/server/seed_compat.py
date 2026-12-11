@@ -74,11 +74,16 @@ def classify_seed(token: str) -> SeedRequirement:
         return SeedRequirement('AB', 'dynamic' if token[0] == 'B' else 'static', '000', 0)
     raise ValueError('invalid seed format')
 
-def _version(value):
-    try:
-        return tuple(int(part) for part in str(value).split('.'))
-    except (TypeError, ValueError):
-        return ()
+def meets_minimum_client_version(actual, minimum):
+    def release(value):
+        # Published releases and local test wheels (e.g. 0.14.0+git.abc).
+        if not isinstance(value, str) or not re.fullmatch(r'[0-9]+(?:\.[0-9]+){2}(?:\+[a-zA-Z0-9]+(?:[._-][a-zA-Z0-9]+)*)?', value):
+            return None
+        return tuple(int(part) for part in value.split('+', 1)[0].split('.'))
+
+    installed, required = release(actual), release(minimum)
+    return installed is not None and required is not None and installed >= required
+
 
 def check_compatibility(requirement: SeedRequirement, capabilities: dict):
     """Return None when compatible, otherwise a stable error dictionary."""
@@ -110,7 +115,7 @@ def check_compatibility(requirement: SeedRequirement, capabilities: dict):
                     'message': 'client profile digest does not match the seed',
                     'executed': False, 'uploaded': False}
     minimum = capabilities.get('client_version')
-    if requirement.min_client_version and _version(minimum) < _version(requirement.min_client_version):
+    if requirement.min_client_version and not meets_minimum_client_version(minimum, requirement.min_client_version):
         return {'code': 'client_version_too_old', 'required': requirement.min_client_version,
                 'profile_code': requirement.profile_code, 'executed': False, 'uploaded': False,
                 'message': 'client version is too old for this seed profile'}

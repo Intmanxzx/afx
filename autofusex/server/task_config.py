@@ -182,12 +182,8 @@ def for_client(result, capabilities):
                 'unsupported_profile',
                 'client does not support the selected fuzz profile',
                 profile_code=profile_code, required_capability='profile-v1')
-        try:
-            actual = tuple(int(part) for part in (client_version or '').split('.'))
-            required = tuple(int(part) for part in profile.min_client_version.split('.'))
-        except ValueError:
-            actual, required = (), ()
-        if not client_version or actual < required:
+        from autofusex.server.seed_compat import meets_minimum_client_version
+        if not meets_minimum_client_version(client_version, profile.min_client_version):
             raise ProfileCompatibilityError(
                 'client_version_too_old',
                 'client version is too old for the selected fuzz profile',

@@ -69,7 +69,9 @@ def test_profile_config_requires_new_client_capability():
         task_config.for_client(result, 'cleanup-v1,dump-v1')
     with pytest.raises(task_config.ProfileCompatibilityError, match='too old'):
         task_config.for_client(result, 'cleanup-v1,dump-v1,profile-v1,client-version=0.9.0')
-    compatible = task_config.for_client(result, 'cleanup-v1,dump-v1,profile-v1,client-version=0.13.10')
+    from autofusex.workloads.fuzz.nnsmith.v3.profiles import get_profile
+    minimum = get_profile('001').min_client_version
+    compatible = task_config.for_client(result, 'cleanup-v1,dump-v1,profile-v1,client-version=' + minimum)
     assert compatible['config']['workload']['generation']['profile_code'] == '001'
 
 
