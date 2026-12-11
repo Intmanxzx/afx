@@ -1,0 +1,38 @@
+{
+  "profile_code": "001",
+  "profile_id": "ab-common",
+  "profile_version": 1,
+  "min_client_version": "0.10.0",
+  "catalog_version": 2,
+  "production_enabled": false,
+  "category_weights": {
+    "Elementwise": 18,
+    "MatMul": 18,
+    "Reduce": 12,
+    "Norm": 12,
+    "View": 9,
+    "Reshape": 8,
+    "Transpose": 7,
+    "Gather": 6,
+    "Scatter": 4,
+    "Concat": 3,
+    "Split": 3,
+    "Broadcast": 3,
+    "Cast": 3
+  },
+  "excluded_targets": [],
+  "dtype_weights": {
+    "float16": 30,
+    "bfloat16": 25,
+    "float32": 30,
+    "float64": 5,
+    "complex64": 3,
+    "complex128": 1,
+    "uint8": 2,
+    "int8": 2,
+    "int16": 1,
+    "int32": 3,
+    "int64": 3,
+    "bool": 1
+  }
+}
