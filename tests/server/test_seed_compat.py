@@ -51,3 +51,27 @@ def test_capability_payload_is_strict_and_legacy_is_empty():
     assert normalize_capabilities(None)['protocols'] == {'EF': 1}
     with pytest.raises(ValueError):
         normalize_capabilities({'protocols': {'AB': '1'}})
+
+
+@pytest.mark.parametrize('dynamic', [False, True])
+@pytest.mark.parametrize('profile_code', ['000', '001'])
+def test_extended_seeds_use_the_replay_profile(dynamic, profile_code):
+    from autofusex.workloads.fuzz.nnsmith.v3.profiles import get_profile
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+
+    seed = ABSeed.create(7, dynamic=dynamic, profile_code=profile_code, max_attempts=101)
+    profile = get_profile(profile_code)
+    capabilities = {**client_capabilities(), 'client_version': profile.min_client_version}
+    for token in (str(seed), seed.old_short, seed.identity_token):
+        req = classify_seed(token)
+        assert req.shape_mode == ('dynamic' if dynamic else 'static')
+        assert (req.profile_code, req.profile_version, req.profile_digest) == (
+            profile.code, profile.version, profile.digest)
+        assert check_compatibility(req, capabilities) is None
+        assert check_compatibility(req, normalize_capabilities(None))['code'] == 'unsupported_seed_protocol'
+
+
+@pytest.mark.parametrize('token', [None, 'A1-!', 'A0W10', 'A0e30', 'A000' + '0' * 13])
+def test_classifier_rejects_unreplayable_ab_encodings(token):
+    with pytest.raises(ValueError):
+        classify_seed(token)

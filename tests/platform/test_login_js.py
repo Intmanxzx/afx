@@ -23,6 +23,7 @@ const { api, setToken, token } = await import('data:text/javascript;base64,' + s
 const submissions = [];
 globalThis.fetch = async (path, { headers }) => {
   assert.equal(path, '/api/me');
+  assert.equal(headers['X-AFX-Capabilities'], undefined);
   submissions.push(headers.Authorization);
   const valid = headers.Authorization === 'Bearer afx_account_b';
   const response = valid ? { ok: true, data: { user_id: 'account_b' } }

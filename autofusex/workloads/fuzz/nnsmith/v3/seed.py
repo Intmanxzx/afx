@@ -9,25 +9,32 @@ import hashlib
 import json
 import random
 import re
-from functools import cached_property
+from functools import cached_property, lru_cache
 
 from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
 from .distributions import Distribution
-from autofusex.contracts.profile import PROFILE_CODE_LENGTH, PROFILE_CODE_PATTERN, LEGACY_PROFILE_CODE
+from autofusex.contracts.profile import PROFILE_CODE_PATTERN, LEGACY_PROFILE_CODE
 
 # Explicit selections can contain all 975 overload names (~24 KiB), plus
 # per-operator weights. Old seeds retain their exact encodings and hashes.
 MAX_PAYLOAD_BYTES = 64 * 1024
-PROFILE_DIGITS = PROFILE_CODE_LENGTH
 COMPACT_DIGITS = 13
 LEGACY_COMPACT_DIGITS = 26
 COMPACT_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ'
 COMPACT_LIMIT = 36 ** COMPACT_DIGITS
-PROTOCOLS = {'A': ('ab-v2', False), 'B': ('ab-v2', True)}
+COMPACT_RE = re.compile(rf'[AB](?P<profile>{PROFILE_CODE_PATTERN})(?P<entropy>[0-9A-Z]{{{COMPACT_DIGITS}}})')
+LEGACY_COMPACT_RE = re.compile(rf'[AB][0-9A-Z]{{{LEGACY_COMPACT_DIGITS}}}')
+EXTENSION_RE = re.compile(r'[AB](?:0|1?-)[A-Za-z0-9_-]+')
 
 
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
+
+
+@lru_cache(maxsize=None)
+def _catalog_targets(version):
+    from autofusex.workloads.fuzz.nnsmith.operator_metadata import operators
+    return frozenset(op.target for op in operators(version))
 
 
 @dataclass(frozen=True)
@@ -46,9 +53,9 @@ class ABSeed:
         if canonical(data) != self.payload:
             raise ValueError('noncanonical seed payload')
         required = {'protocol', 'catalog', 'random_seed', 'sampling', 'distributions', 'max_attempts', 'targets'}
-        if not required <= set(data) or set(data) - required - {'profile_code'}:
+        if not isinstance(data, dict) or not required <= set(data) or set(data) - required - {'profile_code'}:
             raise ValueError('invalid seed fields')
-        if type(data['protocol']) is not int or data['protocol'] != 1 or type(data['catalog']) is not int or data['catalog'] != 2:
+        if type(data['protocol']) is not int or data['protocol'] != 1 or type(data['catalog']) is not int:
             raise ValueError('unsupported A/B protocol or catalog')
         from .profiles import get_profile
         profile = get_profile(self.profile_code)
@@ -64,9 +71,10 @@ class ABSeed:
         config = SamplingConfig(**data['sampling'])
         if asdict(config) != data['sampling']:
             raise ValueError('sampling configuration must be complete')
-        from autofusex.workloads.fuzz.nnsmith.operator_metadata import CURRENT_BY_TARGET
         targets = data['targets']
-        if not isinstance(targets, list) or any(not isinstance(t, str) for t in targets) or targets != sorted(set(targets)) or any(t not in CURRENT_BY_TARGET for t in targets):
+        if (not isinstance(targets, list) or any(not isinstance(t, str) for t in targets)
+                or targets != sorted(set(targets))
+                or (targets and not _catalog_targets(profile.catalog_version).issuperset(targets))):
             raise ValueError('invalid target selection')
         if not isinstance(data['distributions'], dict):
             raise ValueError('invalid distributions')
@@ -80,8 +88,8 @@ class ABSeed:
     def create(cls, random_seed, *, dynamic=False, sampling=None,
                distributions=None, max_attempts=100, targets=(), profile_code=LEGACY_PROFILE_CODE):
         from .profiles import get_profile
-        get_profile(str(profile_code))
-        data = dict(protocol=1, catalog=2, random_seed=random_seed,
+        profile = get_profile(str(profile_code))
+        data = dict(protocol=1, catalog=profile.catalog_version, random_seed=random_seed,
                     sampling=asdict(sampling if sampling is not None else SamplingConfig()),
                     distributions={name: policy.to_dict() for name, policy in (distributions or {}).items()},
                     max_attempts=max_attempts, targets=sorted(set(targets)))
@@ -141,24 +149,23 @@ class ABSeed:
     def parse(cls, token):
         if isinstance(token, cls):
             return token
-        pattern = rf'(?:[AB][0-9A-Z]{{{COMPACT_DIGITS + PROFILE_CODE_LENGTH}}}|[AB][0-9A-Z]{{{LEGACY_COMPACT_DIGITS}}}|[AB]0[A-Za-z0-9_-]+|[AB]1?-[A-Za-z0-9_-]+)'
-        if not isinstance(token, str) or len(token) > 3 + (MAX_PAYLOAD_BYTES + 2) // 3 * 4 or not re.fullmatch(pattern, token):
+        if not isinstance(token, str) or len(token) > 3 + (MAX_PAYLOAD_BYTES + 2) // 3 * 4:
             raise ValueError('invalid A/B seed')
-        if len(token) == COMPACT_DIGITS + PROFILE_DIGITS + 1 and token[0] in PROTOCOLS:
-            profile_code = token[1:1 + PROFILE_DIGITS]
-            from .profiles import get_profile
-            get_profile(profile_code)
-            number = int(token[1 + PROFILE_DIGITS:], 36)
+        if match := COMPACT_RE.fullmatch(token):
+            profile_code = match['profile']
+            number = int(match['entropy'], 36)
             if number >= COMPACT_LIMIT:
                 raise ValueError('A/B compact seed overflow')
             result = cls.create(number, dynamic=token[0] == 'B', profile_code=profile_code)
             if str(result) != token:
                 raise ValueError('noncanonical A/B compact encoding')
             return result
-        if len(token) == 27 and token[0] in PROTOCOLS:
+        if LEGACY_COMPACT_RE.fullmatch(token):
             number = int(token[1:], 36)
             result = cls.create(number, dynamic=token[0] == 'B', profile_code=LEGACY_PROFILE_CODE)
             return result
+        if not EXTENSION_RE.fullmatch(token):
+            raise ValueError('invalid A/B seed')
         encoded = token[2:] if token[1] == '0' else token.split('-', 1)[1]
         try:
             raw = base64.b64decode(encoded + '=' * (-len(encoded) % 4), altchars=b'-_', validate=True)
@@ -168,7 +175,11 @@ class ABSeed:
             legacy = token[0] + '1-' + encoded if token[1] != '0' else None
             payload = raw.decode('utf-8')
             data = json.loads(payload)
+            if not isinstance(data, dict):
+                raise ValueError('invalid A/B seed fields')
             profile_code = data.get('profile_code', LEGACY_PROFILE_CODE)
+            if not isinstance(profile_code, str):
+                raise ValueError('invalid A/B profile code')
             result = cls(token[0] == 'B', payload, _legacy_identity=legacy,
                          profile_code=profile_code)
         except (ValueError, TypeError, KeyError, UnicodeError) as exc:
@@ -180,7 +191,7 @@ class ABSeed:
     @staticmethod
     def _is_default(data):
         from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
-        return (data['protocol'] == 1 and data['catalog'] == 2 and
+        return (data['protocol'] == 1 and
                 data['sampling'] == asdict(SamplingConfig()) and
                 data['distributions'] == {} and data['max_attempts'] == 100 and
                 data['targets'] == [])

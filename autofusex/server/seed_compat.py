@@ -6,9 +6,9 @@ handlers can use the same decision and return a structured, non-backend error.
 from dataclasses import dataclass
 import re
 
-_EF = re.compile(r'^[EF][0-9A-Z]{26}$')
-_AB = re.compile(r'^[AB][0-9A-Z]{16}$')
-_AB_LEGACY = re.compile(r'^[AB][0-9A-Z]{26}$')
+from autofusex.contracts.profile import PROFILE_CODE_RE
+from autofusex.workloads.fuzz.contracts import EF_SEED_RE
+
 
 @dataclass(frozen=True)
 class SeedRequirement:
@@ -50,7 +50,7 @@ def normalize_capabilities(value) -> dict:
         raise ValueError('invalid seed protocol capabilities')
     clean_profiles = {}
     for code, info in profiles.items():
-        if not isinstance(code, str) or not re.fullmatch(r'[0-9A-Z]{3}', code) or not isinstance(info, dict):
+        if not isinstance(code, str) or not PROFILE_CODE_RE.fullmatch(code) or not isinstance(info, dict):
             raise ValueError('invalid seed profile capabilities')
         pv, digest = info.get('version'), info.get('digest')
         if not isinstance(pv, int) or pv < 0 or not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
@@ -59,20 +59,30 @@ def normalize_capabilities(value) -> dict:
     return {'client_version': version, 'protocols': dict(protocols), 'profiles': clean_profiles}
 
 def classify_seed(token: str) -> SeedRequirement:
-    if _EF.fullmatch(token or ''):
+    if not isinstance(token, str):
+        raise ValueError('invalid seed format')
+    if EF_SEED_RE.fullmatch(token):
         return SeedRequirement('EF', 'dynamic' if token[0] == 'F' else 'static')
-    if _AB.fullmatch(token or ''):
-        code = token[1:4]
+
+    from autofusex.workloads.fuzz.nnsmith.v3.profiles import get_profile
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed, COMPACT_RE, LEGACY_COMPACT_RE
+    shape_mode = 'dynamic' if token.startswith('B') else 'static'
+    if match := COMPACT_RE.fullmatch(token):
+        # Keep the actionable unknown-profile error for compact seeds.
+        code = match['profile']
         try:
-            from autofusex.workloads.fuzz.nnsmith.v3.profiles import get_profile
-            profile = get_profile(code)
-            return SeedRequirement('AB', 'dynamic' if token[0] == 'B' else 'static', code,
-                                   profile.version, profile.digest, profile.min_client_version)
-        except (ImportError, ValueError):
-            return SeedRequirement('AB', 'dynamic' if token[0] == 'B' else 'static', code, -1)
-    if _AB_LEGACY.fullmatch(token or ''):
-        return SeedRequirement('AB', 'dynamic' if token[0] == 'B' else 'static', '000', 0)
-    raise ValueError('invalid seed format')
+            get_profile(code)
+        except ValueError:
+            return SeedRequirement('AB', shape_mode, code, -1)
+
+    seed = ABSeed.parse(token)
+    profile = get_profile(seed.profile_code)
+    if LEGACY_COMPACT_RE.fullmatch(token):
+        # Legacy compact seeds predate the profile digest handshake.
+        return SeedRequirement('AB', shape_mode, profile.code, profile.version)
+    return SeedRequirement('AB', shape_mode, profile.code,
+                           profile.version, profile.digest, profile.min_client_version)
+
 
 def meets_minimum_client_version(actual, minimum):
     def release(value):

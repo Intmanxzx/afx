@@ -10,6 +10,8 @@ import re
 CONTRACT_VERSION = 1
 RESULT_SCHEMA_VERSION = 2
 SEED_PROTOCOL_VERSION = 1
+EF_SEED_DIGITS = 26
+EF_SEED_RE = re.compile(rf'[EF][0-9A-Z]{{{EF_SEED_DIGITS}}}')
 
 
 from autofusex.contracts.serialization import canonical_json, fingerprint
@@ -52,7 +54,7 @@ class Seed:
             number, digit = divmod(number, 36)
             digits = alphabet[digit] + digits
         prefix = 'F' if self.dynamic else 'E'
-        return prefix + (digits or '0').zfill(26)
+        return prefix + (digits or '0').zfill(EF_SEED_DIGITS)
 
     @classmethod
     def parse(cls, value):
@@ -60,7 +62,7 @@ class Seed:
             return value
         if type(value) is int:
             return cls(value)
-        if isinstance(value, str) and re.fullmatch(r'[EF][0-9A-Z]{26}', value):
+        if isinstance(value, str) and EF_SEED_RE.fullmatch(value):
             entropy = int(value[1:], 36)
             if entropy >= 2**160:
                 raise ValueError('seed entropy overflow')
