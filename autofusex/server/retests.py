@@ -170,11 +170,8 @@ def claim(store: Store, principal: Principal, body: dict):
         priorities = {kind: _setting(conn, 'scheduling.priority.' + kind) for kind in DEFAULT_PRIORITIES}
         tasks = []
         candidates = []
-<<<<<<< HEAD
         eligible = {}
-=======
         incompatible = {}
->>>>>>> b7922fa (feat: add profile-aware A/B sampling)
         for backend, (version, sha) in installed.items():
             rejected = read_db.fetch_one(conn, 'retests.action.4', 'SELECT version,sha256,rejected_at FROM retest_backend_rejections WHERE client_id=? AND backend=?', (client_id, backend))
             if rejected and (tuple(rejected)[:2] == (version, sha) or
@@ -207,13 +204,8 @@ def claim(store: Store, principal: Principal, body: dict):
                 "AND (t.lease_expires_at IS NULL OR t.lease_expires_at<=?) AND (t.retry_environment_key IS NULL OR t.retry_environment_key IN (?,?)) AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
                 "OR t.required_version='*') AND ((t.issue_id<>'' AND (t.assigned_user=? OR (t.assigned_user IS NULL AND EXISTS (SELECT 1 FROM issue_round_users ru WHERE ru.issue_id=t.issue_id AND ru.round_no=t.round_no AND ru.user_id=?)))) OR (t.issue_id='' AND EXISTS (SELECT 1 FROM retest_batch_users u "
                 "WHERE u.requested_by=t.requested_by AND u.batch=t.batch AND u.user_id=?))) "
-<<<<<<< HEAD
                 "AND EXISTS (SELECT 1 FROM cases c WHERE c.case_id=t.case_id AND c.case_source IN (" + ','.join('?' for _ in sources) + ")) "
-                "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id LIMIT ?", (arch, now_ms(), execution_key_value, legacy_key_value, backend, version, sha, principal.user_id, principal.user_id, principal.user_id, *sources, priorities['verify'], priorities['regress'], priorities['retest'], limit))
-=======
-                "AND t.case_id IN (SELECT case_id FROM cases WHERE case_source IN (" + ','.join('?' for _ in sources) + ")) "
                 "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id", (arch, now_ms(), execution_key_value, legacy_key_value, backend, version, sha, principal.user_id, principal.user_id, principal.user_id, *sources, priorities['verify'], priorities['regress'], priorities['retest']))
->>>>>>> b7922fa (feat: add profile-aware A/B sampling)
             candidates.extend(rows)
         for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
             compatibility = _seed_compatibility(conn, row, seed_capabilities)

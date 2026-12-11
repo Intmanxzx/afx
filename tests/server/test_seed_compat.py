@@ -41,4 +41,3 @@ def test_capability_payload_is_strict_and_legacy_is_empty():
     assert normalize_capabilities(None)['protocols'] == {'EF': 1}
     with pytest.raises(ValueError):
         normalize_capabilities({'protocols': {'AB': '1'}})
-
