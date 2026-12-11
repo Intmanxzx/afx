@@ -1,7 +1,7 @@
 """Managed task command surface; detached by default, explicit foreground option."""
 from autofusex.client.paths import data_home, load_config, results_database
 from autofusex.contracts.execution import ExecutionConfig, EvaluationConfig
-from autofusex.workloads.fuzz.contracts import Seed
+from autofusex.workloads.fuzz.seed_dispatch import managed_seed
 from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
 
 
@@ -80,6 +80,7 @@ def _continue_campaign(args, ledger, database):
                           'generation/backend/device/resource flag (set: ' +
                           ', '.join((['seeds'] if args.seeds else []) + changed) + ')')
     from autofusex.workloads.fuzz.scheduling.campaign import read as read_campaign
+    from autofusex.contracts.profile import DEFAULT_PRODUCTION_PROFILE_CODE
     saved = read_campaign(ledger)
     if saved is None:
         raise ValueError('no saved campaign in this queue to continue (--queue/--data-dir ' + str(ledger.path) +
@@ -93,6 +94,11 @@ def _continue_campaign(args, ledger, database):
     from autofusex.workloads.fuzz.generation.runtime import source_evidence
     from autofusex.workloads.fuzz.scheduling.supervisor import _validate_task
     source_evidence()
+    code = saved.get('profile_code', DEFAULT_PRODUCTION_PROFILE_CODE)
+    if code != DEFAULT_PRODUCTION_PROFILE_CODE:
+        from autofusex.workloads.fuzz.nnsmith.v3.profiles import get_profile
+        if saved.get('profile_digest') != get_profile(code).digest:
+            raise ValueError('saved A/B campaign profile digest mismatch')
     configs = [ExecutionConfig(**{**c, 'batch_id': str(uuid.uuid4())}) for c in saved['configs']]
     evaluation = EvaluationConfig(**saved['evaluation'])
     devices = saved['devices']
@@ -115,7 +121,7 @@ def _continue_campaign(args, ledger, database):
         _validate_task({'execution': canonical_json(asdict(config)), 'evaluation': canonical_json(asdict(evaluation))})
     from autofusex.workloads.fuzz.scheduling.hosting import launch
     return launch(ledger, database, [], timeout=args.timeout, foreground=args.foreground, budget=budget, devices=devices,
-                  campaign=(configs, evaluation, saved['remaining'], devices, exclude_ops, asdict(sampling), ops, asdict(budget)))
+                  campaign=(configs, evaluation, saved['remaining'], devices, exclude_ops, asdict(sampling), ops, asdict(budget), saved.get('shape_mode', 'mixed'), code))
 
 
 def dispatch(args):
@@ -153,7 +159,7 @@ def dispatch(args):
     import math
     if not math.isfinite(args.timeout) or args.timeout <= 0:
         raise ValueError('timeout must be finite and positive')
-    parsed = [Seed.parse(s) for s in args.seeds]
+    parsed = [managed_seed(s) for s in args.seeds]
     from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
     sampling_keys = ('tensor_scale', 'dim_range', 'dim_dist_mode', 'value_dist_mode',
                      'max_elem_per_tensor', 'max_nodes', 'generation_timeout', 'dtype_mode', 'dynamic_variants', 'method')
@@ -224,7 +230,7 @@ def dispatch(args):
             print(f"note: replacing the saved campaign started at {previous.get('started_at', 'unknown time')} "
                   f"(backends {sorted({c['backend'] for c in previous['configs']})}, devices {previous['devices']}); "
                   "use `afx fuzz run --continue` to resume it unchanged instead", file=sys.stderr)
-    result = launch(ledger, database, ((seed, replace(config,static_only=args.static_only or not Seed.parse(seed).dynamic,device='cpu' if config.device=='cpu' else devices[i%len(devices)]), evaluation, None) for i,seed in enumerate(seeds) for config in configs),
+    result = launch(ledger, database, ((seed, replace(config,static_only=args.static_only or not managed_seed(seed).dynamic,device='cpu' if config.device=='cpu' else devices[i%len(devices)]), evaluation, None) for i,seed in enumerate(seeds) for config in configs),
                   timeout=args.timeout, foreground=args.foreground, budget=budget, devices=devices,
                   campaign=(configs,evaluation,0 if seeds and ops else count,devices,
                             getattr(args,'exclude_op',None),asdict(sampling),ops,asdict(budget)) if (not seeds or ops) else None)

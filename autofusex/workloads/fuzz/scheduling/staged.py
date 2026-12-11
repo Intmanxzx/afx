@@ -247,8 +247,8 @@ def drain(ledger, database, *, timeout=120, _owned_fd=None, _ready=None, keep_al
             from autofusex.workloads.fuzz.scheduling.debug import case_root, backend_root
             debug = case_root(home, case.tasks, case.seed)
             job={'kind':s.kind.value,'directory':case.directory,'bundle':case.bundle,'config':config,'evaluation':ev}
-            from autofusex.workloads.fuzz.contracts import Seed
-            job['log_path'] = str(home / 'cases' / Seed.parse(case.seed).short / case.identity /
+            from autofusex.workloads.fuzz.seed_dispatch import managed_seed
+            job['log_path'] = str(home / 'cases' / managed_seed(case.seed).short / case.identity /
                                   (s.kind.value + '-' + config['backend'] + '-' + s.identity + '.log'))
             if debug is not None:
                 target = backend_root(debug, session.task) if session else debug / 'cpu' / ('reference-' + case.identity)

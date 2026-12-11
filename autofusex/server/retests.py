@@ -25,22 +25,29 @@ _INFRA = re.compile(r"device busy|owns this physical NPU|device lease|out of mem
 MAX_ATTEMPTS = 3
 
 
-def _seed_compatibility(conn, case_id, capabilities):
-    """Return a compatibility error for an nnsmith case, or None."""
-    case = read_db.fetch_one(conn, 'retests.seed_compat.case',
-                             'SELECT case_key,case_source FROM cases WHERE case_id=?', (case_id,))
+def _normalize_seed_capabilities(value):
+    from autofusex.server.seed_compat import normalize_capabilities
+    try:
+        return normalize_capabilities(value), None
+    except ValueError as exc:
+        return None, {'code': 'invalid_seed_capabilities', 'message': str(exc), 'executed': False, 'uploaded': False}
+
+
+def _seed_compatibility(case, capabilities, capability_error):
     if case is None or case['case_source'] != 'nnsmith':
         return None
-    from autofusex.server.seed_compat import classify_seed, check_compatibility, normalize_capabilities
+    from autofusex.server.seed_compat import classify_seed, check_compatibility
+    from autofusex.contracts.profile import AB_STAGED_CAPABILITY
     try:
         requirement = classify_seed(case['case_key'])
     except ValueError:
         return {'code': 'invalid_seed', 'message': 'case has an invalid seed format', 'executed': False, 'uploaded': False}
-    try:
-        normalized = normalize_capabilities(capabilities)
-    except ValueError as exc:
-        return {'code': 'invalid_seed_capabilities', 'message': str(exc), 'executed': False, 'uploaded': False}
-    return check_compatibility(requirement, normalized)
+    if error := capability_error or check_compatibility(requirement, capabilities):
+        return error
+    if requirement.protocol == 'AB' and capabilities['protocols'].get(AB_STAGED_CAPABILITY, 0) < 1:
+        return {'code': 'unsupported_ab_staged', 'message': 'client cannot execute A/B in the platform queue',
+                'executed': False, 'uploaded': False}
+    return None
 
 
 def create_tasks(conn, issue, round_no: int, targets, version: str, sha: str, role: str = "affected") -> int:
@@ -144,7 +151,7 @@ def claim(store: Store, principal: Principal, body: dict):
     if not isinstance(arch, str) or not 1 <= len(arch) <= 32:
         raise IssueError("invalid", "npu_arch is required")
     installed = _installed(body)
-    seed_capabilities = body.get('seed_capabilities')
+    seed_capabilities, capability_error = _normalize_seed_capabilities(body.get('seed_capabilities'))
     environment, _ = coverage_context(body)
     key = environment_key(environment)
     from autofusex.server.issue_retry import execution_key, legacy_execution_key
@@ -198,16 +205,21 @@ def claim(store: Store, principal: Principal, body: dict):
                                   version, sha, execution_key_value, legacy_key_value)
             # Assignment is made only after capability matching. The requester
             # remains the batch owner; issue rounds retain exact package matching.
-            rows = read_db.fetch_all(conn, 'retests.action.5', "SELECT t.*, COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t LEFT JOIN issue_rounds r "
+            rows = read_db.fetch_all(conn, 'retests.action.5', "SELECT t.*, c.case_key,c.case_source,c.case_revision AS current_case_revision,c.spec_content_id, "
+                "COALESCE(r.kind, t.task_kind) AS kind FROM retest_tasks t JOIN cases c ON c.case_id=t.case_id LEFT JOIN issue_rounds r "
                 "ON r.issue_id=t.issue_id AND r.round_no=t.round_no WHERE t.status='pending' AND t.npu_arch=? "
                 "AND (t.lease_expires_at IS NULL OR t.lease_expires_at<=?) AND (t.retry_environment_key IS NULL OR t.retry_environment_key IN (?,?)) AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
                 "OR t.required_version='*') AND ((t.issue_id<>'' AND (t.assigned_user=? OR (t.assigned_user IS NULL AND EXISTS (SELECT 1 FROM issue_round_users ru WHERE ru.issue_id=t.issue_id AND ru.round_no=t.round_no AND ru.user_id=?)))) OR (t.issue_id='' AND EXISTS (SELECT 1 FROM retest_batch_users u "
                 "WHERE u.requested_by=t.requested_by AND u.batch=t.batch AND u.user_id=?))) "
-                "AND EXISTS (SELECT 1 FROM cases c WHERE c.case_id=t.case_id AND c.case_source IN (" + ','.join('?' for _ in sources) + ")) "
+                "AND c.case_source IN (" + ','.join('?' for _ in sources) + ") "
                 "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id", (arch, now_ms(), execution_key_value, legacy_key_value, backend, version, sha, principal.user_id, principal.user_id, principal.user_id, *sources, priorities['verify'], priorities['regress'], priorities['retest']))
             candidates.extend(rows)
+        compatibility_by_case = {}
         for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
-            compatibility = _seed_compatibility(conn, row['case_id'], seed_capabilities)
+            case_id = row['case_id']
+            if case_id not in compatibility_by_case:
+                compatibility_by_case[case_id] = _seed_compatibility(row, seed_capabilities, capability_error)
+            compatibility = compatibility_by_case[case_id]
             if compatibility:
                 incompatible[compatibility['code']] = incompatible.get(compatibility['code'], 0) + 1
                 continue
@@ -247,16 +259,15 @@ def claim(store: Store, principal: Principal, body: dict):
 
 
 def _task_payload(conn, row, lease_id):
-    case = read_db.fetch_one(conn, 'retests._task_payload.1', "SELECT case_key, case_source, case_revision, spec_content_id FROM cases WHERE case_id=?", (row["case_id"],))
     spec = None
-    if case["case_source"] != "nnsmith" and case["spec_content_id"] is not None:
-        data = get_content(conn, case["spec_content_id"])
+    if row["case_source"] != "nnsmith" and row["spec_content_id"] is not None:
+        data = get_content(conn, row["spec_content_id"])
         spec = json.loads(data) if data is not None else None
     return {"task_id": row["task_id"], "lease_id": lease_id, "issue_id": row["issue_id"], "round_no": row["round_no"],
             "run_kind": row["kind"],
             "run_uuid": (f"{row['issue_id']}-r{row['round_no']}-t{row['task_id']}" if row["issue_id"]
                          else f"retest-t{row['task_id']}"),
-            "case_key": case["case_key"], "case_source": case["case_source"], "case_revision": case["case_revision"],
+            "case_key": row["case_key"], "case_source": row["case_source"], "case_revision": row["current_case_revision"],
             "spec": spec, "npu_arch": row["npu_arch"], "backends": row["backends"].split(","),
             "required": {"backend": row["required_backend"], "version": row["required_version"],
                          "sha256": row["required_sha256"]}}
@@ -289,7 +300,7 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
             or not all(isinstance(u, str) and len(u) <= 64 for u in exec_uuids):
         raise IssueError("invalid", "exec_uuids must list 1..8 uploaded execution ids")
     installed = {} if terminal_reason == 'backend_unavailable' and body.get('installed') == {} else _installed(body)
-    seed_capabilities = body.get('seed_capabilities')
+    seed_capabilities, capability_error = _normalize_seed_capabilities(body.get('seed_capabilities'))
     environment, evidence = coverage_context(body)
     key = environment_key(environment)
     from autofusex.server.issue_retry import execution_key, legacy_execution_key
@@ -302,7 +313,9 @@ def complete(store: Store, principal: Principal, task_id: int, body: dict):
                             "WHERE t.task_id=?", (task_id,))
         if task is None:
             raise IssueError("not_found", "task not found", 404)
-        compatibility = _seed_compatibility(conn, task['case_id'], seed_capabilities)
+        case = read_db.fetch_one(conn, 'retests.seed_compat.case',
+                                 'SELECT case_key,case_source FROM cases WHERE case_id=?', (task['case_id'],))
+        compatibility = _seed_compatibility(case, seed_capabilities, capability_error)
         if compatibility:
             raise IssueError(compatibility['code'], compatibility['message'], 409)
         client = read_db.fetch_one(conn, 'retests.action.2', "SELECT user_id FROM clients WHERE client_id=?", (task["client_id"],))

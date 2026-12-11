@@ -13,4 +13,6 @@ def content_manifest(bundle):
 
 
 def workload_id(bundle):
+    if hasattr(bundle, 'workload_id'):
+        return bundle.workload_id
     return fingerprint(content_manifest(bundle))

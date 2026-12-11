@@ -59,14 +59,16 @@ def decode(raw):
 
 
 def describe(generated):
-    from autofusex.workloads.fuzz.nnsmith.operator_metadata import CURRENT_BY_TARGET
+    from autofusex.workloads.fuzz.nnsmith.operator_metadata import operators
+    from .profiles import get_profile
+    by_target = {op.target: op for op in operators(get_profile(generated.seed.profile_code).catalog_version)}
     nodes = []
     for index, node in enumerate(generated.graph.nodes):
         row = dict(index=index, target=node.target, inputs=list(node.inputs), outputs=list(node.outputs))
         if node.target == 'prim.ListConstruct':
             row['kind'] = 'container'
         else:
-            op = CURRENT_BY_TARGET[node.target]
+            op = by_target[node.target]
             row.update(kind='operator', display_name=op.display_name, category=op.category)
         nodes.append(row)
     return dict(case_id=ABCaseSpec(generated.seed).case_id, seed=str(generated.seed),

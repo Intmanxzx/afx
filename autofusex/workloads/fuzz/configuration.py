@@ -61,11 +61,11 @@ def validate(value):
             raise ValueError('auto resources conflict with manual worker/thread values')
         if result['results']['upload'] and not result['results']['save']:
             raise ValueError('upload requires saved results')
-        from autofusex.workloads.fuzz.contracts import Seed
+        from autofusex.workloads.fuzz.seed_dispatch import managed_seed
         if result['workload']['mode'] == 'replay':
             result['workload'].pop('generation', None)
             result.pop('termination', None)
-            for seed in result['workload']['seeds']: Seed.parse(seed)
+            for seed in result['workload']['seeds']: managed_seed(seed)
         else:
             from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
             generation = result['workload'].get('generation', {})

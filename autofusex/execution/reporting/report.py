@@ -2,6 +2,8 @@
 import json
 import math
 def spec_metadata(spec):
+    if hasattr(spec, 'profile_digest'):
+        return spec.metadata
     graph = json.loads(spec.graph_json)
     from autofusex.workloads.fuzz.nnsmith.operator_metadata import BY_TARGET
     for node in graph['nodes']:

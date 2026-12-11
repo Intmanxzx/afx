@@ -35,7 +35,7 @@ import urllib.request
 from datetime import datetime
 from pathlib import Path
 
-from autofusex.contracts.profile import installed_client_version
+from autofusex.contracts.profile import AB_STAGED_CAPABILITY, installed_client_version
 
 log = logging.getLogger("afx.platform.client")
 
@@ -91,7 +91,7 @@ class API:
         request = urllib.request.Request(self.endpoint + path, data=data, method=method, headers={
             "Authorization": "Bearer " + self.token, "Content-Type": "application/json",
             "User-Agent": "afx-platform-client",
-            "X-AFX-Capabilities": "cleanup-v1,dump-v1,profile-v1,client-version=" + installed_client_version()})
+            "X-AFX-Capabilities": _config_capabilities()})
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 payload = json.loads(response.read())
@@ -104,9 +104,20 @@ class API:
         return payload["data"]
 
 
+def _config_capabilities():
+    from autofusex.workloads.fuzz.nnsmith.v3.profiles import PROFILES
+    from autofusex.contracts.profile import DEFAULT_PRODUCTION_PROFILE_CODE
+    profiles = [f'profile-{code}={profile.digest}' for code, profile in PROFILES.items()
+                if code != DEFAULT_PRODUCTION_PROFILE_CODE and profile.production_enabled]
+    return ','.join(['cleanup-v1', 'dump-v1', 'profile-v1', AB_STAGED_CAPABILITY,
+                     'client-version=' + installed_client_version(), *profiles])
+
+
 def _seed_capabilities():
     from autofusex.workloads.fuzz.nnsmith.v3.profiles import client_capabilities
-    return client_capabilities()
+    capabilities = client_capabilities()
+    capabilities['protocols'][AB_STAGED_CAPABILITY] = 1
+    return capabilities
 
 
 # -- mapping local results to platform items -----------------------------------------
@@ -180,20 +191,31 @@ def case_payload(case_spec_json: str, seed: str) -> dict:
     display names, shape variants and weights, used to draw the case DAG.
     """
     from autofusex.workloads.fuzz.case_spec import decode
-    from autofusex.workloads.fuzz.contracts import Seed
+    from autofusex.workloads.fuzz.seed_dispatch import managed_seed
     from autofusex.workloads.fuzz.generation.categories import categories
     from autofusex.execution.reporting.report import spec_metadata
     spec = decode(case_spec_json)
     metadata = spec_metadata(spec)
     graph = metadata["graph"]
     ops = sorted({node["op"] for node in graph.get("nodes", [])})
+    if hasattr(spec, 'profile_digest'):
+        variants = metadata['shape_variants']
+        return {"case_key": managed_seed(seed).short, "case_source": "nnsmith", "is_dynamic": spec.seed.dynamic,
+                "shape_count": len(variants), "node_count": metadata['n_nodes'],
+                "op_types": [op[:64] for op in ops if op.startswith('aten.')][:256],
+                "dtypes": sorted({dtype for v in variants for key in ('input_dtypes', 'output_dtypes')
+                                  for dtype in v[key].values()}),
+                "max_dim": max(v['max_dim'] for v in variants),
+                "max_numel": max(v['max_elements'] for v in variants),
+                "features": {"op_category": sorted({n['category'].lower() for n in graph['nodes'] if 'category' in n}),
+                             "op_display": sorted(set(metadata['op_types']))[:256]}, "spec": metadata}
     samples = spec.shape_samples or (spec.inputs,)
     tensors = [t for sample in samples for t in sample] + list(spec.weights)
     dtypes = sorted({t.dtype for t in (*spec.inputs, *spec.weights)})
     max_dim = max((d for t in tensors for d in t.shape), default=1)
     max_numel = max((_numel(t.shape) for t in tensors), default=1)
     display = sorted({str(name)[:64] for name in metadata["op_types"] if name})
-    return {"case_key": Seed.parse(seed).short, "case_source": "nnsmith", "is_dynamic": spec.seed.dynamic,
+    return {"case_key": managed_seed(seed).short, "case_source": "nnsmith", "is_dynamic": spec.seed.dynamic,
             "shape_count": max(1, len(spec.shape_samples) or 1), "node_count": len(graph.get("nodes", [])),
             "op_types": [op[:64] for op in ops][:256], "dtypes": dtypes, "max_dim": max_dim, "max_numel": max_numel,
             "features": {"op_category": [c.lower() for c in categories(spec)], "op_display": display[:256]},
@@ -936,8 +958,8 @@ class Client:
         if task["case_source"] != "nnsmith":
             log.warning("task %s: %s cases are not executable by this client yet", task["task_id"], task["case_source"])
             return  # lease expires and the server marks it invalid after retries
-        from autofusex.workloads.fuzz.contracts import Seed
-        seed = str(Seed.parse(task["case_key"]))
+        from autofusex.workloads.fuzz.seed_dispatch import managed_seed
+        seed = str(managed_seed(task["case_key"]))
         devices = [device] + [d for d in self.devices if d != device]
         ids = []
         for attempt in range(RETEST_TRIES):

@@ -68,6 +68,8 @@ def read_arrays(directory, ref):
 def write_bundle(directory, bundle):
     from autofusex.workloads.fuzz.case_spec import encode
     from autofusex.workloads.fuzz.generation import workload_id
+    if hasattr(bundle, 'generated'):
+        return {'spec': encode(bundle.spec), 'workload_id': workload_id(bundle)}
     raw=b''.join(bundle.storages)
     if len(raw)>MAX_BYTES:raise ValueError('Case storage budget exceeded')
     path=Path(directory)/'inputs.bin'
@@ -81,6 +83,15 @@ def bundle_from(value, directory):
     from autofusex.workloads.fuzz.case_spec import decode
     from autofusex.workloads.fuzz.contracts import CaseBundle
     from autofusex.workloads.fuzz.generation import workload_id
+    if set(value) == {'spec', 'workload_id'}:
+        from autofusex.workloads.fuzz.nnsmith.v3.staged_case import StagedSpec, materialize
+        spec = decode(value['spec'])
+        if not isinstance(spec, StagedSpec):
+            raise ValueError('seed-only artifact requires an A/B staged spec')
+        bundle = materialize(spec.seed, spec=spec)
+        if workload_id(bundle) != value['workload_id']:
+            raise ValueError('A/B shared Case digest mismatch')
+        return bundle
     if Path(value['storage_file']).name!=value['storage_file']:
         raise ValueError('invalid Case artifact reference')
     path=Path(directory)/value['storage_file']
@@ -95,3 +106,13 @@ def bundle_from(value, directory):
     bundle=CaseBundle(decode(value['spec']),tuple(storages))
     if workload_id(bundle)!=value['workload_id']:raise ValueError('shared Case digest mismatch')
     return bundle
+
+
+def write_observations(path, samples):
+    ref = write_arrays(path, [sample[1] if sample else () for sample in samples])
+    return dict(ref, observations=[sample[0] if sample else None for sample in samples])
+
+
+def read_observations(directory, ref):
+    samples = read_arrays(directory, ref)
+    return list(zip(ref['observations'], samples, strict=True))

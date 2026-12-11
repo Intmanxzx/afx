@@ -58,9 +58,11 @@ def _validate_task(task):
             raise ValueError('strict NPU performance requires site-wide external workload coordination')
     else:
         raise ValueError('unsupported managed backend')
-    from autofusex.workloads.fuzz.contracts import Seed
+    from autofusex.workloads.fuzz.seed_dispatch import managed_seed
     if 'seed' in task:
-        Seed.parse(task['seed'])
+        seed = managed_seed(task['seed'])
+        if hasattr(seed, 'profile_code') and config.scheduling != 'staged':
+            raise ValueError('A/B managed execution requires staged scheduling')
     if type(config.compile_threads) is not int or not 1 <= config.compile_threads <= (os.cpu_count() or 1):
         raise ValueError('compile thread budget exceeds available CPU count')
 

@@ -138,3 +138,15 @@ def test_managed_upload_is_scoped_to_batch(configured, monkeypatch):
     assert not admit_local(home, Mock())
     assert upload.call_args.kwargs['attempt_ids'] == ['attempt-0','attempt-1']
     mapper.conn.close.assert_called_once()
+
+
+def test_compact_ab_replay_uses_existing_queue(configured):
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+
+    token = str(ABSeed.create(3, dynamic=True, profile_code='001'))
+    result = submit(configured.store, [token], backends=['cpu'], no_upload=True)
+    task = TaskLedger(result['queue']).get(result['task_ids'][0])
+    assert task['seed'] == token
+    assert json.loads(task['execution'])['scheduling'] == 'staged'
+    assert not json.loads(task['execution'])['static_only']
+    assert json.loads(task['execution'])['no_upload']

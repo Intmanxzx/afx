@@ -24,8 +24,8 @@ def reading(path, *, timeout=3):
 def filters(seed=None, status=None, user_id=None, q=None):
     clauses, values = [], []
     if seed is not None:
-        from autofusex.workloads.fuzz.contracts import Seed
-        seed = str(Seed.parse(seed))
+        from autofusex.workloads.fuzz.seed_dispatch import managed_seed
+        seed = str(managed_seed(seed))
         if not seed.isascii() or not seed.isdecimal() or len(seed) > 128:
             raise ValueError('invalid seed filter')
         clauses.append('seed=?'); values.append(seed)
@@ -64,10 +64,10 @@ class ResultQueries:
             rows = [dict(row) for row in conn.execute(
                 'SELECT rowid,id,seed,workload_id,backend,status,created_at FROM attempts WHERE '
                 + ' AND '.join(clauses) + (' ORDER BY rowid DESC LIMIT ?' if newest else ' ORDER BY rowid LIMIT ?'), values)]
-        from autofusex.workloads.fuzz.contracts import Seed
+        from autofusex.workloads.fuzz.seed_dispatch import managed_seed
         from autofusex.execution.backend_names import display_backend
         for row in rows:
-            row['seed_short'] = Seed.parse(row['seed']).short
+            row['seed_short'] = managed_seed(row['seed']).short
             row['backend_display'] = display_backend(row['backend'])
         more = len(rows) > limit
         return {'items': rows[:limit], 'next_cursor': rows[limit-1]['rowid'] if more else None}
@@ -115,9 +115,9 @@ class ResultQueries:
                 result['contexts'][kind] = json.loads(payload[0])
         # Copy command is based only on validated decimal seed, never stored shell text.
         filters(seed=result['seed'])
-        from autofusex.workloads.fuzz.contracts import Seed
+        from autofusex.workloads.fuzz.seed_dispatch import managed_seed
         from autofusex.execution.backend_names import display_backend
-        result['seed_short'] = Seed.parse(result['seed']).short
+        result['seed_short'] = managed_seed(result['seed']).short
         result['backend_display'] = display_backend(result['backend'])
         result['replay_command'] = 'afx replay ' + result['seed_short']
         result['shape_count'] = len(result['shape_results'])
@@ -172,7 +172,7 @@ class ResultQueries:
             groups = page_keys(conn, limit=limit, after=after, seed=seed,
                                status=status, user_id=user_id, q=q, history=_history, shape=shape, snapshot=snapshot)
             items = []
-            from autofusex.workloads.fuzz.contracts import Seed
+            from autofusex.workloads.fuzz.seed_dispatch import managed_seed
             from autofusex.execution.backend_names import display_backend
             from autofusex.execution.reporting.materialized import ready as model_ready
             structured = model_ready(conn)
@@ -194,7 +194,7 @@ class ResultQueries:
                 first = next(r for r in rows if r['backend']=='af-mlir')
                 meta = conn.execute('SELECT metadata FROM case_facts WHERE workload_id=?',(first['workload_id'],)).fetchone()
                 item = {key:first[key] for key in ('seed','workload_id','source_id','device_name','user_id','batch_id','created_at')}
-                item.update(user_name=first['device_name'], case_id=group['seed'], status=group['status'], seed_short=Seed.parse(item['seed']).short,
+                item.update(user_name=first['device_name'], case_id=group['seed'], status=group['status'], seed_short=managed_seed(item['seed']).short,
                             execution=json.loads(first['execution']), evaluation=json.loads(first['evaluation']),
                             versions=json.loads(first['versions']), metadata=json.loads(meta[0]) if meta else {}, backends={})
                 # List pages carry only previews. Full logs/timing payloads are

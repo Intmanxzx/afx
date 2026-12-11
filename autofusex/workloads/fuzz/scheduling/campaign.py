@@ -19,6 +19,11 @@ def initialize(ledger, configs, evaluation, count, devices=None, exclude_ops=Non
         raise ValueError('invalid shape mode')
     if count is not None and (type(count) is not int or count < 0):
         raise ValueError('campaign count must be nonnegative or unlimited')
+    is_ab = profile_code != DEFAULT_PRODUCTION_PROFILE_CODE
+    if is_ab and any(c.scheduling != 'staged' for c in configs):
+        raise ValueError('A/B production generation requires staged scheduling')
+    if is_ab and (ops or exclude_ops):
+        raise ValueError('A/B operator scope is defined by the selected profile')
     with ledger._connection() as conn:
         if not configs or len(configs) > conn.execute('SELECT max_active FROM queue_config').fetchone()[0]:
             raise ValueError('campaign backend matrix exceeds task capacity')
@@ -28,7 +33,7 @@ def initialize(ledger, configs, evaluation, count, devices=None, exclude_ops=Non
         if not profile.production_enabled:
             raise ValueError(f'profile {profile_code} is not enabled for production fuzz generation')
         conn.execute('INSERT OR REPLACE INTO campaign VALUES (1,?,?,0)',
-                     (canonical_json({'configs':[asdict(c) for c in configs],'evaluation':asdict(evaluation),'devices':devices or [],'next_device':0,'exclude_ops':exclude_ops or [],'ops':ops or [],'sampling':sampling if sampling is not None else asdict(SamplingConfig()),'shape_mode':shape_mode,'profile_code':profile_code,'generation_protocol':'aten/2','budget':budget,'started_at':datetime.now(timezone.utc).isoformat()}),count))
+                     (canonical_json({'configs':[asdict(c) for c in configs],'evaluation':asdict(evaluation),'devices':devices or [],'next_device':0,'exclude_ops':exclude_ops or [],'ops':ops or [],'sampling':sampling if sampling is not None else asdict(SamplingConfig()),'shape_mode':shape_mode,'profile_code':profile_code,'generation_protocol':'aten/ab-staged/1' if is_ab else 'aten/2', 'profile_digest':profile.digest if is_ab else None,'budget':budget,'started_at':datetime.now(timezone.utc).isoformat()}),count))
 
 
 def read(ledger):
@@ -66,9 +71,12 @@ def refill(ledger, target_pending=1):
         if not profile.production_enabled:
             conn.execute('UPDATE campaign SET stopped=1 WHERE id=1')
             raise ValueError(f'profile {profile.code} is not enabled for production fuzz generation')
-        if config.get('generation_protocol') != 'aten/2':
+        is_ab = profile.code != DEFAULT_PRODUCTION_PROFILE_CODE
+        if config.get('generation_protocol') != ('aten/ab-staged/1' if is_ab else 'aten/2'):
             conn.execute('UPDATE campaign SET stopped=1 WHERE id=1')
             return False
+        if is_ab and config.get('profile_digest') != profile.digest:
+            raise ValueError('saved A/B campaign profile digest mismatch')
         pending=[json.loads(r[0]) for r in conn.execute("SELECT execution FROM tasks WHERE state='pending'")]
         # Resource-aware refill, still bounded independently of total history.
         # A backlog for one resource must not starve the other class.
@@ -80,11 +88,12 @@ def refill(ledger, target_pending=1):
         dynamic=not all(c.get('static_only') for c in config['configs']) and bool(entropy & 1)
         if config.get('shape_mode') in ('static','dynamic'):
             dynamic = config['shape_mode']=='dynamic'
-        # The staged production pipeline currently consumes the E/F CaseBundle
-        # contract.  Do not emit A/B here until that pipeline has an explicit
-        # ABCaseSpec adapter; otherwise a profile selection would create seeds
-        # that the generate stage cannot materialize.
-        seed = str(SamplingConfig(**config['sampling']).seed(entropy % 2**32, dynamic))
+        if is_ab:
+            from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+            # Compact seeds select the frozen A/B sampling defaults, not E/F knobs.
+            seed = str(ABSeed.create(entropy, dynamic=dynamic, profile_code=profile.code))
+        else:
+            seed = str(SamplingConfig(**config['sampling']).seed(entropy % 2**32, dynamic))
         active = conn.execute("SELECT count(*) FROM tasks WHERE state NOT IN ('completed','cancelled')").fetchone()[0]
         capacity = conn.execute('SELECT max_active FROM queue_config').fetchone()[0]
         if active + len(config['configs']) > capacity:

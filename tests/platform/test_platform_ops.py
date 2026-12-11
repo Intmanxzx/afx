@@ -805,3 +805,57 @@ def test_retention_configuration_defaults_legacy_and_wire_compatibility(world):
     with store.write() as db:
         db.execute("UPDATE task_profiles SET spec=? WHERE owner='*'",(json.dumps(legacy),))
     assert task_config.get(store,dev)['config']['cleanup']==dict(debug_days=2,runs_days=2)
+
+
+def test_ab_retest_claim_negotiates_staged_capability_and_batches_queries(world, monkeypatch):
+    from autofusex.client.platform_transport import _seed_capabilities
+    from autofusex.contracts.profile import AB_STAGED_CAPABILITY
+    from autofusex.server import db, seed_compat
+    from autofusex.workloads.fuzz.nnsmith.v3.seed import ABSeed
+
+    store, client, _ = world
+    token = str(ABSeed.create(3, profile_code='001'))
+    original = item('ab-initial', 5)
+    original['case']['case_key'] = token
+    body = {'request_key': 'ab-ingest', 'client': {'machine_id': 'm1'},
+            'run': {'run_uuid': 'ab-initial-run', 'kind': 'fuzz'}, 'items': [original]}
+    assert Ingestor(store).upload(client, body, json.dumps(body).encode())['results'][0]['status'] == 'accepted'
+    created = queue_cases(store, client, {'request_key': 'ab-batch', 'case_keys': [token],
+                                         'backends': ['af-mlir'], 'repetitions': 3, 'force': True})
+    assert created['tasks'] == 3
+    calls = []
+    normalize = seed_compat.normalize_capabilities
+    fetch = db.fetch_one
+
+    def tracked_normalize(value):
+        calls.append('normalize')
+        return normalize(value)
+
+    def tracked_fetch(conn, label, sql, params=()):
+        assert label not in {'retests.seed_compat.case', 'retests._task_payload.1'}
+        return fetch(conn, label, sql, params)
+
+    monkeypatch.setattr(seed_compat, 'normalize_capabilities', tracked_normalize)
+    capabilities = _seed_capabilities()
+    capabilities['client_version'] = '0.14.0'
+    capabilities['protocols'].pop(AB_STAGED_CAPABILITY)
+    installed = {'af-mlir': {'version': 'test', 'sha256': 'e' * 64}}
+    claim = dict(machine_id='m1', npu_arch='910b', installed=installed, limit=3)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(db, 'fetch_one', tracked_fetch)
+        rejected = retests.claim(store, client, dict(claim, request_key='ab-old', seed_capabilities=capabilities))
+        assert not rejected['tasks']
+        assert rejected['seed_compatibility']['rejected'] == {'unsupported_ab_staged': 3}
+        capabilities['protocols'][AB_STAGED_CAPABILITY] = 1
+        tasks = retests.claim(store, client, dict(claim, request_key='ab-new', seed_capabilities=capabilities))['tasks']
+        assert len(tasks) == 3 and all(t['case_key'] == token for t in tasks)
+    assert calls == ['normalize', 'normalize']
+    task = tasks[0]
+    result = item('ab-replayed', 5)
+    result['case']['case_key'] = token
+    body = {'request_key': 'ab-result', 'client': {'machine_id': 'm1'},
+            'run': {'run_uuid': task['run_uuid'], 'kind': 'retest'}, 'items': [result]}
+    assert Ingestor(store).upload(client, body, json.dumps(body).encode())['results'][0]['status'] == 'accepted'
+    done = retests.complete(store, client, task['task_id'], dict(request_key='ab-complete', lease_id=task['lease_id'],
+                            exec_uuids=['ab-replayed'], installed=installed, seed_capabilities=capabilities))
+    assert done['result'] == 'pass'

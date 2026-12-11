@@ -1,5 +1,3 @@
-import tempfile
-
 import pytest
 
 from autofusex.server import auth, task_config
@@ -58,12 +56,10 @@ def test_admin_profile_selection_is_global_and_validated(tmp_path):
         task_config.put_profile(store, developer, '001')
     with pytest.raises(ValueError, match='unsupported A/B profile code'):
         task_config.put_profile(store, admin, 'ZZZ')
-    with pytest.raises(task_config.ProfileCompatibilityError, match='not enabled for production'):
-        task_config.put_profile(store, admin, '001')
-    unsupported = task_config.default()
-    unsupported['workload']['generation']['profile_code'] = '001'
-    with pytest.raises(task_config.ProfileCompatibilityError):
-        task_config.put(store, admin, {'config': unsupported}, administrator=True)
+    saved = task_config.put_profile(store, admin, '001')
+    assert saved['config']['workload']['generation']['profile_code'] == '001'
+    assert task_config.selected_profile(store, developer) == '001'
+    assert task_config.default()['workload']['generation']['profile_code'] == '000'
 
 
 def test_profile_config_requires_new_client_capability():
@@ -71,11 +67,16 @@ def test_profile_config_requires_new_client_capability():
     result['config']['workload']['generation']['profile_code'] = '001'
     with pytest.raises(task_config.ProfileCompatibilityError, match='does not support'):
         task_config.for_client(result, 'cleanup-v1,dump-v1')
+    with pytest.raises(task_config.ProfileCompatibilityError, match='does not support'):
+        task_config.for_client(result, 'profile-v1,client-version=0.14.0')
     with pytest.raises(task_config.ProfileCompatibilityError, match='too old'):
-        task_config.for_client(result, 'cleanup-v1,dump-v1,profile-v1,client-version=0.9.0')
+        task_config.for_client(result, 'profile-v1,ab-staged-v1,client-version=0.9.0')
     from autofusex.workloads.fuzz.nnsmith.v3.profiles import get_profile
-    minimum = get_profile('001').min_client_version
-    compatible = task_config.for_client(result, 'cleanup-v1,dump-v1,profile-v1,client-version=' + minimum)
+    profile = get_profile('001')
+    capabilities = 'cleanup-v1,dump-v1,profile-v1,ab-staged-v1,client-version=' + profile.min_client_version
+    with pytest.raises(task_config.ProfileCompatibilityError, match='digest'):
+        task_config.for_client(result, capabilities)
+    compatible = task_config.for_client(result, capabilities + ',profile-001=' + profile.digest)
     assert compatible['config']['workload']['generation']['profile_code'] == '001'
 
 
@@ -107,12 +108,12 @@ def test_legacy_task_fields_remain_readable_but_profile_is_overlaid(tmp_path):
     assert visible['workload']['generation']['dtype_mode'] == 'float32'
 
 
-def test_production_campaign_rejects_unadapted_ab_profile(tmp_path):
+def test_production_campaign_requires_staged_for_ab(tmp_path):
     from autofusex.contracts.execution import EvaluationConfig, ExecutionConfig
     from autofusex.workloads.fuzz.scheduling.campaign import initialize
     from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
 
     ledger = TaskLedger(tmp_path / 'queue')
-    with pytest.raises(ValueError, match='not enabled for production'):
+    with pytest.raises(ValueError, match='requires staged scheduling'):
         initialize(ledger, [ExecutionConfig('cpu', 'cpu')], EvaluationConfig(), 1,
                    profile_code='001')

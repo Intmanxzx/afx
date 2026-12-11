@@ -4,7 +4,7 @@
   "profile_version": 1,
   "min_client_version": "0.14.0",
   "catalog_version": 2,
-  "production_enabled": false,
+  "production_enabled": true,
   "category_weights": {
     "Elementwise(207)": 55,
     "Broadcast(5)": 8,

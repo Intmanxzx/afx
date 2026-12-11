@@ -21,7 +21,7 @@ def main(path):
         return run(path, prepared, int(sys.argv[2]) if len(sys.argv)>2 else None)
     from dataclasses import replace
     from autofusex.contracts.configuration import quantity
-    from autofusex.workloads.fuzz.contracts import Seed
+    from autofusex.workloads.fuzz.seed_dispatch import managed_seed
     from autofusex.workloads.fuzz.generation.runtime import source_evidence
     from autofusex.workloads.fuzz.generation.sampling import SamplingConfig
     from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
@@ -31,7 +31,14 @@ def main(path):
         # Fail before scheduling work if the installation identity was lost.
         from autofusex.execution.environment import collect
         collect()
-        source_evidence()
+        workload = spec['workload']
+        generation = workload.get('generation', {})
+        profile_code = generation.get('profile_code', DEFAULT_PRODUCTION_PROFILE_CODE)
+        if profile_code != DEFAULT_PRODUCTION_PROFILE_CODE or any(
+                token.startswith(('A', 'B')) for token in workload.get('seeds', ())):
+            source_evidence(ab=True)
+        else:
+            source_evidence()
         ex=spec['execution']
         from autofusex.execution.task_policy import budget_for, evaluation_for, execution_for
         budget = budget_for(spec)
@@ -39,19 +46,19 @@ def main(path):
         evaluation = evaluation_for(spec)
         configs = [execution_for(spec, backend, budget, prepared['run_id']+':'+str(prepared.get('epoch',0)))
                    for backend in ex['backends']]
-        workload=spec['workload'];campaign=None;tasks=[]
+        campaign=None;tasks=[]
         if prepared.get('debug_group'):
             configs = [replace(config, dump_group=prepared['debug_group']) for config in configs]
         if workload['mode']=='replay':
-            tasks=[(str(Seed.parse(seed)),replace(config,static_only=ex['static_only'] or Seed.parse(seed).version in {3,5}),evaluation,None)
-                   for seed in workload['seeds'] for config in configs]
+            tasks=[(str(seed),replace(config,static_only=ex['static_only'] or (seed.version in {3,5} if hasattr(seed, 'version') else not seed.dynamic)),evaluation,None)
+                   for seed in map(managed_seed, workload['seeds']) for config in configs]
         else:
             from dataclasses import asdict
-            generation=workload.get('generation',{})
-            sampling=SamplingConfig.profile(generation.get('tensor_scale','default'),
+            # Legacy sampling controls apply only to E/F generation.
+            sampling = None if profile_code != DEFAULT_PRODUCTION_PROFILE_CODE else SamplingConfig.profile(generation.get('tensor_scale','default'),
                     **{k:generation[k] for k in ('dim_min','dim_max','dim_dist_mode','value_dist_mode','dtype_mode','dynamic_variants','method') if k in generation},max_nodes=generation.get('max_nodes'),
                     max_elem_per_tensor=generation.get('max_elements_per_tensor'),timeout_seconds=int(quantity(generation['timeout'])) if generation.get('timeout') else None)
-            campaign=(configs,evaluation,spec['termination'].get('max_cases'),ex['devices'] if any(c.backend!='cpu' for c in configs) else [],generation.get('exclude_ops',[]),asdict(sampling),generation.get('ops',[]),None,generation.get('shape_mode','mixed'),generation.get('profile_code',DEFAULT_PRODUCTION_PROFILE_CODE))
+            campaign=(configs,evaluation,spec['termination'].get('max_cases'),ex['devices'] if any(c.backend!='cpu' for c in configs) else [],generation.get('exclude_ops',[]),asdict(sampling) if sampling else None,generation.get('ops',[]),None,generation.get('shape_mode','mixed'),profile_code)
         if prepared.get('resume_queue'):
             tasks=[]; campaign=None
         atomic(state,dict(state='running'))

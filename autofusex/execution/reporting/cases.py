@@ -110,10 +110,10 @@ def rollup(seed=None, status=None, user_id=None, q=None, *, rowid_window=None, c
     ), cases AS (
       SELECT c.* FROM unfiltered_cases c WHERE 1=1""".replace('HEAD_PREDICATE','1=1' if history else 'head_rank=1').replace('HISTORY_MODE','1' if history else '0')
     if seed is not None:
-        from autofusex.workloads.fuzz.contracts import Seed
+        from autofusex.workloads.fuzz.seed_dispatch import managed_seed
         sql=sql.replace('WHERE NOT EXISTS (SELECT 1 FROM invalid_replays_v1',
             'WHERE a.seed=? AND NOT EXISTS (SELECT 1 FROM invalid_replays_v1',1)
-        values.append(str(Seed.parse(seed)))
+        values.append(str(managed_seed(seed)))
     if user_id is not None:
         sql+=' AND EXISTS (SELECT 1 FROM attempt_facts f WHERE f.attempt_id=c.id AND f.user_id=?)';values.append(user_id)
     if status:
