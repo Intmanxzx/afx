@@ -65,5 +65,5 @@ export function assignmentTarget(type, title) {
     } else if (event.key === 'Enter' && !list.hidden && active >= 0) { event.preventDefault(); options[active]?.click(); }
   });
   type.addEventListener('change', reset);
-  return {element, input, reset, resolve, hide};
+  return {element, input, pick, reset, resolve, hide};
 }

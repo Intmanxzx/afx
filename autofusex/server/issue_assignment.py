@@ -72,6 +72,9 @@ def assign(store, principal, case_id, body):
         if case is None:
             raise issues.IssueError('not_found', 'case not found', 404)
         members = state(conn, case_id, body.get('npu_arch'))['members']
+        skip_existing = body.get('skip_existing', False)
+        if skip_existing and (body.get('task_id') is None or not body.get('target_issue_id')):
+            raise issues.IssueError('invalid', 'skipping requires a round task and its current issue')
         task = None
         if body.get('task_id') is not None:
             task = db.fetch_one(conn, 'issue_assignment.round_task',
@@ -87,7 +90,12 @@ def assign(store, principal, case_id, body):
             if task is None or body.get('target_issue_id') == task['issue_id']:
                 raise issues.IssueError('conflict', 'select an unresolved target in the current round and a different issue', 409)
             owner = next(iter(members), {})
-            if owner.get('issue_id') not in (None, task['issue_id']):
+            if skip_existing:
+                if owner.get('issue_id') != body['target_issue_id']:
+                    raise issues.IssueError('conflict', 'case membership changed; reload before skipping', 409)
+                if task['result'] == 'skip' and task['detail'] != 'verification_error_changed':
+                    raise issues.IssueError('conflict', 'round task has already been skipped', 409)
+            elif owner.get('issue_id') not in (None, task['issue_id']):
                 raise issues.IssueError('conflict', 'case already belongs to another issue', 409)
             evidence = db.fetch_one(conn, 'issue_assignment.task_evidence',
                 'SELECT MAX(x.exec_id) FROM retest_task_execs x JOIN executions e USING(exec_id) '
@@ -131,12 +139,13 @@ def assign(store, principal, case_id, body):
                  'manual', title, title, stamp, stamp, stamp, kind, 'mlir' if kind.startswith('M') else 'general'))
             target_id = kind + str(cursor.lastrowid)
             conn.execute('UPDATE issues SET issue_id=?,pair_no=? WHERE issue_no=?', (target_id, cursor.lastrowid, cursor.lastrowid))
+        kind = 'skip_problem' if skip_existing else 'mark_problem' if task else 'case_move'
         conn.execute('INSERT INTO issue_operations(operation_id,actor,kind,source_issue_id,target_issue_id,reason,at) VALUES(?,?,?,?,?,?,?)',
-                     (operation_id, principal.user_id, 'mark_problem' if task else 'case_move', task['issue_id'] if task else None, target_id, body.get('reason', ''), stamp))
+                     (operation_id, principal.user_id, kind, task['issue_id'] if task else None, target_id, body.get('reason', ''), stamp))
         if not body.get('target_issue_id') and body.get('report'):
             issue_reports.append_report(conn, target_id, body['report'], principal.user_id, operation_id)
         if task:
-            from autofusex.server.retests import _maybe_finish
+            from autofusex.server.retests import _maybe_finish, record_issue_result
             if task['detail'] == 'pending_issue_assignment':
                 # Historical and current rounds can both show the pending decision.
                 conn.execute("UPDATE round_transfers SET target_issue_id=?,actor=? WHERE task_id IN ("
@@ -148,9 +157,14 @@ def assign(store, principal, case_id, body):
                 return dict(case_id=case_id, issue_id=target_id, operation_id=operation_id, moved_memberships=0)
             conn.execute('INSERT INTO round_transfers VALUES(?,?,?,?,?)',
                          (task['task_id'], target_id, principal.user_id, task['result'], task['detail']))
-            conn.execute("UPDATE retest_tasks SET status='done',result='skip',detail='pending_issue_assignment' WHERE task_id=?", (task['task_id'],))
-            conn.execute("UPDATE issue_cases SET result='skip',pick_reason='transferred' WHERE issue_id=? AND round_no=? AND role=? AND case_id=? AND npu_arch=? AND backend=?",
-                         (task['issue_id'], task['round_no'], 'regression' if task['kind']=='regress' else 'affected', case_id, task['npu_arch'], task['required_backend']))
+            detail = 'already_assigned' if skip_existing else 'pending_issue_assignment'
+            conn.execute("UPDATE retest_tasks SET status='done',result='skip',detail=? WHERE task_id=?", (detail, task['task_id']))
+            role = 'regression' if task['kind'] == 'regress' else 'affected'
+            if skip_existing:
+                record_issue_result(conn, task, role, 'skip')
+            else:
+                conn.execute("UPDATE issue_cases SET result='skip',pick_reason='transferred' WHERE issue_id=? AND round_no=? AND role=? AND case_id=? AND npu_arch=? AND backend=?",
+                             (task['issue_id'], task['round_no'], role, case_id, task['npu_arch'], task['required_backend']))
             conn.execute('UPDATE issue_rounds SET finished_at=NULL,outcome=NULL WHERE issue_id=? AND round_no=?',
                          (task['issue_id'], task['round_no']))
             regression.refresh(conn, case_id, task['npu_arch'])

@@ -1,7 +1,7 @@
 import pytest
 
 from autofusex.server import issue_assignment, issues, retests
-from tests.platform.test_issues import FIX, INSTALLED, World, item
+from tests.platform.test_issues import FIX, INSTALLED, World, item, seed
 
 
 @pytest.mark.parametrize('kind', ['verify', 'regress'])
@@ -68,6 +68,42 @@ def test_transferred_case_not_rescheduled_when_original_issue_reverified(tmp_pat
     second = issues.issue_cases(w.store, source, role='regression', limit=1, after=first['next_cursor'])
     assert second['cases'][0]['case_key'] == good['case_key']
     assert second['cases'][0]['head_function_status'] == 'pass'
+
+
+def test_skip_regression_case_already_assigned_by_new_accuracy_result(tmp_path):
+    w = World(tmp_path)
+    w.upload([item('original-problem', 1, status='compile_fail', summary='Schedule failed')]
+             + [item(f'passing-{backend}', 2, backend=backend) for backend in ('af-legacy', 'af-mlir')])
+    source = issues.list_issues(w.store)['issues'][0]['issue_id']
+    issues.claim(w.store, w.agent, dict(request_key=w.key(), issue_id=source, agent_id='mark'))
+    issues.verify(w.store, w.admin, source, dict(FIX, request_key=w.key()))
+    w.run_tasks(w.claim_tasks(), lambda _: 'pass')
+    w.run_tasks(w.claim_tasks(), lambda _: 'compile_fail')
+    task, = retests.round_tasks(w.store, source, 2)
+    assert task['case_key'] == seed(2) and task['result'] == 'fail'
+    w.upload([item('new-accuracy-failure', 2, accuracy='fail', created=10000)], kind='retest')
+    conn = w.store.reader()
+    member, = issue_assignment.state(conn, task['case_id'], task['npu_arch'])['members']
+    target = member['issue_id']
+    assert w.issue(target)['dimension'] == 'accuracy'
+    body = dict(request_key=w.key(), task_id=task['task_id'], npu_arch=task['npu_arch'],
+                target_issue_id=target, expected_issue_ids=[target])
+    with pytest.raises(issues.IssueError, match='already belongs'):
+        issue_assignment.assign(w.store, w.client, task['case_id'], body)
+    body.update(request_key=w.key(), skip_existing=True)
+    with pytest.raises(issues.IssueError, match='membership changed'):
+        issue_assignment.assign(w.store, w.client, task['case_id'], {**body, 'target_issue_id': 'A99999'})
+    before = issue_assignment.history(w.store, case_id=task['case_id'])
+    result = issue_assignment.assign(w.store, w.client, task['case_id'], body)
+    assert result['issue_id'] == target and result['moved_memberships'] == 0
+    assert issue_assignment.assign(w.store, w.client, task['case_id'], body) == result
+    assert w.issue(source)['rounds'][1]['outcome'] == 'passed'
+    skipped, = retests.round_tasks(w.store, source, 2)
+    assert (skipped['result'], skipped['detail'], skipped['target_issue_id']) == ('skip', 'already_assigned', target)
+    assert issues.issue_cases(w.store, source, role='regression')['cases'][0]['result'] == 'skip'
+    issues.close(w.store, w.admin, source, dict(request_key=w.key(), reason='closed'))
+    assert issue_assignment.state(conn, task['case_id'], task['npu_arch'])['members'] == [member]
+    assert issue_assignment.history(w.store, case_id=task['case_id']) == before
 
 
 @pytest.mark.parametrize('next_status,expected', [('runtime_fail', 'skip'), ('compile_fail', 'fail'), ('gen_fail', 'fail'), ('pass', 'pass')])

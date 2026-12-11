@@ -77,7 +77,7 @@ export function reportPanel(issueId) {
   return panel;
 }
 
-export function assignmentEditor(caseId, done, {npu_arch, task_id, reassign = false} = {}) {
+export function assignmentEditor(caseId, done, {npu_arch, task_id, issue_id, reassign = false} = {}) {
   const type = el('select', {'aria-label':'问题类型'}, [
     ['HF', '疑难功能问题'], ['HA', '疑难精度问题'], ['HP', '疑难性能问题'],
     ['F', '功能问题'], ['A', '精度问题'], ['P', '性能问题'],
@@ -91,7 +91,10 @@ export function assignmentEditor(caseId, done, {npu_arch, task_id, reassign = fa
     el('span', {class:'assignment-label'}, label), input);
   const error = el('div', {class:'assignment-error', 'aria-live':'polite'});
   const mutate = retryableMutation();
-  let expected = null, loading = false;
+  const submitLabel = reassign ? '重新关联 issue' : '标记问题';
+  const reasonLabel = task_id ? '标记原因（关闭后转移）' : '移动原因（可选）';
+  const reasonField = field(reasonLabel, reason);
+  let expected = null, existingIssue = null, loading = false;
   const loadMembership = async () => {
     if (loading) return;
     loading = true; expected = null; submit.disabled = true; type.disabled = true; target.disabled = true;
@@ -106,8 +109,21 @@ export function assignmentEditor(caseId, done, {npu_arch, task_id, reassign = fa
       for (const option of type.options) { option.hidden = option.disabled = !task_id && !dimensions.has(option.value.slice(-1)); }
       const nextType = [...type.options].find(option => !option.disabled && option.value === previousType)?.value
         || [...type.options].find(option => !option.disabled)?.value;
-      if (nextType !== previousType) { type.value = nextType; picker.reset(); }
-      expected = data.issue_ids; error.replaceChildren(); type.disabled = false; target.disabled = false;
+      const previousIssue = existingIssue;
+      existingIssue = task_id && issue_id && !reassign ? current.find(issue => issue.issue_id !== issue_id) : null;
+      if (existingIssue) {
+        type.value = existingIssue.issue_type;
+        picker.pick(existingIssue);
+      } else if (previousIssue || nextType !== previousType) {
+        type.value = nextType;
+        picker.reset();
+      }
+      const skip = Boolean(existingIssue);
+      submit.textContent = skip ? '跳过问题' : submitLabel;
+      reasonField.querySelector('.assignment-label').textContent = skip ? '跳过原因（可选）' : reasonLabel;
+      type.disabled = target.disabled = report.disabled = skip;
+      expected = data.issue_ids;
+      error.replaceChildren();
       submit.disabled = false;
     } catch (err) {
       error.replaceChildren(errorBox(err), el('button', {onclick:loadMembership}, '重新加载归属'));
@@ -118,7 +134,8 @@ export function assignmentEditor(caseId, done, {npu_arch, task_id, reassign = fa
     try {
       if (expected === null) return;
       const body = {reason:reason.value, expected_issue_ids:expected, task_id, npu_arch};
-      if (target.value.trim()) body.target_issue_id = (await picker.resolve()).issue_id;
+      if (existingIssue) Object.assign(body, {target_issue_id:existingIssue.issue_id, skip_existing:true});
+      else if (target.value.trim()) body.target_issue_id = (await picker.resolve()).issue_id;
       else Object.assign(body, {issue_type:type.value, title:title.value, report:report.value || null});
       const result = await mutate('/api/cases/' + caseId + '/issue-assignment', 'POST', body);
       await done(result.issue_id);
@@ -128,7 +145,7 @@ export function assignmentEditor(caseId, done, {npu_arch, task_id, reassign = fa
         ? [el("button", {onclick:loadMembership}, "重新加载归属")] : []));
     }
     finally { submit.disabled = expected === null; }
-  }}, reassign ? '重新关联 issue' : '标记问题');
+  }}, submitLabel);
   submit.disabled = true;
   const escape = event => { if (event.key === 'Escape') dialog.close(); };
   const close = el('button', {onclick:() => dialog.close(), 'aria-label':'关闭标记问题窗口'}, '关闭');
@@ -142,7 +159,7 @@ export function assignmentEditor(caseId, done, {npu_arch, task_id, reassign = fa
     el('div', {class:'assignment-body'},
       el('div', {class:'assignment-new-row'}, field('问题类型', type), picker.element),
       field('问题标题', title), field('分析报告', report),
-      el('div', {class:'assignment-footer'}, field(task_id ? '标记原因（关闭后转移）' : '移动原因（可选）', reason), submit), error));
+      el('div', {class:'assignment-footer'}, reasonField, submit), error));
   const header = dialog.querySelector('.assignment-dialog-header');
   let drag = null;
   header.addEventListener('pointerdown', event => {

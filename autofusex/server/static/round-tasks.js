@@ -30,7 +30,8 @@ export function roundTaskDetail(task, openIssue) {
   if (detail === 'close_assignment_pass') return el('span', {}, '关闭时已通过');
   const destination = task.target_issue_id || /^→ *([A-Z]+[0-9]+)(?:$|;)/.exec(detail)?.[1];
   if (destination) {
-    const label = (detail === 'pending_issue_assignment' ? '待转->' : task.target_issue_id ? '转->' : '当时匹配 ') + destination;
+    const label = (detail === 'pending_issue_assignment' ? '待转->' : detail === 'already_assigned' ? '已关联 ' :
+      task.target_issue_id ? '转->' : '当时匹配 ') + destination;
     if (!openIssue) return el('span', {}, label);
     return el('a', {href:'#', onclick:event => {
       event.preventDefault();
