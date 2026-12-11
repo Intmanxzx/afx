@@ -40,7 +40,7 @@ def test_short_flags_and_explicit_save(capsys):
     assert args.performance
     with pytest.raises(SystemExit): main(['run', '-h'])
     text = capsys.readouterr().out
-    assert '--fg' in text and '--perf' in text and '--save' in text
+    assert '--fg' in text and '--perf' in text and '--save' in text and '--no-upload' in text
     assert '--foreground' not in text and '--performance' not in text
     assert 'continuous until fuzz stop' in ' '.join(text.split())
 
@@ -60,10 +60,28 @@ def test_run_defaults_to_infinite_unsaved_and_save_is_per_task(tmp_path, monkeyp
     assert sampling['dim_dist_mode'] == 'half_normal'
     assert sampling['dim_max'] == 131072
     assert count is None and observed[-1]['foreground']
-    assert all(not c.save_results for c in configs)
+    assert all(not c.save_results and not c.no_upload for c in configs)
     assert main(['run', '--count', '3', '--save']) == 0
     configs, _, count, devices, excluded, sampling, ops, budget = observed[-1]['campaign']
-    assert count == 3 and all(c.save_results for c in configs)
+    assert count == 3 and all(c.save_results and not c.no_upload for c in configs)
+    assert main(['run', '--count', '3', '--save', '--no-upload']) == 0
+    assert all(c.save_results and c.no_upload for c in observed[-1]['campaign'][0])
+
+
+def test_run_with_explicit_seed_keeps_saved_results_local_only(tmp_path, monkeypatch):
+    monkeypatch.setenv('AUTOFUSEX_HOME', str(tmp_path))
+    monkeypatch.setattr('autofusex.workloads.fuzz.generation.runtime.source_evidence', lambda: {})
+    monkeypatch.setattr('autofusex.execution.scheduling.devices.select_devices', lambda _: ['npu:0'])
+
+    def launch(ledger, database, specifications, **kwargs):
+        tasks = list(specifications)
+        assert tasks and kwargs['campaign'] is None
+        assert all(config.save_results and config.no_upload for _, config, _, _ in tasks)
+        return {'state': 'test'}
+
+    monkeypatch.setattr('autofusex.workloads.fuzz.scheduling.hosting.launch', launch)
+    seed = SamplingConfig().seed(7).short
+    assert main(['run', seed, '--save', '--no-upload']) == 0
 
 
 def test_continue_reuses_the_saved_campaign_without_retyping_flags(tmp_path, monkeypatch, capsys):
@@ -82,7 +100,7 @@ def test_continue_reuses_the_saved_campaign_without_retyping_flags(tmp_path, mon
         observed.append(kwargs)
         return {'state': 'test'}
     monkeypatch.setattr('autofusex.workloads.fuzz.scheduling.hosting.launch', launch)
-    assert main(['run', '--fg', '--backend', 'af-legacy', '--tensor-scale', 'small']) == 0
+    assert main(['run', '--fg', '--backend', 'af-legacy', '--tensor-scale', 'small', '--save', '--no-upload']) == 0
     assert 'note: replacing' not in capsys.readouterr().err  # nothing saved yet on the first launch
     first = observed[-1]['campaign']
     assert main(['run', '--continue', '--fg']) == 0
@@ -91,6 +109,7 @@ def test_continue_reuses_the_saved_campaign_without_retyping_flags(tmp_path, mon
     assert [c.backend for c in second[0]] == [c.backend for c in first[0]]
     assert [c.compile_threads for c in second[0]] == [c.compile_threads for c in first[0]]
     assert second[0][0].batch_id != first[0][0].batch_id  # relaunch still gets its own grouping id
+    assert all(c.save_results and c.no_upload for c in second[0])
     assert second[5] == first[5]  # sampling profile ('small') preserved exactly
     assert second[7] == first[7]  # budget preserved
     # Replacing a still-live saved campaign without --continue is flagged, not silent.
@@ -108,6 +127,8 @@ def test_continue_rejects_flags_it_would_otherwise_silently_ignore(tmp_path, mon
     monkeypatch.setenv('AUTOFUSEX_HOME', str(tmp_path))
     assert main(['run', '--continue', '--backend', 'af-mlir']) == 2
     assert 'backend' in capsys.readouterr().err
+    assert main(['run', '--continue', '--no-upload']) == 2
+    assert 'no_upload' in capsys.readouterr().err
     assert main(['run', '--continue', 'C16']) == 2
     assert 'seeds' in capsys.readouterr().err
 

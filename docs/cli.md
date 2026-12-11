@@ -186,6 +186,7 @@ afx env versions --format
 | `--scheduling {staged,combined}` | 默认 `staged` |
 | `--static-only` / `--perf` | 仅基础形状样本 / 请求精确性能指标 |
 | `--save` / `--dump` | 保存结果 / 开启编译调试产物，两者独立且默认关闭 |
+| `--no-upload` | 将本次保存的结果标记为仅本地，后续 `afx sync run` 也会跳过；`--continue` 自动沿用已保存的设置 |
 | `--timeout SECONDS` | 调度超时参数，默认 120 秒 |
 
 定向复测使用 afx replay SEED [SEED ...]，支持重复 --backend、--device、--static-only、--database、--no-upload、--dump、--perf、--wait 和 --timeout。查询已有请求使用 afx replay --request-id REQUEST_ID。旧 fuzz replay 子命令已移除。
