@@ -1137,6 +1137,95 @@ CREATE INDEX retest_pending_assignments ON retest_tasks(case_id,npu_arch,case_re
  WHERE detail='pending_issue_assignment';
 """))
 
+# Frozen membership is packed into bounded cursor pages. Only active tasks
+# participate in refill and cancellation lookups.
+CORE.append((64, """
+CREATE TABLE retest_plans(plan_id TEXT PRIMARY KEY, owner TEXT NOT NULL, created_at INTEGER NOT NULL, cases INTEGER NOT NULL);
+CREATE TABLE retest_plan_pages(plan_id TEXT NOT NULL REFERENCES retest_plans ON DELETE CASCADE, page INTEGER NOT NULL, ids BLOB NOT NULL, PRIMARY KEY(plan_id,page)) WITHOUT ROWID;
+CREATE TABLE retest_producers(owner TEXT NOT NULL,batch TEXT NOT NULL,plan_id TEXT NOT NULL REFERENCES retest_plans,
+ options TEXT NOT NULL,next_page INTEGER NOT NULL DEFAULT 0,processed INTEGER NOT NULL DEFAULT 0,skipped INTEGER NOT NULL DEFAULT 0,
+ state TEXT NOT NULL DEFAULT 'active', PRIMARY KEY(owner,batch));
+CREATE TABLE retest_exclusions(owner TEXT,batch TEXT,case_id INTEGER,PRIMARY KEY(owner,batch,case_id)) WITHOUT ROWID;
+CREATE INDEX retest_producers_plan ON retest_producers(plan_id);
+CREATE INDEX retest_plans_age ON retest_plans(created_at);
+CREATE INDEX retest_active_producers ON retest_producers(owner,batch) WHERE state='active';
+CREATE INDEX retest_batch_active ON retest_tasks(requested_by,batch,status) WHERE issue_id='' AND status IN ('pending','leased');
+CREATE INDEX retest_batch_repetition ON retest_tasks(requested_by,batch,case_id,npu_arch,required_backend,task_id);
+CREATE INDEX retest_batch_results ON retest_tasks(requested_by,batch,CASE WHEN result='skip' THEN 1 WHEN result IN ('fail','invalid') OR status='invalid' THEN 0 WHEN result='pass' THEN 3 ELSE 2 END,task_id);
+CREATE INDEX retest_round_results ON retest_tasks(issue_id,round_no,CASE WHEN result='skip' THEN 1 WHEN result IN ('fail','invalid') OR status='invalid' THEN 0 WHEN result='pass' THEN 3 ELSE 2 END,task_id);
+"""))
+
+# Maintain batch totals on task transitions so opening a record costs one lookup.
+_BATCH_METRICS = {
+    'tasks': '1', 'running': "status IN ('pending','leased')", 'passed': "result='pass'",
+    'failed': "result='fail'", 'unknown': "result='unknown'", 'skipped': "result='skip'",
+    'invalid': "result='invalid' OR status='invalid'", 'cancelled': "status='cancelled'",
+}
+
+
+def _metric(expr, prefix=''):
+    return 'COALESCE((' + expr.replace('status', prefix+'status').replace('result', prefix+'result') + '),0)'
+
+
+CORE.append((65, """
+CREATE TABLE retest_batch_totals(requested_by TEXT NOT NULL,batch TEXT NOT NULL,created_at INTEGER NOT NULL,
+ first_task INTEGER NOT NULL,tasks INTEGER NOT NULL,running INTEGER NOT NULL,passed INTEGER NOT NULL,failed INTEGER NOT NULL,
+ unknown INTEGER NOT NULL,skipped INTEGER NOT NULL,invalid INTEGER NOT NULL,cancelled INTEGER NOT NULL,PRIMARY KEY(requested_by,batch));
+CREATE INDEX retest_batch_by_key ON retest_batch_totals(batch,requested_by);
+CREATE INDEX retest_participants_by_batch ON retest_batch_users(batch,user_id);
+CREATE INDEX retest_batch_recent ON retest_batch_totals(first_task DESC);
+CREATE TABLE retest_assignee_counts(requested_by TEXT NOT NULL,batch TEXT NOT NULL,user_id TEXT NOT NULL,tasks INTEGER NOT NULL,
+ PRIMARY KEY(requested_by,batch,user_id)) WITHOUT ROWID;
+CREATE INDEX retest_assignments_by_batch ON retest_assignee_counts(batch,user_id);
+INSERT INTO retest_batch_totals SELECT requested_by,batch,MIN(created_at),MIN(task_id),""" +
+ ','.join('SUM('+_metric(expr)+')' for expr in _BATCH_METRICS.values()) + """
+ FROM retest_tasks WHERE issue_id='' AND batch IS NOT NULL GROUP BY requested_by,batch;
+INSERT INTO retest_assignee_counts SELECT requested_by,batch,COALESCE(assigned_user,''),COUNT(*) FROM retest_tasks
+ WHERE issue_id='' AND batch IS NOT NULL GROUP BY requested_by,batch,assigned_user;
+CREATE TRIGGER retest_batch_insert AFTER INSERT ON retest_tasks WHEN NEW.issue_id='' AND NEW.batch IS NOT NULL BEGIN
+ INSERT INTO retest_batch_totals VALUES(NEW.requested_by,NEW.batch,NEW.created_at,NEW.task_id,""" +
+ ','.join(_metric(expr,'NEW.') for expr in _BATCH_METRICS.values()) + ') ON CONFLICT(requested_by,batch) DO UPDATE SET ' +
+ ','.join(k+'='+k+'+excluded.'+k for k in _BATCH_METRICS) + """;
+ INSERT INTO retest_assignee_counts VALUES(NEW.requested_by,NEW.batch,COALESCE(NEW.assigned_user,''),1)
+ ON CONFLICT DO UPDATE SET tasks=tasks+1;
+END;
+CREATE TRIGGER retest_batch_transition AFTER UPDATE OF result,status ON retest_tasks WHEN NEW.issue_id='' AND NEW.batch IS NOT NULL BEGIN
+ UPDATE retest_batch_totals SET """ + ','.join(k+'='+k+'+'+_metric(v,'NEW.')+'-'+_metric(v,'OLD.') for k,v in _BATCH_METRICS.items() if k!='tasks') + """
+ WHERE requested_by=NEW.requested_by AND batch=NEW.batch;
+END;
+CREATE TRIGGER retest_batch_assignment AFTER UPDATE OF assigned_user ON retest_tasks WHEN NEW.issue_id='' AND NEW.batch IS NOT NULL AND NEW.assigned_user IS NOT OLD.assigned_user BEGIN
+ UPDATE retest_assignee_counts SET tasks=tasks-1 WHERE requested_by=OLD.requested_by AND batch=OLD.batch AND user_id=COALESCE(OLD.assigned_user,'');
+ INSERT INTO retest_assignee_counts VALUES(NEW.requested_by,NEW.batch,COALESCE(NEW.assigned_user,''),1) ON CONFLICT DO UPDATE SET tasks=tasks+1;
+END;
+"""))
+
+CORE.append((66, """
+CREATE TABLE retest_records(record_id INTEGER PRIMARY KEY, owner TEXT NOT NULL, batch TEXT NOT NULL,
+ issue_id TEXT NOT NULL,round_no INTEGER NOT NULL,UNIQUE(owner,batch,issue_id,round_no));
+INSERT INTO retest_records(owner,batch,issue_id,round_no) SELECT owner,batch,issue_id,round_no FROM (
+ SELECT requested_by AS owner,batch,'' AS issue_id,0 AS round_no,first_task FROM retest_batch_totals
+ UNION ALL SELECT '','',issue_id,round_no,MIN(task_id) FROM retest_tasks WHERE issue_id<>'' GROUP BY issue_id,round_no
+) ORDER BY first_task;
+CREATE TRIGGER retest_record_manual AFTER INSERT ON retest_batch_totals BEGIN
+ INSERT INTO retest_records(owner,batch,issue_id,round_no) VALUES(NEW.requested_by,NEW.batch,'',0);
+END;
+CREATE TRIGGER retest_record_round AFTER INSERT ON retest_tasks WHEN NEW.issue_id<>'' BEGIN
+ INSERT OR IGNORE INTO retest_records(owner,batch,issue_id,round_no) VALUES('','',NEW.issue_id,NEW.round_no);
+END;
+CREATE TRIGGER retest_record_round_delete AFTER DELETE ON retest_tasks WHEN OLD.issue_id<>'' AND NOT EXISTS
+ (SELECT 1 FROM retest_tasks WHERE issue_id=OLD.issue_id AND round_no=OLD.round_no) BEGIN
+ DELETE FROM retest_records WHERE owner='' AND batch='' AND issue_id=OLD.issue_id AND round_no=OLD.round_no;
+END;
+"""))
+
+CORE.append((67, """
+CREATE TABLE retest_claim_demand(client_id INTEGER PRIMARY KEY REFERENCES clients ON DELETE CASCADE,
+ claimed_at INTEGER NOT NULL,capacity INTEGER NOT NULL,backends TEXT NOT NULL,sources TEXT NOT NULL);
+CREATE INDEX retest_recent_demand ON retest_claim_demand(claimed_at);
+CREATE INDEX retest_ready_lane ON retest_tasks(requested_by,batch,npu_arch,required_backend,status,case_id)
+ WHERE issue_id='' AND status='pending';
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

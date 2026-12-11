@@ -32,11 +32,12 @@ const caseTable = (rows, {extra}) => el('table', {}, rows.map(task =>
 let tasks, calls = [], drawer = null, doneCalls = 0, confirmed = true;
 const api = async (path, options) => {
   calls.push({path, options});
-  return tasks;
+  return {tasks, page:1,total_pages:1,total:tasks.length};
 };
 const rkey = () => 'round-key';
 const retestDrawer = (...args) => { drawer = args; };
 const errorBox = message => el('div', {class:'error'}, message);
+const pagination = () => el("nav");
 const openCase = () => {};
 const confirm = () => confirmed;
 ''' + helper + r'''

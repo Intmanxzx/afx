@@ -144,11 +144,13 @@ def claim(store: Store, principal: Principal, body: dict):
         conn.execute("UPDATE clients SET execution_environment_key=?,legacy_environment_key=?,execution_environment=? "
                      "WHERE client_id=?", (execution_key_value, legacy_key_value,
                      json.dumps(environment, sort_keys=True) if environment else None, client_id))
+        from autofusex.server.retest_plans import refill
         lease_ms = _setting(conn, "retest.lease_minutes") * 60_000
         from autofusex.contracts.priorities import DEFAULT_PRIORITIES, task_class
         priorities = {kind: _setting(conn, 'scheduling.priority.' + kind) for kind in DEFAULT_PRIORITIES}
         tasks = []
         candidates = []
+        eligible = {}
         for backend, (version, sha) in installed.items():
             rejected = read_db.fetch_one(conn, 'retests.action.4', 'SELECT version,sha256,rejected_at FROM retest_backend_rejections WHERE client_id=? AND backend=?', (client_id, backend))
             if rejected and (tuple(rejected)[:2] == (version, sha) or
@@ -156,6 +158,12 @@ def claim(store: Store, principal: Principal, body: dict):
                 continue
             if rejected:
                 conn.execute('DELETE FROM retest_backend_rejections WHERE client_id=? AND backend=?', (client_id, backend))
+            eligible[backend] = (version,sha)
+        conn.execute('INSERT INTO retest_claim_demand VALUES(?,?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET '
+                     'claimed_at=excluded.claimed_at,capacity=excluded.capacity,backends=excluded.backends,sources=excluded.sources',
+                     (client_id,now_ms(),limit,json.dumps(list(eligible)),json.dumps(sources)))
+        refill(conn, principal.user_id, arch, eligible, sources)
+        for backend, (version,sha) in eligible.items():
             # Resolve all reusable targets before applying the claim limit.
             # Cached passes must not hide abnormal cases behind empty client polls.
             if execution_key_value:
@@ -175,7 +183,7 @@ def claim(store: Store, principal: Principal, body: dict):
                 "AND (t.lease_expires_at IS NULL OR t.lease_expires_at<=?) AND (t.retry_environment_key IS NULL OR t.retry_environment_key IN (?,?)) AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
                 "OR t.required_version='*') AND ((t.issue_id<>'' AND (t.assigned_user=? OR (t.assigned_user IS NULL AND EXISTS (SELECT 1 FROM issue_round_users ru WHERE ru.issue_id=t.issue_id AND ru.round_no=t.round_no AND ru.user_id=?)))) OR (t.issue_id='' AND EXISTS (SELECT 1 FROM retest_batch_users u "
                 "WHERE u.requested_by=t.requested_by AND u.batch=t.batch AND u.user_id=?))) "
-                "AND t.case_id IN (SELECT case_id FROM cases WHERE case_source IN (" + ','.join('?' for _ in sources) + ")) "
+                "AND EXISTS (SELECT 1 FROM cases c WHERE c.case_id=t.case_id AND c.case_source IN (" + ','.join('?' for _ in sources) + ")) "
                 "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id LIMIT ?", (arch, now_ms(), execution_key_value, legacy_key_value, backend, version, sha, principal.user_id, principal.user_id, principal.user_id, *sources, priorities['verify'], priorities['regress'], priorities['retest'], limit))
             candidates.extend(rows)
         for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
@@ -570,9 +578,8 @@ def failed_selection(store: Store) -> dict:
 def create_manual(store: Store, principal: Principal, body: dict):
     """Queue cases for capable clients within the selected user scope."""
     principal.require_write()
-    keys, backends = body.get("case_keys"), body.get("backends")
-    if not isinstance(keys, list) or not 1 <= len(keys) <= 200000 or not all(isinstance(k, str) for k in keys):
-        raise IssueError("invalid", "case_keys must be a list of 1..200000 strings")
+    from autofusex.server import retest_plans
+    backends, plan = body.get('backends'), body.get('plan_id')
     if not isinstance(backends, list) or not 1 <= len(backends) <= 4 \
             or not all(isinstance(b, str) and _NAME.match(b) and b != "cpu" for b in backends):
         raise IssueError("invalid", "backends must list 1..4 NPU backends")
@@ -594,44 +601,29 @@ def create_manual(store: Store, principal: Principal, body: dict):
         users = list(dict.fromkeys(users))
     else:
         users = [principal.user_id]
-    from autofusex.server.baize_imports import register_for_retest
-    register_for_retest(store, principal, keys)
     request_key = body.get("request_key")
 
     def action(conn):
-        from autofusex.server.issues import _case_ids
         for user in users:
             if not read_db.fetch_one(conn, 'retests.action.12', "SELECT 1 FROM users WHERE user_id=? AND status='active' AND role IN ('admin','developer')", (user,)):
                 raise IssueError("invalid", f"inactive or unknown user: {user}")
         conn.executemany('INSERT OR IGNORE INTO retest_batch_users VALUES(?,?,?)',
                          [(principal.user_id, request_key, user) for user in users])
-        now, created, skipped, excluded = now_ms(), 0, [], 0
-        for case_id in _case_ids(conn, keys):
-            assigned_user = None
-            for backend in dict.fromkeys(backends):
-                arches = [arch] if arch else [r[0] for r in read_db.fetch_all(conn, 'retests.action.15', "SELECT DISTINCT npu_arch FROM execution_heads WHERE case_id=? AND backend=?", (case_id, backend))]
-                if not arches and arch is None:
-                    # A newly selected backend inherits this case's known NPU chips.
-                    arches = [r[0] for r in read_db.fetch_all(conn, 'retests.action.16', "SELECT DISTINCT npu_arch FROM execution_heads WHERE case_id=? "
-                        "AND backend<>'cpu' AND npu_arch<>'' ORDER BY npu_arch", (case_id,))]
-                if not arches and read_db.fetch_one(conn, 'retests.action.19', "SELECT case_source FROM cases WHERE case_id=?", (case_id,))[0] == 'baize_torch':
-                    arches = [r[0] for r in read_db.fetch_all(conn, 'retests.action.17', "SELECT DISTINCT npu_arch FROM clients WHERE user_id IN (" + ','.join('?' for _ in users) + ") AND deleted_at IS NULL "
-                        "AND last_seen_at>? AND npu_arch IS NOT NULL AND npu_arch<>'' AND npu_arch<>'unknown'", (*users, now - 300000))]
-                if not arches:
-                    skipped.append(case_id)
-                    continue
-                for target_arch in arches:
-                    revision = read_db.fetch_one(conn, 'retests.action.18', "SELECT case_revision FROM cases WHERE case_id=?", (case_id,))[0]
-                    for _ in range(repetitions):
-                        conn.execute(
-                            "INSERT INTO retest_tasks(issue_id, round_no, case_id, npu_arch, backends, required_backend, "
-                            "required_version, required_sha256, status, created_at, task_kind, requested_by, batch, assigned_user) "
-                            "VALUES('', 0, ?,?,?,?, '*', '*', 'pending', ?, 'retest', ?, ?, ?)",
-                            (case_id, target_arch, f"cpu,{backend}", backend, now, principal.user_id, request_key, assigned_user))
-                        conn.execute("UPDATE retest_tasks SET case_revision=?,force_coverage=?,update_latest_result=? WHERE task_id=last_insert_rowid()",
-                                     (revision, int(body.get('force', False)), int(body.get('update_latest_result', False))))
-                        created += 1
-        return {"batch": request_key, "tasks": created, "skipped_without_arch": len(skipped), "skipped_no_coverage": excluded}
+        total = read_db.scalar(conn, 'retests.plan_owner', 'SELECT cases FROM retest_plans WHERE plan_id=? AND owner=?', (plan, principal.user_id))
+        if not total:
+            raise IssueError('invalid', 'empty, expired or unknown retest plan')
+        options = dict(body, backends=list(dict.fromkeys(backends)))
+        conn.execute('INSERT INTO retest_producers(owner,batch,plan_id,options) VALUES(?,?,?,?)',
+                     (principal.user_id,request_key,plan,json.dumps({k:v for k,v in options.items() if k != 'exclude'})))
+        if options.get('exclude'):
+            conn.execute('INSERT OR IGNORE INTO retest_exclusions SELECT ?,?,c.case_id FROM json_each(?) j JOIN cases c ON c.case_key=j.value',
+                         (principal.user_id,request_key,json.dumps(options['exclude'])))
+        conn.execute('INSERT INTO retest_batch_totals VALUES(?,?,?,?,0,0,0,0,0,0,0,0)',
+                     (principal.user_id,request_key,now_ms(),read_db.scalar(conn,'retests.latest_task','SELECT COALESCE(MAX(task_id),0)+1 FROM retest_tasks')))
+        capacity = retest_plans.demand(conn, principal.user_id, request_key, backends, arch)
+        initial = min(retest_plans.MAX_READY_TARGET, 4 * (capacity or MAX_CLAIM))
+        created, skipped = retest_plans.fill(conn, principal.user_id, request_key, options, initial)
+        return dict(batch=request_key,cases=total,tasks=created,skipped_without_arch=skipped,skipped_no_coverage=0)
     return idempotent(store, principal, "retest-manual", body.pop("request_key", None), body, action)
 
 
@@ -644,7 +636,8 @@ def cancel_manual(store: Store, principal: Principal, batch: str, body: dict) ->
     principal.require_write()
 
     def action(conn):
-        if not read_db.fetch_one(conn, 'retests.action.8', "SELECT 1 FROM retest_tasks WHERE requested_by=? AND batch=? AND issue_id='' LIMIT 1", (principal.user_id, batch)):
+        stopped = conn.execute("UPDATE retest_producers SET state='cancelled' WHERE owner=? AND batch=?", (principal.user_id,batch)).rowcount
+        if not stopped and not read_db.fetch_one(conn, 'retests.action.8', "SELECT 1 FROM retest_batch_totals WHERE requested_by=? AND batch=?", (principal.user_id, batch)):
             raise IssueError('not_found', 'retest batch not found', 404)
         cancelled = conn.execute(
             "UPDATE retest_tasks SET status='cancelled',result=NULL,detail='cancelled by requester',"
@@ -667,7 +660,7 @@ def add_manual_participants(store: Store, principal: Principal, batch: str, body
     users = list(dict.fromkeys(users))
 
     def action(conn):
-        if not read_db.fetch_one(conn, 'retests.action.9', "SELECT 1 FROM retest_tasks WHERE requested_by=? AND batch=? AND issue_id='' LIMIT 1", (principal.user_id, batch)):
+        if not read_db.fetch_one(conn, 'retests.action.9', "SELECT 1 FROM retest_batch_totals WHERE requested_by=? AND batch=?", (principal.user_id, batch)):
             raise IssueError('not_found', 'retest batch not found', 404)
         for user in users:
             if not read_db.fetch_one(conn, 'retests.action.13', "SELECT 1 FROM users WHERE user_id=? AND status='active' AND role IN ('admin','developer')", (user,)):

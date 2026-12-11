@@ -1,5 +1,7 @@
 from test_issues import World, item, seed
+from retest_plan_helpers import queue_cases
 from autofusex.server import retests, auth
+
 
 
 def test_failed_selection_latest_heads_and_case_assignment(tmp_path):
@@ -17,7 +19,7 @@ def test_failed_selection_latest_heads_and_case_assignment(tmp_path):
     assert selected["cases"] == 3
     assert selected["counts"] == {"af-legacy": {"function": 0, "accuracy": 1},
                                    "af-mlir": {"function": 2, "accuracy": 1}}
-    result = retests.create_manual(w.store, w.admin, dict(request_key="full",
+    result = queue_cases(w.store, w.admin, dict(request_key="full",
         case_keys=selected["case_keys"], backends=["af-legacy", "af-mlir"], user_ids=["dev", "root"]))
     assert result["tasks"] == 8
     rows = w.store.reader().execute("SELECT case_id,COUNT(DISTINCT assigned_user) FROM retest_tasks GROUP BY case_id").fetchall()

@@ -2,8 +2,10 @@ import sqlite3
 
 import pytest
 
+from retest_plan_helpers import queue_cases
 from autofusex.server import issues, retests, schema
 from test_issues import FIX, INSTALLED, World, item, seed
+
 
 
 def prepare(tmp_path, kind, passing=True):
@@ -15,7 +17,7 @@ def prepare(tmp_path, kind, passing=True):
         w.upload([item('passing-baseline', 1, created=2000)], kind='retest')
         w.upload([item('later-error', 1, status='compile_fail', fail_stage='schedule', summary='Schedule failed', created=3000)])
     if kind == 'retest':
-        retests.create_manual(w.store, w.client, dict(request_key=w.key(), case_keys=[seed(1)], backends=['af-mlir']))
+        queue_cases(w.store, w.client, dict(request_key=w.key(), case_keys=[seed(1)], backends=['af-mlir']))
     else:
         issues.verify(w.store, w.admin, iid, dict(FIX, request_key=w.key()))
         if kind == 'regress':
@@ -108,10 +110,10 @@ def test_baseline_is_scoped_to_revision_backend_and_chip(tmp_path):
     w = World(tmp_path)
     w.upload([item('only-pass', 1)])
     for backend, arch in [('af-legacy', '910b'), ('af-mlir', '950')]:
-        retests.create_manual(w.store, w.client, dict(request_key=w.key(), case_keys=[seed(1)], backends=[backend], npu_arch=arch))
+        queue_cases(w.store, w.client, dict(request_key=w.key(), case_keys=[seed(1)], backends=[backend], npu_arch=arch))
     with w.store.write() as conn:
         conn.execute('UPDATE cases SET case_revision=case_revision+1')
-    retests.create_manual(w.store, w.client, dict(request_key=w.key(), case_keys=[seed(1)], backends=['af-mlir'], npu_arch='910b'))
+    queue_cases(w.store, w.client, dict(request_key=w.key(), case_keys=[seed(1)], backends=['af-mlir'], npu_arch='910b'))
     assert not any(r[0] for r in w.store.reader().execute('SELECT baseline_pass FROM retest_tasks'))
 
 

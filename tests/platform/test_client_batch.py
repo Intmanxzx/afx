@@ -3,10 +3,12 @@ import json
 import pytest
 from test_platform import env, http, item, body
 
+from retest_plan_helpers import queue_cases
 from autofusex.server import client_access, retests
 from autofusex.server.client_batch import execute
 from autofusex.server.ingest import UploadError
 from autofusex.server.issues import IssueError
+
 
 
 def test_http_batch_preserves_distinct_run_ownership_and_idempotence(http,env):
@@ -78,7 +80,7 @@ def test_real_retest_batch_upload_and_complete_keep_task_run_matching(env):
     store,ingestor,principal=env
     ingestor.upload(principal,body([item('original-case')]),json.dumps(body([item('original-case')])).encode())
     from test_platform import SEED_A
-    retests.create_manual(store,principal,dict(request_key='manual-batch',case_keys=[SEED_A],backends=['af-mlir'],repetitions=2))
+    queue_cases(store,principal,dict(request_key='manual-batch',case_keys=[SEED_A],backends=['af-mlir'],repetitions=2))
     installed={'af-mlir':dict(version='test',sha256='a'*64)}
     tasks=retests.claim(store,principal,dict(request_key='claim-batch',machine_id='m1',npu_arch='910b',installed=installed,limit=20))['tasks']
     assert len(tasks)==2

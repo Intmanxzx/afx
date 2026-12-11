@@ -2,6 +2,7 @@
 import base64
 import json
 from test_issues import World, INSTALLED
+from retest_plan_helpers import queue_cases
 from autofusex.server import baize_imports, retests, queries
 from autofusex.server.ingest import upsert_client
 
@@ -22,8 +23,8 @@ def test_shared_first_retest_and_source_query(tmp_path):
     with w.store.write() as conn:
         upsert_client(conn,'dev',dict(machine_id='baize-client',npu_arch='910b'))
     body = dict(request_key='baize-test',case_keys=[key],backends=['af-mlir'])
-    assert retests.create_manual(w.store,w.client,dict(body))['tasks'] == 1
-    assert retests.create_manual(w.store,w.client,dict(body))['tasks'] == 1
+    assert queue_cases(w.store,w.client,dict(body))['tasks'] == 1
+    assert queue_cases(w.store,w.client,dict(body))['tasks'] == 1
     task = retests.claim(w.store,w.client,dict(request_key='claim-baize',case_sources=['nnsmith','baize_torch'],machine_id='baize-client',npu_arch='910b',installed=INSTALLED))['tasks'][0]
     assert task['case_source'] == 'baize_torch' and task['spec']['format'] == 'baize-factory/1'
     from autofusex.client.baize_retests import upload_items
@@ -48,7 +49,7 @@ def test_first_baize_retest_uses_participant_clients_and_source_capability(tmp_p
     record = baize_imports.upload(w.store,w.admin,dict(path='case.py',data=base64.b64encode(SOURCE.encode()).decode()))
     with w.store.write() as conn:
         upsert_client(conn,'dev',dict(machine_id='participant-client',npu_arch='910b'))
-    result = retests.create_manual(w.store,w.admin,dict(request_key='participant-baize',
+    result = queue_cases(w.store,w.admin,dict(request_key='participant-baize',
         case_keys=['B:'+record['import_key']],backends=['af-mlir'],user_ids=['root','dev']))
     assert result['tasks'] == 1
     request = dict(machine_id='participant-client',npu_arch='910b',installed=INSTALLED)

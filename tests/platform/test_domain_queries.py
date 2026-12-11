@@ -1,7 +1,9 @@
 """Domain reads keep transaction ownership and a consistent batch snapshot."""
 import pytest
 from test_issues import World, item, seed
+from retest_plan_helpers import queue_cases
 from autofusex.server import auth, db, issues, retests
+
 
 
 def test_issue_detail_reuses_write_transaction(tmp_path):
@@ -22,7 +24,7 @@ def test_issue_detail_reuses_write_transaction(tmp_path):
 def test_retest_batch_summary_and_items_share_snapshot(tmp_path, monkeypatch):
     w = World(tmp_path)
     w.upload([item('query-pass', 1)])
-    retests.create_manual(w.store, w.client, dict(request_key='snapshot-batch',
+    queue_cases(w.store, w.client, dict(request_key='snapshot-batch',
         case_keys=[seed(1)], backends=['af-mlir']))
     original = db.fetch_one
     changed = False

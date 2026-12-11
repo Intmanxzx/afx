@@ -1,7 +1,9 @@
 from test_platform_ops import world
+from retest_plan_helpers import queue_cases
 from autofusex.server import ops
 from autofusex.server.issues import IssueError
 import pytest
+
 
 
 def test_independent_commands_and_exact_ack(world):
@@ -36,7 +38,7 @@ def test_claim_groups_backend_peers_and_keeps_repetitions_distinct(world):
     from autofusex.server import retests
     from test_platform_ops import seed
     store, user, _ = world
-    retests.create_manual(store, user, dict(request_key='grouped-batch', case_keys=[seed(1)],
+    queue_cases(store, user, dict(request_key='grouped-batch', case_keys=[seed(1)],
         backends=['af-mlir', 'triton-npu'], npu_arch='910b', repetitions=2))
     result = retests.claim(store, user, dict(request_key='group-claim', machine_id='grouped',
         npu_arch='910b', installed={b:dict(version='1', sha256='a'*64) for b in ['af-mlir', 'triton-npu']},

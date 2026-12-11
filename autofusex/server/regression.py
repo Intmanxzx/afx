@@ -253,11 +253,24 @@ def add_pins(store, principal, body: dict):
         raise IssueError("invalid", "scope must be global or feature (issue pins go through the issue API)")
     if scope == "feature" and (not isinstance(value, str) or value.count("=") != 1 or len(value) > 128):
         raise IssueError("invalid", "feature scope_value must look like op_category=reduce")
-    if not isinstance(keys, list) or not 1 <= len(keys) <= 200000 or not all(isinstance(k, str) for k in keys):
+    plan = body.get('plan_id')
+    if plan and keys is not None:
+        raise IssueError('invalid', 'choose one case source')
+    if not plan and (not isinstance(keys, list) or not 1 <= len(keys) <= 200000 or not all(isinstance(k, str) for k in keys)):
         raise IssueError("invalid", "case_keys must be a list of 1..200000 strings")
     reason = body.get("reason") if isinstance(body.get("reason"), str) else None
 
     def action(conn):
+        if plan:
+            import json
+            from autofusex.server import db
+            if not db.scalar(conn, 'pins.plan', 'SELECT 1 FROM retest_plans WHERE plan_id=? AND owner=?',(plan,principal.user_id)):
+                raise IssueError('not_found','unknown plan',404)
+            count = conn.execute("INSERT INTO regression_pins(scope,scope_value,case_id,added_by,reason,created_at) "
+                "SELECT ?,?,j.value,?,?,? FROM retest_plan_pages p JOIN json_each(p.ids) j WHERE p.plan_id=? "
+                "AND j.value NOT IN (SELECT c.case_id FROM json_each(?) x JOIN cases c ON c.case_key=x.value)",
+                (scope, value if scope=='feature' else '',principal.user_id,(reason or '')[:500] or None,now_ms(),plan,json.dumps(body.get('exclude',[])))).rowcount
+            return {'pinned':count}
         ids = _case_ids(conn, keys)
         for case_id in ids:
             conn.execute("INSERT INTO regression_pins(scope, scope_value, case_id, added_by, reason, created_at) "

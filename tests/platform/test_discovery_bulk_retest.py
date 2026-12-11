@@ -3,14 +3,16 @@ import hashlib
 
 import pytest
 from test_issues import World, item, seed, INSTALLED
+from retest_plan_helpers import queue_cases
 from autofusex.server import auth, queries, retests, regression
 from autofusex.server.issues import IssueError
+
 
 
 def test_add_participants_preserves_tasks_and_enables_claims(tmp_path):
     w = World(tmp_path)
     w.upload([item('extend-'+str(i), i) for i in range(1, 4)])
-    retests.create_manual(w.store, w.admin, dict(request_key='extend',
+    queue_cases(w.store, w.admin, dict(request_key='extend',
         case_keys=[seed(i) for i in range(1, 4)], backends=['af-mlir'], user_ids=['root']))
     assert w.claim_tasks() == []
     tasks = retests.claim(w.store, w.admin, dict(request_key='extend-claim', machine_id='root-machine',
@@ -36,7 +38,7 @@ def test_http_add_participants_permissions_and_validation(tmp_path):
     from autofusex.server.server import create_app
     w = World(tmp_path)
     w.upload([item('extend-http', 1)])
-    retests.create_manual(w.store, w.admin, dict(request_key='batch/with/slashes',
+    queue_cases(w.store, w.admin, dict(request_key='batch/with/slashes',
         case_keys=[seed(1)], backends=['af-mlir'], user_ids=['root']))
     client = TestClient(create_app(w.store), base_url='http://127.0.0.1')
     headers = {'Authorization': 'Bearer ' + auth.issue_token(w.store, 'root')}
@@ -61,7 +63,7 @@ def test_http_add_participants_permissions_and_validation(tmp_path):
 def test_cancel_batch_preserves_results_rejects_receipts_and_can_reset(tmp_path):
     w = World(tmp_path)
     w.upload([item('cancel-'+str(i), i) for i in range(1, 4)])
-    retests.create_manual(w.store, w.client, dict(request_key='cancel',
+    queue_cases(w.store, w.client, dict(request_key='cancel',
         case_keys=[seed(i) for i in range(1, 4)], backends=['af-mlir']))
     tasks = retests.claim(w.store, w.client, dict(request_key='cancel-claim', machine_id='cancel-machine',
         npu_arch='910b', installed=INSTALLED, limit=2))['tasks']
@@ -80,9 +82,9 @@ def test_cancel_batch_preserves_results_rejects_receipts_and_can_reset(tmp_path)
     assert (batch['running'], batch['failed'], batch['cancelled']) == (0, 1, 2)
     assert retests.list_manual_batch(w.store, w.client, 'cancel')['cancelled'] == 2
     config = retests.manual_configuration(w.store, w.client, 'cancel')
-    assert config == dict(case_keys=[seed(i) for i in range(1, 4)], backends=['af-mlir'], force=False, user_ids=['dev'])
+    assert config == dict(previous_batch="cancel", backends=['af-mlir'], force=False, user_ids=['dev'])
     config.pop('user_ids')
-    assert retests.create_manual(w.store, w.client, dict(config, request_key='reset', repetitions=2))['tasks'] == 6
+    assert queue_cases(w.store, w.client, dict(config, request_key='reset', repetitions=2))['tasks'] == 6
     assert len(w.claim_tasks()) == 6
 
 
@@ -91,11 +93,11 @@ def test_cancel_and_configuration_http(tmp_path):
     from autofusex.server.server import create_app
     w = World(tmp_path)
     w.upload([item('cancel-http', 1)])
-    retests.create_manual(w.store, w.client, dict(request_key='cancel/path', case_keys=[seed(1)], backends=['af-mlir']))
+    queue_cases(w.store, w.client, dict(request_key='cancel/path', case_keys=[seed(1)], backends=['af-mlir']))
     client = TestClient(create_app(w.store), base_url='http://127.0.0.1')
     headers = {'Authorization': 'Bearer ' + auth.issue_token(w.store, 'dev')}
     path = '/api/retests/batch/cancel/path'
-    assert client.get(path+'/configuration', headers=headers).json()['data']['case_keys'] == [seed(1)]
+    assert client.get(path+'/configuration', headers=headers).json()['data']['previous_batch'] == 'cancel/path'
     assert client.post(path+'/cancel', headers=headers, json=dict(request_key='http-cancel')).json()['data']['cancelled'] == 1
     assert client.post('/api/retests/batch/missing/cancel', headers=headers, json=dict(request_key='missing')).status_code == 404
     assert client.post(path+'/cancel', json=dict(request_key='anon')).status_code == 401
@@ -107,7 +109,7 @@ def test_public_retests_isolate_same_batch_keys_by_requester(tmp_path):
     w = World(tmp_path)
     w.upload([item('public-'+str(i), i) for i in (1, 2)])
     for principal, number in ((w.admin, 1), (w.client, 2)):
-        retests.create_manual(w.store, principal, dict(request_key='shared',
+        queue_cases(w.store, principal, dict(request_key='shared',
             case_keys=[seed(number)], backends=['af-mlir']))
     client = TestClient(create_app(w.store), base_url='http://127.0.0.1')
     rows = client.get('/api/retests').json()['data']
@@ -141,8 +143,8 @@ def test_even_assignment_survives_client_replacement_and_failure(tmp_path):
     w.upload([item('assign-'+str(i), i) for i in range(1, 6)])
     body = dict(request_key='bulk', case_keys=[seed(i) for i in range(1, 6)],
                 backends=['af-mlir'], user_ids=['dev', 'root'])
-    assert retests.create_manual(w.store, w.admin, dict(body))['tasks'] == 5
-    assert retests.create_manual(w.store, w.admin, dict(body))['tasks'] == 5
+    assert queue_cases(w.store, w.admin, dict(body))['tasks'] == 5
+    assert queue_cases(w.store, w.admin, dict(body))['tasks'] == 5
     conn = w.store.reader()
     counts = dict(conn.execute('SELECT assigned_user,COUNT(*) FROM retest_tasks GROUP BY assigned_user'))
     assert counts == {None: 5}
@@ -168,10 +170,10 @@ def test_only_admin_can_assign_and_invalid_users_rollback(tmp_path):
     w.upload([item('permissions', 1)])
     body = dict(request_key='p', case_keys=[seed(1)], backends=['af-mlir'], user_ids=['dev'])
     with pytest.raises(auth.AuthError):
-        retests.create_manual(w.store, w.client, dict(body))
+        queue_cases(w.store, w.client, dict(body))
     for users in ([], ['missing'], ['dev', 'missing']):
         with pytest.raises(IssueError):
-            retests.create_manual(w.store, w.admin, dict(body, user_ids=users))
+            queue_cases(w.store, w.admin, dict(body, user_ids=users))
     assert w.store.reader().execute('SELECT COUNT(*) FROM retest_tasks').fetchone()[0] == 0
 
 
@@ -180,9 +182,13 @@ def test_bulk_over_old_limits_and_bounded_listing(tmp_path):
     for start in range(1, 602, 100):
         w.upload([item('many-exec-'+str(i), i) for i in range(start, min(start+100, 602))])
     keys = queries.case_page(w.store, keys_only=True)['case_keys']
-    result = retests.create_manual(w.store, w.admin, dict(request_key='large', case_keys=keys,
+    result = queue_cases(w.store, w.admin, dict(request_key='large', case_keys=keys,
         backends=['af-mlir'], user_ids=['dev']))
-    assert result['tasks'] == 601
+    assert 0 < result['tasks'] < 601
+    from autofusex.server import retest_plans
+    with w.store.write() as conn:
+        while retest_plans.produce(conn, 'root', 'large')[0]:
+            pass
     batch = retests.list_manual(w.store, w.admin)[0]
     assert batch['items_truncated'] and batch['items'] == []
     first = retests.list_manual_batch(w.store, w.admin, 'large')
@@ -199,7 +205,7 @@ def test_bulk_over_old_limits_and_bounded_listing(tmp_path):
 def test_batch_result_order_is_applied_before_pagination(tmp_path):
     w = World(tmp_path)
     w.upload([item(f'ordered-{i}', i) for i in range(1, 6)])
-    retests.create_manual(w.store, w.admin, dict(request_key='ordered', case_keys=[seed(i) for i in range(1, 6)],
+    queue_cases(w.store, w.admin, dict(request_key='ordered', case_keys=[seed(i) for i in range(1, 6)],
         backends=['af-mlir'], user_ids=['dev']))
     with w.store.write() as conn:
         task_ids = [row[0] for row in conn.execute('SELECT task_id FROM retest_tasks ORDER BY task_id')]
@@ -218,13 +224,13 @@ def test_http_bulk_selection_and_assignment(tmp_path):
     token = auth.issue_token(w.store, 'root')
     client = TestClient(create_app(w.store), base_url='http://127.0.0.1')
     headers = {'Authorization': 'Bearer ' + token}
-    response = client.get('/api/cases/selection', params={'results': 'pass', 'chips': 'a2a3'}, headers=headers)
+    response = client.post('/api/retest-plans', json={'filters':{'results':'pass','chips':'a2a3'}}, headers=headers)
     assert response.status_code == 200, response.text
-    keys = response.json()['data']['case_keys']
-    assert keys == [seed(1)]
-    # Above the old 64 KiB request limit, and duplicate keys still create one task.
+    plan = response.json()['data']
+    assert plan['count'] == 1
+    assert client.post('/api/retests', headers=headers, json=dict(request_key='old',case_keys=[seed(1)],backends=['af-mlir'])).status_code == 400
     response = client.post('/api/retests', headers=headers, json=dict(request_key='http-large',
-        case_keys=keys * 3000, backends=['af-mlir'], user_ids=['dev']))
+        plan_id=plan['plan_id'], backends=['af-mlir'], user_ids=['dev']))
     assert response.status_code == 200, response.text
     assert response.json()['data']['tasks'] == 1
     response = client.get('/api/retests/batch/http-large', params={'page': 1, 'limit': 100}, headers=headers)
@@ -250,7 +256,7 @@ def test_existing_tasks_migrate_to_requesting_user(tmp_path):
 def test_no_coverage_receipt_persists_unsupported_execution_idempotently(tmp_path):
     w = World(tmp_path)
     w.upload([item('coverage-retest', 1)])
-    retests.create_manual(w.store, w.client, dict(request_key='no-coverage', case_keys=[seed(1)], backends=['af-mlir']))
+    queue_cases(w.store, w.client, dict(request_key='no-coverage', case_keys=[seed(1)], backends=['af-mlir']))
     task = w.claim_tasks()[0]
     body = dict(request_key='no-coverage-done', lease_id=task['lease_id'], installed=INSTALLED,
                 exec_uuids=[], terminal_reason='no_autofuse_coverage')
@@ -276,7 +282,7 @@ def test_migrate_no_coverage_tasks_to_skip(tmp_path):
     w = World(tmp_path)
     w.upload([item('migrate-coverage', 1)])
     for key in ('receipt', 'cached', 'unrelated'):
-        retests.create_manual(w.store, w.client, dict(request_key=key,
+        queue_cases(w.store, w.client, dict(request_key=key,
             case_keys=[seed(1)], backends=['af-mlir']))
     reasons = ('no_autofuse_coverage',
                'no_autofuse_coverage: same environment, observation task 1',
@@ -301,7 +307,7 @@ def test_migrate_no_coverage_tasks_to_skip(tmp_path):
 def test_new_retest_backends_inherit_case_chip(tmp_path):
     w = World(tmp_path)
     w.upload([item('only-mlir-original', 1)])
-    result = retests.create_manual(w.store, w.client, dict(request_key='all-backends',
+    result = queue_cases(w.store, w.client, dict(request_key='all-backends',
         case_keys=[seed(1)], backends=['af-mlir', 'af-legacy', 'triton-npu', 'eager-npu']))
     assert result['tasks'] == 4 and result['skipped_without_arch'] == 0
     rows = w.store.reader().execute('SELECT required_backend,npu_arch FROM retest_tasks').fetchall()
@@ -314,7 +320,7 @@ def test_new_retest_backends_inherit_case_chip(tmp_path):
 def test_new_backend_explicit_chip_overrides_history(tmp_path):
     w = World(tmp_path)
     w.upload([item('original-chip', 1)])
-    retests.create_manual(w.store, w.client, dict(request_key='explicit-chip',
+    queue_cases(w.store, w.client, dict(request_key='explicit-chip',
         case_keys=[seed(1)], backends=['triton-npu'], npu_arch='950'))
     assert w.store.reader().execute('SELECT npu_arch FROM retest_tasks').fetchone()[0] == '950'
 
@@ -330,7 +336,7 @@ def test_no_coverage_skips_only_proven_matching_environment(tmp_path, backend):
     sha = hashlib.sha256((environment['autofuse_binary'] + environment['codegen_binary']).encode('ascii')).hexdigest()
     installed = {backend: {'version': environment['cann'], 'sha256': sha}}
     def create(key, **extra):
-        return retests.create_manual(w.store, w.client, dict(request_key=key,
+        return queue_cases(w.store, w.client, dict(request_key=key,
             case_keys=[seed(1)], backends=[backend], **extra))
     def claim(key, environment):
         return retests.claim(w.store, w.client, dict(request_key=key, machine_id='one',
@@ -360,7 +366,7 @@ def test_no_coverage_is_revision_scoped(tmp_path):
     w = World(tmp_path)
     w.upload([item('queued-coverage', 1, status='unsupported')])
     for key in ('queued-one',):
-        retests.create_manual(w.store, w.client, dict(request_key=key,
+        queue_cases(w.store, w.client, dict(request_key=key,
             case_keys=[seed(1)], backends=['af-mlir']))
     task = w.claim_tasks(limit=1)[0]
     retests.complete(w.store, w.client, task['task_id'], dict(request_key='queued-finish',
@@ -369,20 +375,20 @@ def test_no_coverage_is_revision_scoped(tmp_path):
     assert w.store.reader().execute("SELECT COUNT(*) FROM retest_tasks WHERE status='done' AND result='skip'").fetchone()[0] == 1
     with w.store.write() as db:
         db.execute('UPDATE cases SET case_revision=case_revision+1')
-    assert retests.create_manual(w.store, w.client, dict(request_key='new-revision',
+    assert queue_cases(w.store, w.client, dict(request_key='new-revision',
         case_keys=[seed(1)], backends=['af-mlir']))['tasks'] == 1
 
 
 def test_environment_terminal_does_not_exclude_case(tmp_path):
     w = World(tmp_path)
     w.upload([item('environment-coverage', 1)])
-    retests.create_manual(w.store, w.client, dict(request_key='env-first',
+    queue_cases(w.store, w.client, dict(request_key='env-first',
         case_keys=[seed(1)], backends=['af-mlir']))
     task = w.claim_tasks()[0]
     retests.complete(w.store, w.client, task['task_id'], dict(request_key='env-finish',
         lease_id=task['lease_id'], installed=INSTALLED, exec_uuids=[], terminal_reason='user_stop'))
     assert not queries.case_history(w.store, seed(1))['case']['coverage_exclusions']
-    assert retests.create_manual(w.store, w.client, dict(request_key='env-retry',
+    assert queue_cases(w.store, w.client, dict(request_key='env-retry',
         case_keys=[seed(1)], backends=['af-mlir']))['tasks'] == 1
 
 
@@ -390,7 +396,7 @@ def test_no_coverage_preserves_original_execution_and_updates_statistics(tmp_pat
     w = World(tmp_path)
     w.upload([item('original-pass', 1)])
     before = queries.case_history(w.store, seed(1))['executions'][0]
-    retests.create_manual(w.store, w.client, dict(request_key='observe', case_keys=[seed(1)],
+    queue_cases(w.store, w.client, dict(request_key='observe', case_keys=[seed(1)],
         backends=['af-mlir'], update_latest_result=True))
     task = w.claim_tasks()[0]
     retests.complete(w.store, w.client, task['task_id'], dict(request_key='observed',
@@ -400,7 +406,7 @@ def test_no_coverage_preserves_original_execution_and_updates_statistics(tmp_pat
     assert history[0]['function_status'] == 'unsupported'
     stats = queries.backend_stats(w.store, 'af-mlir')['groups'][0]
     assert stats['unsupported'] == 1 and stats['pass'] == stats['valid_total'] == 0
-    assert retests.create_manual(w.store, w.client, dict(request_key='retry', case_keys=[seed(1)], backends=['af-mlir']))['tasks'] == 1
+    assert queue_cases(w.store, w.client, dict(request_key='retry', case_keys=[seed(1)], backends=['af-mlir']))['tasks'] == 1
 
 
 
@@ -460,8 +466,8 @@ def test_case_backends_stay_with_one_user(tmp_path, repetitions):
     body = dict(request_key='grouped', case_keys=[seed(i) for i in range(1, 6)],
                 backends=['af-mlir', 'af-legacy'], user_ids=['dev', 'root'],
                 repetitions=repetitions)
-    assert retests.create_manual(w.store, w.admin, dict(body))['tasks'] == 10 * repetitions
-    assert retests.create_manual(w.store, w.admin, dict(body))['tasks'] == 10 * repetitions
+    assert queue_cases(w.store, w.admin, dict(body))['tasks'] == 10 * repetitions
+    assert queue_cases(w.store, w.admin, dict(body))['tasks'] == 10 * repetitions
     conn = w.store.reader()
     rows = conn.execute('SELECT case_id,COUNT(DISTINCT assigned_user),COUNT(*) FROM retest_tasks GROUP BY case_id').fetchall()
     assert len(rows) == 5
@@ -479,7 +485,7 @@ def test_case_assignment_balances_tasks_and_ignores_skipped_cases(tmp_path):
     # Case 2 has two architectures across its requested backends; subsequent
     # single-architecture cases should both go to the other user to catch up.
     w.upload([dict(item('extra-chip', 2), npu_arch='950')])
-    retests.create_manual(w.store, w.admin, dict(request_key='varying',
+    queue_cases(w.store, w.admin, dict(request_key='varying',
         case_keys=[seed(i) for i in range(1, 5)], backends=['af-mlir', 'triton-npu'],
         user_ids=['dev', 'root']))
     conn = w.store.reader()
@@ -490,7 +496,7 @@ def test_case_assignment_balances_tasks_and_ignores_skipped_cases(tmp_path):
 def test_reference_worker_failure_blocks_previously_passing_target(tmp_path):
     w = World(tmp_path)
     w.upload([item('reference-original', 1)])
-    retests.create_manual(w.store, w.client, dict(request_key='reference-retest',
+    queue_cases(w.store, w.client, dict(request_key='reference-retest',
         case_keys=[seed(1)], backends=['af-mlir']))
     task = w.claim_tasks()[0]
     receipt = dict(request_key='reference-receipt', lease_id=task['lease_id'],
@@ -509,7 +515,7 @@ def test_claim_priorities_apply_across_backends_and_admin_updates(tmp_path):
     w = World(tmp_path)
     w.upload([item('priority-case', 1)])
     for i, kind in enumerate(['retest', 'regress', 'verify']):
-        retests.create_manual(w.store, w.client, dict(request_key='priority-'+kind,
+        queue_cases(w.store, w.client, dict(request_key='priority-'+kind,
             case_keys=[seed(1)], backends=['af-mlir']))
         with w.store.write() as db:
             db.execute('UPDATE retest_tasks SET task_kind=? WHERE batch=?', (kind, 'priority-'+kind))
@@ -529,7 +535,7 @@ def test_claim_priorities_apply_across_backends_and_admin_updates(tmp_path):
 def test_unavailable_backend_requeues_and_another_user_can_claim(tmp_path):
     w = World(tmp_path)
     w.upload([item('unavailable', 1)])
-    retests.create_manual(w.store, w.admin, dict(request_key='unavailable', case_keys=[seed(1)], backends=['af-mlir'], user_ids=['dev','root']))
+    queue_cases(w.store, w.admin, dict(request_key='unavailable', case_keys=[seed(1)], backends=['af-mlir'], user_ids=['dev','root']))
     task = w.claim_tasks()[0]
     body = dict(request_key='release-unavailable', lease_id=task['lease_id'], installed=INSTALLED,
                 exec_uuids=[], terminal_reason='backend_unavailable')
@@ -547,7 +553,7 @@ def test_unavailable_backend_requeues_and_another_user_can_claim(tmp_path):
 def test_legacy_assignment_does_not_block_capable_client(tmp_path):
     w = World(tmp_path)
     w.upload([item('old-assignment', 1)])
-    retests.create_manual(w.store, w.admin, dict(request_key='old-assignment', case_keys=[seed(1)], backends=['af-mlir'], user_ids=['dev','root']))
+    queue_cases(w.store, w.admin, dict(request_key='old-assignment', case_keys=[seed(1)], backends=['af-mlir'], user_ids=['dev','root']))
     def claim(key):
         return retests.claim(w.store, w.admin, dict(request_key=key, machine_id='capable',
             npu_arch='910b', installed=INSTALLED))['tasks']
@@ -560,7 +566,7 @@ def test_legacy_assignment_does_not_block_capable_client(tmp_path):
 def test_user_scope_survives_unavailable_receipt_and_expiry(tmp_path):
     w = World(tmp_path)
     w.upload([item('scope-execution', 1)])
-    retests.create_manual(w.store, w.admin, dict(request_key='scope', case_keys=[seed(1)], backends=['af-mlir'], user_ids=['dev']))
+    queue_cases(w.store, w.admin, dict(request_key='scope', case_keys=[seed(1)], backends=['af-mlir'], user_ids=['dev']))
     def outside(key):
         return retests.claim(w.store, w.admin, dict(request_key=key, machine_id='outside', npu_arch='910b', installed=INSTALLED))['tasks']
     assert outside('before') == []
@@ -577,7 +583,7 @@ def test_user_scope_survives_unavailable_receipt_and_expiry(tmp_path):
 def test_device_busy_requeues_without_consuming_attempt(tmp_path, monkeypatch, reason):
     w = World(tmp_path)
     w.upload([item('busy-case', 1)])
-    retests.create_manual(w.store, w.admin, dict(request_key='busy', case_keys=[seed(1)], backends=['af-mlir'], user_ids=['dev']))
+    queue_cases(w.store, w.admin, dict(request_key='busy', case_keys=[seed(1)], backends=['af-mlir'], user_ids=['dev']))
     task = w.claim_tasks()[0]
     result = retests.complete(w.store, w.client, task['task_id'], dict(request_key='busy-return', lease_id=task['lease_id'], installed=INSTALLED, exec_uuids=[], terminal_reason=reason))
     assert result['result'] == 'requeued'
@@ -586,3 +592,60 @@ def test_device_busy_requeues_without_consuming_attempt(tmp_path, monkeypatch, r
     assert w.claim_tasks() == []
     monkeypatch.setattr(retests, 'now_ms', lambda: row[2] + 1)
     assert w.claim_tasks()[0]['task_id'] == task['task_id']
+
+
+def test_cursor_refill_freezes_membership_and_survives_restart(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from autofusex.server import retest_plans
+    from autofusex.server.store import Store
+    w = World(tmp_path)
+    for start in (1, 101, 201):
+        w.upload([item(f'cursor-{i}', i) for i in range(start, start+100)])
+    plan = retest_plans.prepare(w.store, w.client, {'filters': {'results':'pass'}})
+    assert plan['count'] == 300
+    w.upload([item('cursor-later', 301)])
+    body = dict(plan_id=plan['plan_id'], exclude=[seed(2)], backends=['af-mlir'], request_key='cursor')
+    with pytest.raises(IssueError):
+        retests.create_manual(w.store, w.admin, dict(body))
+    first = retests.create_manual(w.store, w.client, dict(body))
+    assert 0 < first['tasks'] < 300
+    assert retests.create_manual(w.store, w.client, dict(body)) == first
+    w.store = Store(w.store.dir)
+    def claim(i):
+        return retests.claim(w.store, w.client, dict(request_key=f'lease-{i}', machine_id=f'm{i}',
+            npu_arch='910b', installed=INSTALLED, limit=20))['tasks']
+    with ThreadPoolExecutor(2) as workers:
+        leases = [t for group in workers.map(claim, range(6)) for t in group]
+    assert len({t['task_id'] for t in leases}) == 120
+    record = retests.list_manual(w.store,w.client)[0]
+    assert first['tasks'] < record['tasks'] < 300
+    conn = w.store.reader()
+    assert not conn.execute('SELECT 1 FROM retest_tasks JOIN cases USING(case_id) WHERE case_key IN (?,?)', (seed(2), seed(301))).fetchone()
+    assert retests.cancel_manual(w.store,w.client,'cursor',dict(request_key='cancel'))['cancelled'] == record['tasks']
+    assert claim(10) == []
+    assert retest_plans.prepare(w.store,w.client,dict(previous_batch='cursor'))['count'] == 299
+
+
+def test_queue_watermark_matches_recent_eligible_clients(tmp_path):
+    from autofusex.server import retest_plans
+    w = World(tmp_path)
+    for start in (1,101,201):
+        w.upload([item(f'demand-{i}',i) for i in range(start,start+100)])
+    def poll(user, machine, arch='910b', backends=INSTALLED, limit=20, sources=None):
+        return retests.claim(w.store,user,dict(request_key=w.key(),machine_id=machine,npu_arch=arch,
+            installed=backends,limit=limit,case_sources=sources or ['nnsmith']))
+    poll(w.client,'a',limit=5)
+    poll(w.client,'a',limit=10)
+    poll(w.client,'b',limit=20)
+    poll(w.client,'wrong-arch',arch='950')
+    poll(w.client,'wrong-backend',backends={'triton-npu':next(iter(INSTALLED.values()))})
+    poll(w.admin,'wrong-user')
+    poll(w.client,'expired')
+    with w.store.write() as conn:
+        conn.execute("UPDATE retest_claim_demand SET claimed_at=0 WHERE client_id IN (SELECT client_id FROM clients WHERE machine_id='expired')")
+    p=retest_plans.prepare(w.store,w.client,dict(filters={'results':'pass'}))
+    batch=retests.create_manual(w.store,w.client,dict(request_key='demand',plan_id=p['plan_id'],backends=['af-mlir'],npu_arch='910b'))
+    assert batch['tasks'] == 4*(10+20)
+    poll(w.client,'baize-only',sources=['baize_torch'])
+    with w.store.write() as conn:
+        assert retest_plans.demand(conn,'dev','demand',['af-mlir'],'910b',['nnsmith']) == 30

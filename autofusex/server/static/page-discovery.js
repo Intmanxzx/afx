@@ -28,7 +28,7 @@ PAGES.discovery = async (root, params) => {
     el("button", { class: params.get("sub") !== "retests" ? "active" : "", onclick: () => go("discovery", {}) }, "执行记录"),
     el("button", { class: params.get("sub") === "retests" ? "active" : "", onclick: () => go("discovery", { sub: "retests" }) }, "复测记录"));
   root.append(tabs);
-  if (params.get("sub") === "retests") return renderRetests(root);
+  if (params.get("sub") === "retests") return renderRetests(root, params);
   const filters = resultFilterParams(params, { comparison: false });
   const view = store.get(VIEW_KEY, "expanded");
   const visible = new Set(store.get(COLS_KEY, COLUMNS.map(c => c[0]).filter(k => k !== "client" && k !== "run")));
@@ -45,7 +45,7 @@ PAGES.discovery = async (root, params) => {
     el("button", { onclick: () => { colpick.classList.toggle("hidden"); if (colpick.classList.contains("hidden")) delete panel.dataset.custom; else panel.dataset.custom = "1"; } }, "显示列"));
   let groups = [];
   const selection = selectionControls({selected, panel, pageKeys:()=>groups.map(g=>g.case.case_key),
-    allKeys:async()=> (await api("/api/cases/selection" + qs(filters))).case_keys,
+    allSelection:()=>api('/api/retest-plans', {method:'POST', body:{filters}}),
     onchange:()=>{redraw();updateBar();}});
   const clearSelection = selection.clear;
   selection.toolbar.append(viewControls);
@@ -82,11 +82,12 @@ PAGES.discovery = async (root, params) => {
     void loadCount();
   };
   const updateBar = () => {
-    if (selected.size || selection.busy) panel.dataset.custom = "1"; else delete panel.dataset.custom;  // keep the selection through auto refresh
-    if (!selected.size) return hideActionBar();
-    showActionBar(el("span", {}, `已选 ${selected.size} 个用例`),
-      el("button", { onclick: () => retestDrawer([...selected], groups) }, "复测 / 全量回归"),
-      isAdmin() ? el("button", { onclick: () => pinGlobal([...selected]) }, "加入回归集") : null,
+    const count = selection.count;
+    if (count || selection.busy) panel.dataset.custom = "1"; else delete panel.dataset.custom;  // keep the selection through auto refresh
+    if (!count) return hideActionBar();
+    showActionBar(el("span", {}, `已选 ${count.toLocaleString()} 个用例`),
+      el("button", { onclick: () => retestDrawer([...selected], groups, {plan: selection.plan, count}) }, "复测 / 全量回归"),
+      isAdmin() ? el("button", { onclick: () => pinGlobal([...selected], selection.plan, count) }, "加入回归集") : null,
       el("button", { onclick: clearSelection }, "取消"));
   };
   const redraw = () => {
@@ -99,8 +100,8 @@ PAGES.discovery = async (root, params) => {
 
 function caseCell(group, selected, updateBar, rowSpan) {
   const c = group.case;
-  const box = el("input", { type: "checkbox", checked: selected.has(c.case_key), "aria-label": "选择用例",
-    onchange: e => { e.target.checked ? selected.add(c.case_key) : selected.delete(c.case_key); updateBar(); } });
+  const box = el("input", { type: "checkbox", checked: selected.plan ? !selected.has(c.case_key) : selected.has(c.case_key), "aria-label": "选择用例",
+    onchange: e => { e.target.checked !== !!selected.plan ? selected.add(c.case_key) : selected.delete(c.case_key); updateBar(); } });
   const copyBtn = el("button", { class: "mini-btn" }, "复现命令");
   copyBtn.addEventListener("click", () => { if (!navigator.clipboard) return; navigator.clipboard.writeText(replayCommand(c.case_key, group.executions)); copyBtn.textContent = "已复制"; setTimeout(() => { copyBtn.textContent = "复现命令"; }, 1200); });
   const menuBtn = isAdmin() ? el("button", { class: "icon-btn", title: "更多操作", onclick: e => popMenu(e.currentTarget, [
@@ -188,6 +189,7 @@ function pivotTable(groups, selected, updateBar) {
 }
 
 export async function retestDrawer(keys, groups, options = {}) {
+  let plan = options.plan;
   const known = new Set(groups.flatMap(g => g.executions.map(e => e.backend)).filter(b => b !== "cpu"));
   const backends = options.backends || Object.keys(BACKEND_LABEL).filter(b => b !== "cpu");
   const checks = backends.map(b => el("label", {}, el("input", { type: "checkbox", value: b, checked: options.selectedBackends ? options.selectedBackends.includes(b) : options.backends ? true : known.size ? known.has(b) : b === "af-mlir" }), " ", label(b)));
@@ -210,14 +212,20 @@ export async function retestDrawer(keys, groups, options = {}) {
     if (admin && !users.length) { out.replaceChildren(errorBox("至少选择一个复跑用户")); return; }
     submitted = true; submitButton.disabled = true;
     try {
-      const res = await api("/api/retests", { method: "POST", body: { request_key: requestKey, case_keys: keys, ...(admin ? { user_ids: users } : {}), backends: chosen, force: force.checked, update_latest_result: updateLatest.checked, repetitions: Number(reps.value) || 1 } });
-      out.replaceChildren(...[el("div", { class: "chip ok" }, `已创建 ${res.tasks} 个复测任务`), res.skipped_no_coverage ? el("div", { class: "muted small" }, "已跳过 " + res.skipped_no_coverage + " 个无 Autofuse 覆盖的目标") : null, res.skipped_without_arch ? el("div", { class: "muted small" }, `${res.skipped_without_arch} 项任务没有可用的 NPU 执行记录，无法确定芯片`) : null,
-        el("div", { class: "toolbar" }, el("button", { onclick: () => go("discovery", { sub: "retests" }) }, "查看复测记录"))].filter(Boolean));
+      if (!plan) {
+        const source = options.previousBatch ? {previous_batch:options.previousBatch} : {cases:keys};
+        plan = (await api('/api/retest-plans', {method:'POST', body:source})).plan_id;
+      }
+      const res = await api('/api/retests', {method:'POST', body:{request_key:requestKey, plan_id:plan,
+        ...(options.plan && keys.length ? {exclude:keys} : {}), ...(admin ? {user_ids:users} : {}), backends:chosen,
+        force:force.checked, update_latest_result:updateLatest.checked, repetitions:Number(reps.value) || 1}});
+      out.replaceChildren(el('div', {class:'chip ok'}, '已提交复测批次，首批已生成 ' + res.tasks + ' 个任务'),
+        el('button', {onclick:()=>go('discovery', {sub:'retests'})}, '查看复测记录'));
     } catch (err) { submitted = false; submitButton.disabled = false; out.replaceChildren(errorBox(err)); }
   };
   const submitButton = el("button", { class: "primary", onclick: submit, disabled: !usersReady }, "提交复测");
-  openDrawer(el("h2", {}, `复测 ${keys.length} 个用例`),
-    el("div", { class: "muted small" }, "任务派发给对应芯片上在线的客户端，复测结果会作为新批次出现在原用例下。可选择是否更新相关用例最新结果。"),
+  openDrawer(el("h2", {}, options.previousBatch ? "重新设置复测批次" : options.plan ? "复测选中的 " + options.count + " 个用例" : `复测 ${keys.length} 个用例`),
+    el("div", { class: "muted small" }, options.plan ? "任务派发给对应芯片上在线的客户端，服务端将按当前筛选条件读取全部用例。复测结果会作为新批次出现在原用例下。" : "任务派发给对应芯片上在线的客户端，复测结果会作为新批次出现在原用例下。可选择是否更新相关用例最新结果。"),
     el("div", { class: "form-grid", style: { marginTop: "12px" } }, el("div", {}, "后端"), el("div", { class: "toolbar" }, checks), el("div", {}, "重复次数"), reps),
     el("label", {}, force, " 强制复测已标记无 Autofuse 覆盖的目标"),
     el("div", {}, "是否更新相关用例最新结果"),
@@ -244,10 +252,10 @@ export async function retestDrawer(keys, groups, options = {}) {
     } catch (err) { userPanel.replaceChildren(errorBox(err)); }
   }
 }
-export async function pinGlobal(keys) {
-  const reason = prompt(`把 ${keys.length} 个用例加入全局必选回归集，原因：`);
+export async function pinGlobal(keys, plan, count = keys.length) {
+  const reason = prompt(`把 ${count} 个用例加入全局必选回归集，原因：`);
   if (reason === null) return;
-  try { const r = await api("/api/regression/pins", { method: "POST", body: { request_key: rkey(), scope: "global", case_keys: keys, reason } }); alert(`已加入 ${r.pinned} 个用例`); }
+  try { const r = await api("/api/regression/pins", { method: "POST", body: { request_key: rkey(), scope: "global", ...(plan ? {plan_id:plan,exclude:keys} : {case_keys:keys}), reason } }); alert(`已加入 ${r.pinned} 个用例`); }
   catch (err) { alert(err.message); }
 }
 const expandedRetestBatches = new Set();
@@ -262,7 +270,7 @@ function retestTaskTable(items) {
 
 function loadRetestBatch(container, batch, requestedBy) {
   let requestNo = 0;
-  const load = async page => {
+  const load = async (page = 1) => {
     const request = ++requestNo;
     container.replaceChildren(el("div", { class: "muted small" }, "正在加载任务列表…"));
     try {
@@ -282,15 +290,16 @@ function loadRetestBatch(container, batch, requestedBy) {
 
 function loadIssueRoundTasks(container, r, done) {
   let requestNo = 0;
-  const load = async () => {
+  const load = async (page = 1) => {
     const request = ++requestNo;
     container.replaceChildren(el("div", { class: "muted small" }, "正在加载任务列表…"));
     try {
-      const tasks = await api(`/api/issues/${encodeURIComponent(r.issue_id)}/rounds/${r.round_no}/tasks`);
+      const detail = await api(`/api/issues/${encodeURIComponent(r.issue_id)}/rounds/${r.round_no}/tasks?page=${page}&limit=20`);
+      const tasks = detail.tasks;
       if (!container.isConnected || request !== requestNo) return;
       const selected = new Set();
       const queued = tasks.filter(t => ["pending", "leased"].includes(t.status));
-      const canRetest = queued.length === 0 && tasks.length > 0;
+      const canRetest = !r.running && queued.length === 0 && tasks.length > 0;
       const actionable = canRetest ? tasks : queued;
       const submit = el("button", { class: "primary", disabled: true, onclick: async () => {
         if (!selected.size) return;
@@ -313,7 +322,7 @@ function loadIssueRoundTasks(container, r, done) {
             { method: "POST", body: { request_key: rkey(), round_no: r.round_no, task_ids: [...selected] } });
           container.prepend(el("div", { class: "chip ok" }, `已撤销补跑 ${result.reverted}，取消 ${result.cancelled}`));
           await done();
-        } catch (err) { container.replaceChildren(errorBox(err), el("button", { class: "mini-btn", onclick: load }, "重试")); }
+        } catch (err) { container.replaceChildren(errorBox(err), el("button", { class: "mini-btn", onclick: () => load(page) }, "重试")); }
         finally { submit.disabled = !selected.size; }
       } }, canRetest ? "批量复测选中用例" : "取消选中任务");
       container.replaceChildren(
@@ -328,10 +337,11 @@ function loadIssueRoundTasks(container, r, done) {
             ...(actionable.length ? [[canRetest ? '批量复测' : '取消', task => actionable.includes(task) ? el('input', {type:'checkbox', 'aria-label':(canRetest ? '复测 ' : '取消 ') + task.case_key,
               onchange:event => {if (event.target.checked) selected.add(task.task_id); else selected.delete(task.task_id); submit.disabled = !selected.size;}}) : null, 'case-select']] : [])],
         }))
-          : el("div", { class: "empty" }, "暂无任务"));
+          : el("div", { class: "empty" }, "暂无任务"),
+        pagination(detail.page, detail.total_pages, detail.total, load, "任务"));
     } catch (err) {
       if (!container.isConnected || request !== requestNo) return;
-      container.replaceChildren(errorBox(err), el("button", { class: "mini-btn", onclick: load }, "重试"));
+      container.replaceChildren(errorBox(err), el("button", { class: "mini-btn", onclick: () => load(page) }, "重试"));
     }
   };
   return load;
@@ -367,8 +377,10 @@ async function addRetestParticipants(batch, participants, updated) {
   } catch (err) { content.replaceChildren(errorBox(err)); }
 }
 
-async function renderRetests(root) {
-  const rows = await api("/api/retests");
+async function renderRetests(root, params) {
+  const before = params.get('before');
+  const records = await api('/api/retests' + qs({before,limit:21}));
+  const rows = records.slice(0,20);
   const body = el("tbody");
   for (const r of rows) {
     const isRound = r.kind === "issue";
@@ -384,7 +396,7 @@ async function renderRetests(root) {
           detail.hidden = false; expandedRetestBatches.add(detailId); toggle.setAttribute("aria-expanded", "true");
           if (!loaded) { loaded = true; loadBatch(); }
         } }, '取消排队任务') : null)
-      : el('button', { class: 'mini-btn', disabled: !r.running, onclick: async () => {
+      : el('button', { class: 'mini-btn', disabled: !r.running && r.state !== "active", onclick: async () => {
         if (!confirm('取消此批次所有待执行和执行中的任务？已完成结果会保留。客户端已开始的计算可能仍会运行至结束。')) return;
         cancel.disabled = true;
         try {
@@ -393,10 +405,10 @@ async function renderRetests(root) {
           render();
         } catch (err) { cancel.disabled = false; alert(err.message); }
       } }, '取消复测');
-    const reset = !isRound && el('button', { class: 'mini-btn', disabled: !!r.running, onclick: async () => {
+    const reset = !isRound && el('button', { class: 'mini-btn', disabled: !!r.running || r.state === "active", onclick: async () => {
       try {
         const config = await api('/api/retests/batch/' + encodeURIComponent(r.batch) + '/configuration');
-        retestDrawer(config.case_keys, [], { selectedBackends: config.backends, userIds: config.user_ids, force: config.force });
+        retestDrawer([], [], { previousBatch:config.previous_batch, selectedBackends: config.backends, userIds: config.user_ids, force: config.force });
       } catch (err) { alert(err.message); }
     } }, '重新设置');
     const participants = el('div', {}, participantLabel,
@@ -423,11 +435,15 @@ async function renderRetests(root) {
     body.append(el("tr", {}, el("td", {}, toggle, el("div", { class: "muted small" }, (isRound ? "责任人：" : "提交人：") + r.requested_by),
         isRound && r.issue_status ? el("div", { class: "muted small" }, "问题状态：" + ({open:"待领取", claimed:"已领取", verifying:"验证中", regressing:"回归中", summarizing:"待总结", resolved:"已解决", closed:"已关闭"})[r.issue_status] || r.issue_status) : null,
         participants), el("td", {}, time(r.created_at)),
-      el("td", {}, r.tasks), el("td", {}, r.running, waiting), el("td", {}, r.passed), el("td", {}, r.failed), el("td", {}, r.skipped || 0), el("td", {}, r.unknown || 0), el("td", {}, r.invalid),
+      el("td", {}, r.tasks, r.state === 'cancelled' ? el('span',{class:'chip'},'已取消') : null,
+        r.skipped_without_arch ? el('div',{class:'small muted'},'无芯片记录 '+r.skipped_without_arch+' 项') : null, r.cases ? el("div", {class:"small muted"}, "已扫描 " + r.processed + "/" + r.cases + " 用例") : null), el("td", {}, r.running, waiting), el("td", {}, r.passed), el("td", {}, r.failed), el("td", {}, r.skipped || 0), el("td", {}, r.unknown || 0), el("td", {}, r.invalid),
       el("td", { style: { minWidth: "160px" } }, el("div", { class: "hbar", style: { gridTemplateColumns: "1fr" } },
         stackBar([["c-uns", r.cancelled || 0, "已取消"], ["c-uns", r.skipped || 0, "跳过"], ["c-uns", r.unknown || 0, "未知"], ["c-pass", r.passed, "通过"], ["c-func", r.failed, "失败"], ["c-uns", r.invalid, "无效"], ["c-acc", r.running, "进行中"]], r.tasks)))), detail);
   }
   root.append(el("section", { class: "panel" }, el("h2", {}, "全部复测"),
+    el('div',{class:'toolbar'},
+      before ? el('button',{onclick:()=>go('discovery',{sub:'retests'})},'最新批次') : null,
+      records.length>20 ? el('button',{onclick:()=>go('discovery',{sub:'retests',before:rows.at(-1).record_id})},'较早批次') : null),
     rows.length ? el("table", { class: "grid" }, el("thead", {}, el("tr", {}, ["批次", "提交时间", "任务", "进行中", "通过", "失败", "跳过", "未知", "无效", "进度"].map(t => el("th", {}, t)))), body)
       : el("div", { class: "empty" }, "还没有复测记录。在执行记录中选中用例后点击“复测”。")));
 }
