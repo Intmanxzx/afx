@@ -399,6 +399,10 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def settings(principal=Depends(identity)):
         return _success(queries.settings(store))
 
+    @route('/api/environment-config')
+    def environment_config(principal=Depends(identity)):
+        return _success({key: value for key, value in store.settings().items() if key.startswith('environment.')})
+
     @route('/api/search/fields')
     def search_fields(principal=Depends(identity)):
         return _success(search.field_values(store))
@@ -754,6 +758,13 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     @route('/api/admin/settings', 'PUT')
     def change_settings(body: m.Settings, principal=Depends(administrator)):
         return _success(update_settings(store, principal.user_id, body.changes, body.base_revisions))
+
+    @route('/api/admin/environment-config', 'PUT')
+    def change_environment_config(body: m.Settings, principal=Depends(administrator)):
+        changes = {key: value for key, value in body.changes.items() if key.startswith('environment.')}
+        if len(changes) != len(body.changes):
+            raise HTTPError(400, 'invalid', 'only environment settings may be changed')
+        return _success({key: value for key, value in update_settings(store, principal.user_id, changes, body.base_revisions).items() if key.startswith('environment.')})
 
     @route('/api/admin/classification/rules')
     def classification_rules(principal=Depends(administrator)):

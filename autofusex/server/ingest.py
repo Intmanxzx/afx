@@ -723,6 +723,15 @@ def update_settings(store: Store, actor: str, changes: dict, base_revisions: dic
 
 
 def _check_setting(key, value):
+    if key.startswith('environment.'):
+        if key == 'environment.graph_autofusion':
+            ok = (isinstance(value, dict) and value.get('source') in ('cann_toolkit', 'pipeline')
+                  and isinstance(value.get('version'), str) and 1 <= len(value['version']) <= 128)
+        else:
+            ok = isinstance(value, str) and 1 <= len(value) <= 128
+        if not ok:
+            raise UploadError('invalid', f'invalid environment setting {key}')
+        return
     if key.startswith("scheduling.priority."):
         ok = type(value) is int and 0 <= value <= 1000
     elif key == "classification.rules":

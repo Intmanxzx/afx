@@ -77,7 +77,7 @@ PAGES.ops = async (root, params) => {
   });
   root.append(el("section", { class: "panel" }, el("h2", {}, "近 48 小时吞吐（用例/小时）"), hourly(data.hourly)));
   if (!me) return;
-  const tabs = [["tasks","任务配置"], ...(isAdmin() ? [["platform","平台配置"],["rules","分类规则"],["jobs","刷新记录"]] : [])];
+  const tabs = [["tasks","任务配置"], ...(isAdmin() ? [["platform","平台配置"],["environment","环境配置"],["rules","分类规则"],["jobs","刷新记录"]] : [])];
   const area = el("section"); area.dataset.custom = "1";
   const body = el("div", {role:"tabpanel"});
   const cache = new Map(); let ticket = 0;
@@ -97,7 +97,7 @@ PAGES.ops = async (root, params) => {
     if (cache.has(key)) { const panel = cache.get(key); body.replaceChildren(panel); if (panel.refreshJob) panel.refreshJob(); return; }
     body.replaceChildren(el("p", {role:"status"}, "加载配置中……"));
     try {
-      const panel = id === "tasks" ? await taskConfigurationPanel() : id === "jobs" ? await classificationJobsPanel(job,select) : await settingsPanel(id,select);
+      const panel = id === "tasks" ? await taskConfigurationPanel() : id === "jobs" ? await classificationJobsPanel(job,select) : id === "environment" ? await environmentConfigurationPanel() : await settingsPanel(id,select);
       cache.set(key,panel);
       if (current === ticket) body.replaceChildren(panel);
     } catch (err) {
@@ -108,6 +108,45 @@ PAGES.ops = async (root, params) => {
   area.append(nav,body); root.append(area);
   await select(params.get("tab") || "tasks",params.get("job"),false);
 };
+
+async function environmentConfigurationPanel() {
+  const data = await api('/api/environment-config');
+  const fields = [
+    ['environment.cann_toolkit', 'CANN Toolkit 日构建版本'],
+    ['environment.cann_ops', 'CANN OPS 日构建版本'],
+    ['environment.python', 'Python 稳定版本'],
+    ['environment.torch', 'Torch 稳定版本'],
+    ['environment.torch_npu', 'Torch-NPU 日构建版本'],
+    ['environment.triton', 'Triton 稳定版本'],
+    ['environment.triton_ascend', 'Triton Ascend 日构建版本'],
+  ];
+  const inputs = {};
+  const grid = el('div', {class:'config-grid'});
+  for (const [key, title] of fields) {
+    inputs[key] = el('input', {type:'text', value:data[key]?.value || '', autocomplete:'off'});
+    grid.append(el('label', {}, el('span', {}, title), inputs[key]));
+  }
+  const graph = data['environment.graph_autofusion']?.value || {source:'cann_toolkit', version:data['environment.cann_toolkit']?.value || ''};
+  const graphVersion = el('input', {type:'text', value:graph.version || '', autocomplete:'off'});
+  const graphSource = el('select', {}, el('option', {value:'cann_toolkit'}, '日构建版本：复用 CANN Toolkit'), el('option', {value:'pipeline'}, '流水线版本（PR 号）'));
+  graphSource.value = graph.source;
+  const syncGraphVersion = () => { graphVersion.disabled = graphSource.value === 'cann_toolkit'; if (graphVersion.disabled) graphVersion.value = inputs['environment.cann_toolkit'].value.trim(); };
+  graphSource.addEventListener('change', syncGraphVersion);
+  inputs['environment.cann_toolkit'].addEventListener('input', syncGraphVersion);
+  syncGraphVersion();
+  grid.append(el('fieldset', {}, el('legend', {}, 'Graph-AutoFusion'), el('label', {}, el('span', {}, '版本来源'), graphSource), el('label', {}, el('span', {}, '版本或 PR 号'), graphVersion)));
+  const notice = el('span', {class:'small', role:'status'});
+  const save = async () => {
+    const changes = {}; const base = {};
+    for (const [key] of fields) { const value = inputs[key].value.trim(); if (value !== data[key]?.value) { changes[key] = value; base[key] = data[key].revision; } }
+    const graphValue = {source:graphSource.value, version:graphVersion.value.trim()};
+    if (JSON.stringify(graphValue) !== JSON.stringify(graph)) { changes['environment.graph_autofusion'] = graphValue; base['environment.graph_autofusion'] = data['environment.graph_autofusion']?.revision; }
+    if (!Object.keys(changes).length) { notice.textContent = '没有需要保存的修改'; return; }
+    try { await api('/api/admin/environment-config', {method:'PUT', body:{changes, base_revisions:base}}); notice.textContent = '已保存'; }
+    catch (err) { notice.textContent = err.message; }
+  };
+  return el('section', {class:'panel config-panel'}, el('h2', {}, '环境配置'), el('p', {class:'config-intro'}, '统一管理客户端准备环境时使用的组件版本。版本值支持手写日构建日期、稳定版本或流水线 PR 号。'), el('div', {class:'config-actions config-actions-top'}, el('button', {class:'primary', onclick:save}, '保存配置'), notice), grid);
+}
 function clientControls(client, latestVersion, part = null) {
   const fresh = client.online && client.daemon_state_at && Date.now() - client.daemon_state_at < 300000;
   const state = { running: "运行中", stopped: "已停止" }[client.daemon_state];
