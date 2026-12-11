@@ -37,7 +37,11 @@ def test_profile_sampling_metadata_matches_effective_candidates():
     assert not categories['MatMul']['operators']
     assert {target for row in categories.values() for op in row['operators'] for target in op['targets']} == {
         op.target for op in profile.candidates()}
-    assert metadata['configuration']['category_weights']['Elementwise(238)'] == profile.category_weights['Elementwise']
+    elementwise_count = categories['Elementwise']['display_name_count']
+    assert metadata['configuration']['category_weights'][f'Elementwise({elementwise_count})'] == profile.category_weights['Elementwise']
+    for category in ('Scatter', 'Select'):
+        assert categories[category]['probability'] == 0
+        assert not categories[category]['operators']
     assert 'category_sampling' not in task_config.profile_metadata('000')
 
 
