@@ -342,6 +342,12 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def me(principal=Depends(writer)):
         return _success({'user_id': principal.user_id, 'role': principal.role})
 
+    @route('/api/retest-users')
+    def retest_users(principal=Depends(writer)):
+        """Active users selectable as the execution scope of a retest batch."""
+        from autofusex.server import accounts
+        return _success(accounts.retest_users(store, principal))
+
     @route('/api/cases')
     def cases(after: Optional[int] = None, limit: int = 50, page: Optional[int] = None, backend: QueryValue = None,
               status: QueryValue = None, arch: QueryValue = None, case_key: QueryValue = None,
@@ -673,7 +679,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(retests.cancel_manual(store, principal, batch, data(body)))
 
     @route('/api/retests/batch/{batch:path}/participants', 'POST')
-    def add_retest_participants(batch: str, body: m.RetestParticipants, principal=Depends(administrator)):
+    def add_retest_participants(batch: str, body: m.RetestParticipants, principal=Depends(writer)):
         return _success(retests.add_manual_participants(store, principal, batch, data(body)))
 
     @route('/api/retests/batch/{batch:path}')

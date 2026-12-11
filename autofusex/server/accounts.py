@@ -92,6 +92,15 @@ def listing(store, principal):
     return dict(requests=requests, users=users)
 
 
+def retest_users(store, principal):
+    """Return active users who can own or claim execution work, without admin-only fields."""
+    principal.require_write()
+    return dict(users=[dict(row) for row in read_db.fetch_all(
+        store.reader(), 'accounts.retest_users.1',
+        "SELECT user_id,display_name,role,status FROM users WHERE status='active' "
+        "AND role IN ('admin','developer') ORDER BY user_id")])
+
+
 def review(store, principal, body):
     principal.require_admin()
     body = _body(body)

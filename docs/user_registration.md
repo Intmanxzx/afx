@@ -41,6 +41,7 @@ afx start
 | 接口 | 用途 |
 |---|---|
 | GET /api/admin/users | 待审核申请及已有用户，不包含凭据 |
+| GET /api/retest-users | 可写用户读取复测可选的活跃管理员和开发者，不包含凭据 |
 | POST /api/admin/users/review | id、action（approve/reject）、role（默认 developer） |
 | POST /api/admin/users/manage | user_id、action（enable/disable/role/reset-token），role 操作另传 role |
 

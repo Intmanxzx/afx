@@ -200,8 +200,7 @@ export async function retestDrawer(keys, groups, options = {}) {
   const out = el("div");
   const userPanel = el("div");
   const userChecks = [];
-  const admin = isAdmin();
-  let usersReady = !admin;
+  let usersReady = false;
   let submitted = false;
   const requestKey = rkey();
   const submit = async () => {
@@ -209,7 +208,7 @@ export async function retestDrawer(keys, groups, options = {}) {
     const chosen = checks.map(c => c.querySelector("input")).filter(i => i.checked).map(i => i.value);
     if (!chosen.length) { out.replaceChildren(errorBox("至少选择一个后端")); return; }
     const users = userChecks.filter(i => i.checked).map(i => i.value);
-    if (admin && !users.length) { out.replaceChildren(errorBox("至少选择一个复跑用户")); return; }
+    if (!users.length) { out.replaceChildren(errorBox("至少选择一个复跑用户")); return; }
     submitted = true; submitButton.disabled = true;
     try {
       if (!plan) {
@@ -217,7 +216,7 @@ export async function retestDrawer(keys, groups, options = {}) {
         plan = (await api('/api/retest-plans', {method:'POST', body:source})).plan_id;
       }
       const res = await api('/api/retests', {method:'POST', body:{request_key:requestKey, plan_id:plan,
-        ...(options.plan && keys.length ? {exclude:keys} : {}), ...(admin ? {user_ids:users} : {}), backends:chosen,
+        ...(options.plan && keys.length ? {exclude:keys} : {}), user_ids:users, backends:chosen,
         force:force.checked, update_latest_result:updateLatest.checked, repetitions:Number(reps.value) || 1}});
       out.replaceChildren(el('div', {class:'chip ok'}, '已提交复测批次，首批已生成 ' + res.tasks + ' 个任务'),
         el('button', {onclick:()=>go('discovery', {sub:'retests'})}, '查看复测记录'));
@@ -233,24 +232,23 @@ export async function retestDrawer(keys, groups, options = {}) {
       el("label", {}, updateLatest, " 更新"),
       el("label", {}, keepLatest, " 不更新")),
     userPanel, el("div", { class: "toolbar", style: { marginTop: "12px" } }, submitButton), out);
-  if (admin) {
-    userPanel.textContent = "正在加载复跑用户…";
-    try {
-      const data = await api("/api/admin/users");
-      const users = data.users.filter(u => u.status === "active" && ["admin", "developer"].includes(u.role));
-      const labels = users.map(u => {
-        const input = el("input", { type: "checkbox", value: u.user_id, checked: options.userIds ? options.userIds.includes(u.user_id) : u.user_id === me?.user_id });
-        userChecks.push(input); return el("label", {}, input, " ", u.user_id);
-      });
-      userPanel.replaceChildren(el("h3", {}, "复跑用户"),
-        el("div", { class: "muted small" }, "所选用户是允许领取的范围，不提前均分任务。范围内客户端按后端能力、芯片和优先级领取；回收任务仍只在该范围内重新分配。"),
-        el("div", { class: "toolbar" },
-          el("button", { onclick: () => userChecks.forEach(i => { i.checked = true; }) }, "全选"),
-          el("button", { onclick: () => userChecks.forEach(i => { i.checked = false; }) }, "清空选择")),
-        el("div", { class: "toolbar" }, labels));
-      usersReady = true; submitButton.disabled = false;
-    } catch (err) { userPanel.replaceChildren(errorBox(err)); }
-  }
+  userPanel.textContent = "正在加载复跑用户…";
+  try {
+    const data = await api("/api/retest-users");
+    const users = data.users.filter(u => u.status === "active" && ["admin", "developer"].includes(u.role));
+    const labels = users.map(u => {
+      const input = el("input", { type: "checkbox", value: u.user_id, checked: options.userIds ? options.userIds.includes(u.user_id) : u.user_id === me?.user_id });
+      userChecks.push(input);
+      return el("label", {}, input, " ", u.display_name && u.display_name !== u.user_id ? `${u.display_name} (${u.user_id})` : u.user_id);
+    });
+    userPanel.replaceChildren(el("h3", {}, "复跑用户"),
+      el("div", { class: "muted small" }, "所选用户是允许领取的范围，不提前均分任务。范围内客户端按后端能力、芯片和优先级领取；回收任务仍只在该范围内重新分配。"),
+      el("div", { class: "toolbar" },
+        el("button", { onclick: () => userChecks.forEach(i => { i.checked = true; }) }, "全选"),
+        el("button", { onclick: () => userChecks.forEach(i => { i.checked = false; }) }, "清空选择")),
+      el("div", { class: "toolbar" }, labels));
+    usersReady = true; submitButton.disabled = false;
+  } catch (err) { userPanel.replaceChildren(errorBox(err)); }
 }
 export async function pinGlobal(keys, plan, count = keys.length) {
   const reason = prompt(`把 ${count} 个用例加入全局必选回归集，原因：`);
@@ -352,7 +350,7 @@ async function addRetestParticipants(batch, participants, updated) {
   openDrawer(el('h2', {}, '添加参与用户'),
     el('p', { class: 'muted small' }, '新增用户的客户端可领取此批次待执行的任务。正在执行的任务和已有结果会保留。'), content);
   try {
-    const data = await api('/api/admin/users');
+    const data = await api('/api/retest-users');
     const existing = new Set(participants || []);
     const users = data.users.filter(u => u.status === 'active' && ['admin', 'developer'].includes(u.role));
     const checks = users.filter(u => !existing.has(u.user_id)).map(u =>
@@ -413,7 +411,7 @@ async function renderRetests(root, params) {
     } }, '重新设置');
     const participants = el('div', {}, participantLabel,
       r.requested_by === me?.user_id ? cancel : null, r.requested_by === me?.user_id ? reset : null,
-      !isRound && r.requested_by === me?.user_id && isAdmin() ? el('button', { class: 'mini-btn',
+      !isRound && r.requested_by === me?.user_id ? el('button', { class: 'mini-btn',
         onclick: () => addRetestParticipants(r.batch, r.participants, users => {
           r.participants = users; participantLabel.textContent = '参与用户：' + users.join('、');
         }) }, '添加参与用户') : null);
