@@ -23,12 +23,22 @@ def test_profile_and_minimum_version_are_checked():
     assert error['code'] == 'unsupported_seed_profile'
 
 
-def test_current_client_advertises_the_registered_profile_digest():
+@pytest.mark.parametrize(('version', 'compatible'), [('0.13.10', False), ('0.14.0', True),
+                                                    ('0.14.0+git.abc', True), ('0.14.0rc1', False)])
+def test_current_client_advertises_the_registered_profile_digest(monkeypatch, version, compatible):
+    from autofusex.contracts.profile import metadata
+    monkeypatch.setattr(metadata, 'version', lambda package: version)
     capabilities = client_capabilities()
+    assert capabilities['client_version'] == version
     assert capabilities['protocols'] == {'EF': 1, 'AB': 1}
     assert set(capabilities['profiles']) == {'000', '001'}
     req = classify_seed('B001' + '0' * 13)
-    assert check_compatibility(req, capabilities) is None
+    result = check_compatibility(req, capabilities)
+    if compatible:
+        assert result is None
+    else:
+        assert result['code'] == 'client_version_too_old'
+        assert check_compatibility(classify_seed('E' + '0' * 26), capabilities) is None
 
 
 def test_unknown_profile_is_rejected_even_if_protocol_is_supported():

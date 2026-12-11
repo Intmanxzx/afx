@@ -9,7 +9,7 @@ from types import MappingProxyType
 from autofusex.workloads.fuzz.nnsmith.operator_metadata import operators
 from .distributions import Distribution
 from autofusex.contracts.profile import (DEFAULT_PROFILE_CODE, LEGACY_PROFILE_CODE,
-                                         validate_profile_code)
+                                         installed_client_version, validate_profile_code)
 
 @dataclass(frozen=True)
 class Profile:
@@ -154,7 +154,7 @@ def get_profile(code):
 def client_capabilities():
     """The replay capabilities advertised by this catalog/profile build."""
     return {
-        'client_version': '0.10.0',
+        'client_version': installed_client_version(),
         'protocols': {'EF': 1, 'AB': 1},
         'profiles': {
             code: {'version': get_profile(code).version, 'digest': get_profile(code).digest}
