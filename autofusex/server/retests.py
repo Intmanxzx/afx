@@ -595,7 +595,6 @@ def create_manual(store: Store, principal: Principal, body: dict):
         raise IssueError("invalid", "update_latest_result must be boolean")
     users = body.get("user_ids")
     if users is not None:
-        principal.require_admin()
         if not isinstance(users, list) or not users or not all(isinstance(u, str) for u in users):
             raise IssueError("invalid", "user_ids must be a nonempty user list")
         users = list(dict.fromkeys(users))
@@ -653,7 +652,7 @@ def cancel_manual(store: Store, principal: Principal, batch: str, body: dict) ->
 
 def add_manual_participants(store: Store, principal: Principal, batch: str, body: dict) -> dict:
     """Extend an owned batch's claim scope without changing its tasks or leases."""
-    principal.require_admin()
+    principal.require_write()
     users = body.get('user_ids')
     if not isinstance(users, list) or not users or not all(isinstance(u, str) for u in users):
         raise IssueError('invalid', 'user_ids must be a nonempty user list')

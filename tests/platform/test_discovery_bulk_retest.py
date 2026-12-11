@@ -45,7 +45,7 @@ def test_http_add_participants_permissions_and_validation(tmp_path):
     dev_headers = {'Authorization': 'Bearer ' + auth.issue_token(w.store, 'dev')}
     path = '/api/retests/batch/batch/with/slashes/participants'
     body = dict(request_key='http-add', user_ids=['dev'])
-    assert client.post(path, headers=dev_headers, json=body).status_code == 403
+    assert client.post(path, headers=dev_headers, json=body).status_code == 404
     assert client.post('/api/retests/batch/missing/participants', headers=headers, json=body).status_code == 404
     for users in ([], ['dev', 'missing']):
         assert client.post(path, headers=headers, json=dict(body, user_ids=users)).status_code in (400, 422)
@@ -58,6 +58,12 @@ def test_http_add_participants_permissions_and_validation(tmp_path):
     assert result.json()['data']['participants'] == ['dev', 'root']
     assert client.get('/api/retests/batch/batch/with/slashes', params={'page': 1}, headers=headers).status_code == 200
     assert len(w.claim_tasks()) == 1
+    queue_cases(w.store, w.client, dict(request_key='dev-owned', case_keys=[seed(1)],
+        backends=['af-mlir'], user_ids=['dev']))
+    response = client.post('/api/retests/batch/dev-owned/participants', headers=dev_headers,
+                           json=dict(request_key='dev-add', user_ids=['root']))
+    assert response.status_code == 200, response.text
+    assert response.json()['data']['participants'] == ['dev', 'root']
 
 
 def test_cancel_batch_preserves_results_rejects_receipts_and_can_reset(tmp_path):
@@ -165,16 +171,37 @@ def test_even_assignment_survives_client_replacement_and_failure(tmp_path):
     assert retests.list_manual(w.store, w.client)[0]["requested_by"] == "root"
 
 
-def test_only_admin_can_assign_and_invalid_users_rollback(tmp_path):
+def test_any_writer_can_assign_and_invalid_users_rollback(tmp_path):
     w = World(tmp_path)
     w.upload([item('permissions', 1)])
-    body = dict(request_key='p', case_keys=[seed(1)], backends=['af-mlir'], user_ids=['dev'])
-    with pytest.raises(auth.AuthError):
-        queue_cases(w.store, w.client, dict(body))
+    body = dict(request_key='p', case_keys=[seed(1)], backends=['af-mlir'], user_ids=['dev', 'root'])
+    assert queue_cases(w.store, w.client, dict(body))['tasks'] == 1
+    assert {r[0] for r in w.store.reader().execute(
+        "SELECT user_id FROM retest_batch_users WHERE requested_by='dev' AND batch='p'")} == {'dev', 'root'}
     for users in ([], ['missing'], ['dev', 'missing']):
         with pytest.raises(IssueError):
-            queue_cases(w.store, w.admin, dict(body, user_ids=users))
-    assert w.store.reader().execute('SELECT COUNT(*) FROM retest_tasks').fetchone()[0] == 0
+            queue_cases(w.store, w.client, dict(body, request_key='bad-'+str(users), user_ids=users))
+    assert w.store.reader().execute('SELECT COUNT(*) FROM retest_tasks').fetchone()[0] == 1
+
+
+def test_retest_user_directory_is_available_to_writers(tmp_path):
+    from fastapi.testclient import TestClient
+    from autofusex.server.server import create_app
+    w = World(tmp_path)
+    auth.add_user(w.store, 'other', 'developer')
+    client = TestClient(create_app(w.store), base_url='http://127.0.0.1')
+    assert client.get('/api/retest-users').status_code == 401
+    token = auth.issue_token(w.store, 'dev')
+    headers = {'Authorization': 'Bearer ' + token}
+    response = client.get('/api/retest-users', headers=headers)
+    assert response.status_code == 200, response.text
+    assert {u['user_id'] for u in response.json()['data']['users']} == {'dev', 'other', 'root'}
+    assert {u['status'] for u in response.json()['data']['users']} == {'active'}
+    auth.set_user_status(w.store, 'other', 'disabled')
+    response = client.get('/api/retest-users', headers=headers)
+    assert 'other' not in {u['user_id'] for u in response.json()['data']['users']}
+    spec = client.get('/openapi.json').json()
+    assert spec['paths']['/api/retest-users']['get']['x-required-role'] == 'developer'
 
 
 def test_bulk_over_old_limits_and_bounded_listing(tmp_path):
