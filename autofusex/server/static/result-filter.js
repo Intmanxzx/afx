@@ -66,7 +66,14 @@ export const CASE_SOURCES = [["nnsmith", "nnsmith"], ["baize", "baize"]];
 export function sourceFilterQuery(params, q = params.get("q")) {
   return q;
 }
+export function batchSearchQuery(q) {
+  return /(?:^|s)batch:S/.test(q || "");
+}
 export function resultFilterParams(params, options = {}) {
+  const q = params.get("q");
+  if (options.comparison === false && batchSearchQuery(q)) {
+    return { q, results: params.get("results"), selected_backends: params.get("backends"), chips: params.get("chips") };
+  }
   return { q: sourceFilterQuery(params, options.comparison === false ? params.get("q") : comparisonQuery(params)), results: params.get("results") || DEFAULT_RESULTS.join(","), selected_backends: params.get("backends") ?? DEFAULT_BACKENDS.join(","), chips: params.get("chips") || "a2a3" };
 }
 let filterTimer = null;
@@ -103,7 +110,8 @@ export function resultFilter(params, notify, arches = [], options = {}) {
   const repair = !!options.repair;
   const groups = repair ? RESULT_GROUPS.filter(([name]) => name !== "精度结果") : RESULT_GROUPS;
   const items = groups.flatMap(([, entries]) => entries);
-  const defaults = repair ? REPAIR_DEFAULT_RESULTS : DEFAULT_RESULTS;
+  const batchSearch = !repair && options.comparison === false && batchSearchQuery(params.get("q"));
+  const defaults = repair ? REPAIR_DEFAULT_RESULTS : batchSearch ? RESULT_ITEMS.map(([key]) => key) : DEFAULT_RESULTS;
   const keys = ["q", "sources", "backends", "chips", "results", "comparison_tags", ...(repair ? ["categories", "treatment", "status", "scope", "comparison_scope"] : [])];
   params = new URLSearchParams(params);
   const fields = [];
@@ -162,7 +170,7 @@ export function resultFilter(params, notify, arches = [], options = {}) {
   const backendOptions = Object.entries(BACKEND_LABEL);
   const chips = values => [["a2a3", "A2A3"], ["a5", "A5"], ...[...new Set(values)].filter(a => !/910|950/i.test(a) && !["a2a3", "a5"].includes(a)).map(a => [a, a])];
   let chipOptions = chips(arches);
-  const chipField = () => field("芯片", "chips", chipOptions, repair ? chipOptions.map(([v]) => v) : ["a2a3"]);
+  const chipField = () => field("芯片", "chips", chipOptions, repair || batchSearch ? chipOptions.map(([v]) => v) : ["a2a3"]);
   let chipSection = chipField();
   const allFilters = selected => ({
     backends: selected ? backendOptions.map(([key]) => key).join(",") : "none",
@@ -179,7 +187,7 @@ export function resultFilter(params, notify, arches = [], options = {}) {
   body.append(filterActions("全部", () => change(allFilters(true)), () => change(allFilters(false)),
     () => change({ sources: null, backends: null, chips: null, results: null, comparison_tags: null,
       ...(repair ? { categories: null, treatment: null, status: null, scope: null, comparison_scope: null } : {}) }), true));
-  body.append(field("后端", "backends", backendOptions, DEFAULT_BACKENDS), chipSection);
+  body.append(field("后端", "backends", backendOptions, batchSearch ? backendOptions.map(([v]) => v) : DEFAULT_BACKENDS), chipSection);
   if (!repair || (params.get("dimension") || "function") === "function") {
     body.append(el("div", { class: "filter-field-heading" }, el("h3", {}, "结果与阶段"),
       filterActions("结果与阶段", () => change({ results: items.map(([key]) => key).join(",") }),

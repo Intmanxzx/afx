@@ -7,6 +7,7 @@ import { $, setToken, migrateToken, TOKEN_KEY } from "./core.js";
 import { route, go, render, initAutoRefresh } from "./router.js";
 import { me, loadMe, updateWho, showLogin, clearSession } from "./auth.js";
 import { hideSearchPanel } from "./search-ui.js";
+import { batchSearchQuery } from "./result-filter.js";
 import "./ui.js";
 
 // Side-effect imports: each page module registers itself into router.js's PAGES.
@@ -32,7 +33,9 @@ for (const link of document.querySelectorAll("#nav a[data-page]")) {
 $("#search-form").addEventListener("submit", e => {
   e.preventDefault();
   const { page, params } = route();
-  go(page, { ...Object.fromEntries(params), page: null, after: null, q: $("#search").value.trim() || null });
+  const q = $("#search").value.trim() || null;
+  if (batchSearchQuery(q)) go("discovery", { q, results: null, backends: null, chips: null });
+  else go(page, { ...Object.fromEntries(params), page: null, after: null, q });
   hideSearchPanel();
 });
 $("#logout").addEventListener("click", () => {

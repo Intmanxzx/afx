@@ -427,7 +427,8 @@ async function renderRetests(root, params) {
         }
         toggle.setAttribute("aria-expanded", String(!detail.hidden));
       } }, el("span", { class: "retest-chevron", "aria-hidden": "true" }, "▶"),
-      isRound ? `${r.issue_id} · ${({verify: "验证", regress: "回归"})[r.round_kind] || "轮次"} 第 ${r.round_no} 轮` : (r.batch || "").slice(0, 12));
+      isRound ? `${r.issue_id} · ${({verify: "验证", regress: "回归"})[r.round_kind] || "轮次"} 第 ${r.round_no} 轮` :
+        (r.batch || "").replace(/^([\da-f]{8})(?:-[\da-f]{4}){3}-[\da-f]{12}$/i, "$1"));
     const waiting = r.waiting_environment ? el('div', { class: 'small' }, el('span', { class: 'chip warn',
       "data-tooltip": "补跑任务要求在原环境执行，但当前没有能提供该环境的在线客户端。展开列表查看差异，可取消或撤销这些任务。" }, '等待原环境 ' + r.waiting_environment)) : null;
     body.append(el("tr", {}, el("td", {}, toggle, el("div", { class: "muted small" }, (isRound ? "责任人：" : "提交人：") + r.requested_by),
