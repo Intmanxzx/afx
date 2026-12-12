@@ -3,10 +3,9 @@ import hashlib
 from autofusex.workloads.fuzz.limits import MAX_CONTEXT_BYTES
 import json
 import re
+from autofusex.contracts.serialization import canonical_json
 
-
-def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False)
+canonical = canonical_json
 
 
 def digest(value):
