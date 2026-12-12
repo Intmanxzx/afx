@@ -152,11 +152,9 @@ def run_local(home):
     """Called only by the client-owned retest subprocess, including offline mode."""
     from autofusex.client.retest_pipeline import Executor
     executor = Executor(home=home)
-    import signal
-    previous = signal.getsignal(signal.SIGTERM)
-    def terminate(signum, frame):
-        raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM, terminate)
+    from autofusex.execution.signal_handling import (
+        install_sigterm_keyboard_interrupt, restore_sigterm_handler)
+    previous = install_sigterm_keyboard_interrupt()
     try:
         while True:
             try:
@@ -177,4 +175,4 @@ def run_local(home):
         try:
             executor.close()
         finally:
-            signal.signal(signal.SIGTERM, previous)
+            restore_sigterm_handler(previous)
