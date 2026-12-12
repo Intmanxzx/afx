@@ -61,6 +61,12 @@ def parse(text):
     return value
 
 
+def load_file(path):
+    """Read and parse one bounded configuration document."""
+    with open(path, encoding='utf-8') as stream:
+        return parse(stream.read(MAX_BYTES + 1))
+
+
 def obj(properties, required=()):
     return dict(type='object', properties=properties, required=list(required), additionalProperties=False)
 
