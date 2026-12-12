@@ -67,6 +67,7 @@ export function comparisonMeaning(value) {
   return dimension && outcome ? dimension + "：" + outcome : value;
 }
 export const SEARCH_FIELDS = [
+  { name: "batch", label: "复跑批次", example: "batch:6d78b475 user:alice", desc: "支持批次 ID 前缀，可加执行用户和后端" },
   { name: "tag", label: "后端对比标记", example: "tag:ALegacyPassMlirFail", enum: () => ["Unknown", ...["F", "A", "P"].flatMap(p => ["LegacyPassMlirFail", "LegacyFailMlirPass", "BothFail", "BothPass"].map(s => p + s))], text: comparisonMeaning },
   { name: "user", label: "用户", example: "user:alice", enum: () => (searchFieldValues.user || []).map(v => v.id), text: v => ((searchFieldValues.user || []).find(u => u.id === v) || {}).name || v },
   { name: "op", label: "算子", example: "op:aten.add.Tensor", enum: () => searchFieldValues.op || [] },

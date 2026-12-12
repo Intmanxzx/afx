@@ -4,6 +4,7 @@ Syntax: space separated terms, each `field:value`, `field:v1,v2` (any of) or
 `-field:value` (exclude). A bare number is a case_key prefix. Examples:
     backend:af-mlir status:fail op:aten.add.Tensor dtype:bfloat16
     category:reduce -stage:schedule error:tiling
+    batch:retest-batch-id user:alice backend:af-mlir
 No SQL is ever built from user text: fields map to fixed SQL fragments and
 values are bound parameters.
 """
@@ -85,6 +86,10 @@ def _terms(text: str) -> list[str]:
     if buf:
         terms.append(''.join(buf))
     return terms
+
+
+def has_batch(text: str | None) -> bool:
+    return bool(text and any(term.startswith('batch:') for term in _terms(text)))
 
 
 class SearchError(ValueError):
@@ -187,6 +192,8 @@ def parse(text: str | None) -> Query | None:
     if len(terms) > MAX_TERMS:
         raise SearchError(f"at most {MAX_TERMS} terms")
     query = Query(text=text.strip())
+    batch_search = any(term.startswith('batch:') for term in terms)
+    task_filters = []
     for position, term in enumerate(terms):
         if _EXACT_CASE_KEY.fullmatch(term):
             query.case.append(("c.case_key = ?", [term.upper()]))
@@ -215,7 +222,27 @@ def parse(text: str | None) -> Query | None:
             query.case.append((f"c.case_source {'NOT IN' if negate else 'IN'} ({marks})", values))
             continue
         marks = ",".join("?" * len(values))
-        if name == "tag" or name == "compare" and raw != "legacy-pass-mlir-fail":
+        if name == 'batch' or batch_search and name in {'user', 'backend', 'arch'}:
+            operator = 'NOT IN' if negate else 'IN'
+            column = {'batch': 'batch', 'user': 'assigned_user', 'backend': 'required_backend', 'arch': 'npu_arch'}[name]
+            if name == 'batch':
+                if negate:
+                    raise SearchError('batch search requires a positive batch term')
+                ranges = ' OR '.join('(b.batch>=? AND b.batch<?)' for _ in values)
+                task_filters.append((
+                    '(t.requested_by,t.batch) IN (SELECT b.requested_by,b.batch FROM retest_batch_totals b '
+                    f'WHERE {ranges})', [bound for value in values for bound in (value, value + '\uffff')]))
+            elif name == 'user':
+                membership = (
+                    f"COALESCE(t.assigned_user,'') IN ({marks}) OR t.task_id IN ("
+                    "SELECT CAST(json_extract(a.detail,'$.task_id') AS INTEGER) FROM audit_log a "
+                    "WHERE a.action='retest.reassign' AND "
+                    f"(a.actor IN ({marks}) OR json_extract(a.detail,'$.previous_user') IN ({marks})))"
+                )
+                task_filters.append((f"{'NOT ' if negate else ''}({membership})", values * 3))
+            else:
+                task_filters.append((f't.{column} {operator} ({marks})', values))
+        elif name == "tag" or name == "compare" and raw != "legacy-pass-mlir-fail":
             from autofusex.server.comparisons import TAGS
             if not set(values) <= TAGS:
                 raise SearchError('unknown comparison tag')
@@ -267,7 +294,10 @@ def parse(text: str | None) -> Query | None:
             query.case.append(("c.case_key " + ("<>" if negate else "=") + " ?", [values[0]]))
         else:
             raise SearchError(f"unknown field {name}; use one of "
-                              f"{', '.join(sorted({*HEAD_FIELDS, *FEATURE_FIELDS, 'status', 'error', 'case', 'compare', 'tag'}))}")
+                              f"{', '.join(sorted({*HEAD_FIELDS, *FEATURE_FIELDS, 'status', 'error', 'case', 'compare', 'tag', 'batch'}))}")
+    if task_filters:
+        predicate, args = _join(task_filters)
+        query.case.append((f"c.case_id IN (SELECT t.case_id FROM retest_tasks t WHERE t.issue_id='' AND {predicate})", args))
     return query
 
 

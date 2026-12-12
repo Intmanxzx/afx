@@ -39,7 +39,7 @@ export async function render() {
   const ticket = ++renderToken;
   for (const a of document.querySelectorAll("#nav a")) a.classList.toggle("active", a.dataset.page === page);
   $("#search").value = params.get("q") || "";
-  $("#search").placeholder = page === "models" ? "搜索用例名称，或 category:concat dtype:float32 user:alice" : "搜索，如 backend:af-mlir status:fail category:reduce error:tiling";
+  $("#search").placeholder = page === "models" ? "搜索用例名称，或 category:concat dtype:float32 user:alice" : "搜索，如 batch:复跑批次ID user:执行用户";
   closeDrawer();
   hideActionBar();
   overviewRedraw = null;

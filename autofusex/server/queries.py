@@ -224,8 +224,10 @@ def case_page(store: Store, *, after: int | None = None, limit: int = 50, backen
     elif page is None:
         ids = cohort.after(conn, cursor, limit)
     else:
-        ids, total, page, total_pages = cohort.page(conn, page, limit, count_cache=store.case_count_cache,
-                                                     selection_cache=store.case_selection_cache)
+        historical_batch = search.has_batch(q)
+        ids, total, page, total_pages = cohort.page(
+            conn, page, limit, count_cache=None if historical_batch else store.case_count_cache,
+            selection_cache=None if historical_batch else store.case_selection_cache)
     groups = []
     if ids:
         placeholders = ','.join('?' for _ in ids)

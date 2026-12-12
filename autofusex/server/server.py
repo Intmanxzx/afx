@@ -361,6 +361,10 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         parameters = dict(after=after, limit=limit, backend=backend, status=status, arch=arch,
                           case_key=case_key, case_id=case_id, q=q, results=results,
                           selected_backends=selected_backends, chips=chips, page=page, view=view)
+        from autofusex.server.search import has_batch
+        if has_batch(q):
+            # Claim-only changes do not advance the execution read revision.
+            return _success(queries.case_page(store, **parameters))
         return Response(response(store, 'cases', parameters, lambda: queries.case_page(store, **parameters)),
                         media_type='application/json')
 

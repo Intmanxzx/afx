@@ -8,6 +8,32 @@ from autofusex.server import auth, queries, retests, regression
 from autofusex.server.issues import IssueError
 
 
+def test_search_batch_user_finds_historical_claims_and_freezes_bulk_selection(tmp_path):
+    from autofusex.server import retest_plans
+    w = World(tmp_path)
+    w.upload([item('batch-seed-' + str(i), i) for i in range(1, 4)])
+    queue_cases(w.store, w.admin, dict(request_key='original',
+        case_keys=[seed(i) for i in range(1, 4)], backends=['af-mlir'], user_ids=['dev', 'root']))
+    claimed = w.claim_tasks(limit=2)
+    w.run_tasks(claimed[:1], lambda _: 'compile_fail')
+    old_task, leased_task = claimed
+    w.upload([item('newer-head', int(old_task['case_key'][1:], 36), created=9000)])
+    with w.store.write() as conn:
+        conn.execute("UPDATE retest_tasks SET assigned_user='root' WHERE task_id=?", (old_task['task_id'],))
+    retests.claim(w.store, w.admin, dict(request_key='other-user', machine_id='root-machine',
+        npu_arch='910b', installed=INSTALLED, limit=1))
+    filters = dict(q='batch:orig user:dev backend:af-mlir')
+    expected = {old_task['case_key'], leased_task['case_key']}
+    assert set(queries.case_page(w.store, keys_only=True, **filters)['case_keys']) == expected
+    assert queries.case_page(w.store, view='count', **filters)['total'] == 2
+    assert queries.case_page(w.store, view='count', q='batch:original user:dev backend:af-legacy')['total'] == 0
+    plan = retest_plans.prepare(w.store, w.admin, dict(filters=filters))
+    assert plan['count'] == 2
+    retests.create_manual(w.store, w.admin, dict(request_key='shared-rerun', plan_id=plan['plan_id'],
+        backends=['af-mlir'], user_ids=['dev', 'root']))
+    assert {r[0] for r in w.store.reader().execute(
+        "SELECT case_key FROM retest_tasks JOIN cases USING(case_id) WHERE batch='shared-rerun'")} == expected
+
 
 def test_add_participants_preserves_tasks_and_enables_claims(tmp_path):
     w = World(tmp_path)
