@@ -167,10 +167,9 @@ def run(client, home):
         client.api.api = SingleAttempt(transport)
     next_claim = next_delivery = 0.0
     claim_delay = delivery_delay = 1.0
-    previous = signal.getsignal(signal.SIGTERM)
-    def terminate(signum, frame):
-        raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM, terminate)
+    from autofusex.execution.signal_handling import (
+        install_sigterm_keyboard_interrupt, restore_sigterm_handler)
+    previous = install_sigterm_keyboard_interrupt()
     try:
         while True:
             with retest_access(home):
@@ -250,4 +249,4 @@ def run(client, home):
         finally:
             if transport is not None:
                 client.api.api = transport
-            signal.signal(signal.SIGTERM, previous)
+            restore_sigterm_handler(previous)

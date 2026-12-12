@@ -176,9 +176,8 @@ def _child(queue, database, timeout, fd, connection, run_id):
     fd, connection = int(fd), int(connection)
     status_value = {'run_id': run_id, 'pid': os.getpid(), 'state': 'starting'}
     # Supervisor termination follows the same cleanup path as interactive interrupt.
-    def interrupted(signum, frame):
-        raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM, interrupted)
+    from autofusex.execution.signal_handling import install_sigterm_keyboard_interrupt
+    install_sigterm_keyboard_interrupt()
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     sock = socket.socket(fileno=connection)
     try:
