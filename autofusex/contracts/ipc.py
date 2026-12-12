@@ -1,11 +1,10 @@
 """Local control transport shared by the stable supervisor and client."""
-import hashlib
 import json
 from pathlib import Path
 import socket
+from autofusex.contracts.serialization import canonical_json
 
-def canonical(value):
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+canonical = canonical_json
 
 
 def _socket_path(home):
