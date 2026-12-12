@@ -181,6 +181,11 @@ def _build(home):
 
 def refresh(home):
     """Run the full probe, persist it when the client home exists, and return it."""
+    # ``--data-dir`` is optional on the public CLI. Resolve an omitted value
+    # through the same remembered/default-home policy used by other commands.
+    if home is None:
+        from autofusex.client.paths import data_home
+        home = data_home()
     home = Path(home).expanduser().resolve()
     value = _build(home)
     value["cache_key"] = _cache_key(home)
@@ -192,6 +197,9 @@ def refresh(home):
 
 def inventory(home, *, refresh_cache=False):
     """Return the current component inventory, normally from the startup cache."""
+    if home is None:
+        from autofusex.client.paths import data_home
+        home = data_home()
     home = Path(home).expanduser().resolve()
     if not refresh_cache and home.is_dir():
         from autofusex.client.store import Store
