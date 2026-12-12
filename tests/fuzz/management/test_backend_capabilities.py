@@ -90,6 +90,21 @@ def test_env_versions_cli_uses_durable_probe_cache(monkeypatch, tmp_path, capsys
     assert second['probed_at'] == first['probed_at']
 
 
+def test_env_versions_cli_without_data_dir_uses_default_home(monkeypatch, tmp_path, capsys):
+    from autofusex.cli import main
+    from autofusex.client import environment_versions
+
+    monkeypatch.delenv('AUTOFUSEX_HOME', raising=False)
+    monkeypatch.setattr('autofusex.client.paths.default_home', lambda: tmp_path / 'default')
+    monkeypatch.setattr(environment_versions, '_runtime',
+                        lambda data_dir: ({'python': '3.11', 'package_version': '0.1'}, {}))
+
+    assert main(['env', 'versions']) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload['ok'] is True
+    assert payload['components']['python']['version'] == '3.11'
+
+
 def test_format_pretty_prints_the_complete_json_envelope(monkeypatch, tmp_path, capsys):
     from autofusex.cli import main
     from autofusex.client import environment_versions
