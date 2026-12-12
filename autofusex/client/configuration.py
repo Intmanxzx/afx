@@ -1,6 +1,5 @@
 """Configuration dispatch for control and workload-specific validation."""
-from pathlib import Path
-from autofusex.contracts.configuration import MAX_BYTES, parse
+from autofusex.contracts.configuration import load_file
 
 
 def validate(value):
@@ -19,5 +18,4 @@ def validate(value):
 
 
 def load(path):
-    with Path(path).open() as stream:
-        return validate(parse(stream.read(MAX_BYTES + 1)))
+    return validate(load_file(path))

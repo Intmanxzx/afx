@@ -2,10 +2,9 @@
 
 Wire format is unchanged during migration. Seed semantics remain fuzz-specific.
 """
-from pathlib import Path
 from jsonschema import Draft202012Validator
 from autofusex.contracts.configuration import (
-    MAX_BYTES, canonical, fingerprint, parse, merge, quantity,
+    MAX_BYTES, canonical, fingerprint, load_file, merge, quantity,
     obj, enum, TEXT, NAME, POSITIVE, BOOL, DURATION, MEMORY, SHA,
     DEVICES, RESOURCE, PACKAGE,
 )
@@ -88,5 +87,4 @@ def validate(value):
 
 
 def load(path):
-    with Path(path).open() as stream:
-        return validate(parse(stream.read(MAX_BYTES + 1)))
+    return validate(load_file(path))
