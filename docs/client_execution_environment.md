@@ -8,7 +8,11 @@
 
 切换部署前记录原运行状态及 fuzz/retest 开关，停止执行进程、daemon 和 supervisor，然后调用：
 
-    afx --data-dir /absolute/client-home env replace-local /absolute/environment.json
+    afx env replace-local /absolute/environment.json --data-dir /absolute/client-home
+
+省略文件时直接捕获运行 `afx` 的 Python 解释器和当前 shell 导出的受管理环境变量：
+
+    afx env replace-local --data-dir /absolute/client-home
 
 输入 JSON/YAML 只包含 python（绝对可执行路径）和 env（完整的受管理环境变量映射）。
 env 必须提供 PATH，并按需提供 ASCEND_HOME_PATH、ASCEND_OPP_PATH、LD_LIBRARY_PATH、

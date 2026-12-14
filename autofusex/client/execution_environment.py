@@ -14,7 +14,7 @@ def managed_key(key):
 
 
 def capture():
-    return dict(id='local', name='local', python=sys.executable,
+    return dict(python=sys.executable,
                 env={k: v for k, v in os.environ.items() if managed_key(k)})
 
 
