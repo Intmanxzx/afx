@@ -162,7 +162,7 @@ def serve(root):
                 registered = True
                 conn.send(dict(pid=os.getpid(), budget=asdict(pool.budget), devices=[asdict(d) for d in pool.devices],
                                cpu_capacity=pool.cpu_capacity, memory_capacity=pool.memory_capacity,
-                               cache_capacity=pool.cache_capacity, stats=pool.stats))
+                               cache_capacity=pool.cache_capacity, stats=pool.stats_snapshot()))
             fd = recv_handle(conn)
             while True:
                 request = conn.recv()
@@ -250,7 +250,7 @@ def serve(root):
                         if rss > pool.memory_capacity or scratch_size(root) > pool.cache_capacity:
                             for active in list(pool.leases):
                                 pool.cancel(active)
-                    result['stats'] = pool.stats
+                    result['stats'] = pool.stats_snapshot()
                     conn.send(result)
         except (EOFError, ConnectionError):
             pass

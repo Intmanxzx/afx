@@ -88,6 +88,21 @@ def test_pool_separates_dump_modes_and_creates_no_default_debug_tree(tmp_path,mo
     finally:pool.close()
 
 
+def test_pool_reuses_dump_workers_only_for_the_same_debug_directory(tmp_path):
+    from autofusex.workloads.fuzz.scheduling.pool import Pool
+    from autofusex.execution.scheduling.budgets import Budget
+    pool=Pool(Budget(cpu_workers=3),tmp_path,0,[])
+    first=tmp_path/'debug/first'
+    second=tmp_path/'debug/second'
+    try:
+        key=('af-mlir','npu:0',1,True,None,str(first))
+        worker=pool._worker(key,str(first))
+        assert pool._worker(key,str(first)) is worker
+        assert pool._worker(('af-mlir','npu:0',1,True,None,str(second)),str(second)) is not worker
+        assert pool.stats_snapshot()['eviction']['total']==0
+    finally:pool.close()
+
+
 
 def test_wire_compatibility_hides_dump_from_older_clients():
     from autofusex.server.task_config import for_client

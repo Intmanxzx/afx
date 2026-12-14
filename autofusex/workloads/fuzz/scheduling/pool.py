@@ -71,6 +71,9 @@ class Pool:
         self.cache_capacity = budget.cache_budget_bytes or min(2*1024**3, inventory['disk_free_bytes']//4)
         # Worker lifecycle counters: why runtimes were thrown away (published with the run snapshot).
         self.stats = {'spawned': 0, 'reused': 0, 'recycled': {}}
+        # Keep eviction details separate from the stable worker counters.  The
+        # bounded snapshot is cheap to publish and does not grow with a run.
+        self.eviction = {'total': 0, 'reasons': {}, 'last': None}
         self.workers = []
         self.leases = {}
         # A backend stage can spend a long interval compiling on the host after
@@ -137,7 +140,9 @@ class Pool:
             worker['scratch'].cleanup()
             if worker.get('debug_lease'): worker['debug_lease'].close()
 
-    def _worker(self, key):
+    def _worker(self, key, debug_directory=None, queue_fd=None):
+        if queue_fd is None and len(key) > 4 and key[4] is not None:
+            queue_fd = key[4]
         for worker in self.workers:
             if not worker['busy'] and worker['key']==key and worker['child'].poll() is None:
                 self.stats['reused'] += 1
@@ -145,8 +150,9 @@ class Pool:
         # Keep the same capacity, but do not discard the oldest-created hot
         # runtime just because it appears first in the list. Prefer a dead
         # process, then a duplicate key, then the least recently used runtime.
-        # Keys include device, compile settings and queue ownership; none of
-        # these compatibility boundaries may be relaxed to obtain reuse.
+        # Keys include every environment boundary that is fixed when the
+        # worker starts. The queue descriptor is request-scoped and remains
+        # excluded so coordinators can share compatible runtimes.
         if len(self.workers) >= self.worker_capacity:
             worker = self._eviction_candidate()
             if worker is not None:
@@ -157,9 +163,13 @@ class Pool:
         a, b = socket.socketpair()
         from autofusex.client.cleanup import debug_worker
         dump = bool(len(key)>3 and key[3])
-        if dump and len(key) > 5 and key[5]:
+        # Older callers may still put a debug directory in key[5]. Dump output
+        # directories are fixed in the worker environment, so they remain a
+        # compatibility boundary while non-dump workers can be shared.
+        debug_directory = debug_directory or (key[5] if len(key) > 5 else None)
+        if dump and debug_directory:
             import fcntl
-            debug_dir = Path(key[5])
+            debug_dir = Path(debug_directory)
             debug_dir.mkdir(parents=True, exist_ok=True)
             debug_lease = (debug_dir / '.active.lock').open('a')
             fcntl.flock(debug_lease, fcntl.LOCK_SH | fcntl.LOCK_NB)
@@ -173,7 +183,7 @@ class Pool:
         env = _debug_env(env, scratch.name, debug_dir, key[0] if isinstance(key, tuple) else None, dump)
         try:
             child = subprocess.Popen([sys.executable,'-m','autofusex.workloads.fuzz.scheduling.stage_worker',str(b.fileno())],
-                pass_fds=tuple(dict.fromkeys((self.fd,b.fileno()) + ((key[4],) if len(key)>4 and key[4] is not None else ())))+((debug_lease.fileno(),) if debug_lease else ()),start_new_session=True,stdin=subprocess.DEVNULL,
+                pass_fds=tuple(dict.fromkeys((self.fd,b.fileno()) + ((queue_fd,) if queue_fd is not None else ())))+((debug_lease.fileno(),) if debug_lease else ()),start_new_session=True,stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=env)
         except BaseException:
             a.close(); b.close(); scratch.cleanup()
@@ -199,6 +209,17 @@ class Pool:
 
     def _count_recycle(self, reason):
         self.stats['recycled'][reason] = self.stats['recycled'].get(reason, 0) + 1
+        if reason == 'evicted':
+            self.eviction['total'] += 1
+            self.eviction['reasons'][reason] = self.eviction['reasons'].get(reason, 0) + 1
+            self.eviction['last'] = {'reason': reason, 'at': time.time()}
+
+    def stats_snapshot(self):
+        with self.lock:
+            return dict(self.stats, recycled=dict(self.stats['recycled']),
+                        eviction=dict(self.eviction,
+                            reasons=dict(self.eviction['reasons']),
+                            last=dict(self.eviction['last']) if self.eviction['last'] else None))
 
     def submit(self, stage, job, timeout):
         # Runs in an I/O thread: startup, socket IO, termination, log cleanup
@@ -211,7 +232,12 @@ class Pool:
         key = (job.get('config',{}).get('backend','cpu') if job['kind']=='first_call_combined' else 'cpu',
                lease['device'], job.get('config',{}).get('compile_threads', self.budget.compile_threads),
                bool(job.get('config',{}).get('dump',False)) if job['kind']=='first_call_combined' else False)
-        key += (job.get('queue_fd'), job.get('debug_directory'))
+        # Keep the historical tuple shape for snapshots and callers. Queue
+        # ownership changes between coordinators and is request-scoped, while
+        # compiler dump paths are inherited by the worker and therefore must
+        # remain in the compatibility key.
+        debug_directory = job.get('debug_directory') if key[3] else None
+        key = tuple(key) + (None, debug_directory)
         return self.executor.submit(self._run, stage.identity, key, job, timeout)
 
     def _run(self, identity, key, job, timeout):
@@ -225,7 +251,17 @@ class Pool:
             with self.lock:
                 if self.closing or identity in self.cancelled:
                     raise RuntimeError('stage cancelled before worker dispatch')
-                worker = self._worker(key)
+                # Keep the narrow call shape used by embedders and tests that
+                # replace _worker. Context is attached to the job and handled
+                # by the concrete worker allocator when supported.
+                import inspect
+                try:
+                    inspect.signature(self._worker).bind(
+                        key, job.get('debug_directory'), job.get('queue_fd'))
+                except TypeError:
+                    worker = self._worker(key)
+                else:
+                    worker = self._worker(key, job.get('debug_directory'), job.get('queue_fd'))
                 worker['busy'] = True
                 worker['stage'] = identity
             if self.closing or identity in self.cancelled:
@@ -412,3 +448,4 @@ class Pool:
         self.executor.shutdown(wait=True)
         for worker in list(self.workers): self._retire(worker)
         self.workers.clear()
+        self.compiled_queue.close()

@@ -83,6 +83,14 @@ def test_eviction_at_capacity_keeps_hot_worker_and_exact_reuse(tmp_path):
         assert pool._worker(cpu_key) is created
         assert pool._worker(hot['key']) is hot
         assert pool.stats == dict(spawned=1, reused=2, recycled={'evicted': 1})
+        snapshot = pool.stats_snapshot()
+        assert snapshot['eviction']['total'] == 1
+        assert snapshot['eviction']['reasons'] == {'evicted': 1}
+        assert snapshot['eviction']['last']['reason'] == 'evicted'
+        snapshot['recycled']['evicted'] = 99
+        snapshot['eviction']['reasons']['evicted'] = 99
+        assert pool.stats['recycled']['evicted'] == 1
+        assert pool.eviction['reasons']['evicted'] == 1
     finally:
         pool.workers = [w for w in pool.workers if w is not hot and w is not cold]
         pool._retire = original

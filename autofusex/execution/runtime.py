@@ -89,6 +89,8 @@ class Reporter:
                    stages=counts if state=='running' else {},host_device_phases=phases if state=='running' else {},queued=queued if state=='running' else 0,active_cases=len(cases) if state=='running' else 0,
                    completed=self.completed,success=self.success,case_errors=self.case_errors,record_failed=summary.get('record_failed',0),
                    backend=sorted(self.backends-{'cpu'}),versions=self.versions,
-                   workers=dict(spawned=pool.stats['spawned'],reused=pool.stats['reused'],recycled=dict(pool.stats['recycled'])))
+                   workers=(pool.stats_snapshot() if hasattr(pool, 'stats_snapshot') else
+                            dict(spawned=pool.stats['spawned'], reused=pool.stats['reused'],
+                                 recycled=dict(pool.stats['recycled']))))
         try:atomic(self.path,dict(monotonic=now,boot=boot_id(),sample=value))
         except OSError:pass  # Observability must never abort execution.

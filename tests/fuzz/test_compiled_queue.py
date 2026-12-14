@@ -1,4 +1,5 @@
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -26,6 +27,29 @@ def test_expired_claim_is_recovered(tmp_path):
     item = q.claim('live-consumer')
     assert item['id'] == identity
     assert q.requeue(identity, 'live-consumer')
+
+
+def test_compiled_queue_can_be_closed_once(tmp_path):
+    q = CompiledArtifactQueue(tmp_path / 'compiled.sqlite')
+    q.put({'artifact': 'a.npz'})
+    q.close()
+    q.close()
+
+
+def test_only_one_connection_can_claim_an_item(tmp_path):
+    path = tmp_path / 'compiled.sqlite'
+    producer = CompiledArtifactQueue(path)
+    first = CompiledArtifactQueue(path)
+    second = CompiledArtifactQueue(path)
+    identity = producer.put({'artifact': 'a.npz'})
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            claims = list(executor.map(lambda q: q.claim('consumer'), (first, second)))
+        assert [claim['id'] for claim in claims if claim] == [identity]
+    finally:
+        producer.close()
+        first.close()
+        second.close()
 
 
 def test_split_requires_transferable_compilation():
