@@ -1,4 +1,5 @@
 """Local control transport shared by the stable supervisor and client."""
+import hashlib
 import json
 from pathlib import Path
 import socket

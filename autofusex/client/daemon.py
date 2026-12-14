@@ -12,6 +12,8 @@ import subprocess
 import threading
 import time
 import hashlib
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from autofusex.contracts.configuration import canonical, quantity
 from autofusex.client.store import Store
@@ -19,6 +21,14 @@ from autofusex.client.operations import validate_operation, execute
 
 
 from autofusex.contracts.ipc import _socket_path, request
+
+
+def _next_cleanup_noon(now=None):
+    current = datetime.fromtimestamp(time.time() if now is None else now, ZoneInfo('Asia/Shanghai'))
+    target = current.replace(hour=12, minute=0, second=0, microsecond=0)
+    if target <= current:
+        target += timedelta(days=1)
+    return target.timestamp()
 
 
 class Manager:
@@ -228,25 +238,23 @@ class Manager:
                     self.wfile.write(canonical(result).encode()+b'\n')
             server=socketserver.UnixStreamServer(str(sockpath),Handler);os.chmod(sockpath,0o600);server.timeout=.1
             network=ThreadPoolExecutor(max_workers=1);future=None;next_sync=0
-            maintenance=ThreadPoolExecutor(max_workers=1,thread_name_prefix="retention");cleaning=None;next_cleanup=0;cleanup_policy=None;next_cleanup_config=0
+            maintenance=ThreadPoolExecutor(max_workers=1,thread_name_prefix="retention");cleaning=None;next_cleanup=_next_cleanup_noon()
             try:
                 while not self.stop.is_set():
                     server.handle_request();self.tick()
-                    from autofusex.client.cleanup import settings, sweep, retry_delay
-                    if time.monotonic() >= next_cleanup_config:
-                        try: configured = settings(store)
-                        except Exception: configured = None
-                        if configured != cleanup_policy:
-                            cleanup_policy = configured
-                            next_cleanup = 0
-                        next_cleanup_config = time.monotonic()+10
+                    from autofusex.client.cleanup import sweep, retry_delay
                     if cleaning and cleaning.done():
-                        try: next_cleanup=time.monotonic()+retry_delay(cleaning.result())
-                        except Exception as exc: store.put('cleanup_state',dict(state='error',error=type(exc).__name__))
+                        try: report=cleaning.result()
+                        except Exception as exc:
+                            store.put('cleanup_state',dict(state='error',error=type(exc).__name__))
+                            next_cleanup=_next_cleanup_noon()
+                        else:
+                            delay=retry_delay(report)
+                            next_cleanup=time.time()+delay if delay<3600 else _next_cleanup_noon()
                         cleaning=None
-                    if cleaning is None and time.monotonic() >= next_cleanup:
+                    if cleaning is None and time.time() >= next_cleanup:
                         cleaning=maintenance.submit(sweep,store)
-                        next_cleanup=time.monotonic()+3600
+                        next_cleanup=_next_cleanup_noon()
                     if future and future.done():
                         try: future.result();store.put('connection',dict(state='ok',time=time.time()))
                         except Exception as exc: store.put('connection',dict(state='retrying',error=type(exc).__name__,time=time.time()))

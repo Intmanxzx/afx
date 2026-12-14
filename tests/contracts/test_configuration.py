@@ -33,6 +33,9 @@ class Block(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, Block())
 from autofusex.contracts.ipc import _socket_path, request
 assert str(_socket_path('/tmp/afx-check')) == '/tmp/afx-check/manager.sock'
+long_socket = _socket_path('/tmp/' + 'x' * 120)
+assert str(long_socket).startswith('/tmp/afx-manager-')
+assert str(long_socket).endswith('.sock')
 '''
     result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
