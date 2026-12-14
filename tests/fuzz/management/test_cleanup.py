@@ -1,10 +1,12 @@
 """Retention tests use private synthetic trees, never an installation's data."""
+from datetime import datetime
 import fcntl
 import json
 import os
 from pathlib import Path
 import sqlite3
 import time
+from zoneinfo import ZoneInfo
 
 import pytest
 from autofusex.client.cleanup import sweep, access, debug_worker
@@ -12,6 +14,18 @@ from autofusex.client.store import Store
 
 NOW = time.time()
 OLD = NOW - 4 * 86400
+SHANGHAI = ZoneInfo('Asia/Shanghai')
+
+
+@pytest.mark.parametrize(('now','expected'), [
+    (datetime(2026,12,14,11,59,59,tzinfo=SHANGHAI), datetime(2026,12,14,12,tzinfo=SHANGHAI)),
+    (datetime(2026,12,14,12,tzinfo=SHANGHAI), datetime(2026,12,15,12,tzinfo=SHANGHAI)),
+    (datetime(2026,12,14,13,tzinfo=SHANGHAI), datetime(2026,12,15,12,tzinfo=SHANGHAI)),
+])
+def test_next_cleanup_is_beijing_noon(now,expected):
+    from autofusex.client.daemon import _next_cleanup_noon
+    result=datetime.fromtimestamp(_next_cleanup_noon(now.timestamp()),SHANGHAI)
+    assert result == expected
 
 
 def age(root, timestamp=OLD):
@@ -183,7 +197,8 @@ def test_background_sweep_keeps_ipc_responsive(tmp_path,monkeypatch):
     manager=Manager(tmp_path)
     thread=threading.Thread(target=manager.run);thread.start()
     try:
-        assert entered.wait(5)
+        # Retention is scheduled for Beijing noon, never on daemon startup.
+        assert not entered.wait(.5)
         started=time.monotonic()
         assert request(tmp_path,dict(action='status'))['protocol']==1
         assert time.monotonic()-started<2
