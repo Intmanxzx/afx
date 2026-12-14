@@ -67,6 +67,24 @@ def test_modern_cli_replacement(tmp_path):
     assert result['python'] == sys.executable
 
 
+def test_replace_local_without_file_captures_current_shell(tmp_path, monkeypatch, capsys):
+    from autofusex.cli import main
+    from autofusex.client.local_session import _local_manifest, refresh
+    monkeypatch.setenv('UNMANAGED_SECRET', 'excluded')
+    monkeypatch.setenv('PATH', '/selected/bin')
+    monkeypatch.setenv('LD_LIBRARY_PATH', '/selected/lib')
+    monkeypatch.setenv('LD_PRELOAD', '/selected/preload.so')
+    assert main(['env', 'replace-local', '--data-dir', str(tmp_path)]) == 0
+    result = json.loads(capsys.readouterr().out)['data']
+    assert result['python'] == sys.executable
+    assert result['env']['PATH'] == '/selected/bin'
+    assert result['env']['LD_LIBRARY_PATH'] == '/selected/lib'
+    assert result['env']['LD_PRELOAD'] == '/selected/preload.so'
+    assert 'UNMANAGED_SECRET' not in result['env']
+    assert refresh(Store(tmp_path)) == result
+    assert _local_manifest() == dict(id='local', name='local', python=sys.executable, env=result['env'])
+
+
 def test_upgrade_keeps_selected_dependencies_but_uses_active_afx(tmp_path, monkeypatch):
     from autofusex.client.activation import select, finish
     from autofusex.client.local_session import refresh

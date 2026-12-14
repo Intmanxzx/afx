@@ -10,8 +10,7 @@ def _local_manifest(existing=None):
     if existing is not None:
         return dict(existing)
     from autofusex.client.execution_environment import capture
-    manifest = capture()
-    return manifest
+    return dict(id='local', name='local', **capture())
 
 
 def refresh(store):

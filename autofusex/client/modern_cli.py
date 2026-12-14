@@ -97,7 +97,7 @@ def parser():
     env = sub.add_parser("env")
     format_option(env)
     env.add_argument("action", choices=("list", "status", "inspect", "versions", "prepare", "apply", "replace-local"))
-    env.add_argument("value", nargs="?")
+    env.add_argument("value", nargs="?", help="For replace-local: FILE, - for stdin, or omit to capture the current environment.")
     env.add_argument("--refresh", action="store_true", help="rerun environment probes instead of reading the cached inventory")
     return root
 
@@ -278,9 +278,10 @@ def _run(args):
         return result
     if args.command == "env":
         if args.action == 'replace-local':
-            if not args.value:
-                raise ValueError('env replace-local requires a complete environment JSON/YAML file or -')
-            return _legacy(['environment', 'replace-local', args.value, '--data-dir', str(home)])
+            command = ['environment', 'replace-local']
+            if args.value is not None:
+                command.append(args.value)
+            return _legacy([*command, '--data-dir', str(home)])
         mapping = {"inspect": ["environment", "inspect"], "list": ["environment", "list"], "status": ["environment", "status", args.value or "local"],
                    "prepare": ["environment", "plan", args.value or "-"], "apply": ["environment", "apply", args.value or ""]}
         return _legacy([*mapping[args.action], "--data-dir", str(home)])
