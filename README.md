@@ -36,7 +36,7 @@ afx init --token XXX
 ### 2.2 启动客户端
 
 ```bash
-afx start
+afx daemon start
 ```
 客户端启动后，默认目录：
 * 工作目录（客户端配置等）：`~/.local/share/autofusex`
