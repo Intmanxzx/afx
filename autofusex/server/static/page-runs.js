@@ -2,7 +2,6 @@
 // 执行记录：按 baize-workbench.html 重构批跑记录 / 用例执行记录，默认仅看当前用户。
 import { el, api, time, fmt, errorBox, rkey } from "./core.js";
 import { PAGES, go } from "./router.js";
-import { me } from "./auth.js";
 import { openDrawer } from "./ui.js";
 
 const FRAMEWORK_LABEL = { TF: "TF", PyTorch: "PyTorch" };
@@ -42,13 +41,12 @@ PAGES.runs = async (root, params) => {
   function renderTabs() {
     tabs.replaceChildren(
       el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "batch"), onclick: () => { state.sub = "batch"; state.detailRun = null; renderTabs(); updateRetestBtn(); draw(); } }, "批跑记录"),
+      el("span", { class: "th-help", "data-tooltip": "仅显示我的执行记录", "aria-label": "批跑记录说明" }, "?"),
       el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "cases"), onclick: () => { state.sub = "cases"; state.detailRun = null; renderTabs(); updateRetestBtn(); draw(); } }, "用例执行记录"),
     );
   }
   function renderToolbar() {
-    const scopeText = el("span", { class: "muted small" }, state.scope === "mine" ? `仅显示我的执行记录（${me?.user_id || ""}）` : "显示全部用户的执行记录");
-    toolbar.replaceChildren(scopeText);
-    toolbar.append(el("span", { class: "td-spacer" }), retestBtn);
+    toolbar.replaceChildren(el("span", { class: "td-spacer" }), retestBtn);
     updateRetestBtn();
   }
 
