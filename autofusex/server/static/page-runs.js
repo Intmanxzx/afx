@@ -56,13 +56,16 @@ PAGES.runs = async (root, params) => {
   };
   const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "执行记录视图" });
   const view = el("div");
+  const stopBtn = el("button", { class: "primary", type: "button", onclick: stopSelectedRuns }, "停止批跑");
   const retestBtn = el("button", { class: "primary", type: "button", onclick: openBatchRetest }, "批量复测");
-  const tabsRow = el("div", { class: "td-tabs-row" }, tabs, retestBtn);
+  const tabsRow = el("div", { class: "td-tabs-row" }, tabs, stopBtn, retestBtn);
   root.append(tabsRow, view);
 
   function updateRetestBtn() {
     retestBtn.textContent = state.selectedRuns.size ? `批量复测（${state.selectedRuns.size}）` : "批量复测";
+    stopBtn.textContent = state.selectedRuns.size ? `停止批跑（${state.selectedRuns.size}）` : "停止批跑";
     retestBtn.hidden = state.sub !== "batch";
+    stopBtn.hidden = state.sub !== "batch";
   }
 
   function renderTabs() {
@@ -188,6 +191,21 @@ PAGES.runs = async (root, params) => {
     } catch (err) { alert(err.message); }
   }
 
+  async function stopSelectedRuns() {
+    if (!state.selectedRuns.size) { alert("请先勾选要停止的批跑记录"); return; }
+    if (!confirm(`确定停止所选 ${state.selectedRuns.size} 条批跑记录吗？`)) return;
+    let failed = 0;
+    for (const runId of state.selectedRuns) {
+      try {
+        await api(`/api/testdev/runs/${runId}/stop`, { method: "POST", body: { request_key: rkey() } });
+      } catch (err) { failed += 1; }
+    }
+    state.selectedRuns.clear();
+    renderToolbar();
+    await loadBatchList();
+    if (failed) alert(`有 ${failed} 条批跑停止失败`);
+  }
+
   async function loadBatchList() {
     view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
     try {
@@ -235,8 +253,7 @@ PAGES.runs = async (root, params) => {
           el("td", {}, fmt(run.passed)),
           el("td", {}, fmt(run.failed)),
           el("td", {}, fmt(run.pending)),
-          el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : run.status === "running" ? "info" : "gray") }, `${({ done: "已完成", running: "执行中", pending: "排队中", cancelled: "已停止" }[run.status] || run.status)} ${(run.passed || 0) + (run.failed || 0)}/${run.task_total}`),
-            ["pending", "running"].includes(run.status) ? el("button", { class: "mini-btn", type: "button", style: { marginLeft: "6px" }, onclick: () => stopRun(run.run_id) }, "停止") : null),
+          el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : run.status === "running" ? "info" : "gray") }, `${({ done: "已完成", running: "执行中", pending: "排队中", cancelled: "已停止" }[run.status] || run.status)} ${(run.passed || 0) + (run.failed || 0)}/${run.task_total}`)),
           el("td", { class: "small" }, time(run.created_at)),
           el("td", {},
             retestCount ? el("div", { class: "small" }, `共 ${fmt(retestCount)} 条`,
