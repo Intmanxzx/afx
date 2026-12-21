@@ -41,7 +41,7 @@ PAGES.runs = async (root, params) => {
   function renderTabs() {
     tabs.replaceChildren(
       el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "batch"), onclick: () => { state.sub = "batch"; state.detailRun = null; renderTabs(); updateRetestBtn(); draw(); } }, "批跑记录"),
-      el("span", { class: "th-help", "data-tooltip": "仅显示我的执行记录", "aria-label": "批跑记录说明" }, "?"),
+      el("span", { class: "th-help", "data-tooltip": "只显示当前用户的执行记录", "aria-label": "批跑记录说明" }, "?"),
       el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "cases"), onclick: () => { state.sub = "cases"; state.detailRun = null; renderTabs(); updateRetestBtn(); draw(); } }, "用例执行记录"),
     );
   }
