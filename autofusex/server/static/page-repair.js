@@ -40,15 +40,25 @@ function subway(issue) {
   return box;
 }
 const REPAIR_TYPE_LABEL = { function: "功能失败", accuracy: "精度失败", performance: "性能失败" };
+const REPAIR_STATUS_OPTIONS = [
+  ["", "全部状态"], ["open", "未领取"], ["claimed", "领取中"], ["verifying", "验证中"],
+  ["regressing", "回归中"], ["summarizing", "总结中"], ["resolved", "已解决"], ["closed", "已关闭"],
+];
 
 PAGES.repair = async (root, params) => {
   const state = {
     scope: params.get("scope") === "all" ? "all" : "mine",
+    dimension: params.get("dimension") || "",
+    status: params.get("status") || "",
+    q: params.get("q") || "",
     page: Number(params.get("page") || 1),
     limit: Number(params.get("limit") || 20),
   };
   const navigate = patch => go("repair", {
     scope: patch.scope ?? state.scope,
+    dimension: patch.dimension ?? state.dimension,
+    status: patch.status ?? state.status,
+    q: patch.q ?? state.q,
     page: patch.page ?? null,
     limit: patch.limit ?? state.limit,
   });
@@ -59,6 +69,14 @@ PAGES.repair = async (root, params) => {
       el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "all"), onclick: () => { state.scope = "all"; state.page = 1; navigate({ scope: "all", page: 1 }); } }, "全部问题"),
     );
   }
+  const searchInput = el("input", { value: state.q, placeholder: "搜索问题编号、标题或日志", "aria-label": "搜索问题" });
+  searchInput.addEventListener("keydown", e => { if (e.key === "Enter") { state.q = searchInput.value.trim(); state.page = 1; navigate({ q: state.q, page: 1 }); } });
+  const typeSelect = el("select", { "aria-label": "问题类型" }, el("option", { value: "" }, "全部类型"), el("option", { value: "function" }, "功能失败"), el("option", { value: "accuracy" }, "精度失败"), el("option", { value: "performance" }, "性能失败"));
+  typeSelect.value = state.dimension;
+  typeSelect.addEventListener("change", () => { state.dimension = typeSelect.value; state.page = 1; navigate({ dimension: state.dimension, page: 1 }); });
+  const statusSelect = el("select", { "aria-label": "问题状态" }, ...REPAIR_STATUS_OPTIONS.map(([value, text]) => el("option", { value }, text)));
+  statusSelect.value = state.status;
+  statusSelect.addEventListener("change", () => { state.status = statusSelect.value; state.page = 1; navigate({ status: state.status, page: 1 }); });
   const status = el("div", { class: "muted small", role: "status" });
   const tableWrap = el("div");
   const list = paginatedList(tableWrap, page => navigate({ page }), "问题");
@@ -67,6 +85,9 @@ PAGES.repair = async (root, params) => {
     el("div", { class: "panel td-toolbar-panel" },
       tabs,
       el("div", { class: "td-action-row" },
+        searchInput,
+        el("button", { class: "mini-btn", type: "button", onclick: () => { state.q = searchInput.value.trim(); state.page = 1; navigate({ q: state.q, page: 1 }); } }, "搜索"),
+        typeSelect, statusSelect,
         el("label", { class: "muted small" }, "每页 ", select([[20, "20"], [50, "50"], [100, "100"]], state.limit, limit => navigate({ limit, page: 1 })))),
       status, list.element),
   );
@@ -77,6 +98,9 @@ PAGES.repair = async (root, params) => {
     try {
       const query = { view: "rows", page: state.page, limit: state.limit, scope: "all" };
       if (state.scope === "mine" && me) query.owner = me.user_id;
+      if (state.dimension) query.dimension = state.dimension;
+      if (state.status) query.status = state.status;
+      if (state.q) query.q = state.q;
       const page = await api("/api/issues" + qs(query));
       const cases = await Promise.all(page.issues.map(issue =>
         api(`/api/issues/${issue.issue_id}/cases?role=affected&limit=3`).catch(() => ({ cases: [], total: 0 }))));
