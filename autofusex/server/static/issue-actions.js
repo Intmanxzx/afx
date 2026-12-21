@@ -54,11 +54,11 @@ export function reportPanel(issueId) {
         body.append(history);
       }
       if (me) body.append(el('button', {onclick:() => {
-        const input = el('textarea', {rows:14, 'aria-label':'问题分析报告'});
+        const input = el('textarea', {rows:24, 'aria-label':'问题分析报告'});
         input.value = report?.content || '';
         const error = el('div');
         const mutate = retryableMutation();
-        const save = el('button', {onclick:async () => {
+        const save = el('button', {class:'primary', onclick:async () => {
           save.disabled = true;
           try {
             await mutate('/api/issues/' + issueId + '/report', 'PUT', {
@@ -66,8 +66,10 @@ export function reportPanel(issueId) {
             await load();
           } catch (err) { error.replaceChildren(errorBox(err)); }
           finally { save.disabled = false; }
-        }}, '保存新版本');
-        body.replaceChildren(input, save, el('button', {onclick:load}, '取消'), error);
+        }}, '保存');
+        const actions = el('div', {class:'report-editor-actions'},
+          el('button', {onclick:load}, '取消'), save);
+        body.replaceChildren(el('div', {class:'report-editor'}, input, actions, error));
       }}, '编辑报告'));
     } catch (err) {
       if (panel.isConnected) body.replaceChildren(errorBox(err), el('button', {onclick:load}, '重试'));
