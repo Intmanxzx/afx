@@ -4,6 +4,7 @@
 import { el, api, time, fmt, errorBox } from "./core.js";
 import { PAGES, go } from "./router.js";
 import { isAdmin } from "./auth.js";
+import { openDrawer, closeDrawer } from "./ui.js";
 
 const FRAMEWORK_LABEL = { TF: "TF", PyTorch: "PyTorch", UNKNOWN: "未知" };
 
@@ -211,19 +212,30 @@ PAGES.testdev = async (root, params) => {
       const textarea = el("textarea", { id: "td-edit-source", spellcheck: "false", autocomplete: "off", autocapitalize: "off", autocorrect: "off", wrap: "off" });
       textarea.value = source;
       let editor = null;
-      const body = el("div", {}, el("p", { class: "muted small" }, `${c.case_name} · v${c.revision} · 仅支持修改 Python 源码`), el("label", {}, "Python 源码", textarea));
-      const dlg = dialog("编辑用例", body, async () => {
-        if (editor) editor.save();
-        const value = textarea.value;
-        if (value === source) throw new Error("用例内容未变化。");
-        await api(`/api/testdev/cases/${c.case_id}/edit`, { method: "POST", body: { source: value } });
-        notice.textContent = `已保存 ${c.case_name}，框架按最新源码重新识别。`;
-        await loadCases();
-      }, "保存版本");
-      dlg.addEventListener("close", () => { if (editor) { editor.toTextArea(); editor = null; } });
+      const editError = el("p", { class: "dialog-error", role: "alert", hidden: "" });
+      const save = el("button", { class: "primary", type: "button", onclick: async () => {
+        save.disabled = true; editError.hidden = true; editError.textContent = "";
+        try {
+          if (editor) editor.save();
+          const value = textarea.value;
+          if (value === source) throw new Error("用例内容未变化。");
+          await api(`/api/testdev/cases/${c.case_id}/edit`, { method: "POST", body: { source: value } });
+          notice.textContent = `已保存 ${c.case_name}，框架按最新源码重新识别。`;
+          closeDrawer();
+          await loadCases();
+        } catch (err) { editError.textContent = err.message || String(err); editError.hidden = false; }
+        finally { save.disabled = false; }
+      } }, "保存版本");
+      const cancel = el("button", { type: "button", onclick: () => closeDrawer() }, "取消");
+      openDrawer(
+        el("h2", {}, "编辑用例"),
+        el("p", { class: "muted small" }, `${c.case_name} · v${c.revision} · 仅支持修改 Python 源码`),
+        el("label", { class: "td-edit-field" }, "Python 源码", textarea),
+        editError,
+        el("div", { class: "toolbar" }, save, cancel));
       if (typeof CodeMirror !== "undefined") {
         editor = CodeMirror.fromTextArea(textarea, { mode: "python", lineNumbers: true, indentUnit: 4, tabSize: 4, lineWrapping: false });
-        editor.setSize(null, 340);
+        editor.setSize(null, 520);
       }
     }
     async function openHistory(c) {

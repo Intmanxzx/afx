@@ -673,3 +673,6 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .report-editor textarea { width: 100%; min-height: 360px; resize: vertical; box-sizing: border-box; }
 .report-editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .issue-related-nav { align-items: center; margin-bottom: 8px; }
+.td-edit-field { display: block; }
+.td-edit-field textarea { width: 100%; min-height: 520px; box-sizing: border-box; }
+.drawer:has(.td-edit-field) { width: min(920px, 100vw); }
