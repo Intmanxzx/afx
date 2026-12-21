@@ -688,3 +688,6 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .login-token { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
 .login-token summary { cursor: pointer; color: var(--muted); }
 .login-token-body { margin-top: 8px; }
+.login h2 { margin-top: 0; }
+.login p { margin-top: 0; }
+.login input, .login textarea { width: 100%; box-sizing: border-box; }
