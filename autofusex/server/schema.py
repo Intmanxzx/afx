@@ -1286,6 +1286,10 @@ CREATE TABLE testdev_history(
 CREATE INDEX testdev_history_case ON testdev_history(case_id, history_id);
 """))
 
+CORE.append((70, """
+ALTER TABLE testdev_runs ADD COLUMN environments TEXT;
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

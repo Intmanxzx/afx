@@ -498,10 +498,13 @@ def set_framework(store, principal, case_id, framework):
 
 
 def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
-               all_cases=False, framework=None, q=None):
+               all_cases=False, framework=None, q=None, environments=None):
     principal.require_write()
     if not all_cases and not case_ids:
         raise IssueError("invalid", "case_ids is required unless all_cases is true", 400)
+    if not isinstance(environments, list) or not environments or not all(isinstance(x, str) and x for x in environments):
+        raise IssueError("environment_required", "请选择执行环境（至少选择一个客户端）", 400)
+    environments = list(dict.fromkeys(environments))[:50]
     overrides = {str(k): v for k, v in (frameworks or {}).items()}
     with store.write() as conn:
         rows = []
@@ -547,8 +550,8 @@ def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
                 raise IssueError("framework_required", "请先为未知框架用例选择框架: " + ", ".join(map(str, unknown)), 409)
         stamp = now_ms()
         cur = conn.execute(
-            "INSERT INTO testdev_runs(status, created_by, created_at, label) VALUES('pending', ?, ?, ?)",
-            (principal.user_id, stamp, (label or "").strip()[:80] or None),
+            "INSERT INTO testdev_runs(status, created_by, created_at, label, environments) VALUES('pending', ?, ?, ?, ?)",
+            (principal.user_id, stamp, (label or "").strip()[:80] or None, json.dumps(environments, ensure_ascii=False)),
         )
         run_id = cur.lastrowid
         tasks = [
@@ -582,7 +585,13 @@ def get_run(store, run_id, *, page=1, limit=200):
         "SELECT * FROM testdev_tasks WHERE run_id=? ORDER BY task_id LIMIT ? OFFSET ?",
         (run_id, limit, offset),
     ).fetchall()
-    return {"run": dict(run), "tasks": [dict(t) for t in tasks], "task_total": total,
+    run_data = dict(run)
+    if isinstance(run_data.get("environments"), str):
+        try:
+            run_data["environments"] = json.loads(run_data["environments"])
+        except ValueError:
+            run_data["environments"] = []
+    return {"run": run_data, "tasks": [dict(t) for t in tasks], "task_total": total,
             "page": page, "limit": limit}
 
 
@@ -595,7 +604,16 @@ def list_runs(store, limit=50):
         "FROM testdev_runs r LEFT JOIN testdev_tasks t ON t.run_id=r.run_id "
         "GROUP BY r.run_id ORDER BY r.run_id DESC LIMIT ?", (limit,)
     ).fetchall()
-    return {"runs": [dict(r) for r in rows]}
+    runs = []
+    for row in rows:
+        item = dict(row)
+        if isinstance(item.get("environments"), str):
+            try:
+                item["environments"] = json.loads(item["environments"])
+            except ValueError:
+                item["environments"] = []
+        runs.append(item)
+    return {"runs": runs}
 
 
 def claim_tasks(store, principal, *, machine_id, limit=10):
@@ -607,8 +625,10 @@ def claim_tasks(store, principal, *, machine_id, limit=10):
     with store.write() as conn:
         rows = conn.execute(
             "SELECT t.*, c.suite, c.iter_name, c.feature_name, c.case_name FROM testdev_tasks t "
-            "JOIN testdev_cases c ON c.case_id=t.case_id WHERE t.status='pending' ORDER BY t.task_id LIMIT ?",
-            (limit,),
+            "JOIN testdev_cases c ON c.case_id=t.case_id JOIN testdev_runs r ON r.run_id=t.run_id "
+            "WHERE t.status='pending' AND (r.environments IS NULL OR r.environments='' OR "
+            "EXISTS (SELECT 1 FROM json_each(r.environments) WHERE value=?)) ORDER BY t.task_id LIMIT ?",
+            (machine_id, limit),
         ).fetchall()
         tasks = []
         for row in rows:

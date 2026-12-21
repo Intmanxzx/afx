@@ -366,6 +366,7 @@ class TestdevRun(Payload):
     all_cases: bool = False
     framework: Optional[str] = Field(default=None, max_length=32)
     q: Optional[str] = Field(default=None, max_length=256)
+    environments: Optional[list[str]] = None
 
 
 class TestdevEdit(Payload):

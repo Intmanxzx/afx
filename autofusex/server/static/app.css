@@ -654,3 +654,7 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .td-table .bar { gap: 6px; flex-wrap: wrap; }
 .td-row-actions { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .td-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+.td-env-field { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.td-env-field legend { padding: 0 4px; font-weight: 600; }
+.td-env-option { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.td-env-option small { margin-left: 4px; }

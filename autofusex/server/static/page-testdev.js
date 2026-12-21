@@ -72,6 +72,8 @@ PAGES.testdev = async (root, params) => {
 
   // ---------------- 用例执行 ----------------
   async function drawCases() {
+    let clients = [];
+    try { clients = await api("/api/clients"); } catch { /* ignore */ }
     const notice = el("div", { class: "muted small", role: "status" });
     const error = el("div", { class: "muted small", role: "alert" });
     const listBox = el("div");
@@ -283,18 +285,39 @@ PAGES.testdev = async (root, params) => {
         await loadCases();
       }, "确认重置");
     }
+    function environmentField() {
+      const box = el("fieldset", { class: "td-env-field" }, el("legend", {}, "执行环境（可多选，至少选择一个）"));
+      if (!clients.length) {
+        box.append(el("p", { class: "muted small" }, "暂无可用客户端，无法执行；请先启动并登记客户端。"));
+      }
+      for (const c of clients) {
+        box.append(el("label", { class: "td-env-option" },
+          el("input", { type: "checkbox", name: "td-run-env", value: c.machine_id }),
+          " ", el("strong", {}, c.display_name || c.hostname || c.machine_id),
+          el("small", { class: "muted" }, ` ${c.machine_id} · ${c.npu_arch || "—"} · AFX ${c.afx_version || "—"}`)));
+      }
+      return box;
+    }
+    function selectedEnvironments(dlg) {
+      const values = [...dlg.querySelectorAll('input[name="td-run-env"]:checked')].map(el => el.value);
+      if (!values.length) throw new Error("请至少选择一个执行环境");
+      return values;
+    }
     function openRunDialog() {
       const caseIds = [...state.selected];
       if (!caseIds.length) { error.replaceChildren(el("span", { class: "dialog-error" }, "请先勾选要执行的用例")); return; }
       const frameworks = {};
       for (const id of caseIds) if (state.choices.get(id)) frameworks[String(id)] = state.choices.get(id);
       const label = el("input", { value: `testdev_批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
-      dialog("提交批跑", el("div", {},
+      let dlg;
+      dlg = dialog("提交批跑", el("div", {},
         el("p", {}, `${caseIds.length} 条用例；提交时冻结用例版本与框架。`),
+        environmentField(),
         el("label", {}, "批跑名称", label),
         el("p", { class: "muted small" }, "执行任务按框架下发：TF → tf 环境，PyTorch → inductor 环境；未知框架需先选择。"),
       ), async () => {
-        const result = await api("/api/testdev/runs", { method: "POST", body: { case_ids: caseIds, frameworks, label: label.value.trim() } });
+        const environments = selectedEnvironments(dlg);
+        const result = await api("/api/testdev/runs", { method: "POST", body: { case_ids: caseIds, frameworks, label: label.value.trim(), environments } });
         state.selected.clear(); state.choices.clear();
         state.tab = 1; state.detailRun = result.run.run_id; state.runPage = 1;
         renderTabs(); draw();
@@ -304,12 +327,15 @@ PAGES.testdev = async (root, params) => {
     function openRunAllDialog() {
       const scope = [state.q ? `关键词：${state.q}` : "", state.framework ? `框架：${state.framework}` : ""].filter(Boolean).join("，") || "全部 test-dev 用例";
       const label = el("input", { value: `testdev_全量批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
-      dialog("全量批跑", el("div", {},
+      let dlg;
+      dlg = dialog("全量批跑", el("div", {},
         el("p", {}, `将按当前筛选条件提交：${scope}`),
+        environmentField(),
         el("p", { class: "muted small" }, "只提交已识别为 TF/PyTorch 的用例；未知框架和待识别用例会跳过并在结果中显示数量。"),
         el("label", {}, "批跑名称", label),
       ), async () => {
-        const body = { all_cases: true, label: label.value.trim() };
+        const environments = selectedEnvironments(dlg);
+        const body = { all_cases: true, label: label.value.trim(), environments };
         if (state.q) body.q = state.q;
         if (state.framework) body.framework = state.framework;
         const result = await api("/api/testdev/runs", { method: "POST", body });

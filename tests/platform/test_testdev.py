@@ -73,14 +73,14 @@ def test_sync_classify_manual_framework_and_dispatch(tmp_path):
         assert unknown["framework"] == "UNKNOWN"
 
         # Unknown framework must be selected before creating a run.
-        response = client.post("/api/testdev/runs", json={"case_ids": [unknown["case_id"]]}, headers=headers)
+        response = client.post("/api/testdev/runs", json={"case_ids": [unknown["case_id"]], "environments": ["npu-1"]}, headers=headers)
         assert response.status_code == 409
         assert response.json()["error"]["code"] == "framework_required"
         # Manual selection persists and allows dispatch.
         response = client.post(f"/api/testdev/cases/{unknown['case_id']}/framework", json={"framework": "tf"}, headers=headers)
         assert response.status_code == 200
         assert response.json()["data"]["framework"] == "TF"
-        response = client.post("/api/testdev/runs", json={"case_ids": [unknown["case_id"], by_name["tc_af_torch_0001"]["case_id"]]}, headers=headers)
+        response = client.post("/api/testdev/runs", json={"case_ids": [unknown["case_id"], by_name["tc_af_torch_0001"]["case_id"]], "environments": ["npu-1"]}, headers=headers)
         assert response.status_code == 200, response.text
         run = response.json()["data"]
         assert run["run"]["run_id"] == 1 and len(run["tasks"]) == 2
@@ -127,7 +127,7 @@ def test_edit_history_reset_and_import(tmp_path):
         assert reset_all["skipped"] == 1
         still = client.get(f"/api/testdev/cases/{imported['case_id']}", headers=headers).json()["data"]
         assert still["revision"] == 1
-        run = client.post("/api/testdev/runs", json={"case_ids": [tf["case_id"]], "label": "回归批跑"}, headers=headers).json()["data"]
+        run = client.post("/api/testdev/runs", json={"case_ids": [tf["case_id"]], "label": "回归批跑", "environments": ["npu-1"]}, headers=headers).json()["data"]
         assert run["run"]["label"] == "回归批跑"
 
 
@@ -154,6 +154,26 @@ def test_filter_unknown_framework(tmp_path):
         assert data["cases"][0]["framework"] == "UNKNOWN"
 
 
+def test_run_requires_environment(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        case_id = next(c["case_id"] for c in cases if c["framework"] == "TF")
+        response = client.post("/api/testdev/runs", json={"case_ids": [case_id]}, headers=headers)
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "environment_required"
+        # A task for npu-1 is not claimable by npu-2
+        ok = client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers)
+        assert ok.status_code == 200
+        assert client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-2"}, headers=headers).json()["data"]["tasks"] == []
+        assert len(client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"]) == 1
+
+
 def test_full_batch_run_skips_unknown(tmp_path):
     repo = make_repo(tmp_path)
     store = Store(tmp_path / "data")
@@ -162,7 +182,7 @@ def test_full_batch_run_skips_unknown(tmp_path):
     with TestClient(create_app(store)) as client:
         client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
         wait_classified(client, headers)
-        response = client.post("/api/testdev/runs", json={"all_cases": True, "label": "全量批跑"}, headers=headers)
+        response = client.post("/api/testdev/runs", json={"all_cases": True, "label": "全量批跑", "environments": ["npu-1"]}, headers=headers)
         assert response.status_code == 200, response.text
         data = response.json()["data"]
         assert data["task_count"] == 2 and data["skipped_unknown"] == 1 and data["skipped_pending"] == 0
