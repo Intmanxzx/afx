@@ -581,7 +581,7 @@ def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
     return result
 
 
-def retest_runs(store, principal, *, run_ids=None, environments=None, label=None):
+def retest_runs(store, principal, *, run_ids=None, environments=None, label=None, request_key=None):
     principal.require_write()
     if not isinstance(run_ids, list) or not 1 <= len(run_ids) <= 200 \
             or not all(isinstance(i, int) and not isinstance(i, bool) for i in run_ids):
