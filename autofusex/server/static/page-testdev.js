@@ -288,7 +288,7 @@ PAGES.testdev = async (root, params) => {
     function environmentField() {
       const box = el("fieldset", { class: "td-env-field" }, el("legend", {}, "执行环境（可多选，至少选择一个）"));
       if (!clients.length) {
-        box.append(el("p", { class: "muted small" }, "暂无可用客户端，无法执行；请先启动 afxx 登记客户端。"));
+        box.append(el("p", { class: "muted small" }, "暂无可用客户端，无法执行；请先注册客户端。"));
       }
       for (const c of clients) {
         box.append(el("label", { class: "td-env-option" },
