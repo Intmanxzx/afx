@@ -194,8 +194,6 @@ export async function retestDrawer(keys, groups, options = {}) {
   const backends = options.backends || Object.keys(BACKEND_LABEL).filter(b => b !== "cpu");
   const checks = backends.map(b => el("label", {}, el("input", { type: "checkbox", value: b, checked: options.selectedBackends ? options.selectedBackends.includes(b) : options.backends ? true : known.size ? known.has(b) : b === "af-legacy" }), " ", label(b)));
   const force = el("input", { type: "checkbox", checked: !!options.force });
-  const updateLatest = el("input", { type: "radio", name: "retest-update-latest", value: "yes", checked: !!options.updateLatestResult });
-  const keepLatest = el("input", { type: "radio", name: "retest-update-latest", value: "no", checked: !options.updateLatestResult });
   const reps = el("input", { type: "number", min: 1, max: 5, value: 1, style: { width: "80px" } });
   const out = el("div");
   const envPanel = el("div");
@@ -219,7 +217,7 @@ export async function retestDrawer(keys, groups, options = {}) {
       }
       const res = await api('/api/retests', {method:'POST', body:{request_key:requestKey, plan_id:plan,
         ...(options.plan && keys.length ? {exclude:keys} : {}), user_ids:users, client_ids:clientIds, backends:chosen,
-        force:force.checked, update_latest_result:updateLatest.checked, repetitions:Number(reps.value) || 1}});
+        force:force.checked, update_latest_result:false, repetitions:Number(reps.value) || 1}});
       out.replaceChildren(el('div', {class:'chip ok'}, '已提交复测批次，首批已生成 ' + res.tasks + ' 个任务'),
         el('button', {onclick:()=>go('discovery', {sub:'retests'})}, '查看复测记录'));
     } catch (err) { submitted = false; submitButton.disabled = false; out.replaceChildren(errorBox(err)); }
@@ -228,11 +226,8 @@ export async function retestDrawer(keys, groups, options = {}) {
   openDrawer(el("h2", {}, options.previousBatch ? "重新设置复测批次" : options.plan ? "复测选中的 " + options.count + " 个用例" : `复测 ${keys.length} 个用例`),
     el("div", { class: "muted small" }, options.plan ? "任务派发给对应芯片上在线的客户端，服务端将按当前筛选条件读取全部用例。复测结果会作为新批次出现在原用例下。" : "任务派发给对应芯片上在线的客户端，复测结果会作为新批次出现在原用例下。可选择是否更新相关用例最新结果。"),
     el("div", { class: "form-grid", style: { marginTop: "12px" } }, el("div", {}, "后端"), el("div", { class: "toolbar" }, checks), el("div", {}, "重复次数"), reps),
+    el("div", { class: "muted small" }, "重复次数：同一用例在同一后端重复执行多次，用于确认失败是否稳定复现；普通复测保持 1 次即可。"),
     el("label", {}, force, " 强制复测已标记无 Autofuse 覆盖的目标"),
-    el("div", {}, "是否更新相关用例最新结果"),
-    el("div", { class: "toolbar" },
-      el("label", {}, updateLatest, " 更新"),
-      el("label", {}, keepLatest, " 不更新")),
     envPanel, el("div", { class: "toolbar", style: { marginTop: "12px" } }, submitButton), out);
   envPanel.textContent = "正在加载复跑环境…";
   try {
