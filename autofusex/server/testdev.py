@@ -185,7 +185,13 @@ def _ensure_classified(store, rows):
     if not pending:
         return
     repo = _repo_dir(store)
-    sources = _batch_sources(repo, pending)
+    from concurrent.futures import ThreadPoolExecutor
+
+    def read(row):
+        return _git(["show", f"{row['source_commit']}:{row['path']}"], cwd=repo)
+
+    with ThreadPoolExecutor(max_workers=min(32, len(pending))) as pool:
+        sources = list(pool.map(read, pending))
     with store.write() as conn:
         for row, source in zip(pending, sources):
             framework, evidence = classify_source(source)
