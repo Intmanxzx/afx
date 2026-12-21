@@ -206,6 +206,9 @@ export async function retestDrawer(keys, groups, options = {}) {
     if (!chosen.length) { out.replaceChildren(errorBox("至少选择一个后端")); return; }
     const selectedEnvs = envChecks.filter(x => x.input.checked).map(x => x.client);
     if (!selectedEnvs.length) { out.replaceChildren(errorBox("至少选择一个复跑环境")); return; }
+    if (new Set(selectedEnvs.map(c => c.npu_arch || "").filter(Boolean)).size > 1) {
+      out.replaceChildren(errorBox("不能同时选择不同芯片版本的环境")); return;
+    }
     const users = [...new Set(selectedEnvs.map(c => c.user_id))];
     const clientIds = selectedEnvs.map(c => c.client_id);
     submitted = true; submitButton.disabled = true;
@@ -231,6 +234,13 @@ export async function retestDrawer(keys, groups, options = {}) {
   try {
     const data = await api("/api/ops/summary?scope=all");
     const clients = data.clients || [];
+    const updateEnvAvailability = () => {
+      const selected = envChecks.filter(x => x.input.checked);
+      const arch = selected[0]?.client.npu_arch || "";
+      for (const item of envChecks) {
+        item.input.disabled = !item.input.checked && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch;
+      }
+    };
     const rows = clients.map(c => {
       const versions = c.backend_versions || {};
       const afVersion = versions.autofuse || versions.af || "未上报";
@@ -240,6 +250,7 @@ export async function retestDrawer(keys, groups, options = {}) {
         : options.userIds ? options.userIds.includes(c.user_id) : c.user_id === me?.user_id;
       const input = el("input", { type: "checkbox", value: String(c.client_id), checked: defaultChecked, "aria-label": "选择环境 " + (c.display_name || c.machine_id || c.client_id) });
       envChecks.push({ client: c, input });
+      input.addEventListener("change", updateEnvAvailability);
       return el("tr", {},
         el("td", {}, input),
         el("td", {}, el("strong", {}, c.display_name || c.hostname || c.machine_id || `环境 ${c.client_id}`),
@@ -250,8 +261,9 @@ export async function retestDrawer(keys, groups, options = {}) {
         el("td", {}, archLabel(c.npu_arch)),
         el("td", {}, el("span", { class: "chip " + (c.online ? "ok" : "gray") }, c.online ? "在线" : "离线")));
     });
+    updateEnvAvailability();
     envPanel.replaceChildren(el("h3", {}, "复跑环境"),
-      el("div", { class: "muted small" }, "所选环境是允许领取的范围，不提前均分任务。范围内环境按后端能力、芯片和优先级领取；回收任务仍只在该范围内重新分配。"),
+      el("div", { class: "muted small" }, "所选环境是允许领取的范围，不提前均分任务；不能同时选择不同芯片版本的环境。"),
       el("div", { class: "table-wrap" }, el("table", { class: "grid" },
         el("thead", {}, el("tr", {}, ["选择", "环境名称", "AF版本", "TF版本", "Torch_npu版本", "架构", "状态"].map(t => el("th", {}, t)))),
         el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "7", class: "empty" }, "暂无可用环境"))]))));

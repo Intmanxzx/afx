@@ -269,21 +269,39 @@ PAGES.testdev = async (root, params) => {
       }, "确认重置");
     }
     function environmentField() {
-      const box = el("fieldset", { class: "td-env-field" }, el("legend", {}, "执行环境（可多选，至少选择一个）"));
+      const box = el("fieldset", { class: "td-env-field" }, el("legend", {}, "执行环境（可多选，至少选择一个，且芯片版本需一致）"));
       if (!clients.length) {
         box.append(el("p", { class: "muted small" }, "暂无可用客户端，无法执行；请先注册客户端。"));
       }
+      const inputs = [];
+      const updateAvailability = () => {
+        const selected = inputs.filter(item => item.input.checked);
+        const arch = selected[0]?.arch;
+        for (const item of inputs) {
+          item.input.disabled = !item.input.checked && !!arch && !!item.arch && item.arch !== arch;
+        }
+      };
       for (const c of clients) {
+        const input = el("input", { type: "checkbox", name: "td-run-env", value: c.machine_id });
+        const arch = c.npu_arch || "";
+        inputs.push({ input, arch });
+        input.addEventListener("change", updateAvailability);
         box.append(el("label", { class: "td-env-option" },
-          el("input", { type: "checkbox", name: "td-run-env", value: c.machine_id }),
+          input,
           " ", el("strong", {}, c.display_name || c.hostname || c.machine_id),
           el("small", { class: "muted" }, ` ${c.machine_id} · ${c.npu_arch || "—"} · AFX ${c.afx_version || "—"}`)));
       }
       return box;
     }
     function selectedEnvironments(dlg) {
-      const values = [...dlg.querySelectorAll('input[name="td-run-env"]:checked')].map(el => el.value);
+      const selected = [...dlg.querySelectorAll('input[name="td-run-env"]:checked')];
+      const values = selected.map(el => el.value);
       if (!values.length) throw new Error("请至少选择一个执行环境");
+      const arches = new Set(selected.map(el => {
+        const client = clients.find(c => c.machine_id === el.value);
+        return client?.npu_arch || "";
+      }).filter(Boolean));
+      if (arches.size > 1) throw new Error("不能同时选择不同芯片版本的环境");
       return values;
     }
     function openRunDialog() {
