@@ -130,7 +130,10 @@ def test_filter_unknown_framework(tmp_path):
     headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
     with TestClient(create_app(store)) as client:
         client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        # 先加载第一页完成识别，再筛选未知框架
+        assert client.get("/api/testdev/cases?limit=100", headers=headers).status_code == 200
         response = client.get("/api/testdev/cases?framework=UNKNOWN", headers=headers)
         assert response.status_code == 200, response.text
-        cases = response.json()["data"]["cases"]
-        assert len(cases) == 1 and cases[0]["framework"] == "UNKNOWN"
+        data = response.json()["data"]
+        assert data["total"] == 1 and len(data["cases"]) == 1
+        assert data["cases"][0]["framework"] == "UNKNOWN"
