@@ -115,3 +115,9 @@ def test_edit_history_reset_and_import(tmp_path):
         assert still["revision"] == 1
         run = client.post("/api/testdev/runs", json={"case_ids": [tf["case_id"]], "label": "回归批跑"}, headers=headers).json()["data"]
         assert run["run"]["label"] == "回归批跑"
+
+
+def test_classify_ignores_unused_import():
+    source = "import tensorflow as tf\nimport torch\nprint(tf.add)\n"
+    framework, evidence = testdev.classify_source(source, "tc_af_tf1_tmpbuf_reuse_0001.py")
+    assert framework == "TF" and evidence["reason"] == "torch imported but unused"

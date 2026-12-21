@@ -59,26 +59,52 @@ def _head(store):
         return _git(["rev-parse", "HEAD"], cwd=repo).strip()
 
 
-def classify_source(source):
+def classify_source(source, path=""):
     try:
         tree = ast.parse(source)
     except SyntaxError as error:
         return "UNKNOWN", {"imports": [], "reason": f"syntax error: {error.msg}"}
     imports = set()
+    aliases = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                imports.add(alias.name.split(".")[0])
+                root = alias.name.split(".")[0]
+                imports.add(root)
+                aliases[alias.asname or root] = root
         elif isinstance(node, ast.ImportFrom) and node.module:
-            imports.add(node.module.split(".")[0])
+            root = node.module.split(".")[0]
+            imports.add(root)
+            for alias in node.names:
+                aliases[alias.asname or alias.name] = root
+    usage = {"tensorflow": 0, "torch": 0, "torch_npu": 0}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            root = aliases.get(node.id)
+            if root in usage:
+                usage[root] += 1
     has_tf = "tensorflow" in imports
     has_torch = "torch" in imports or "torch_npu" in imports
+    tf_used = usage["tensorflow"] > 0
+    torch_used = usage["torch"] + usage["torch_npu"] > 0
     if has_tf and not has_torch:
         return "TF", {"imports": sorted(imports)}
     if has_torch and not has_tf:
         return "PyTorch", {"imports": sorted(imports)}
-    reason = "both tensorflow and torch imported" if has_tf and has_torch else "no tensorflow/torch import"
-    return "UNKNOWN", {"imports": sorted(imports), "reason": reason}
+    if has_tf and has_torch:
+        if tf_used and not torch_used:
+            return "TF", {"imports": sorted(imports), "reason": "torch imported but unused"}
+        if torch_used and not tf_used:
+            return "PyTorch", {"imports": sorted(imports), "reason": "tensorflow imported but unused"}
+        lower = str(path).lower()
+        tf_hint = bool(re.search(r"(^|[/_.-])tf\d*([/_.-]|$)", lower))
+        torch_hint = "torch" in lower or "inductor" in lower
+        if tf_hint and not torch_hint:
+            return "TF", {"imports": sorted(imports), "reason": "path hints TF"}
+        if torch_hint and not tf_hint:
+            return "PyTorch", {"imports": sorted(imports), "reason": "path hints PyTorch"}
+        return "UNKNOWN", {"imports": sorted(imports), "reason": "both tensorflow and torch used"}
+    return "UNKNOWN", {"imports": sorted(imports), "reason": "no tensorflow/torch import"}
 
 
 def _case_rows(repo, commit, suite):
@@ -194,7 +220,7 @@ def _ensure_classified(store, rows):
         sources = list(pool.map(read, pending))
     with store.write() as conn:
         for row, source in zip(pending, sources):
-            framework, evidence = classify_source(source)
+            framework, evidence = classify_source(source, row["path"])
             digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
             content_id = put_content(conn, source.encode("utf-8"))
             conn.execute(
@@ -283,7 +309,7 @@ def edit_case(store, principal, case_id, source):
             _ensure_classified(store, [row])
             row = conn.execute("SELECT * FROM testdev_cases WHERE case_id=?", (case_id,)).fetchone()
         before = _source(conn, row)
-        framework, evidence = classify_source(source)
+        framework, evidence = classify_source(source, row["path"])
         content_id = put_content(conn, source.encode("utf-8"))
         digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
         conn.execute(
@@ -322,7 +348,7 @@ def reset_cases(store, principal, *, case_ids=None, all_cases=False):
                 base_id = put_content(c, source_text.encode("utf-8"))
             base = get_content(c, base_id) if base_id is not None else None
             source = base.decode("utf-8", "replace") if base is not None else before
-            framework, evidence = classify_source(source)
+            framework, evidence = classify_source(source, row["path"])
             digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
             c.execute(
                 "UPDATE testdev_cases SET content_id=?, content_sha256=?, framework=?, evidence=?, "
