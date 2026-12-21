@@ -572,6 +572,21 @@ def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
     return result
 
 
+def _environment_stats(conn, run_id, environments):
+    rows = conn.execute(
+        "SELECT claimed_by AS environment, COUNT(DISTINCT case_id) AS case_count, COUNT(*) AS execution_count "
+        "FROM testdev_tasks WHERE run_id=? AND claimed_by IS NOT NULL AND claimed_by<>'' GROUP BY claimed_by",
+        (run_id,),
+    ).fetchall()
+    by_env = {row["environment"]: row for row in rows}
+    names = list(environments or []) + [key for key in by_env if key not in (environments or [])]
+    return [
+        {"environment": name, "case_count": by_env[name]["case_count"] if name in by_env else 0,
+         "execution_count": by_env[name]["execution_count"] if name in by_env else 0}
+        for name in dict.fromkeys(names)
+    ]
+
+
 def get_run(store, run_id, *, page=1, limit=200, principal=None):
     page = max(1, int(page))
     limit = max(1, min(int(limit), 500))
@@ -601,6 +616,7 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
         except ValueError:
             run_data["environments"] = []
     passed, failed, pending = counts["passed"], counts["failed"], counts["pending"]
+    run_data["environment_stats"] = _environment_stats(conn, run_id, run_data.get("environments"))
     return {"run": run_data, "tasks": [dict(t) for t in tasks], "task_total": total,
             "passed": passed, "failed": failed, "pending": pending, "completed": passed + failed,
             "page": page, "limit": limit}
@@ -621,6 +637,7 @@ def list_runs(store, principal, limit=50, scope="mine"):
         " GROUP BY r.run_id ORDER BY r.run_id DESC LIMIT ?", (*args, limit)
     ).fetchall()
     runs = []
+    conn = store.reader()
     for row in rows:
         item = dict(row)
         if isinstance(item.get("environments"), str):
@@ -628,6 +645,7 @@ def list_runs(store, principal, limit=50, scope="mine"):
                 item["environments"] = json.loads(item["environments"])
             except ValueError:
                 item["environments"] = []
+        item["environment_stats"] = _environment_stats(conn, item["run_id"], item.get("environments"))
         runs.append(item)
     return {"runs": runs}
 

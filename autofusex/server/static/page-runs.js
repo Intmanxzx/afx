@@ -3,6 +3,7 @@
 import { el, api, time, fmt, errorBox } from "./core.js";
 import { PAGES, go } from "./router.js";
 import { isAdmin, me } from "./auth.js";
+import { openDrawer } from "./ui.js";
 
 const FRAMEWORK_LABEL = { TF: "TF", PyTorch: "PyTorch" };
 
@@ -56,16 +57,42 @@ PAGES.runs = async (root, params) => {
     }
   }
 
+  function envLabel(machineId, clients) {
+    const client = clients.find(c => c.machine_id === machineId);
+    return client?.display_name || client?.hostname || machineId;
+  }
+
+  function openEnvDetail(run, clients) {
+    const stats = run.environment_stats || [];
+    const rows = stats.map(item => el("tr", {},
+      el("td", {}, envLabel(item.environment, clients), el("div", { class: "muted small mono" }, item.environment)),
+      el("td", {}, fmt(item.case_count)),
+      el("td", {}, fmt(item.execution_count)),
+    ));
+    openDrawer(
+      el("h2", {}, "执行环境详情"),
+      el("p", { class: "muted" }, `批次：${run.label || `批次 ${run.run_id}`}`),
+      el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+        el("thead", {}, el("tr", {}, ["执行环境", "执行用例数", "执行数量"].map(t => el("th", {}, t)))),
+        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "3", class: "empty" }, "暂无环境执行记录"))]))),
+    );
+  }
+
   async function loadBatchList() {
     view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
     try {
-      const data = await api(`/api/testdev/runs?limit=200&scope=${state.scope}`);
+      const [data, clients] = await Promise.all([
+        api(`/api/testdev/runs?limit=200&scope=${state.scope}`),
+        api("/api/clients").catch(() => []),
+      ]);
       const rows = data.runs.map(run => {
         const envs = Array.isArray(run.environments) ? run.environments : [];
         return el("tr", {},
           el("td", {},
-            el("button", { class: "run-link", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; draw(); } }, run.label || `批次 ${run.run_id}`),
-            envs.length ? el("div", { class: "muted small" }, "环境：" + envs.join("、")) : null),
+            el("button", { class: "run-link", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; draw(); } }, run.label || `批次 ${run.run_id}`)),
+          el("td", {},
+            envs.length ? el("div", {}, envs.map(id => el("div", { class: "small" }, envLabel(id, clients))),
+              el("button", { class: "mini-btn", type: "button", style: { marginTop: "4px" }, onclick: () => openEnvDetail(run, clients) }, "查看详情")) : "—"),
           el("td", {}, fmt(run.task_total)),
           el("td", {}, fmt((run.passed || 0) + (run.failed || 0))),
           el("td", {}, fmt(run.passed)),
@@ -78,8 +105,8 @@ PAGES.runs = async (root, params) => {
       });
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, ["批次 / 环境", "执行数量", "已完成", "成功数量", "失败数量", "待执行", "状态", "操作", "批跑时间"].map(t => el("th", {}, t)))),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无批跑记录"))])))));
+          el("thead", {}, el("tr", {}, ["批次", "执行环境", "执行数量", "已完成", "成功数量", "失败数量", "待执行", "状态", "操作", "批跑时间"].map(t => el("th", {}, t)))),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "10", class: "empty" }, "暂无批跑记录"))])))));
     } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
   }
 
@@ -104,10 +131,18 @@ PAGES.runs = async (root, params) => {
         el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"),
       ));
       const envs = Array.isArray(detail.run.environments) ? detail.run.environments : [];
+      const envStats = detail.run.environment_stats || [];
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "bar" }, el("button", { type: "button", onclick: () => { state.detailRun = null; draw(); } }, "← 返回批跑记录")),
         el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}${envs.length ? "　环境：" + envs.join("、") : ""}`),
         cards,
+        envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
+          el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+            el("thead", {}, el("tr", {}, ["执行环境", "执行用例数", "执行数量"].map(t => el("th", {}, t)))),
+            el("tbody", {}, envStats.map(item => el("tr", {},
+              el("td", { class: "mono small" }, item.environment),
+              el("td", {}, fmt(item.case_count)),
+              el("td", {}, fmt(item.execution_count)))))))) : null,
         el("h3", { class: "section-label" }, "逐用例执行记录"),
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, ["用例 / 快照", "框架", "批跑状态", "结果", "执行机器", "操作"].map(t => el("th", {}, t)))),
