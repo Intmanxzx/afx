@@ -84,11 +84,42 @@ PAGES.testdev = async (root, params) => {
       finally { syncBtn.disabled = false; }
     } }, "同步 test-dev");
 
-    const search = el("input", { placeholder: "搜索编号或文件名", value: state.q, "aria-label": "搜索用例" });
-    search.addEventListener("keydown", e => { if (e.key === "Enter") { state.q = search.value.trim(); state.page = 1; loadCases(); } });
-    const frameworkSelect = el("select", {}, ...[["", "全部框架"], ["TF", "TF"], ["PyTorch", "PyTorch"], ["UNKNOWN", "未知"]].map(([v, t]) => el("option", { value: v }, t)));
-    frameworkSelect.value = state.framework;
-    frameworkSelect.addEventListener("change", () => { state.framework = frameworkSelect.value; state.page = 1; loadCases(); });
+    const searchInput = el("input", { value: state.q, placeholder: "搜索用例编号或文件名", "aria-label": "搜索用例" });
+    searchInput.addEventListener("keydown", e => { if (e.key === "Enter") { state.q = searchInput.value.trim(); state.page = 1; applyFilter(); loadCases(); } });
+    const frameworkChoices = [["", "全部框架"], ["TF", "TF"], ["PyTorch", "PyTorch"], ["UNKNOWN", "未知"]];
+    const frameworkInputs = frameworkChoices.map(([value, text]) => el("label", {},
+      el("input", { type: "radio", name: "td-framework-filter", value, checked: state.framework === value ? "" : null }), " ", text));
+    const filterValue = el("span", { class: "filter-value" });
+    function filterSummary() {
+      const parts = [];
+      if (state.q) parts.push(`搜索：${state.q}`);
+      if (state.framework) parts.push(`框架：${(frameworkChoices.find(([v]) => v === state.framework) || ["", state.framework])[1]}`);
+      return parts.length ? parts.join("；") : "搜索 / 筛选用例";
+    }
+    function applyFilter() {
+      const checked = filterInputs.querySelector('input[name="td-framework-filter"]:checked');
+      state.framework = checked ? checked.value : "";
+      filterValue.textContent = filterSummary();
+      filterValue.classList.toggle("placeholder", !state.q && !state.framework);
+    }
+    const filterDetails = el("details", { class: "multi-filter td-filter" },
+      el("summary", { "aria-label": "搜索与筛选" }, filterValue),
+      el("div", { class: "filter-menu" },
+        el("div", { class: "filter-groups" },
+          el("fieldset", {}, el("legend", {}, "关键词"), searchInput),
+          el("fieldset", {}, el("legend", {}, "框架"), frameworkInputs)),
+        el("div", { class: "bar" },
+          el("button", { class: "primary", type: "button", onclick: () => {
+            state.q = searchInput.value.trim(); state.page = 1; applyFilter(); filterDetails.open = false; loadCases();
+          } }, "应用"),
+          el("button", { type: "button", onclick: () => {
+            searchInput.value = ""; state.q = ""; state.framework = ""; state.page = 1;
+            frameworkInputs[0].querySelector("input").checked = true;
+            applyFilter(); filterDetails.open = false; loadCases();
+          } }, "清空"))));
+    const filterInputs = filterDetails.querySelector(".filter-groups");
+    filterValue.textContent = filterSummary();
+    filterValue.classList.toggle("placeholder", !state.q && !state.framework);
 
     const selectAllBtn = el("button", { type: "button", onclick: () => {
       for (const c of (listBox._cases || [])) state.selected.add(c.case_id);
@@ -263,8 +294,7 @@ PAGES.testdev = async (root, params) => {
       el("div", { class: "section-head" },
         el("div", {}, el("h2", {}, "用例执行"), el("p", { class: "muted" }, "test-dev 用例支持同步、编辑、重置与批跑；页面修改会生成新版本并记录操作人和修改内容。"))),
       el("div", { class: "panel" },
-        el("div", { class: "bar" }, syncBtn, search, el("button", { type: "button", onclick: () => { state.q = search.value.trim(); state.page = 1; loadCases(); } }, "搜索"),
-          el("label", {}, "框架 ", frameworkSelect), selectAllBtn, importBtn, resetSelectedBtn, resetAllBtn, runBtn, selectedInfo),
+        el("div", { class: "bar" }, syncBtn, filterDetails, selectAllBtn, importBtn, resetSelectedBtn, resetAllBtn, runBtn, selectedInfo),
         notice, error, listBox),
     );
     async function pollClassifyStatus() {

@@ -616,3 +616,20 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .testdev-dialog textarea { width: 100%; min-height: 160px; }
 .testdev-dialog pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel-2); padding: 8px; border-radius: 6px; }
 .testdev-dialog .CodeMirror { height: 340px; border: 1px solid var(--line); border-radius: 6px; }
+
+/* 用例执行：搜索框内筛选 */
+.multi-filter { position: relative; width: min(420px, 100%); }
+.multi-filter summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; list-style: none; border: 1px solid var(--line); border-radius: 6px; padding: 7px 11px; background: var(--panel); color: var(--text); cursor: pointer; }
+.multi-filter summary::-webkit-details-marker { display: none; }
+.multi-filter summary::after { content: '筛选'; color: var(--muted); font-size: 12px; }
+.multi-filter[open] summary { border-color: var(--accent); }
+.multi-filter[open] summary::after { content: '收起'; }
+.filter-value { flex: 1; text-align: left; overflow-wrap: anywhere; }
+.filter-value.placeholder { color: var(--muted); }
+.filter-menu { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; width: min(520px, 90vw); padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px rgba(15, 35, 40, .15); }
+.filter-menu p { margin: 0 0 6px; }
+.filter-menu label { margin: 6px 0; }
+.filter-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; }
+.filter-groups fieldset { min-width: 0; margin: 0; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; }
+.filter-groups legend { padding: 0 4px; font-weight: 700; }
+.filter-groups input[type="text"], .filter-groups input:not([type]) { width: 100%; }
