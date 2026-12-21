@@ -638,7 +638,7 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 @media (max-width: 720px) { .td-toolbar { flex-wrap: wrap; } }
 
 /* test-dev 页面整洁布局 */
-.td-head { align-items: flex-start; }
+.td-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; width: 100%; }
 .td-sync { white-space: nowrap; }
 .td-toolbar-panel { padding: 14px 16px; }
 .td-filter-row, .td-action-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -653,4 +653,4 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .td-table th:last-child, .td-table td:last-child { width: 150px; }
 .td-table .bar { gap: 6px; flex-wrap: wrap; }
 .td-row-actions { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.td-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.td-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
