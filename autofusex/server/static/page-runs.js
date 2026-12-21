@@ -298,7 +298,10 @@ PAGES.runs = async (root, params) => {
   async function drawRunDetail(runId) {
     view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
     try {
-      const detail = await api(`/api/testdev/runs/${runId}?page=${state.runPage}&limit=100`);
+      const [detail, clients] = await Promise.all([
+        api(`/api/testdev/runs/${runId}?page=${state.runPage}&limit=100`),
+        api("/api/clients").catch(() => []),
+      ]);
       const tasks = detail.tasks;
       const totalTasks = detail.task_total;
       const totalPages = Math.max(1, Math.ceil(totalTasks / 100));
@@ -308,7 +311,7 @@ PAGES.runs = async (root, params) => {
         el("td", {}, el("span", { class: "chip " + (task.status === "done" ? (task.result === "pass" ? "ok" : "warn") : task.status === "claimed" ? "info" : "gray") },
           task.status === "done" ? (task.result === "pass" ? "成功" : "失败") : task.status === "claimed" ? "执行中" : "待执行")),
         el("td", {}, task.result || "—"),
-        el("td", {}, task.claimed_by || "—"),
+        el("td", {}, task.claimed_by ? envLabel(task.claimed_by, clients) : "—"),
         el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"),
       ));
       const envs = Array.isArray(detail.run.environments) ? detail.run.environments : [];
