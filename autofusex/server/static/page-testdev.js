@@ -170,7 +170,7 @@ PAGES.testdev = async (root, params) => {
           : c.baseline_status === "modified" ? el("span", { class: "chip warn", title: "内容已被修改，可点击重置恢复基线" }, "已修改")
           : c.baseline_status === "pending" ? el("span", { class: "chip gray" }, "待识别")
           : el("span", { class: "chip warn" }, "导入");
-        const actions = el("div", { class: "bar" },
+        const actions = el("div", { class: "td-row-actions" },
           el("button", { class: "mini-btn primary", type: "button", onclick: () => openEdit(c) }, "编辑"),
           c.source_type === "imported" ? null : el("button", { class: "mini-btn", type: "button", onclick: () => resetCases([c.case_id], false) }, "重置"),
         );
