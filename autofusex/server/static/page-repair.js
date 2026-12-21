@@ -15,9 +15,14 @@ import {issueClassification, accuracyReason, treatmentChip, issueSummary} from "
 import { caseTable, roundTaskStatus, roundTaskDetail } from "./round-tasks.js";
 
 const STATIONS = [["claimed", "领取"], ["verifying", "验证"], ["regressing", "回归"], ["summarizing", "总结"], ["resolved", "关闭"]];
+let issueDrawerStack = [];
+let issueDrawerCurrent = null;
+function openRelatedIssue(issueId) {
+  return issueDrawer(issueId, { push: true });
+}
 function similarLink(issue) {
   return issue.similar_to ? el("a", { href: "#", class: "chip warn", onclick: e => {
-    e.preventDefault(); issueDrawer(issue.similar_to);
+    e.preventDefault(); openRelatedIssue(issue.similar_to);
   } }, "与问题 " + issue.similar_to + " 相似") : null;
 }
 function issueCell(issue) {
@@ -300,7 +305,16 @@ PAGES.repair = async (root, params) => {
   renderTabs();
   await load();
 };
-export async function issueDrawer(issueId) {
+export async function issueDrawer(issueId, options = {}) {
+  const { push = false, back = false } = options;
+  if (!back) {
+    if (push) {
+      if (issueDrawerCurrent && issueDrawerCurrent !== issueId) issueDrawerStack.push(issueDrawerCurrent);
+    } else if (issueDrawerCurrent !== issueId) {
+      issueDrawerStack = [];
+    }
+  }
+  issueDrawerCurrent = issueId;
   const pending = el("div", { class: "empty" }, "加载中…");
   openDrawer(pending);
   const active = () => pending.isConnected && !pending.closest("#drawer").classList.contains("hidden");
@@ -336,7 +350,7 @@ export async function issueDrawer(issueId) {
         ["当前 / 累计用例", fmt(full.current_case_count) + " / " + fmt(full.case_count)],
         ["失败分类", issueClassification(full)], ["涉及后端", full.backends.map(label).join(" · ") || "—"],
         ["芯片", full.arches.map(archLabel).join(", ") || "—"],
-        ...(full.paired_issue_id ? [["配对问题", el("a", {href:"#", onclick:e => {e.preventDefault(); issueDrawer(full.paired_issue_id);}}, full.paired_issue_id)]] : []),
+        ...(full.paired_issue_id ? [["配对问题", el("a", {href:"#", onclick:e => {e.preventDefault(); openRelatedIssue(full.paired_issue_id);}}, full.paired_issue_id)]] : []),
       ].flat().map(value => el("div", {}, value)));
       const ordered = [...full.rounds].sort((a,b) => b.round_no - a.round_no);
       rounds.replaceChildren(...(ordered.length ? [roundPanel(issueId, ordered[0], full)] : [el("p", {}, "尚未提交验证")]));
@@ -353,9 +367,13 @@ export async function issueDrawer(issueId) {
       }
     }
   };
-  openDrawer(el("h2", {class:"issue-detail-heading"}, issue.issue_id, " ", el("span", { class: "chip info" }, STATUS_LABEL[issue.status]), " ", similarLink(issue)), subway(issue),
+  const relatedNav = issueDrawerStack.length ? el("div", {class:"bar issue-related-nav"},
+    el("button", {type:"button", onclick:() => { const previous = issueDrawerStack.pop(); issueDrawer(previous, {back: true}); }}, `← 返回 ${issueDrawerStack[issueDrawerStack.length - 1]}`),
+    el("span", {class:"muted small"}, [...issueDrawerStack, issueId].join(" → "))) : null;
+  openDrawer(relatedNav,
+    el("h2", {class:"issue-detail-heading"}, issue.issue_id, " ", el("span", { class: "chip info" }, STATUS_LABEL[issue.status]), " ", similarLink(issue)), subway(issue),
     metadata,
-    issue.duplicate_of ? el("p", {}, "已合并至 ", el("a", {href:"#", onclick:e => { e.preventDefault(); issueDrawer(issue.duplicate_of); }}, issue.duplicate_of)) : null,
+    issue.duplicate_of ? el("p", {}, "已合并至 ", el("a", {href:"#", onclick:e => { e.preventDefault(); openRelatedIssue(issue.duplicate_of); }}, issue.duplicate_of)) : null,
     issue.dimension === "accuracy" ? el("p", {class:"small"}, accuracyReason(issue)) : null,
     issue.log_summary ? el("pre", { class: "log issue-error-summary" }, issue.log_summary) : null,
     isAdmin() ? el("div", {class:"toolbar"}, "处理标签", select(TREATMENTS, issue.treatment, async treatment => {
@@ -368,7 +386,7 @@ export async function issueDrawer(issueId) {
     reportPanel(issueId),
     el("h3", {}, "历史与更多信息"), roundHistory,
     membershipHistory(issueId), operationHistory(issueId),
-    me ? mergeEditor(issueId, issueDrawer) : null,
+    me ? mergeEditor(issueId, openRelatedIssue) : null,
     lazyCaseSection(issueId, "history", "历史关联用例"),
     lazyCaseSection(issueId, "regression", "回归证据"),
     eventHistory(issueId));
@@ -409,7 +427,7 @@ function roundPanel(issueId, round, issue) {
       const extra = rows.some(task => task.case_id && actionable(task)) ? [
         ['操作', task => task.case_id && actionable(task) ? assignmentEditor(task.case_id, refreshTasks, {...task, reassign:!!canReassign(task)}) : null, 'issue-case-actions'],
       ] : [];
-      taskBody.replaceChildren(rows.length ? el('div', {class:'table-wrap'}, caseTable(rows, {openCase, openIssue:issueDrawer, extra}))
+      taskBody.replaceChildren(rows.length ? el('div', {class:'table-wrap'}, caseTable(rows, {openCase, openIssue:openRelatedIssue, extra}))
         : el('div', {class:'empty'}, '暂无任务'));
       if (rows.length) {
         tasks.replaceChildren(taskPager.element);
@@ -472,19 +490,19 @@ function caseList(cases, mode = "evidence") {
     el('div', {class:'muted small issue-case-meta'}, source(c)),
     el('div', {class:'issue-case-status'}, c.function_status ? statusChip(c) : '暂无结果'),
     el('div', {class:'issue-case-meta small'}, '当时对本问题的结论：', evidenceVerdict(c)),
-    c.current_issue_id ? el('a', {href:'#', onclick:e => {e.preventDefault(); issueDrawer(c.current_issue_id);}}, '当前问题 ' + c.current_issue_id) : null,
+    c.current_issue_id ? el('a', {href:'#', onclick:e => {e.preventDefault(); openRelatedIssue(c.current_issue_id);}}, '当前问题 ' + c.current_issue_id) : null,
     c.stale ? el('div', {class:'muted small'}, '旧图') : null,
     c.pick_reason ? el('div', {class:'muted small'}, c.pick_reason) : null);
   const pending = row => {
-    if (!row.pending_task_id) return roundTaskDetail(row, issueDrawer);
+    if (!row.pending_task_id) return roundTaskDetail(row, openRelatedIssue);
     const dest = roundTaskDetail({result:'skip', detail:'pending_issue_assignment',
-      target_issue_id:row.pending_target_issue_id}, issueDrawer);
+      target_issue_id:row.pending_target_issue_id}, openRelatedIssue);
     const edit = (isAdmin() || me?.role === 'developer')
-      ? assignmentEditor(row.case_id, () => issueDrawer(row.current_issue_id),
+      ? assignmentEditor(row.case_id, () => openRelatedIssue(row.current_issue_id),
         {npu_arch:row.npu_arch, task_id:row.pending_task_id, reassign:true}) : null;
     return el('span', {}, dest, edit ? [' ', edit] : null);
   };
-  return caseTable(cases, {openCase, openIssue:issueDrawer, result:currentStatus,
+  return caseTable(cases, {openCase, openIssue:openRelatedIssue, result:currentStatus,
     detail: row => detail(row) || pending(row)});
 }
 function lazyCaseSection(issueId, scope, title, immediate = false) {
