@@ -226,6 +226,18 @@ def _execute(api, home, task, settings, client_config, device):
             env["PYTHONPATH"] = plugin_dir + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     if task.get("suite") == "AutoFuse":
         env["AUTOFUSE_FLAGS"] = "--enable_autofuse=true;--autofuse_enable_pass=reduce,concat,slice,transpose,gather,split"
+    runner = cwd / "xfusion_fmk.sh"
+    if runner.is_file():
+        text = runner.read_text(encoding="utf-8")
+        marker = 'print_log "Set env :[ASCEND_PROCESS_LOG_PATH]: ${slog_path}"'
+        if marker in text and "AFX_TESTDEV_PYTHON" not in text:
+            injection = """
+  if [ -n "${AFX_TESTDEV_PYTHON:-}" ]; then
+    timeout 1800 "${AFX_TESTDEV_PYTHON}" xfusion_fmk.py "${iter_name}" "${feature_name}" "${case_name}" "${device_id}" 2>&1 | tee log/"${case_name}.log"
+    return
+  fi"""
+            runner.write_text(text.replace(marker, marker + injection, 1), encoding="utf-8")
+    env["AFX_TESTDEV_PYTHON"] = python
     argv = ["bash", "xfusion_fmk.sh", task["case_name"], device]
     if settings.get("cann_home"):
         env["CANN_HOME"] = settings["cann_home"]
