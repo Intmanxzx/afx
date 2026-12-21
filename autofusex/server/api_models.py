@@ -323,6 +323,12 @@ class PasswordChange(Payload):
     new_password: str = Field(min_length=8, max_length=128)
 
 
+class PasswordChangePublic(Payload):
+    user_id: str = Field(min_length=1, max_length=64)
+    old_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
 class Success(BaseModel):
     schema_version: Literal[1] = 1
     ok: Literal[True] = True

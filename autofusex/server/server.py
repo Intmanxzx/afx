@@ -223,7 +223,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
             if path.startswith('/api/'):
                 public_application = request.method == 'POST' and path in (
                     '/api/registration/apply', '/api/registration/status', '/api/registration/claim',
-                    '/api/auth/login', '/api/auth/logout')
+                    '/api/auth/login', '/api/auth/logout', '/api/auth/change-password')
                 if public_application:
                     principal = ANONYMOUS
                 else:
@@ -391,6 +391,13 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
                 raise HTTPError(400, 'invalid_password', '旧密码错误')
         set_password(store, principal.user_id, body.new_password, actor=principal.user_id)
         return _success({'user_id': principal.user_id})
+
+    @route('/api/auth/change-password', 'POST')
+    def change_password_public(body: m.PasswordChangePublic):
+        if verify_password(store, body.user_id, body.old_password) is None:
+            raise HTTPError(401, 'invalid_password', '用户名或旧密码错误')
+        set_password(store, body.user_id, body.new_password, actor=body.user_id)
+        return _success({'user_id': body.user_id})
 
     @route('/api/retest-users')
     def retest_users(principal=Depends(writer)):

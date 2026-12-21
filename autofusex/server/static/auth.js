@@ -75,7 +75,7 @@ export function showLogin(message) {
         el("label", { class: "login-remember" }, remember, " 记住此设备"),
         el("button", { class: "primary", onclick: passwordLogin }, "登录"),
         el("button", { onclick: () => go("apply", { q: null }) }, "申请加入"),
-        el("button", { onclick: showChangePassword }, "修改密码"),
+        el("button", { onclick: () => showChangePassword(userId.value.trim()) }, "修改密码"),
         el("button", { onclick: () => render() }, "返回浏览"))),
     passwordMsg, tokenPanel));
 }
@@ -96,30 +96,41 @@ export async function loadMe() {
   me = identity;
   updateWho();
 }
-export function showChangePassword() {
-  const oldPassword = el("input", { type: "password", placeholder: "未设置密码可留空", maxlength: 128, autocomplete: "current-password" });
+export function showChangePassword(initialUser = "") {
+  const username = !me ? el("input", { placeholder: "用户名", maxlength: 64, value: initialUser, autocomplete: "username" }) : null;
+  const oldPassword = el("input", { type: "password", placeholder: me ? "旧密码" : "旧密码", maxlength: 128, autocomplete: "current-password" });
   const newPassword = el("input", { type: "password", placeholder: "至少 8 位", maxlength: 128, autocomplete: "new-password" });
   const confirmPassword = el("input", { type: "password", placeholder: "再次输入新密码", maxlength: 128, autocomplete: "new-password" });
   const error = el("div", { class: "dialog-error", role: "alert" });
   const submit = el("button", { class: "primary", type: "button", onclick: async () => {
+    if (!me && !username.value.trim()) { error.textContent = "请输入用户名"; return; }
+    if (!oldPassword.value) { error.textContent = "请输入旧密码"; return; }
     if (newPassword.value.length < 8) { error.textContent = "新密码至少 8 位"; return; }
     if (newPassword.value !== confirmPassword.value) { error.textContent = "两次输入的新密码不一致"; return; }
     submit.disabled = true; error.textContent = "";
     try {
-      await api("/api/auth/password", { method: "POST", body: {
-        old_password: oldPassword.value || null, new_password: newPassword.value,
-      } });
+      if (me) {
+        await api("/api/auth/password", { method: "POST", body: {
+          old_password: oldPassword.value, new_password: newPassword.value,
+        } });
+      } else {
+        await api("/api/auth/change-password", { method: "POST", body: {
+          user_id: username.value.trim(), old_password: oldPassword.value, new_password: newPassword.value,
+        }, credential: null, handleUnauthorized: false });
+      }
       closeDrawer();
-      alert("密码已更新，请重新登录");
+      alert("密码已更新，请使用新密码登录");
     } catch (err) { error.textContent = err.message; }
     finally { submit.disabled = false; }
   } }, "保存密码");
   openDrawer(el("h2", {}, "修改密码"),
+    username ? el("label", { class: "login-field" }, "用户名", username) : null,
     el("label", { class: "login-field" }, "旧密码", oldPassword),
     el("label", { class: "login-field" }, "新密码", newPassword),
     el("label", { class: "login-field" }, "确认新密码", confirmPassword),
     error, el("div", { class: "toolbar" }, submit, el("button", { type: "button", onclick: closeDrawer }, "取消")));
 }
+
 export function updateWho() {
   $("#users-nav")?.classList.toggle("hidden", !isAdmin());
   $("#change-password")?.classList.remove("hidden");
