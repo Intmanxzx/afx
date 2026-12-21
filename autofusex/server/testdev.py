@@ -20,9 +20,12 @@ CASE_PATH = re.compile(
 )
 FRAMEWORK_ALIASES = {
     "tf": "TF",
+    "tf1": "TF",
+    "tf2": "TF",
     "tensorflow": "TF",
     "pytorch": "PyTorch",
     "torch": "PyTorch",
+    "torch_npu": "PyTorch",
     "inductor": "PyTorch",
 }
 
@@ -32,7 +35,7 @@ def _normalize(value):
         return None
     key = str(value).strip().lower()
     if key not in FRAMEWORK_ALIASES:
-        raise IssueError("invalid", "framework must be tf or pytorch", 400)
+        raise IssueError("invalid", f"invalid framework {value!r}; expected tf or pytorch", 400)
     return FRAMEWORK_ALIASES[key]
 
 

@@ -124,7 +124,7 @@ PAGES.testdev = async (root, params) => {
         checkbox.checked = state.selected.has(c.case_id);
         let frameworkCell;
         if (c.framework === "UNKNOWN") {
-          const select = el("select", {}, el("option", { value: "" }, "请选择"), el("option", { value: "TF" }, "TF"), el("option", { value: "PyTorch" }, "PyTorch"));
+          const select = el("select", {}, el("option", { value: "" }, "请选择"), el("option", { value: "tf" }, "TF"), el("option", { value: "pytorch" }, "PyTorch"));
           select.value = state.choices.get(c.case_id) || "";
           select.addEventListener("change", () => state.choices.set(c.case_id, select.value));
           frameworkCell = el("div", {}, frameworkChip("UNKNOWN"), " ", select, " ",
