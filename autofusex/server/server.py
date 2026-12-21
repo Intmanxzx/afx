@@ -697,6 +697,11 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         from autofusex.server import testdev
         return _success(testdev.claim_tasks(store, principal, **data(body)))
 
+    @route('/api/testdev/tasks/{task_id}/bundle')
+    def testdev_task_bundle(task_id: int, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.task_bundle(store, task_id))
+
     @route('/api/testdev/tasks/{task_id}/complete', 'POST')
     def testdev_complete_task(task_id: int, body: m.TestdevComplete, principal=Depends(writer)):
         from autofusex.server import testdev

@@ -157,6 +157,8 @@ class Manager:
         reconcile(self)
         from autofusex.client.platform_retests import tick as retest_tick
         retest_tick(self)
+        from autofusex.client.testdev_runner import tick as testdev_tick
+        testdev_tick(self)
         if self.store.get('shutdown_when_idle') and not self.processes and not self.active:
             self.store.put('shutdown_when_idle',False)
             self.store.put('normal_shutdown',True)

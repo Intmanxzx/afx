@@ -27,6 +27,10 @@ def make_repo(tmp_path):
     repo = tmp_path / "test-dev"
     base = repo / "smoke-testing" / "cann-ge"
     (base / "config").mkdir(parents=True)
+    (base / "libs").mkdir(parents=True)
+    (base / "config" / "xman.ini").write_text("[COMMON]\nservice_under_test = AutoFuse\n", encoding="utf-8")
+    (base / "libs" / "__init__.py").write_text("", encoding="utf-8")
+    (base / "xfusion_fmk.py").write_text("print('fake')\n", encoding="utf-8")
     cases = {
         "feat_tf/tc_af_tf_0001.py": "import tensorflow as tf\n",
         "feat_torch/tc_af_torch_0001.py": "import torch\n",
@@ -191,3 +195,20 @@ def test_full_batch_run_skips_unknown(tmp_path):
         assert runs[0]["task_total"] == 2 and runs[0]["pending"] == 2
         page = client.get("/api/testdev/runs/1?page=1&limit=1", headers=headers).json()["data"]
         assert page["task_total"] == 2 and len(page["tasks"]) == 1
+
+
+def test_task_bundle_contains_case_and_libs(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        case_id = next(c["case_id"] for c in cases if c["framework"] == "TF")
+        run = client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers).json()["data"]
+        task_id = run["tasks"][0]["task_id"]
+        bundle = client.get(f"/api/testdev/tasks/{task_id}/bundle", headers=headers).json()["data"]
+        assert bundle["files"]["smoke-testing/cann-ge/xfusion_fmk.py"]
+        assert any(path.endswith("tc_af_tf_0001.py") for path in bundle["files"])

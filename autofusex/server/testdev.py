@@ -653,6 +653,43 @@ def list_task_records(store, principal, *, scope="mine", page=1, limit=100):
     return {"total": total, "page": page, "limit": limit, "cases": [dict(r) for r in rows]}
 
 
+_BUNDLE_CACHE = {}
+_BUNDLE_LOCK = threading.Lock()
+
+
+def task_bundle(store, task_id):
+    conn = store.reader()
+    task = conn.execute(
+        "SELECT t.*, c.suite, c.iter_name, c.feature_name, c.case_name FROM testdev_tasks t "
+        "JOIN testdev_cases c ON c.case_id=t.case_id WHERE t.task_id=?", (task_id,)
+    ).fetchone()
+    if task is None:
+        raise IssueError("not_found", "test-dev task not found", 404)
+    commit, suite = task["source_commit"], task["suite"]
+    key = (str(store.dir), commit, suite)
+    with _BUNDLE_LOCK:
+        cached = _BUNDLE_CACHE.get(key)
+    if cached is not None:
+        return cached
+    repo = _repo_dir(store)
+    base = ["smoke-testing/cann-ge/libs", "smoke-testing/cann-ge/config", "smoke-testing/cann-ge/xfusion_fmk.py", task["case_path"]]
+    names = _git(["ls-tree", "-r", "--name-only", commit, "--", *base], cwd=repo).splitlines()
+    from concurrent.futures import ThreadPoolExecutor
+
+    def read(path):
+        try:
+            return path, _git(["show", f"{commit}:{path}"], cwd=repo)
+        except Exception:
+            return path, None
+
+    with ThreadPoolExecutor(max_workers=min(32, max(1, len(names)))) as pool:
+        files = {path: content for path, content in pool.map(read, names) if content is not None}
+    result = {"commit": commit, "suite": suite, "files": files}
+    with _BUNDLE_LOCK:
+        _BUNDLE_CACHE[key] = result
+    return result
+
+
 def claim_tasks(store, principal, *, machine_id, limit=10):
     principal.require_write()
     if not isinstance(machine_id, str) or not machine_id:
