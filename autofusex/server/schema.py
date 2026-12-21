@@ -1386,6 +1386,11 @@ CREATE TABLE testdev_environment_versions(
 """))
 
 
+CORE.append((76, """
+DROP TABLE IF EXISTS testdev_environment_versions;
+"""))
+
+
 def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
     """Apply pending migrations for one attached schema ('main', 'content', 'stats')."""
     conn.execute(f"CREATE TABLE IF NOT EXISTS {schema}.schema_migrations("

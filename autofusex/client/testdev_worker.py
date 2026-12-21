@@ -70,6 +70,24 @@ def _detect_versions(settings):
                 versions["tensorflow"] = matches[-1]
         except Exception:
             pass
+    inductor_python = settings.get("inductor_python")
+    if inductor_python and Path(inductor_python).is_file():
+        try:
+            code = ("import json; from autofusex.execution.environment import collect_versions, backend_versions; "
+                    "print(json.dumps(backend_versions(collect_versions())))")
+            completed = subprocess.run(
+                [inductor_python, "-c", code],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=60,
+            )
+            for line in reversed((completed.stdout or "").splitlines()):
+                line = line.strip()
+                if line.startswith("{"):
+                    detected = json.loads(line)
+                    if isinstance(detected, dict):
+                        versions.update({k: v for k, v in detected.items() if v is not None})
+                    break
+        except Exception:
+            pass
     return versions
 
 
@@ -165,7 +183,7 @@ def run(home):
         _log(f"started machine_id={machine_id} endpoint={client_config['endpoint']} versions={versions}")
         if versions:
             try:
-                api.call("POST", "/api/testdev/environments/report", {"machine_id": machine_id, "versions": versions})
+                api.call("POST", "/api/client/heartbeat", {"machine_id": machine_id, "backend_versions": versions})
             except Exception as error:
                 _log(f"report versions failed: {type(error).__name__}: {error}")
         while True:

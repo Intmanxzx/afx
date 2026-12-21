@@ -401,10 +401,6 @@ class TestdevClaim(Payload):
     versions: Optional[dict[str, Optional[str]]] = None
 
 
-class TestdevEnvironmentReport(Payload):
-    machine_id: str = Field(min_length=1, max_length=128)
-    versions: dict[str, Optional[str]]
-
 
 class TestdevComplete(Payload):
     result: str = Field(default='pass', max_length=200)

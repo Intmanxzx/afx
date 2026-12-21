@@ -706,11 +706,6 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         from autofusex.server import testdev
         return _success(testdev.claim_tasks(store, principal, **data(body)))
 
-    @route('/api/testdev/environments/report', 'POST')
-    def testdev_report_environment(body: m.TestdevEnvironmentReport, principal=Depends(writer)):
-        from autofusex.server import testdev
-        return _success(testdev.report_environment_versions(store, principal, **data(body)))
-
     @route('/api/testdev/tasks/{task_id}/bundle')
     def testdev_task_bundle(task_id: int, principal=Depends(writer)):
         from autofusex.server import testdev
