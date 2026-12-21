@@ -688,8 +688,12 @@ def _environment_stats(conn, run_id, environments):
         if raw_versions:
             try:
                 versions = json.loads(raw_versions)
+                if isinstance(versions, str):
+                    versions = json.loads(versions)
             except ValueError:
                 versions = {}
+        if not isinstance(versions, dict):
+            versions = {}
         reported = conn.execute(
             "SELECT versions FROM testdev_environment_versions WHERE machine_id=?", (name,)).fetchone()
         if reported and reported["versions"]:
