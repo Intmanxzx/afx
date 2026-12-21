@@ -232,7 +232,7 @@ PAGES.testdev = async (root, params) => {
         el("p", { class: "muted small" }, `${c.case_name} · v${c.revision} · 仅支持修改 Python 源码`),
         el("label", { class: "td-edit-field" }, "Python 源码", textarea),
         editError,
-        el("div", { class: "toolbar" }, save, cancel));
+        el("div", { class: "toolbar td-edit-actions" }, save, cancel));
       if (typeof CodeMirror !== "undefined") {
         editor = CodeMirror.fromTextArea(textarea, { mode: "python", lineNumbers: true, indentUnit: 4, tabSize: 4, lineWrapping: false });
         editor.setSize(null, 520);
