@@ -2,7 +2,7 @@
 // 修复闭环: issue list with a subway-style status track, and the issue detail drawer.
 import { el, api, qs, rkey, time, label, fmt, archLabel, STATUS_LABEL, errorBox } from "./core.js";
 import { select, paginatedList, statusChip } from "./widgets.js";
-import { PAGES, go, openCase } from "./router.js";
+import { PAGES, openCase } from "./router.js";
 import { sourceFilterQuery, DEFAULT_BACKENDS, TREATMENTS, REPAIR_DEFAULT_RESULTS, REPAIR_DEFAULT_STATUSES } from "./result-filter.js";
 import { isAdmin, me } from "./auth.js";
 import { openDrawer } from "./ui.js";
@@ -41,77 +41,83 @@ function subway(issue) {
 }
 const REPAIR_TYPE_LABEL = { function: "功能失败", accuracy: "精度失败", performance: "性能失败" };
 
-PAGES.repair = async (root, params) => {
-  const state = {
-    scope: params.get("scope") === "all" ? "all" : "mine",
-    page: Number(params.get("page") || 1),
-    limit: Number(params.get("limit") || 20),
-  };
-  const navigate = patch => go("repair", {
-    scope: patch.scope ?? state.scope,
-    page: patch.page ?? null,
-    limit: patch.limit ?? state.limit,
-  });
+PAGES.repair = async (root) => {
+  const state = { scope: "mine", page: 1, limit: 20 };
   const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "问题处理视图" });
+  const status = el("div", { class: "muted small", role: "status" });
+  const tableBox = el("div");
+  let pageData = { issues: [], total: 0, page: 1 };
+  let caseData = [];
+
   function renderTabs() {
     tabs.replaceChildren(
-      el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "mine"), onclick: () => { state.scope = "mine"; state.page = 1; navigate({ scope: "mine", page: 1 }); } }, "我负责的"),
-      el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "all"), onclick: () => { state.scope = "all"; state.page = 1; navigate({ scope: "all", page: 1 }); } }, "全部问题"),
+      el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "mine"), onclick: () => { if (state.scope === "mine") return; state.scope = "mine"; state.page = 1; renderTabs(); load(); } }, "我负责的"),
+      el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "all"), onclick: () => { if (state.scope === "all") return; state.scope = "all"; state.page = 1; renderTabs(); load(); } }, "全部问题"),
     );
   }
-  const status = el("div", { class: "muted small", role: "status" });
-  const tableWrap = el("div");
-  const list = paginatedList(tableWrap, page => navigate({ page }), "问题");
-  root.append(
-    el("div", { class: "section-head td-head" }, el("div", {}, el("h2", {}, "问题处理"))),
-    el("div", { class: "panel td-toolbar-panel" },
-      status, list.element,
-      el("div", { class: "td-action-row td-bottom-tabs" },
-        tabs,
-        el("label", { class: "muted small" }, "每页 ", select([[20, "20"], [50, "50"], [100, "100"]], state.limit, limit => navigate({ limit, page: 1 }))))),
-  );
-  renderTabs();
+
+  function redraw() {
+    const rows = pageData.issues.map((issue, index) => {
+      const data = caseData[index] || { cases: [], total: 0 };
+      const caseKeys = (data.cases || []).map(item => item.case_key).filter(Boolean);
+      const caseCell = el("td", {}, caseKeys.length
+        ? el("div", {}, caseKeys.map(key => el("div", { class: "mono small", title: key }, key.length > 18 ? key.slice(0, 18) + "…" : key)),
+          (data.total || caseKeys.length) > caseKeys.length ? el("div", { class: "muted small" }, `等 ${fmt(data.total)} 个用例`) : null)
+        : el("span", { class: "muted small" }, `${fmt(issue.current_case_count ?? 0)} / ${fmt(issue.case_count)}`));
+      const claim = issue.status === "open" && !issue.owner_user
+        ? el("button", { class: "mini-btn primary", type: "button", onclick: async () => {
+          try {
+            await api("/api/issues/claim", { method: "POST", body: { request_key: rkey(), agent_id: "web", issue_id: issue.issue_id } });
+            await load();
+          } catch (err) { status.replaceChildren(errorBox(err)); }
+        } }, "认领")
+        : null;
+      return el("tr", {},
+        el("td", {}, el("button", { class: "run-link mono", type: "button", onclick: () => issueDrawer(issue.issue_id) }, issue.issue_id)),
+        el("td", {}, el("span", { class: "chip warn" }, REPAIR_TYPE_LABEL[issue.dimension] || issue.dimension || "—")),
+        el("td", {}, el("strong", {}, issue.title || issue.log_summary || "—"), el("div", { class: "muted small" }, issue.primary_category || "")),
+        caseCell,
+        el("td", {}, issue.owner_user || "待认领"),
+        el("td", {}, el("span", { class: "chip " + (issue.status === "open" ? "warn" : issue.status === "closed" || issue.status === "resolved" ? "ok" : "info") }, STATUS_LABEL[issue.status] || issue.status)),
+        el("td", { class: "small" }, time(issue.resolved_at)),
+        el("td", {}, el("div", { class: "td-row-actions" }, claim, el("button", { class: "mini-btn", type: "button", onclick: () => issueDrawer(issue.issue_id) }, "查看详情"))),
+      );
+    });
+    const totalPages = Math.max(1, Math.ceil(pageData.total / state.limit));
+    const sizeSelect = el("select", { "aria-label": "每页条数" }, ...[20, 50, 100, 200].map(n => el("option", { value: String(n) }, `每页 ${n} 条`)));
+    sizeSelect.value = String(state.limit);
+    sizeSelect.addEventListener("change", () => { state.limit = Number(sizeSelect.value); state.page = 1; load(); });
+    tableBox.replaceChildren(
+      el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+        el("thead", {}, el("tr", {}, ["问题编号", "问题类型", "问题根因", "失败用例", "当前处理人", "问题状态", "完成时间", "操作"].map(t => el("th", {}, t)))),
+        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "8", class: "empty" }, "暂无问题"))]))),
+      el("div", { class: "toolbar td-pager" },
+        el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
+        el("span", { class: "td-spacer" }),
+        sizeSelect,
+        el("button", { class: "mini-btn", type: "button", disabled: pageData.page <= 1 ? "" : null, onclick: () => { state.page = Math.max(1, state.page - 1); load(); } }, "上一页"),
+        el("button", { class: "mini-btn", type: "button", disabled: pageData.page >= totalPages ? "" : null, onclick: () => { state.page += 1; load(); } }, "下一页")),
+    );
+  }
+
   async function load() {
-    tableWrap.replaceChildren(el("div", { class: "muted" }, "加载中…"));
+    tableBox.replaceChildren(el("div", { class: "muted" }, "加载中…"));
     status.textContent = "";
     try {
       const query = { view: "rows", page: state.page, limit: state.limit, scope: "all" };
       if (state.scope === "mine" && me) query.owner = me.user_id;
-      const page = await api("/api/issues" + qs(query));
-      const cases = await Promise.all(page.issues.map(issue =>
+      pageData = await api("/api/issues" + qs(query));
+      caseData = await Promise.all(pageData.issues.map(issue =>
         api(`/api/issues/${issue.issue_id}/cases?role=affected&limit=3`).catch(() => ({ cases: [], total: 0 }))));
-      const rows = page.issues.map((issue, index) => {
-        const caseData = cases[index];
-        const caseKeys = (caseData.cases || []).map(item => item.case_key).filter(Boolean);
-        const caseCell = el("td", {}, caseKeys.length
-          ? el("div", {}, caseKeys.map(key => el("div", { class: "mono small", title: key }, key.length > 18 ? key.slice(0, 18) + "…" : key)),
-            (caseData.total || caseKeys.length) > caseKeys.length ? el("div", { class: "muted small" }, `等 ${fmt(caseData.total)} 个用例`) : null)
-          : el("span", { class: "muted small" }, `${fmt(issue.current_case_count ?? 0)} / ${fmt(issue.case_count)}`));
-        const claim = issue.status === "open" && !issue.owner_user
-          ? el("button", { class: "mini-btn primary", type: "button", onclick: async () => {
-            try {
-              await api("/api/issues/claim", { method: "POST", body: { request_key: rkey(), agent_id: "web", issue_id: issue.issue_id } });
-              await load();
-            } catch (err) { status.replaceChildren(errorBox(err)); }
-          } }, "认领")
-          : null;
-        return el("tr", {},
-          el("td", {}, el("button", { class: "run-link mono", type: "button", onclick: () => issueDrawer(issue.issue_id) }, issue.issue_id)),
-          el("td", {}, el("span", { class: "chip warn" }, REPAIR_TYPE_LABEL[issue.dimension] || issue.dimension || "—")),
-          el("td", {}, el("strong", {}, issue.title || issue.log_summary || "—"), el("div", { class: "muted small" }, issue.primary_category || "")),
-          caseCell,
-          el("td", {}, issue.owner_user || "待认领"),
-          el("td", {}, el("span", { class: "chip " + (issue.status === "open" ? "warn" : issue.status === "closed" || issue.status === "resolved" ? "ok" : "info") }, STATUS_LABEL[issue.status] || issue.status)),
-          el("td", { class: "small" }, time(issue.resolved_at)),
-          el("td", {}, el("div", { class: "td-row-actions" }, claim, el("button", { class: "mini-btn", type: "button", onclick: () => issueDrawer(issue.issue_id) }, "查看详情"))),
-        );
-      });
-      tableWrap.replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-        el("thead", {}, el("tr", {}, ["问题编号", "问题类型", "问题根因", "失败用例", "当前处理人", "问题状态", "完成时间", "操作"].map(t => el("th", {}, t)))),
-        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "8", class: "empty" }, "暂无问题"))]))));
-      list.update(page.page, page.total_pages, page.total, page.has_next);
-    } catch (err) { tableWrap.replaceChildren(errorBox(err)); }
+      redraw();
+    } catch (err) { tableBox.replaceChildren(errorBox(err)); }
   }
+
+  root.append(
+    el("div", { class: "section-head td-head" }, el("div", {}, el("h2", {}, "问题处理"))),
+    el("div", { class: "panel td-toolbar-panel" }, tabs, status, tableBox),
+  );
+  renderTabs();
   await load();
 };
 export async function issueDrawer(issueId) {
