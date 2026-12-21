@@ -44,7 +44,7 @@ export async function render() {
   hideActionBar();
   overviewRedraw = null;
   const currentFilter = document.querySelector(".result-filter");
-  const filterable = ["overview", "discovery", "repair"].includes(page) && params.get("sub") !== "retests";
+  const filterable = ["overview", "discovery"].includes(page) && params.get("sub") !== "retests";
   document.body.classList.toggle("has-result-filter", filterable || page === "models");
   if (!filterable || currentFilter?.filterPage !== page || !currentFilter?.matchesFilter(params, page === "repair")) {
     currentFilter?.remove();
