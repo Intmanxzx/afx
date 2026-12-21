@@ -316,11 +316,58 @@ def _execute(api, home, task, settings, client_config, device):
         python, "xfusion_fmk.py", task["iter_name"], task["feature_name"], task["case_name"], device]))
     argv = ["bash", "-c", "; ".join(commands)]
     log_path = work / "run.log"
+    process = None
+    cancelled = False
+    timed_out = False
+
+    def stop_process():
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except Exception:
+            pass
+        try:
+            process.wait(timeout=5)
+        except Exception:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except Exception:
+                pass
+            try:
+                process.wait(timeout=5)
+            except Exception:
+                pass
+
     try:
         with log_path.open("wb") as output:
-            completed = subprocess.run(argv, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=1800)
+            process = subprocess.Popen(argv, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+            deadline = time.monotonic() + 1800
+            last_status_check = 0.0
+            while process.poll() is None:
+                if time.monotonic() > deadline:
+                    timed_out = True
+                    stop_process()
+                    break
+                if time.monotonic() - last_status_check >= 3:
+                    last_status_check = time.monotonic()
+                    try:
+                        status = api.call("GET", f"/api/testdev/tasks/{task_id}/status")
+                        if status.get("status") == "cancelled" or status.get("run_status") == "cancelled":
+                            cancelled = True
+                            stop_process()
+                            break
+                    except Exception:
+                        pass
+                time.sleep(0.5)
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                stop_process()
         log = log_path.read_text(encoding="utf-8", errors="replace")[-90000:]
-        passed = completed.returncode == 0
+        if cancelled:
+            return "cancelled", log + "\n[testdev] task cancelled"
+        if timed_out:
+            return "fail", log + "\n[testdev] timeout after 1800s"
+        passed = process.returncode == 0
         result_txt = cwd / "result.txt"
         if result_txt.is_file():
             for line in result_txt.read_text(encoding="utf-8", errors="replace").splitlines():

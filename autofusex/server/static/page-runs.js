@@ -179,6 +179,15 @@ PAGES.runs = async (root, params) => {
     );
   }
 
+  async function stopRun(runId, reload = () => loadBatchList()) {
+    if (!confirm("确定停止该批跑并终止未完成任务吗？")) return;
+    try {
+      await api(`/api/testdev/runs/${runId}/stop`, { method: "POST", body: { request_key: rkey() } });
+      if (state.detailRun === runId) draw();
+      else reload();
+    } catch (err) { alert(err.message); }
+  }
+
   async function loadBatchList() {
     view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
     try {
@@ -226,7 +235,8 @@ PAGES.runs = async (root, params) => {
           el("td", {}, fmt(run.passed)),
           el("td", {}, fmt(run.failed)),
           el("td", {}, fmt(run.pending)),
-          el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : run.status === "running" ? "info" : "gray") }, `${({ done: "已完成", running: "执行中", pending: "排队中" }[run.status] || run.status)} ${(run.passed || 0) + (run.failed || 0)}/${run.task_total}`)),
+          el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : run.status === "running" ? "info" : "gray") }, `${({ done: "已完成", running: "执行中", pending: "排队中", cancelled: "已停止" }[run.status] || run.status)} ${(run.passed || 0) + (run.failed || 0)}/${run.task_total}`),
+            ["pending", "running"].includes(run.status) ? el("button", { class: "mini-btn", type: "button", style: { marginLeft: "6px" }, onclick: () => stopRun(run.run_id) }, "停止") : null),
           el("td", { class: "small" }, time(run.created_at)),
           el("td", {},
             retestCount ? el("div", { class: "small" }, `共 ${fmt(retestCount)} 条`,
@@ -261,7 +271,8 @@ PAGES.runs = async (root, params) => {
       const envs = Array.isArray(detail.run.environments) ? detail.run.environments : [];
       const envStats = detail.run.environment_stats || [];
       view.replaceChildren(el("div", { class: "panel" },
-        el("div", { class: "bar" }, el("button", { type: "button", onclick: () => { state.detailRun = null; draw(); } }, "← 返回批跑记录")),
+        el("div", { class: "bar" }, el("button", { type: "button", onclick: () => { state.detailRun = null; draw(); } }, "← 返回批跑记录"),
+          ["pending", "running"].includes(detail.run.status) ? el("button", { class: "primary", type: "button", onclick: () => stopRun(runId) }, "停止批跑") : null),
         el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
         envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
           environmentStatsTable(envStats)) : null,
@@ -302,7 +313,14 @@ PAGES.runs = async (root, params) => {
           el("td", {}, fmt(pending)),
           el("td", {}, el("span", { class: "chip " + (pending > 0 ? "info" : "ok") }, pending > 0 ? "执行中" : "已完成")),
           el("td", { class: "small" }, (r.participants || []).join("、") || "—"),
-          el("td", {}, el("button", { class: "mini-btn", type: "button", onclick: () => openRetestRecordDetail(r, () => openRetestRecords()) }, "查看详情")),
+          el("td", {}, el("button", { class: "mini-btn", type: "button", onclick: () => openRetestRecordDetail(r, () => openRetestRecords()) }, "查看详情"),
+            !isRound && pending > 0 ? el("button", { class: "mini-btn", type: "button", style: { marginLeft: "4px" }, onclick: async () => {
+              if (!confirm("确定停止该复测批次吗？")) return;
+              try {
+                await api("/api/retests/batch/" + encodeURIComponent(r.batch) + "/cancel", { method: "POST", body: { request_key: rkey() } });
+                openRetestRecords();
+              } catch (err) { alert(err.message); }
+            } }, "停止复测") : null),
         );
       });
       for (const r of retestRuns.runs || []) {
@@ -318,7 +336,8 @@ PAGES.runs = async (root, params) => {
           el("td", {}, fmt(pending)),
           el("td", {}, el("span", { class: "chip " + (r.status === "done" ? "ok" : "info") }, r.status === "done" ? "已完成" : "执行中")),
           el("td", { class: "small" }, r.created_by || "—"),
-          el("td", {}, el("button", { class: "mini-btn", type: "button", onclick: () => go("runs", { run: r.run_id }) }, "查看详情")),
+          el("td", {}, el("button", { class: "mini-btn", type: "button", onclick: () => go("runs", { run: r.run_id }) }, "查看详情"),
+            pending > 0 ? el("button", { class: "mini-btn", type: "button", style: { marginLeft: "4px" }, onclick: () => stopRun(r.run_id, openRetestRecords) }, "停止复测") : null),
         ));
       }
       content.replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "grid" },

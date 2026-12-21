@@ -696,6 +696,33 @@ def _environment_stats(conn, run_id, environments):
     return result
 
 
+def stop_run(store, principal, run_id):
+    principal.require_write()
+    with store.write() as conn:
+        run = conn.execute("SELECT * FROM testdev_runs WHERE run_id=?", (run_id,)).fetchone()
+        if run is None:
+            raise IssueError("not_found", "test-dev run not found", 404)
+        if principal.role != "admin" and run["created_by"] != principal.user_id:
+            raise IssueError("forbidden", "cannot stop another user's run", 403)
+        stamp = now_ms()
+        cancelled = conn.execute(
+            "UPDATE testdev_tasks SET status='cancelled', result='cancelled', finished_at=COALESCE(finished_at, ?) "
+            "WHERE run_id=? AND status IN ('pending','claimed')", (stamp, run_id)).rowcount
+        if run["status"] not in ("done", "cancelled"):
+            conn.execute("UPDATE testdev_runs SET status='cancelled', finished_at=? WHERE run_id=?", (stamp, run_id))
+    return dict(get_run(store, run_id, page=1, limit=1, principal=principal), cancelled=cancelled)
+
+
+def task_status(store, task_id, principal=None):
+    conn = store.reader()
+    row = conn.execute(
+        "SELECT t.task_id,t.status,t.result,t.run_id,r.status AS run_status "
+        "FROM testdev_tasks t JOIN testdev_runs r ON r.run_id=t.run_id WHERE t.task_id=?", (task_id,)).fetchone()
+    if row is None:
+        raise IssueError("not_found", "test-dev task not found", 404)
+    return dict(row)
+
+
 def get_run(store, run_id, *, page=1, limit=200, principal=None):
     page = max(1, int(page))
     limit = max(1, min(int(limit), 500))
@@ -710,7 +737,8 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
         "SELECT "
         "COALESCE(SUM(CASE WHEN status='done' AND result='pass' THEN 1 ELSE 0 END), 0) AS passed, "
         "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' THEN 1 ELSE 0 END), 0) AS failed, "
-        "COALESCE(SUM(CASE WHEN status<>'done' THEN 1 ELSE 0 END), 0) AS pending "
+        "COALESCE(SUM(CASE WHEN status='cancelled' THEN 1 ELSE 0 END), 0) AS cancelled, "
+        "COALESCE(SUM(CASE WHEN status IN ('pending','claimed') THEN 1 ELSE 0 END), 0) AS pending "
         "FROM testdev_tasks WHERE run_id=?", (run_id,)
     ).fetchone()
     offset = (page - 1) * limit
@@ -728,7 +756,8 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
     run_data["environment_stats"] = _environment_stats(conn, run_id, run_data.get("environments"))
     run_data["npu_arches"] = _run_npu_arches(conn, run_id, run_data.get("environments"))
     return {"run": run_data, "tasks": [dict(t) for t in tasks], "task_total": total,
-            "passed": passed, "failed": failed, "pending": pending, "completed": passed + failed,
+            "passed": passed, "failed": failed, "pending": pending, "cancelled": counts["cancelled"],
+            "completed": passed + failed,
             "page": page, "limit": limit}
 
 
@@ -950,6 +979,9 @@ def complete_task(store, principal, task_id, *, result="pass", log=""):
         row = conn.execute("SELECT * FROM testdev_tasks WHERE task_id=?", (task_id,)).fetchone()
         if row is None:
             raise IssueError("not_found", "test-dev task not found", 404)
+        if row["status"] == "cancelled":
+            conn.execute("UPDATE testdev_tasks SET log=? WHERE task_id=?", (log, task_id))
+            return get_run(store, row["run_id"], page=1, limit=1, principal=principal)
         conn.execute(
             "UPDATE testdev_tasks SET status='done', result=?, log=?, finished_at=? WHERE task_id=?",
             (result, log, stamp, task_id),
