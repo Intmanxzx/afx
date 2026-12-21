@@ -694,3 +694,6 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .login-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .login-head h2 { margin: 0; }
 .login-actions .primary { margin-left: auto; }
+.login-form .login-remember { white-space: nowrap; flex-wrap: nowrap; }
+.login-form .login-remember input[type="checkbox"] { width: auto; margin: 0; flex: 0 0 auto; }
+.login-actions { flex-wrap: nowrap; }
