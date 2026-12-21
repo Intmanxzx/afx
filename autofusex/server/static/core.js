@@ -128,7 +128,7 @@ export async function api(path, { method = "GET", body, raw = false, signal, cre
   if (controller) pageReads.add(controller);
   let res;
   try {
-    res = await fetch(path, { method, headers, signal:signal || controller?.signal,
+    res = await fetch(path, { method, headers, credentials: "same-origin", signal:signal || controller?.signal,
       body: body === undefined ? undefined : JSON.stringify(body) });
   } catch (err) {
     if (controller) pageReads.delete(controller);

@@ -30,7 +30,8 @@ from autofusex.server import regression
 from autofusex.server import retests
 from autofusex.server import search
 from autofusex.server import api_models as m
-from autofusex.server.auth import ANONYMOUS, AuthError, authenticate
+from autofusex.server.auth import (ANONYMOUS, AuthError, authenticate, authenticate_session,
+                                   create_session, revoke_session, set_password, user_has_password, verify_password)
 from autofusex.server.ingest import Ingestor, UploadError, check_stats, update_settings
 from autofusex.server.store import Store
 from autofusex.server.read_cache import ReadCache
@@ -147,12 +148,18 @@ bearer = HTTPBearer(auto_error=False)
 
 def identity(request: Request, credentials=Depends(bearer)):
     header = request.headers.get('Authorization')
-    if header is None:
-        return ANONYMOUS
-    try:
-        return authenticate(request.app.state.store, header)
-    except AuthError as exc:
-        raise HTTPError(401, 'unauthorized', str(exc)) from None
+    if header is not None:
+        try:
+            return authenticate(request.app.state.store, header)
+        except AuthError as exc:
+            raise HTTPError(401, 'unauthorized', str(exc)) from None
+    session = request.cookies.get('afx_session')
+    if session:
+        try:
+            return authenticate_session(request.app.state.store, session)
+        except AuthError:
+            return ANONYMOUS
+    return ANONYMOUS
 
 
 def writer(principal=Depends(identity)):
@@ -215,7 +222,8 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
             request.state.raw = bytes(raw)
             if path.startswith('/api/'):
                 public_application = request.method == 'POST' and path in (
-                    '/api/registration/apply', '/api/registration/status', '/api/registration/claim')
+                    '/api/registration/apply', '/api/registration/status', '/api/registration/claim',
+                    '/api/auth/login', '/api/auth/logout')
                 if public_application:
                     principal = ANONYMOUS
                 else:
@@ -351,6 +359,38 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     @route('/api/me')
     def me(principal=Depends(writer)):
         return _success({'user_id': principal.user_id, 'role': principal.role})
+
+    @route('/api/auth/login', 'POST')
+    def login(request: Request, body: m.Login):
+        principal = verify_password(store, body.user_id, body.password)
+        if principal is None:
+            raise HTTPError(401, 'unauthorized', '用户名或密码错误')
+        token, expires = create_session(store, principal.user_id, remember=body.remember)
+        max_age = max(1, int((expires - time.time() * 1000) // 1000)) if body.remember else None
+        cookie = f"afx_session={token}; Path=/; HttpOnly; SameSite=Lax"
+        if max_age:
+            cookie += f"; Max-Age={max_age}"
+        if request.url.scheme == 'https':
+            cookie += '; Secure'
+        return Response(json.dumps(_success({'user_id': principal.user_id, 'role': principal.role})),
+                        media_type='application/json', headers={'Set-Cookie': cookie})
+
+    @route('/api/auth/logout', 'POST')
+    def logout(request: Request):
+        revoke_session(store, request.cookies.get('afx_session'))
+        cookie = "afx_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+        if request.url.scheme == 'https':
+            cookie += '; Secure'
+        return Response(json.dumps(_success({'logged_out': True})),
+                        media_type='application/json', headers={'Set-Cookie': cookie})
+
+    @route('/api/auth/password', 'POST')
+    def change_password(body: m.PasswordChange, principal=Depends(writer)):
+        if user_has_password(store, principal.user_id):
+            if not body.old_password or verify_password(store, principal.user_id, body.old_password) is None:
+                raise HTTPError(400, 'invalid_password', '旧密码错误')
+        set_password(store, principal.user_id, body.new_password, actor=principal.user_id)
+        return _success({'user_id': principal.user_id})
 
     @route('/api/retest-users')
     def retest_users(principal=Depends(writer)):

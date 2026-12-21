@@ -5,7 +5,7 @@
 // router.js, auth.js, ui.js, widgets.js, search-ui.js and the page-*.js files.
 import { $, setToken, migrateToken, TOKEN_KEY } from "./core.js";
 import { route, go, render, initAutoRefresh } from "./router.js";
-import { me, loadMe, updateWho, showLogin, clearSession } from "./auth.js";
+import { me, loadMe, updateWho, showLogin, showChangePassword, clearSession } from "./auth.js";
 import { hideSearchPanel } from "./search-ui.js";
 import { batchSearchQuery } from "./result-filter.js";
 import "./ui.js";
@@ -39,12 +39,14 @@ $("#search-form").addEventListener("submit", e => {
   else go(page, { ...Object.fromEntries(params), page: null, after: null, q });
   hideSearchPanel();
 });
-$("#logout").addEventListener("click", () => {
+$("#logout").addEventListener("click", async () => {
   if (!me) return showLogin();
+  try { await import("./core.js").then(m => m.api("/api/auth/logout", { method: "POST", body: {}, credential: null, handleUnauthorized: false })); } catch { /* ignore */ }
   try { setToken(null); } catch { /* ignore */ }
   clearSession();
   render();
 });
+$("#change-password")?.addEventListener("click", () => showChangePassword());
 if (matchMedia("(hover: none)").matches) document.body.classList.add("touch");
 initAutoRefresh();
 let sessionCheck = 0;

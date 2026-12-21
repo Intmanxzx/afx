@@ -1391,6 +1391,22 @@ DROP TABLE IF EXISTS testdev_environment_versions;
 """))
 
 
+CORE.append((77, """
+ALTER TABLE users ADD COLUMN password_hash TEXT;
+ALTER TABLE users ADD COLUMN password_updated_at INTEGER;
+CREATE TABLE user_sessions(
+ session_id INTEGER PRIMARY KEY AUTOINCREMENT,
+ user_id TEXT NOT NULL,
+ token_hash BLOB NOT NULL UNIQUE,
+ created_at INTEGER NOT NULL,
+ expires_at INTEGER NOT NULL,
+ last_used_at INTEGER,
+ revoked_at INTEGER
+);
+CREATE INDEX user_sessions_user ON user_sessions(user_id, revoked_at);
+"""))
+
+
 def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
     """Apply pending migrations for one attached schema ('main', 'content', 'stats')."""
     conn.execute(f"CREATE TABLE IF NOT EXISTS {schema}.schema_migrations("

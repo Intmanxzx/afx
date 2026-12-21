@@ -99,6 +99,104 @@ def revoke_token(store: Store, token_prefix: str) -> int:
     return count
 
 
+
+
+_PASSWORD_ITERATIONS = 120_000
+
+
+def hash_password(password: str) -> str:
+    if not isinstance(password, str) or not 8 <= len(password) <= 128:
+        raise ValueError("password must be 8..128 characters")
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PASSWORD_ITERATIONS)
+    return "pbkdf2_sha256${}${}${}".format(
+        _PASSWORD_ITERATIONS,
+        base64.urlsafe_b64encode(salt).decode(),
+        base64.urlsafe_b64encode(digest).decode(),
+    )
+
+
+def verify_password_hash(password: str, encoded: str | None) -> bool:
+    if not encoded or not isinstance(password, str):
+        return False
+    try:
+        algorithm, iterations, salt_text, digest_text = encoded.split("$", 3)
+        if algorithm != "pbkdf2_sha256":
+            return False
+        salt = base64.urlsafe_b64decode(salt_text.encode())
+        expected = base64.urlsafe_b64decode(digest_text.encode())
+        actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, int(iterations))
+        return hmac.compare_digest(actual, expected)
+    except (ValueError, TypeError):
+        return False
+
+
+def user_has_password(store: Store, user_id: str) -> bool:
+    row = read_db.fetch_one(store.reader(), 'auth.user_has_password.1',
+                            "SELECT password_hash FROM users WHERE user_id=?", (user_id,))
+    return bool(row and row["password_hash"])
+
+
+def set_password(store: Store, user_id: str, password: str, *, actor: str = "cli") -> None:
+    encoded = hash_password(password)
+    now = now_ms()
+    with store.write() as conn:
+        row = read_db.fetch_one(conn, 'auth.set_password.1', "SELECT role FROM users WHERE user_id=?", (user_id,))
+        if row is None:
+            raise ValueError(f"no user {user_id}")
+        conn.execute("UPDATE users SET password_hash=?, password_updated_at=? WHERE user_id=?", (encoded, now, user_id))
+        _audit(conn, actor, "user.password", user_id)
+
+
+def verify_password(store: Store, user_id: str, password: str) -> Principal | None:
+    row = read_db.fetch_one(store.reader(), 'auth.verify_password.1',
+                            "SELECT user_id, role, status, password_hash FROM users WHERE user_id=?", (user_id,))
+    if row is None or row["status"] != "active" or not verify_password_hash(password, row["password_hash"]):
+        return None
+    now = now_ms()
+    with store.write() as conn:
+        conn.execute("UPDATE users SET last_seen_at=? WHERE user_id=?", (now, row["user_id"]))
+    return Principal(row["user_id"], row["role"], 0)
+
+
+def create_session(store: Store, user_id: str, *, remember: bool = False) -> tuple[str, int]:
+    token = secrets.token_urlsafe(32)
+    now = now_ms()
+    expires = now + (30 * 86_400_000 if remember else 7 * 86_400_000)
+    with store.write() as conn:
+        conn.execute("INSERT INTO user_sessions(user_id, token_hash, created_at, expires_at) VALUES(?,?,?,?)",
+                     (user_id, _hash(store, "session:" + token), now, expires))
+        _audit(conn, user_id, "session.create", "remember=" + str(bool(remember)))
+    return token, expires
+
+
+def authenticate_session(store: Store, token: str | None) -> Principal:
+    if not isinstance(token, str) or not token or len(token) > 256:
+        raise AuthError("invalid session")
+    row = read_db.fetch_one(store.reader(), 'auth.authenticate_session.1',
+        "SELECT s.session_id, s.user_id, s.expires_at, s.revoked_at, s.last_used_at, u.role, u.status "
+        "FROM user_sessions s JOIN users u USING(user_id) WHERE s.token_hash=?",
+        (_hash(store, "session:" + token),))
+    now = now_ms()
+    if row is None or row["revoked_at"] is not None or row["status"] != "active":
+        raise AuthError("invalid session")
+    if row["expires_at"] <= now:
+        raise AuthError("session expired")
+    if row["last_used_at"] is None or now - row["last_used_at"] > _TOUCH_INTERVAL_MS:
+        with store.write() as conn:
+            conn.execute("UPDATE user_sessions SET last_used_at=? WHERE session_id=?", (now, row["session_id"]))
+            conn.execute("UPDATE users SET last_seen_at=? WHERE user_id=?", (now, row["user_id"]))
+    return Principal(row["user_id"], row["role"], -int(row["session_id"]))
+
+
+def revoke_session(store: Store, token: str | None) -> None:
+    if not isinstance(token, str) or not token:
+        return
+    with store.write() as conn:
+        conn.execute("UPDATE user_sessions SET revoked_at=? WHERE token_hash=? AND revoked_at IS NULL",
+                     (now_ms(), _hash(store, "session:" + token)))
+
+
 def list_tokens(store: Store, user_id: str | None = None):
     sql = ("SELECT token_id, user_id, token_prefix, expires_at, revoked_at, created_at, "
            "last_used_at FROM user_tokens")

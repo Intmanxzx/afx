@@ -307,8 +307,20 @@ class Review(Payload):
 
 class Manage(Payload):
     user_id: str
-    action: Literal['enable', 'disable', 'role', 'reset-token']
+    action: Literal['enable', 'disable', 'role', 'reset-token', 'set-password']
     role: Optional[Literal['developer', 'admin']] = None
+    password: Optional[str] = Field(default=None, max_length=128)
+
+
+class Login(Payload):
+    user_id: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+    remember: bool = True
+
+
+class PasswordChange(Payload):
+    old_password: Optional[str] = Field(default=None, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 class Success(BaseModel):

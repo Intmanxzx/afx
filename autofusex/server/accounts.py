@@ -2,7 +2,7 @@
 from autofusex.server import db as read_db
 import re
 import secrets
-from autofusex.server.auth import _hash, _audit, _USER_RE, ROLES, AuthError
+from autofusex.server.auth import _hash, _audit, _USER_RE, ROLES, AuthError, hash_password
 from autofusex.server.store import now_ms
 
 TTL = 7 * 86400 * 1000
@@ -88,7 +88,7 @@ def listing(store, principal):
     with store.write() as db:
         db.execute("UPDATE registration_requests SET status='expired' WHERE status IN ('pending','approved') AND expires_at<=?", (now_ms(),))
         requests = [dict(r) for r in read_db.fetch_all(db, 'accounts.listing.1', "SELECT id,user_id,status,created_at,expires_at FROM registration_requests WHERE status='pending' ORDER BY id")]
-        users = [dict(r) for r in read_db.fetch_all(db, 'accounts.listing.2', 'SELECT user_id,role,status,created_at,last_seen_at FROM users ORDER BY created_at DESC')]
+        users = [dict(r) for r in read_db.fetch_all(db, 'accounts.listing.2', 'SELECT user_id,role,status,created_at,last_seen_at,password_updated_at FROM users ORDER BY created_at DESC')]
     return dict(requests=requests, users=users)
 
 
@@ -127,7 +127,7 @@ def manage(store, principal, body):
     principal.require_admin()
     body = _body(body)
     user, action = body.get('user_id'), body.get('action')
-    if not isinstance(user, str) or action not in ('enable', 'disable', 'role', 'reset-token'):
+    if not isinstance(user, str) or action not in ('enable', 'disable', 'role', 'reset-token', 'set-password'):
         raise AccountError('无效的用户操作')
     with store.write() as db:
         row = read_db.fetch_one(db, 'accounts.manage.1', 'SELECT * FROM users WHERE user_id=?', (user,))
@@ -143,6 +143,15 @@ def manage(store, principal, body):
             token = _issue(db, store, user, principal.user_id)
             db.execute("UPDATE registration_requests SET status='claimed' WHERE user_id=? AND status='approved'", (user,))
             return dict(token=token, user_id=user)
+        if action == 'set-password':
+            password = body.get('password')
+            if not isinstance(password, str) or not 8 <= len(password) <= 128:
+                raise AccountError('密码长度需为 8-128 位')
+            encoded = hash_password(password)
+            db.execute('UPDATE users SET password_hash=?, password_updated_at=? WHERE user_id=?', (encoded, now_ms(), user))
+            db.execute('UPDATE user_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL', (now_ms(), user))
+            _audit(db, principal.user_id, 'user.password', user)
+            return dict(user_id=user)
         if action == 'role':
             db.execute('UPDATE users SET role=? WHERE user_id=?', (role, user))
         else:

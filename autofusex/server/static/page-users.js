@@ -95,8 +95,8 @@ PAGES.users = async (root, params) => {
     root.append(el("div", { class: "panel table-wrap" },
       el("table", { class: "grid users-table" },
         el("thead", {}, el("tr", {},
-          ["用户名", "状态", "创建时间", "最近使用", "角色", "操作"].map(label => el("th", { scope: "col" }, label)))), rows)));
-    if (!data.users.length) rows.append(el("tr", {}, el("td", { colspan: 6 }, "暂无用户")));
+          ["用户名", "状态", "创建时间", "最近使用", "密码", "角色", "操作"].map(label => el("th", { scope: "col" }, label)))), rows)));
+    if (!data.users.length) rows.append(el("tr", {}, el("td", { colspan: 7 }, "暂无用户")));
     for (const user of data.users) {
       const role = roles(user.role);
       const change = async (action, extra = {}) => {
@@ -108,10 +108,17 @@ PAGES.users = async (root, params) => {
         el("td", {}, user.status === "active" ? "启用" : "禁用"),
         el("td", {}, time(user.created_at)),
         el("td", {}, time(user.last_seen_at)),
+        el("td", {}, user.password_updated_at ? "已设置" : "未设置"),
         el("td", {}, el("div", { class: "user-actions" }, role,
           button("保存角色", () => change("role", { role: role.value }), notice))),
         el("td", {}, el("div", { class: "user-actions" },
         button(user.status === "active" ? "禁用" : "启用", () => change(user.status === "active" ? "disable" : "enable"), notice),
+        button("设置密码", async () => {
+          const password = prompt("设置新密码（8-128 位）：");
+          if (password === null) return;
+          if (password.length < 8) { alert("密码至少 8 位"); return; }
+          await change("set-password", { password });
+        }, notice),
         button("重置 token", async () => {
           if (confirm("仅在用户遗失 token 时重置。旧 token 将立即失效，已有客户端需更新凭据。继续？")) await change("reset-token");
         }, notice)))));
