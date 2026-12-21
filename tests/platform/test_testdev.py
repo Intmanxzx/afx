@@ -57,7 +57,7 @@ def test_classify_source():
 def test_sync_classify_manual_framework_and_dispatch(tmp_path):
     repo = make_repo(tmp_path)
     store = Store(tmp_path / "data")
-    auth.add_user(store, "alice", "developer")
+    auth.add_user(store, "alice", "admin")
     headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
     with TestClient(create_app(store)) as client:
         response = client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
@@ -101,7 +101,7 @@ def test_sync_classify_manual_framework_and_dispatch(tmp_path):
 def test_edit_history_reset_and_import(tmp_path):
     repo = make_repo(tmp_path)
     store = Store(tmp_path / "data")
-    auth.add_user(store, "alice", "developer")
+    auth.add_user(store, "alice", "admin")
     headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
     with TestClient(create_app(store)) as client:
         client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
@@ -140,7 +140,7 @@ def test_classify_ignores_unused_import():
 def test_filter_unknown_framework(tmp_path):
     repo = make_repo(tmp_path)
     store = Store(tmp_path / "data")
-    auth.add_user(store, "alice", "developer")
+    auth.add_user(store, "alice", "admin")
     headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
     with TestClient(create_app(store)) as client:
         client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
@@ -157,7 +157,7 @@ def test_filter_unknown_framework(tmp_path):
 def test_full_batch_run_skips_unknown(tmp_path):
     repo = make_repo(tmp_path)
     store = Store(tmp_path / "data")
-    auth.add_user(store, "alice", "developer")
+    auth.add_user(store, "alice", "admin")
     headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
     with TestClient(create_app(store)) as client:
         client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)

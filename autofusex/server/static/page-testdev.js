@@ -3,6 +3,7 @@
 // 未知框架人工选择、编辑/重置/导入、操作记录以及按框架创建执行任务。
 import { el, api, time, fmt, errorBox } from "./core.js";
 import { PAGES, go } from "./router.js";
+import { isAdmin } from "./auth.js";
 
 const FRAMEWORK_LABEL = { TF: "TF", PyTorch: "PyTorch", UNKNOWN: "未知" };
 const TABS = ["用例执行", "执行记录", "问题处理", "执行环境"];
@@ -74,7 +75,7 @@ PAGES.testdev = async (root, params) => {
     const notice = el("div", { class: "muted small", role: "status" });
     const error = el("div", { class: "muted small", role: "alert" });
     const listBox = el("div");
-    const syncBtn = el("button", { class: "mini-btn td-sync", type: "button", onclick: async () => {
+    const syncBtn = !isAdmin() ? null : el("button", { class: "mini-btn td-sync", type: "button", onclick: async () => {
       syncBtn.disabled = true; error.replaceChildren(); notice.textContent = "同步中…";
       try {
         const result = await api("/api/testdev/sync", { method: "POST", body: { ref: "master", suite: "", limit: 0 } });
@@ -123,7 +124,7 @@ PAGES.testdev = async (root, params) => {
     filterValue.classList.toggle("placeholder", !state.q && !state.framework);
 
     const importBtn = el("button", { class: "mini-btn", type: "button", onclick: openImport }, "导入用例");
-    const resetAllBtn = el("button", { class: "mini-btn", type: "button", onclick: () => resetCases([], true) }, "重置全部用例");
+    const resetAllBtn = !isAdmin() ? null : el("button", { class: "mini-btn", type: "button", onclick: () => resetCases([], true) }, "重置全部用例");
     const runBtn = el("button", { class: "primary", type: "button", onclick: openRunDialog }, "批跑选中");
     const runAllBtn = el("button", { class: "mini-btn", type: "button", onclick: openRunAllDialog }, "全量批跑");
 
@@ -323,7 +324,7 @@ PAGES.testdev = async (root, params) => {
         el("div", {}, el("h2", {}, "用例执行")),
         el("div", { class: "td-head-actions" }, runAllBtn, runBtn)),
       el("div", { class: "panel td-toolbar-panel" },
-        el("div", { class: "td-filter-row" }, filterDetails, syncBtn, importBtn, resetAllBtn),
+        el("div", { class: "td-filter-row" }, ...[filterDetails, syncBtn, importBtn, resetAllBtn].filter(Boolean)),
         el("div", { class: "td-status" }, notice, error), listBox),
     );
     async function pollClassifyStatus() {

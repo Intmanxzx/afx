@@ -615,7 +615,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(baize_imports.listing(store, principal, after=after, limit=limit, q=q, state=state, page=page, sort=sort, user=user, op=op, dtype=dtype, category=category))
 
     @route('/api/testdev/sync', 'POST')
-    def testdev_sync(body: m.TestdevSync, principal=Depends(writer)):
+    def testdev_sync(body: m.TestdevSync, principal=Depends(administrator)):
         from autofusex.server import testdev
         return _success(testdev.sync(store, principal, **data(body)))
 
@@ -661,6 +661,8 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         values = data(body)
         if "all" in values:
             values["all_cases"] = values.pop("all")
+        if values.get("all_cases"):
+            principal.require_admin()
         return _success(testdev.reset_cases(store, principal, **values))
 
     @route('/api/testdev/import', 'POST')
