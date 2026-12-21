@@ -208,8 +208,8 @@ PAGES.repair = async (root, params) => {
   root.append(
     el("div", { class: "section-head td-head" },
       el("div", {}, el("h2", {}, "问题处理")),
-      el("div", { class: "td-head-actions" },
-        el("button", { class: "primary", type: "button", onclick: openFullRegressionFlow }, "全量回归"))),
+      isAdmin() ? el("div", { class: "td-head-actions" },
+        el("button", { class: "primary", type: "button", onclick: openFullRegressionFlow }, "全量回归")) : null),
     el("div", { class: "panel td-toolbar-panel" }, tabs, status, tableBox),
   );
   renderTabs();
