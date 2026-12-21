@@ -126,7 +126,7 @@ PAGES.testdev = async (root, params) => {
     const importBtn = el("button", { class: "mini-btn", type: "button", onclick: openImport }, "导入用例");
     const resetAllBtn = !isAdmin() ? null : el("button", { class: "primary", type: "button", onclick: () => resetCases([], true) }, "重置全部用例");
     const runBtn = el("button", { class: "primary", type: "button", onclick: openRunDialog }, "批跑选中");
-    const runAllBtn = el("button", { class: "mini-btn", type: "button", onclick: openRunAllDialog }, "全量批跑");
+    const runAllBtn = el("button", { class: "primary", type: "button", onclick: openRunAllDialog }, "全量批跑");
 
     const tableBox = el("div");
     listBox.append(tableBox);
