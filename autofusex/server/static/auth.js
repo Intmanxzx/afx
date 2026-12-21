@@ -5,7 +5,7 @@
 // from core.js without creating a real circular module graph.
 import { $, el, api, ApiError, token, setToken } from "./core.js";
 import { closeDrawer, hideActionBar, openDrawer } from "./ui.js";
-import { render, go } from "./router.js";
+import { render, go, route } from "./router.js";
 
 export let me = null;
 
@@ -23,6 +23,12 @@ function loginError(error) {
     case "missing bearer token": return "服务器未收到 token，请刷新页面后重试";
     default: return "token 无效或已撤销，或账号已停用。请确认使用的是该账号当前的 token";
   }
+}
+
+function afterLogin() {
+  const { page } = route();
+  if (["apply", "application", "login"].includes(page)) go("overview");
+  else render();
 }
 
 export function showLogin(message) {
@@ -44,7 +50,7 @@ export function showLogin(message) {
       const identity = await readMe(null);
       me = identity;
       updateWho();
-      render();
+      afterLogin();
     } catch (err) {
       passwordMsg.textContent = "登录失败：" + (err instanceof ApiError && err.status === 401 ? "用户名或密码错误" : err.message);
     }
@@ -60,7 +66,7 @@ export function showLogin(message) {
     try { setToken(value); } catch { tokenMsg.textContent = "浏览器禁止保存登录状态"; return; }
     me = identity;
     updateWho();
-    render();
+    afterLogin();
   };
   const tokenPanel = el("details", { class: "login-token" },
     el("summary", {}, "使用 Token 登录"),
