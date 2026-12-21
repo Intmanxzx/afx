@@ -675,6 +675,11 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         from autofusex.server import testdev
         return _success(testdev.create_run(store, principal, **data(body)))
 
+    @route('/api/testdev/runs/retest', 'POST')
+    def testdev_retest_runs(body: m.TestdevRunRetest, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.retest_runs(store, principal, **data(body)))
+
     @route('/api/testdev/runs')
     def testdev_list_runs(limit: int = Query(default=50, ge=1, le=200), scope: str = "mine", principal=Depends(identity)):
         from autofusex.server import testdev

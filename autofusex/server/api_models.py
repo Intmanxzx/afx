@@ -172,6 +172,12 @@ class FullRegression(RequestKey):
     client_ids: list[int] = Field(min_length=1, max_length=200)
 
 
+class TestdevRunRetest(RequestKey):
+    run_ids: list[int] = Field(min_length=1, max_length=200)
+    environments: list[str] = Field(min_length=1, max_length=50)
+    label: Optional[str] = Field(default=None, max_length=80)
+
+
 class ClientControl(RequestKey):
     client_id: int
     state: Literal['running', 'stopped', 'restart']

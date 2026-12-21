@@ -572,6 +572,35 @@ def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
     return result
 
 
+def retest_runs(store, principal, *, run_ids=None, environments=None, label=None):
+    principal.require_write()
+    if not isinstance(run_ids, list) or not 1 <= len(run_ids) <= 200 \
+            or not all(isinstance(i, int) and not isinstance(i, bool) for i in run_ids):
+        raise IssueError("invalid", "run_ids must list 1..200 run ids", 400)
+    run_ids = list(dict.fromkeys(run_ids))
+    conn = store.reader()
+    marks = ','.join('?' for _ in run_ids)
+    runs = conn.execute(f"SELECT run_id, created_by FROM testdev_runs WHERE run_id IN ({marks})", run_ids).fetchall()
+    if len(runs) != len(run_ids):
+        raise IssueError("not_found", "unknown run in selection", 404)
+    if principal.role != "admin" and any(row["created_by"] != principal.user_id for row in runs):
+        raise IssueError("forbidden", "cannot retest another user's run", 403)
+    tasks = conn.execute(
+        f"SELECT DISTINCT case_id, framework FROM testdev_tasks WHERE run_id IN ({marks}) ORDER BY case_id",
+        run_ids,
+    ).fetchall()
+    case_ids = []
+    frameworks = {}
+    for task in tasks:
+        case_ids.append(task["case_id"])
+        if task["framework"] in ("TF", "PyTorch"):
+            frameworks[str(task["case_id"])] = task["framework"]
+    if not case_ids:
+        raise IssueError("invalid", "所选批跑记录没有可复测的用例", 400)
+    return create_run(store, principal, case_ids=case_ids, frameworks=frameworks,
+                      label=label, environments=environments)
+
+
 def _environment_stats(conn, run_id, environments):
     rows = conn.execute(
         "SELECT claimed_by AS environment, COUNT(DISTINCT case_id) AS case_count, COUNT(*) AS execution_count "

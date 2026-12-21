@@ -1,6 +1,6 @@
 "use strict";
 // 执行记录：按 baize-workbench.html 重构批跑记录 / 用例执行记录，默认仅看当前用户。
-import { el, api, time, fmt, errorBox } from "./core.js";
+import { el, api, time, fmt, errorBox, rkey } from "./core.js";
 import { PAGES, go } from "./router.js";
 import { isAdmin, me } from "./auth.js";
 import { openDrawer } from "./ui.js";
@@ -26,26 +26,101 @@ PAGES.runs = async (root, params) => {
     detailRun: params.get("run") ? Number(params.get("run")) : null,
     runPage: 1,
     casePage: Number(params.get("page") || 1),
+    selectedRuns: new Set(),
   };
   const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "执行记录视图" });
   const toolbar = el("div", { class: "toolbar td-runs-toolbar" });
   const view = el("div");
+  const retestBtn = el("button", { class: "primary", type: "button", onclick: openBatchRetest }, "批量复测");
   root.append(tabs, toolbar, view);
+
+  function updateRetestBtn() {
+    retestBtn.textContent = state.selectedRuns.size ? `批量复测（${state.selectedRuns.size}）` : "批量复测";
+    retestBtn.hidden = state.sub !== "batch";
+  }
 
   function renderTabs() {
     tabs.replaceChildren(
-      el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "batch"), onclick: () => { state.sub = "batch"; state.detailRun = null; renderTabs(); draw(); } }, "批跑记录"),
-      el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "cases"), onclick: () => { state.sub = "cases"; state.detailRun = null; renderTabs(); draw(); } }, "用例执行记录"),
+      el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "batch"), onclick: () => { state.sub = "batch"; state.detailRun = null; renderTabs(); updateRetestBtn(); draw(); } }, "批跑记录"),
+      el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "cases"), onclick: () => { state.sub = "cases"; state.detailRun = null; renderTabs(); updateRetestBtn(); draw(); } }, "用例执行记录"),
     );
   }
   function renderToolbar() {
     const scopeText = el("span", { class: "muted small" }, state.scope === "mine" ? `仅显示我的执行记录（${me?.user_id || ""}）` : "显示全部用户的执行记录");
     toolbar.replaceChildren(scopeText);
     if (isAdmin()) {
-      const checkbox = el("input", { type: "checkbox", onchange: e => { state.scope = e.target.checked ? "all" : "mine"; state.detailRun = null; state.runPage = 1; state.casePage = 1; renderToolbar(); draw(); } });
+      const checkbox = el("input", { type: "checkbox", onchange: e => { state.scope = e.target.checked ? "all" : "mine"; state.detailRun = null; state.runPage = 1; state.casePage = 1; state.selectedRuns.clear(); renderToolbar(); draw(); } });
       checkbox.checked = state.scope === "all";
       toolbar.append(el("label", { class: "td-scope-toggle" }, checkbox, " 查看全部用户"));
     }
+    toolbar.append(el("span", { class: "td-spacer" }), retestBtn);
+    updateRetestBtn();
+  }
+
+  function openBatchRetest() {
+    if (!state.selectedRuns.size) { alert("请先勾选要复测的批跑记录"); return; }
+    const dlg = el("dialog", { class: "testdev-dialog" });
+    const body = el("div", {}, el("p", { class: "muted" }, "加载执行环境…"));
+    const error = el("p", { class: "dialog-error", role: "alert", hidden: "" });
+    const cancel = el("button", { type: "button", onclick: () => dlg.close() }, "取消");
+    const confirm = el("button", { class: "primary", type: "button", disabled: "" }, "提交复测");
+    const label = el("input", { value: `baize_复测_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
+    const footer = el("div", { class: "toolbar" }, confirm, cancel);
+    dlg.append(el("h2", {}, "批量复测"), body, error, footer);
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    let checks = [];
+    const updateAvailability = () => {
+      const selected = checks.filter(x => x.input.checked);
+      const arch = selected[0]?.client.npu_arch || "";
+      for (const item of checks) {
+        item.input.disabled = !item.input.checked && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch;
+      }
+    };
+    api("/api/clients").then(clients => {
+      const envBox = el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+        el("thead", {}, el("tr", {}, ["选择", "环境名称", "芯片", "AFX版本"].map(t => el("th", {}, t)))),
+        el("tbody", {}, clients.map(c => {
+          const input = el("input", { type: "checkbox", value: c.machine_id, "aria-label": "选择环境 " + (c.display_name || c.machine_id) });
+          checks.push({ client: c, input });
+          input.addEventListener("change", updateAvailability);
+          return el("tr", {},
+            el("td", {}, input),
+            el("td", {}, el("strong", {}, c.display_name || c.hostname || c.machine_id), el("div", { class: "muted small mono" }, c.machine_id)),
+            el("td", {}, c.npu_arch || "—"),
+            el("td", {}, c.afx_version || "—"));
+        }))));
+      body.replaceChildren(
+        el("p", {}, `将复测所选 ${state.selectedRuns.size} 条批跑记录中的用例；不能同时选择不同芯片版本的环境。`),
+        envBox,
+        el("label", {}, "复测名称", label));
+      confirm.disabled = false;
+    }).catch(err => body.replaceChildren(errorBox(err)));
+    confirm.addEventListener("click", async () => {
+      error.hidden = true; error.textContent = "";
+      const selected = checks.filter(x => x.input.checked);
+      if (!selected.length) { error.textContent = "请至少选择一个执行环境"; error.hidden = false; return; }
+      if (new Set(selected.map(x => x.client.npu_arch || "").filter(Boolean)).size > 1) {
+        error.textContent = "不能同时选择不同芯片版本的环境"; error.hidden = false; return;
+      }
+      confirm.disabled = true;
+      try {
+        const result = await api("/api/testdev/runs/retest", { method: "POST", body: {
+          request_key: rkey(), run_ids: [...state.selectedRuns], environments: selected.map(x => x.client.machine_id), label: label.value.trim(),
+        } });
+        dlg.close();
+        state.selectedRuns.clear();
+        state.sub = "batch";
+        state.detailRun = result.run?.run_id ?? null;
+        state.runPage = 1;
+        renderToolbar();
+        draw();
+      } catch (err) {
+        error.replaceChildren(errorBox(err)); error.hidden = false;
+        confirm.disabled = false;
+      }
+    });
   }
   function draw() {
     view.replaceChildren();
@@ -85,9 +160,30 @@ PAGES.runs = async (root, params) => {
         api(`/api/testdev/runs?limit=200&scope=${state.scope}`),
         api("/api/clients").catch(() => []),
       ]);
+      const selectAllBox = el("input", { type: "checkbox", "aria-label": "全选批跑记录" });
+      const syncSelectAll = () => {
+        const total = data.runs.length;
+        const selected = data.runs.filter(run => state.selectedRuns.has(run.run_id)).length;
+        selectAllBox.checked = total > 0 && selected === total;
+        selectAllBox.indeterminate = selected > 0 && selected < total;
+      };
+      selectAllBox.addEventListener("change", () => {
+        for (const run of data.runs) {
+          if (selectAllBox.checked) state.selectedRuns.add(run.run_id); else state.selectedRuns.delete(run.run_id);
+        }
+        renderToolbar(); loadBatchList();
+      });
+      syncSelectAll();
       const rows = data.runs.map(run => {
         const envs = Array.isArray(run.environments) ? run.environments : [];
+        const runBox = el("input", { type: "checkbox", "aria-label": "选择批次 " + (run.label || run.run_id) });
+        runBox.checked = state.selectedRuns.has(run.run_id);
+        runBox.addEventListener("change", () => {
+          if (runBox.checked) state.selectedRuns.add(run.run_id); else state.selectedRuns.delete(run.run_id);
+          updateRetestBtn(); syncSelectAll();
+        });
         return el("tr", {},
+          el("td", {}, runBox),
           el("td", {},
             el("button", { class: "run-link", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; draw(); } }, run.label || `批次 ${run.run_id}`)),
           el("td", {},
@@ -103,8 +199,9 @@ PAGES.runs = async (root, params) => {
       });
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, ["批次", "执行环境", "执行数量", "已完成", "成功数量", "失败数量", "待执行", "状态", "批跑时间"].map(t => el("th", {}, t)))),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无批跑记录"))])))));
+          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["批次", "执行环境", "执行数量", "已完成", "成功数量", "失败数量", "待执行", "状态", "批跑时间"].map(t => el("th", {}, t))])),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "10", class: "empty" }, "暂无批跑记录"))])))));
+      updateRetestBtn();
     } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
   }
 
