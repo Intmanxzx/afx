@@ -73,18 +73,13 @@ PAGES.testdev = async (root, params) => {
     const notice = el("div", { class: "muted small", role: "status" });
     const error = el("div", { class: "muted small", role: "alert" });
     const listBox = el("div");
-    const repo = el("input", { placeholder: "仓库（留空默认 test-dev）", value: params.get("repo") || "" });
-    const ref = el("input", { placeholder: "分支，默认 master", value: params.get("ref") || "master" });
-    const suite = el("input", { placeholder: "suite（留空显示 cann-ge 全部 suite）", value: params.get("suite") || "" });
-    const limit = el("input", { type: "number", min: "0", max: "1000000", value: params.get("limit") || "0", style: { width: "100px" }, title: "0 表示同步全部用例" });
     const syncBtn = el("button", { class: "primary", type: "button", onclick: async () => {
       syncBtn.disabled = true; error.replaceChildren(); notice.textContent = "同步中…";
       try {
-        const body = { ref: ref.value.trim() || "master", suite: suite.value.trim(), limit: Number(limit.value || 0) };
-        if (repo.value.trim()) body.repo = repo.value.trim();
-        const result = await api("/api/testdev/sync", { method: "POST", body });
+        const result = await api("/api/testdev/sync", { method: "POST", body: { ref: "master", suite: "", limit: 0 } });
         notice.textContent = `已同步 ${result.commit.slice(0, 12)}：枚举 ${fmt(result.total)} 条，入库 ${fmt(result.synced)} 条`;
         await loadCases();
+        pollClassifyStatus();
       } catch (err) { error.replaceChildren(errorBox(err)); }
       finally { syncBtn.disabled = false; }
     } }, "同步 test-dev");
@@ -268,12 +263,9 @@ PAGES.testdev = async (root, params) => {
       el("div", { class: "section-head" },
         el("div", {}, el("h2", {}, "用例执行"), el("p", { class: "muted" }, "test-dev 用例支持同步、编辑、重置与批跑；页面修改会生成新版本并记录操作人和修改内容。"))),
       el("div", { class: "panel" },
-        el("div", { class: "bar" }, el("label", {}, "仓库 ", repo), el("label", {}, "分支 ", ref), el("label", {}, "suite ", suite), el("label", {}, "同步条数 ", limit), syncBtn),
-        notice, error),
-      el("div", { class: "panel" },
-        el("div", { class: "bar" }, search, el("button", { type: "button", onclick: () => { state.q = search.value.trim(); state.page = 1; loadCases(); } }, "搜索"),
+        el("div", { class: "bar" }, syncBtn, search, el("button", { type: "button", onclick: () => { state.q = search.value.trim(); state.page = 1; loadCases(); } }, "搜索"),
           el("label", {}, "框架 ", frameworkSelect), selectAllBtn, importBtn, resetSelectedBtn, resetAllBtn, runBtn, selectedInfo),
-        listBox),
+        notice, error, listBox),
     );
     async function pollClassifyStatus() {
       try {
