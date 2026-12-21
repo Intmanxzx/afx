@@ -40,25 +40,15 @@ function subway(issue) {
   return box;
 }
 const REPAIR_TYPE_LABEL = { function: "功能失败", accuracy: "精度失败", performance: "性能失败" };
-const REPAIR_STATUS_OPTIONS = [
-  ["", "全部状态"], ["open", "未领取"], ["claimed", "领取中"], ["verifying", "验证中"],
-  ["regressing", "回归中"], ["summarizing", "总结中"], ["resolved", "已解决"], ["closed", "已关闭"],
-];
 
 PAGES.repair = async (root, params) => {
   const state = {
     scope: params.get("scope") === "all" ? "all" : "mine",
-    dimension: params.get("dimension") || "",
-    status: params.get("status") || "",
-    q: params.get("q") || "",
     page: Number(params.get("page") || 1),
     limit: Number(params.get("limit") || 20),
   };
   const navigate = patch => go("repair", {
     scope: patch.scope ?? state.scope,
-    dimension: patch.dimension ?? state.dimension,
-    status: patch.status ?? state.status,
-    q: patch.q ?? state.q,
     page: patch.page ?? null,
     limit: patch.limit ?? state.limit,
   });
@@ -69,47 +59,6 @@ PAGES.repair = async (root, params) => {
       el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "all"), onclick: () => { state.scope = "all"; state.page = 1; navigate({ scope: "all", page: 1 }); } }, "全部问题"),
     );
   }
-  const searchInput = el("input", { value: state.q, placeholder: "搜索问题编号、标题或日志", "aria-label": "搜索问题" });
-  searchInput.addEventListener("keydown", e => { if (e.key === "Enter") { state.q = searchInput.value.trim(); state.page = 1; applyFilter(); load(); } });
-  const typeInputs = [["", "全部类型"], ["function", "功能失败"], ["accuracy", "精度失败"], ["performance", "性能失败"]].map(([value, text]) =>
-    el("label", {}, el("input", { type: "radio", name: "repair-type", value, checked: state.dimension === value ? "" : null }), " ", text));
-  const statusInputs = REPAIR_STATUS_OPTIONS.map(([value, text]) =>
-    el("label", {}, el("input", { type: "radio", name: "repair-status", value, checked: state.status === value ? "" : null }), " ", text));
-  const filterValue = el("span", { class: "filter-value" });
-  function filterSummary() {
-    const parts = [];
-    if (state.q) parts.push(`搜索：${state.q}`);
-    if (state.dimension) parts.push(`类型：${REPAIR_TYPE_LABEL[state.dimension]}`);
-    if (state.status) parts.push(`状态：${(REPAIR_STATUS_OPTIONS.find(([v]) => v === state.status) || ["", state.status])[1]}`);
-    return parts.length ? parts.join("；") : "搜索 / 筛选问题";
-  }
-  function applyFilter() {
-    const type = filterBox.querySelector('input[name="repair-type"]:checked');
-    const status = filterBox.querySelector('input[name="repair-status"]:checked');
-    state.dimension = type ? type.value : "";
-    state.status = status ? status.value : "";
-    filterValue.textContent = filterSummary();
-    filterValue.classList.toggle("placeholder", !state.q && !state.dimension && !state.status);
-  }
-  const filterBox = el("details", { class: "multi-filter" },
-    el("summary", { "aria-label": "搜索与筛选问题" }, filterValue),
-    el("div", { class: "filter-menu" },
-      el("div", { class: "filter-groups" },
-        el("fieldset", {}, el("legend", {}, "关键词"), searchInput),
-        el("fieldset", {}, el("legend", {}, "问题类型"), typeInputs),
-        el("fieldset", {}, el("legend", {}, "问题状态"), statusInputs)),
-      el("div", { class: "bar" },
-        el("button", { class: "primary", type: "button", onclick: () => {
-          state.q = searchInput.value.trim(); state.page = 1; applyFilter(); filterBox.open = false; load();
-        } }, "应用"),
-        el("button", { type: "button", onclick: () => {
-          searchInput.value = ""; state.q = ""; state.dimension = ""; state.status = ""; state.page = 1;
-          filterBox.querySelector('input[name="repair-type"][value=""]').checked = true;
-          filterBox.querySelector('input[name="repair-status"][value=""]').checked = true;
-          applyFilter(); filterBox.open = false; load();
-        } }, "清空"))));
-  filterValue.textContent = filterSummary();
-  filterValue.classList.toggle("placeholder", !state.q && !state.dimension && !state.status);
   const status = el("div", { class: "muted small", role: "status" });
   const tableWrap = el("div");
   const list = paginatedList(tableWrap, page => navigate({ page }), "问题");
@@ -117,7 +66,7 @@ PAGES.repair = async (root, params) => {
     el("div", { class: "section-head td-head" }, el("div", {}, el("h2", {}, "问题处理"))),
     el("div", { class: "panel td-toolbar-panel" },
       tabs,
-      el("div", { class: "td-filter-row" }, filterBox,
+      el("div", { class: "td-action-row" },
         el("label", { class: "muted small" }, "每页 ", select([[20, "20"], [50, "50"], [100, "100"]], state.limit, limit => navigate({ limit, page: 1 })))),
       status, list.element),
   );
@@ -128,9 +77,6 @@ PAGES.repair = async (root, params) => {
     try {
       const query = { view: "rows", page: state.page, limit: state.limit, scope: "all" };
       if (state.scope === "mine" && me) query.owner = me.user_id;
-      if (state.dimension) query.dimension = state.dimension;
-      if (state.status) query.status = state.status;
-      if (state.q) query.q = state.q;
       const page = await api("/api/issues" + qs(query));
       const cases = await Promise.all(page.issues.map(issue =>
         api(`/api/issues/${issue.issue_id}/cases?role=affected&limit=3`).catch(() => ({ cases: [], total: 0 }))));
