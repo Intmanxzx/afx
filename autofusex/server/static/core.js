@@ -54,7 +54,7 @@ export function svg(tag, attrs, ...children) {
 export const fmt = n => n == null ? "—" : Number(n).toLocaleString("zh-CN");
 export const pct = (a, b) => b ? (100 * a / b).toFixed(1) + "%" : "—";
 export const label = b => BACKEND_LABEL[b] || b;
-export const archLabel = a => { if (!a) return a || "—"; const s = String(a).toLowerCase(); return s.includes("910") ? "A2A3" : s.includes("950") ? "A5" : a; };
+export const archLabel = a => { if (!a) return a || "—"; const s = String(a).toLowerCase(); return s.includes("910") ? "A2/A3" : s.includes("950") ? "A5" : a; };
 export function comparisonMeaning(value) {
   if (value === "Unknown") return "缺少同一构图版本、同一芯片的 AF-AscIR 或 AF-MLIR 执行记录";
   const dimension = { F: "功能", A: "精度", P: "性能" }[value[0]];

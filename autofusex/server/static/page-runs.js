@@ -1,6 +1,6 @@
 "use strict";
 // 执行记录：按 baize-workbench.html 重构批跑记录 / 用例执行记录，默认仅看当前用户。
-import { el, api, time, fmt, errorBox, rkey } from "./core.js";
+import { el, api, time, fmt, errorBox, rkey, archLabel } from "./core.js";
 import { PAGES, go } from "./router.js";
 import { openDrawer } from "./ui.js";
 
@@ -180,6 +180,7 @@ PAGES.runs = async (root, params) => {
             el("button", { class: "run-link", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; draw(); } }, run.label || `批次 ${run.run_id}`)),
           el("td", {},
             envs.length ? el("button", { class: "mini-btn", type: "button", onclick: () => openEnvDetail(run, clients) }, "查看详情") : "—"),
+          el("td", {}, (run.npu_arches || []).length ? run.npu_arches.map(archLabel).join("、") : "—"),
           el("td", {}, fmt(run.task_total)),
           el("td", {}, fmt((run.passed || 0) + (run.failed || 0))),
           el("td", {}, fmt(run.passed)),
@@ -192,8 +193,8 @@ PAGES.runs = async (root, params) => {
       });
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["批次", "执行环境", "执行数量", "已完成", "成功数量", "失败数量", "待执行", "状态", "批跑时间", "复测记录"].map(t => el("th", {}, t))])),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "11", class: "empty" }, "暂无批跑记录"))])))));
+          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["批次", "执行环境", "执行NPU型号", "执行数量", "已完成", "成功数量", "失败数量", "待执行", "状态", "批跑时间", "复测记录"].map(t => el("th", {}, t))])),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "12", class: "empty" }, "暂无批跑记录"))])))));
       updateRetestBtn();
     } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
   }

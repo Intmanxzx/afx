@@ -601,6 +601,14 @@ def retest_runs(store, principal, *, run_ids=None, environments=None, label=None
                       label=label, environments=environments)
 
 
+def _run_npu_arches(conn, run_id, environments):
+    return [row[0] for row in conn.execute(
+        "SELECT DISTINCT npu_arch FROM clients WHERE npu_arch IS NOT NULL AND npu_arch<>'' "
+        "AND (machine_id IN (SELECT value FROM json_each(?)) "
+        "OR machine_id IN (SELECT DISTINCT claimed_by FROM testdev_tasks WHERE run_id=? AND claimed_by IS NOT NULL)) "
+        "ORDER BY npu_arch", (json.dumps(environments or []), run_id))]
+
+
 def _environment_stats(conn, run_id, environments):
     rows = conn.execute(
         "SELECT claimed_by AS environment, COUNT(DISTINCT case_id) AS case_count, COUNT(*) AS execution_count "
@@ -646,6 +654,7 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
             run_data["environments"] = []
     passed, failed, pending = counts["passed"], counts["failed"], counts["pending"]
     run_data["environment_stats"] = _environment_stats(conn, run_id, run_data.get("environments"))
+    run_data["npu_arches"] = _run_npu_arches(conn, run_id, run_data.get("environments"))
     return {"run": run_data, "tasks": [dict(t) for t in tasks], "task_total": total,
             "passed": passed, "failed": failed, "pending": pending, "completed": passed + failed,
             "page": page, "limit": limit}
@@ -675,6 +684,7 @@ def list_runs(store, principal, limit=50, scope="mine"):
             except ValueError:
                 item["environments"] = []
         item["environment_stats"] = _environment_stats(conn, item["run_id"], item.get("environments"))
+        item["npu_arches"] = _run_npu_arches(conn, item["run_id"], item.get("environments"))
         runs.append(item)
     return {"runs": runs}
 
