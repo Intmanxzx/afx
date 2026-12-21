@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -43,6 +44,10 @@ def _settings(home):
 
 
 def _python_for(framework, settings):
+    frameworks = settings.get("frameworks") or {}
+    entry = frameworks.get(framework) if isinstance(frameworks, dict) else None
+    if isinstance(entry, dict) and entry.get("python"):
+        return entry.get("python"), entry.get("plugin")
     if framework == "TF":
         return settings.get("tf_python"), settings.get("tf_plugin")
     if framework == "PyTorch":
@@ -143,7 +148,7 @@ def _wait_resources(device, home, settings, task_id):
 
 def _detect_versions(settings):
     versions = {}
-    tf_python = settings.get("tf_python")
+    tf_python, _ = _python_for("TF", settings)
     if tf_python and Path(tf_python).is_file():
         try:
             completed = subprocess.run(
@@ -155,7 +160,7 @@ def _detect_versions(settings):
                 versions["tensorflow"] = matches[-1]
         except Exception:
             pass
-    inductor_python = settings.get("inductor_python")
+    inductor_python, _ = _python_for("PyTorch", settings)
     if inductor_python and Path(inductor_python).is_file():
         try:
             code = ("import json; from autofusex.execution.environment import collect_versions, backend_versions; "
@@ -203,6 +208,67 @@ def _materialize(bundle, work):
     return work
 
 
+def _lspci_chip():
+    try:
+        completed = subprocess.run(["lspci"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=10)
+        line = next((line for line in completed.stdout.splitlines() if "Processing accelerators" in line), "")
+        match = re.search(r"Device\s+([0-9a-fA-F]+)", line)
+        if match:
+            return "d" + match.group(1).lower()
+        line = next((line for line in completed.stdout.splitlines() if "Huawei" in line and "Device" in line), "")
+        match = re.search(r"Device\s+([0-9a-fA-F]+)", line)
+        return "d" + match.group(1).lower() if match else None
+    except Exception:
+        return None
+
+
+def _prepare_testdev_workspace(cwd, settings):
+    cann_home = Path(settings.get("cann_home") or os.environ.get("CANN_HOME") or "/usr/local/Ascend")
+    ini = cwd / "config" / "xfusion_fmk.ini"
+    if ini.is_file():
+        text = ini.read_text(encoding="utf-8", errors="replace")
+        text = re.sub(r"^run_path\s*=.*$", f"run_path = {cann_home}/cann/", text, flags=re.M)
+        if os.uname().machine == "aarch64":
+            text = text.replace("x86_64-linux", "aarch64-linux")
+        cann_opp = cann_home / "cann" / "opp"
+        if (cann_opp / "built-in").is_dir() or (cann_home / "opp" / "built-in").is_dir():
+            text = text.replace("op_impl/built-in", "built-in/op_impl").replace("fusion_pass/built_in", "built-in/fusion_pass")
+        if (cann_opp / "op_impl" / "built-in").is_dir() or (cann_home / "opp" / "op_impl" / "built-in").is_dir():
+            text = text.replace("built-in/op_impl", "op_impl/built-in").replace("built-in/fusion_pass", "fusion_pass/built_in")
+        if (cann_opp / "built-in" / "fusion_pass" / "config" / "fusion_config.json").is_file() or (cann_home / "opp" / "built-in" / "fusion_pass" / "config" / "fusion_config.json").is_file():
+            text = re.sub(r"^opp_fusion_path\s*=.*$", "opp_fusion_path = opp/built-in/fusion_pass/config", text, flags=re.M)
+        ini.write_text(text, encoding="utf-8")
+    mapping = {
+        "d801": "Cloud_910_env.ini", "d802": "Milan_910B_env.ini", "d803": "Milan_910C_env.ini",
+        "d806": "Milan_910D1_env.ini", "d100": "mini_310_env.ini", "d101": "Milan_310B_env.ini",
+        "d500": "DC_310P.ini",
+    }
+    chip = _lspci_chip()
+    chip_ini = mapping.get(chip) if chip else None
+    if chip_ini and not (cwd / "config" / chip_ini).is_file():
+        chip_ini = None
+    if settings.get("chip_env_ini"):
+        candidate = cwd / "config" / settings["chip_env_ini"]
+        if candidate.is_file():
+            chip_ini = settings["chip_env_ini"]
+    soc_version = settings.get("soc_version")
+    if chip in ("d802", "d803"):
+        config_py = cwd / "libs" / "autofuse_gen" / "test_config.py"
+        if config_py.is_file():
+            text = config_py.read_text(encoding="utf-8", errors="replace")
+            text = re.sub(r'^COMPARE_MODE\s*=.*$', 'COMPARE_MODE = "ub_compare"', text, flags=re.M)
+            config_py.write_text(text, encoding="utf-8")
+    xacl = cwd / "libs" / "service" / "offline_infer" / "xaclfk"
+    if xacl.is_dir():
+        for path in [xacl, *xacl.rglob("*")]:
+            try:
+                if path.is_file():
+                    os.chmod(path, path.stat().st_mode | 0o111)
+            except OSError:
+                pass
+    return chip_ini, soc_version
+
+
 def _execute(api, home, task, settings, client_config, device):
     task_id = task["task_id"]
     framework = task["framework"]
@@ -226,21 +292,25 @@ def _execute(api, home, task, settings, client_config, device):
             env["PYTHONPATH"] = plugin_dir + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     if task.get("suite") == "AutoFuse":
         env["AUTOFUSE_FLAGS"] = "--enable_autofuse=true;--autofuse_enable_pass=reduce,concat,slice,transpose,gather,split"
-    runner = cwd / "xfusion_fmk.sh"
-    if runner.is_file():
-        text = runner.read_text(encoding="utf-8")
-        marker = 'print_log "Set env :[ASCEND_PROCESS_LOG_PATH]: ${slog_path}"'
-        if marker in text and "AFX_TESTDEV_PYTHON" not in text:
-            injection = """
-  if [ -n "${AFX_TESTDEV_PYTHON:-}" ]; then
-    timeout 1800 "${AFX_TESTDEV_PYTHON}" xfusion_fmk.py "${iter_name}" "${feature_name}" "${case_name}" "${device_id}" 2>&1 | tee log/"${case_name}.log"
-    return
-  fi"""
-            runner.write_text(text.replace(marker, marker + injection, 1), encoding="utf-8")
-    env["AFX_TESTDEV_PYTHON"] = python
-    argv = ["bash", "xfusion_fmk.sh", task["case_name"], device]
-    if settings.get("cann_home"):
-        env["CANN_HOME"] = settings["cann_home"]
+    chip_ini, soc_version = _prepare_testdev_workspace(cwd, settings)
+    env["CANN_HOME"] = settings.get("cann_home") or env.get("CANN_HOME") or "/usr/local/Ascend"
+    if soc_version:
+        env["SOC_VERSION"] = soc_version
+    cann_home = env["CANN_HOME"]
+    commands = [
+        "set -e",
+        f"export CANN_HOME={shlex.quote(cann_home)}",
+        'if [ -f "$CANN_HOME/cann/bin/setenv.bash" ]; then source "$CANN_HOME/cann/bin/setenv.bash" >/dev/null 2>&1 || true; '
+        'elif [ -f "$CANN_HOME/cann/bin/set_env.sh" ]; then source "$CANN_HOME/cann/bin/set_env.sh" >/dev/null 2>&1 || true; fi',
+    ]
+    if chip_ini:
+        commands.append(f"source {shlex.quote(str(cwd / 'config' / chip_ini))}")
+    if soc_version:
+        commands.append(f"export SOC_VERSION={shlex.quote(soc_version)}")
+    commands.append("mkdir -p log")
+    commands.append("exec " + " ".join(shlex.quote(str(part)) for part in [
+        python, "xfusion_fmk.py", task["iter_name"], task["feature_name"], task["case_name"], device]))
+    argv = ["bash", "-c", "; ".join(commands)]
     log_path = work / "run.log"
     try:
         with log_path.open("wb") as output:
