@@ -202,7 +202,8 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
                 raise HTTPError(400, 'invalid', 'invalid Content-Length')
             path = request.url.path
             limit = (16 * 1024 * 1024 if path in {'/api/retest-plans', '/api/retests', '/api/regression/pins'} else MAX_UPLOAD_BODY if path in {'/api/client/batch','/api/client/executions','/api/source-cases','/api/baize/imports'} or path.startswith('/api/source-jobs/') else
-                     MAX_HEARTBEAT_BODY if path == '/api/client/heartbeat' else MAX_BODY)
+                     MAX_HEARTBEAT_BODY if path == '/api/client/heartbeat' else
+                     256 * 1024 if path.startswith('/api/testdev/tasks/') and path.endswith('/complete') else MAX_BODY)
             if length is not None and int(length) > limit:
                 raise HTTPError(413, 'too_large', f'body exceeds {limit} bytes')
             raw = bytearray()

@@ -214,10 +214,14 @@ def _lspci_chip():
         line = next((line for line in completed.stdout.splitlines() if "Processing accelerators" in line), "")
         match = re.search(r"Device\s+([0-9a-fA-F]+)", line)
         if match:
-            return "d" + match.group(1).lower()
+            value = match.group(1).lower()
+            return value if value.startswith("d") else "d" + value
         line = next((line for line in completed.stdout.splitlines() if "Huawei" in line and "Device" in line), "")
         match = re.search(r"Device\s+([0-9a-fA-F]+)", line)
-        return "d" + match.group(1).lower() if match else None
+        if not match:
+            return None
+        value = match.group(1).lower()
+        return value if value.startswith("d") else "d" + value
     except Exception:
         return None
 
