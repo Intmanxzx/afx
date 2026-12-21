@@ -693,3 +693,4 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .login input, .login textarea { width: 100%; box-sizing: border-box; }
 .login-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
 .login-head h2 { margin: 0; }
+.login-actions .primary { margin-left: auto; }
