@@ -293,7 +293,7 @@ PAGES.testdev = async (root, params) => {
 
     view.append(
       el("div", { class: "section-head td-head" },
-        el("div", {}, el("h2", {}, "用例执行"), el("p", { class: "muted" }, "test-dev 用例支持同步、编辑、重置与批跑；页面修改会生成新版本并记录操作人和修改内容。")),
+        el("div", {}, el("h2", {}, "用例执行")),
         syncBtn),
       el("div", { class: "panel td-toolbar-panel" },
         el("div", { class: "td-filter-row" }, filterDetails, importBtn, resetAllBtn),
