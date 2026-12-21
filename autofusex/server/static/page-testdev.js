@@ -1,6 +1,6 @@
 "use strict";
-// 用例执行：参考 baize-workbench.html 的用例执行台，支持 Baize 用例同步、按 import 识别框架、
-// 未知框架人工选择、导入以及按框架创建执行任务。
+// 用例执行：参考 baize-workbench.html 的用例执行台，支持 test-dev 同步、按 import 识别框架、
+// 未知框架人工选择、编辑/重置/导入、操作记录以及按框架创建执行任务。
 import { el, api, time, fmt, errorBox } from "./core.js";
 import { PAGES, go } from "./router.js";
 import { isAdmin } from "./auth.js";
@@ -109,6 +109,7 @@ PAGES.testdev = async (root, params) => {
     filterValue.classList.toggle("placeholder", !state.q && !state.framework);
 
     const importBtn = el("button", { class: "mini-btn", type: "button", onclick: openImport }, "导入用例");
+    const resetAllBtn = !isAdmin() ? null : el("button", { class: "primary", type: "button", onclick: () => resetCases([], true) }, "重置全部用例");
     const runBtn = el("button", { class: "primary", type: "button", onclick: openRunDialog }, "批跑选中");
     const runAllBtn = el("button", { class: "primary", type: "button", onclick: openRunAllDialog }, "全量批跑");
 
@@ -148,12 +149,22 @@ PAGES.testdev = async (root, params) => {
         } else {
           frameworkCell = frameworkChip(c.framework);
         }
-        const sourceLabel = c.source_type === "imported" ? "导入" : "Baize";
+        const sourceLabel = c.source_type === "imported" ? "导入" : "test-dev";
+        const baselineChip = c.baseline_status === "same" ? el("span", { class: "chip ok", title: "内容与代码仓当前基线一致" }, "与代码仓一致")
+          : c.baseline_status === "modified" ? el("span", { class: "chip warn", title: "内容已被修改，可点击重置恢复基线" }, "已修改")
+          : c.baseline_status === "pending" ? el("span", { class: "chip gray" }, "待识别")
+          : el("span", { class: "chip warn" }, "导入");
+        const actions = el("div", { class: "td-row-actions" },
+          el("button", { class: "mini-btn primary", type: "button", onclick: () => openEdit(c) }, "编辑"),
+          c.source_type === "imported" ? null : el("button", { class: "mini-btn", type: "button", onclick: () => resetCases([c.case_id], false) }, "重置"),
+        );
         return el("tr", {},
           el("td", {}, checkbox),
           el("td", { title: c.path }, el("strong", { title: c.path }, c.case_name)),
           el("td", {}, frameworkCell),
-          el("td", {}, el("span", { class: "chip " + (c.source_type === "imported" ? "warn" : "") }, sourceLabel)),
+          el("td", {}, el("span", { class: "chip " + (c.source_type === "imported" ? "warn" : "") }, sourceLabel), ` v${c.revision} `, baselineChip),
+          el("td", {}, actions),
+          el("td", {}, el("button", { class: "mini-btn", type: "button", onclick: () => openHistory(c) }, "操作记录")),
         );
       });
       const allSelected = pageData.cases.length > 0 && pageData.cases.every(c => state.selected.has(c.case_id));
@@ -173,8 +184,8 @@ PAGES.testdev = async (root, params) => {
       sizeSelect.addEventListener("change", () => { state.limit = Number(sizeSelect.value); state.page = 1; loadCases(); });
       tableBox.replaceChildren(
         el("div", { class: "table-wrap" }, el("table", { class: "grid td-table" },
-          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例", "框架", "来源"].map(t => el("th", {}, t))])),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "4", class: "empty" }, "暂无用例，请先同步 Baize 或导入用例。"))]))),
+          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例", "框架", "来源 / 版本", "操作", "操作记录"].map(t => el("th", {}, t))])),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无用例，请先同步 test-dev 或导入用例。"))]))),
         el("div", { class: "toolbar td-pager" },
           el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
           el("span", { class: "td-spacer" }),
@@ -194,6 +205,46 @@ PAGES.testdev = async (root, params) => {
         redrawCases();
       } catch (err) { tableBox.replaceChildren(errorBox(err)); }
     }
+    async function openEdit(c) {
+      let source;
+      try { source = (await api(`/api/testdev/cases/${c.case_id}`)).source; }
+      catch (err) { error.replaceChildren(errorBox(err)); return; }
+      const textarea = el("textarea", { id: "td-edit-source", spellcheck: "false", autocomplete: "off", autocapitalize: "off", autocorrect: "off", wrap: "off" });
+      textarea.value = source;
+      let editor = null;
+      const body = el("div", {}, el("p", { class: "muted small" }, `${c.case_name} · v${c.revision} · 仅支持修改 Python 源码`), el("label", {}, "Python 源码", textarea));
+      const dlg = dialog("编辑用例", body, async () => {
+        if (editor) editor.save();
+        const value = textarea.value;
+        if (value === source) throw new Error("用例内容未变化。");
+        await api(`/api/testdev/cases/${c.case_id}/edit`, { method: "POST", body: { source: value } });
+        notice.textContent = `已保存 ${c.case_name}，框架按最新源码重新识别。`;
+        await loadCases();
+      }, "保存版本");
+      dlg.addEventListener("close", () => { if (editor) { editor.toTextArea(); editor = null; } });
+      if (typeof CodeMirror !== "undefined") {
+        editor = CodeMirror.fromTextArea(textarea, { mode: "python", lineNumbers: true, indentUnit: 4, tabSize: 4, lineWrapping: false });
+        editor.setSize(null, 340);
+      }
+    }
+    async function openHistory(c) {
+      let data;
+      try { data = await api(`/api/testdev/cases/${c.case_id}/history`); }
+      catch (err) { error.replaceChildren(errorBox(err)); return; }
+      const rows = data.history.map(h => el("tr", {},
+        el("td", { class: "small" }, time(h.at)),
+        el("td", {}, h.actor),
+        el("td", {}, h.action),
+        el("td", {}, el("details", {}, el("summary", {}, "查看修改内容"),
+          el("strong", {}, "修改前"), el("pre", {}, h.before || "—"), el("strong", {}, "修改后"), el("pre", {}, h.after || "—"))),
+      ));
+      dialog("用例操作记录", el("div", {},
+        el("p", {}, el("strong", {}, c.case_name), ` · 当前 v${c.revision}`),
+        el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+          el("thead", {}, el("tr", {}, ["操作时间", "操作人", "操作类型", "修改内容"].map(t => el("th", {}, t)))),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "4", class: "empty" }, "暂无操作记录"))]))),
+      ), async () => {}, "关闭");
+    }
     function openImport() {
       const file = el("input", { type: "file", accept: ".py", required: "" });
       const body = el("div", {}, el("label", {}, "选择 Python 文件", file),
@@ -207,6 +258,15 @@ PAGES.testdev = async (root, params) => {
         notice.textContent = `已导入 ${f.name}`;
         await loadCases();
       }, "导入");
+    }
+    function resetCases(caseIds, all) {
+      const count = all ? "全部基线用例" : `${caseIds.length} 条用例`;
+      dialog("重置用例", el("p", {}, `将重置 ${count}；导入用例会被跳过。历史版本和操作记录保留。`), async () => {
+        const result = await api("/api/testdev/reset", { method: "POST", body: all ? { all: true } : { case_ids: caseIds } });
+        notice.textContent = `已重置 ${result.applied} 条，跳过 ${result.skipped} 条导入用例。`;
+        state.selected.clear();
+        await loadCases();
+      }, "确认重置");
     }
     function environmentField() {
       const box = el("fieldset", { class: "td-env-field" }, el("legend", {}, "执行环境（可多选，至少选择一个）"));
@@ -231,7 +291,7 @@ PAGES.testdev = async (root, params) => {
       if (!caseIds.length) { error.replaceChildren(el("span", { class: "dialog-error" }, "请先勾选要执行的用例")); return; }
       const frameworks = {};
       for (const id of caseIds) if (state.choices.get(id)) frameworks[String(id)] = state.choices.get(id);
-      const label = el("input", { value: `baize_批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
+      const label = el("input", { value: `testdev_批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
       let dlg;
       dlg = dialog("提交批跑", el("div", {},
         el("p", {}, `${caseIds.length} 条用例；提交时冻结用例版本与框架。`),
@@ -248,8 +308,8 @@ PAGES.testdev = async (root, params) => {
     }
 
     function openRunAllDialog() {
-      const scope = [state.q ? `关键词：${state.q}` : "", state.framework ? `框架：${state.framework}` : ""].filter(Boolean).join("，") || "全部 Baize 用例";
-      const label = el("input", { value: `baize_全量批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
+      const scope = [state.q ? `关键词：${state.q}` : "", state.framework ? `框架：${state.framework}` : ""].filter(Boolean).join("，") || "全部 test-dev 用例";
+      const label = el("input", { value: `testdev_全量批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
       let dlg;
       dlg = dialog("全量批跑", el("div", {},
         el("p", {}, `将按当前筛选条件提交：${scope}`),
@@ -269,7 +329,7 @@ PAGES.testdev = async (root, params) => {
 
     view.append(
       el("div", { class: "section-head td-head" },
-        el("div", {}, el("h2", {}, "Baize 用例")),
+        el("div", {}, el("h2", {}, "test-dev 用例")),
         el("div", { class: "td-head-actions" }, ...[syncBtn, resetAllBtn, runAllBtn, runBtn].filter(Boolean))),
       el("div", { class: "panel td-toolbar-panel" },
         el("div", { class: "td-filter-row" }, filterDetails, importBtn),
