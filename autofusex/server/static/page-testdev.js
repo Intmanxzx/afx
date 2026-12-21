@@ -83,7 +83,7 @@ PAGES.testdev = async (root, params) => {
         pollClassifyStatus();
       } catch (err) { error.replaceChildren(errorBox(err)); }
       finally { syncBtn.disabled = false; }
-    } }, "同步 test-dev");
+    } }, "同步代码仓最新用例");
 
     const searchInput = el("input", { value: state.q, placeholder: "搜索用例编号或文件名", "aria-label": "搜索用例" });
     searchInput.addEventListener("keydown", e => { if (e.key === "Enter") { state.q = searchInput.value.trim(); state.page = 1; applyFilter(); loadCases(); } });
