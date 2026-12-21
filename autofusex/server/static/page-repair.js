@@ -135,6 +135,7 @@ PAGES.repair = async (root, params) => {
   const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "问题处理视图" });
   const status = el("div", { class: "muted small", role: "status" });
   const tableBox = el("div");
+  let batchBtn;
   let pageData = { issues: [], total: 0, page: 1 };
   let caseData = [];
 
@@ -215,6 +216,7 @@ PAGES.repair = async (root, params) => {
       }
       redraw();
     });
+    if (batchBtn) batchBtn.textContent = state.selectedIssues.size ? `批量复测（${state.selectedIssues.size}）` : "批量复测";
     tableBox.replaceChildren(
       el("div", { class: "table-wrap" }, el("table", { class: "grid" },
         el("thead", {}, el("tr", {}, [
@@ -250,7 +252,7 @@ PAGES.repair = async (root, params) => {
     el("div", { class: "section-head td-head" },
       el("div", {}, el("h2", {}, "问题处理")),
       el("div", { class: "td-head-actions" },
-        el("button", { class: "primary", type: "button", onclick: batchRetest }, state.selectedIssues.size ? `批量复测（${state.selectedIssues.size}）` : "批量复测"),
+        batchBtn = el("button", { class: "primary", type: "button", onclick: batchRetest }, "批量复测"),
         isAdmin() ? el("button", { class: "primary", type: "button", onclick: openFullRegressionFlow }, "全量回归") : null)),
     el("div", { class: "panel td-toolbar-panel" }, tabs, status, tableBox),
   );
