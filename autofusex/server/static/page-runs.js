@@ -224,10 +224,6 @@ PAGES.runs = async (root, params) => {
       const tasks = detail.tasks;
       const totalTasks = detail.task_total;
       const totalPages = Math.max(1, Math.ceil(totalTasks / 100));
-      const cards = el("div", { class: "grid" }, ...[
-        ["执行数量", detail.task_total], ["已完成", detail.completed], ["成功数量", detail.passed],
-        ["失败数量", detail.failed], ["待执行", detail.pending],
-      ].map(([label, value]) => el("div", { class: "card" }, el("small", {}, label), el("br"), el("strong", {}, value))));
       const rows = tasks.map(task => el("tr", {},
         el("td", { title: task.case_path }, el("strong", { class: "mono small" }, task.case_path.split("/").pop()), el("div", { class: "muted small" }, task.source_commit.slice(0, 12))),
         el("td", {}, frameworkChip(task.framework)),
@@ -242,7 +238,6 @@ PAGES.runs = async (root, params) => {
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "bar" }, el("button", { type: "button", onclick: () => { state.detailRun = null; draw(); } }, "← 返回批跑记录")),
         el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
-        cards,
         envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
           environmentStatsTable(envStats)) : null,
         el("h3", { class: "section-label" }, "逐用例执行记录"),
