@@ -614,6 +614,47 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         from autofusex.server import baize_imports
         return _success(baize_imports.listing(store, principal, after=after, limit=limit, q=q, state=state, page=page, sort=sort, user=user, op=op, dtype=dtype, category=category))
 
+    @route('/api/testdev/sync', 'POST')
+    def testdev_sync(body: m.TestdevSync, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.sync(store, principal, **data(body)))
+
+    @route('/api/testdev/cases')
+    def testdev_cases(framework: QueryValue = None, q: QueryText = None, page: int = Query(default=1, ge=1),
+                      limit: int = Query(default=100, ge=1, le=500), principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.list_cases(store, framework=framework, q=q or '', page=page, limit=limit))
+
+    @route('/api/testdev/cases/{case_id}/framework', 'POST')
+    def testdev_set_framework(case_id: int, body: m.TestdevFramework, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.set_framework(store, principal, case_id, body.framework))
+
+    @route('/api/testdev/runs', 'POST')
+    def testdev_create_run(body: m.TestdevRun, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.create_run(store, principal, **data(body)))
+
+    @route('/api/testdev/runs')
+    def testdev_list_runs(limit: int = Query(default=50, ge=1, le=200), principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.list_runs(store, limit=limit))
+
+    @route('/api/testdev/runs/{run_id}')
+    def testdev_get_run(run_id: int, principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.get_run(store, run_id))
+
+    @route('/api/testdev/tasks/claim', 'POST')
+    def testdev_claim_tasks(body: m.TestdevClaim, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.claim_tasks(store, principal, **data(body)))
+
+    @route('/api/testdev/tasks/{task_id}/complete', 'POST')
+    def testdev_complete_task(task_id: int, body: m.TestdevComplete, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.complete_task(store, principal, task_id, **data(body)))
+
     @route('/api/source-cases', 'POST')
     def source_case(body: m.SourceBundle, principal=Depends(writer)):
         from autofusex.server import source_jobs

@@ -1226,6 +1226,48 @@ CREATE INDEX retest_ready_lane ON retest_tasks(requested_by,batch,npu_arch,requi
  WHERE issue_id='' AND status='pending';
 """))
 
+CORE.append((68, """
+CREATE TABLE testdev_cases(
+  case_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  path TEXT NOT NULL UNIQUE,
+  suite TEXT NOT NULL,
+  iter_name TEXT NOT NULL,
+  feature_name TEXT NOT NULL,
+  case_name TEXT NOT NULL,
+  source_commit TEXT NOT NULL,
+  content_sha256 TEXT NOT NULL,
+  framework TEXT NOT NULL CHECK(framework IN ('TF','PyTorch','UNKNOWN')),
+  evidence TEXT NOT NULL,
+  classified_by TEXT NOT NULL DEFAULT 'auto',
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX testdev_cases_framework ON testdev_cases(framework);
+CREATE TABLE testdev_runs(
+  run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE TABLE testdev_tasks(
+  task_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL REFERENCES testdev_runs(run_id) ON DELETE CASCADE,
+  case_id INTEGER NOT NULL REFERENCES testdev_cases(case_id),
+  case_path TEXT NOT NULL,
+  source_commit TEXT NOT NULL,
+  framework TEXT NOT NULL CHECK(framework IN ('TF','PyTorch')),
+  status TEXT NOT NULL DEFAULT 'pending',
+  claimed_by TEXT,
+  lease_expires_at INTEGER,
+  result TEXT,
+  log TEXT,
+  created_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE INDEX testdev_tasks_pending ON testdev_tasks(status, task_id);
+CREATE INDEX testdev_tasks_run ON testdev_tasks(run_id, task_id);
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

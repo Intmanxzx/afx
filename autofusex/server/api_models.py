@@ -348,6 +348,32 @@ class BaizeSource(Payload):
     data: str = Field(max_length=700000)
 
 
+class TestdevSync(Payload):
+    repo: Optional[str] = Field(default=None, max_length=1024)
+    ref: str = Field(default='master', min_length=1, max_length=128)
+    suite: str = Field(default='AutoFuse', max_length=128)
+    limit: int = Field(default=500, ge=0, le=100000)
+
+
+class TestdevFramework(Payload):
+    framework: str = Field(min_length=1, max_length=32)
+
+
+class TestdevRun(Payload):
+    case_ids: list[int] = Field(min_length=1, max_length=500)
+    frameworks: Optional[dict[str, str]] = None
+
+
+class TestdevClaim(Payload):
+    machine_id: str = Field(min_length=1, max_length=128)
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+class TestdevComplete(Payload):
+    result: str = Field(default='pass', max_length=200)
+    log: str = Field(default='', max_length=100000)
+
+
 class SourceJob(RequestKey):
     spec: dict[str, Any]
 
