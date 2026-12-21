@@ -1,5 +1,5 @@
 "use strict";
-// 用例执行：参考 baize-workbench.html 的用例执行台，支持 test-dev 同步、按 import 识别框架、
+// 用例执行：参考 baize-workbench.html 的用例执行台，支持 Baize 用例同步、按 import 识别框架、
 // 未知框架人工选择、编辑/重置/导入、操作记录以及按框架创建执行任务。
 import { el, api, time, fmt, errorBox } from "./core.js";
 import { PAGES, go } from "./router.js";
@@ -149,7 +149,7 @@ PAGES.testdev = async (root, params) => {
         } else {
           frameworkCell = frameworkChip(c.framework);
         }
-        const sourceLabel = c.source_type === "imported" ? "导入" : "test-dev";
+        const sourceLabel = c.source_type === "imported" ? "导入" : "Baize";
         const baselineChip = c.baseline_status === "same" ? el("span", { class: "chip ok", title: "内容与代码仓当前基线一致" }, "与代码仓一致")
           : c.baseline_status === "modified" ? el("span", { class: "chip warn", title: "内容已被修改，可点击重置恢复基线" }, "已修改")
           : c.baseline_status === "pending" ? el("span", { class: "chip gray" }, "待识别")
@@ -185,7 +185,7 @@ PAGES.testdev = async (root, params) => {
       tableBox.replaceChildren(
         el("div", { class: "table-wrap" }, el("table", { class: "grid td-table" },
           el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例", "框架", "来源 / 版本", "操作", "操作记录"].map(t => el("th", {}, t))])),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无用例，请先同步 test-dev 或导入用例。"))]))),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无用例，请先同步 Baize 或导入用例。"))]))),
         el("div", { class: "toolbar td-pager" },
           el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
           el("span", { class: "td-spacer" }),
@@ -291,7 +291,7 @@ PAGES.testdev = async (root, params) => {
       if (!caseIds.length) { error.replaceChildren(el("span", { class: "dialog-error" }, "请先勾选要执行的用例")); return; }
       const frameworks = {};
       for (const id of caseIds) if (state.choices.get(id)) frameworks[String(id)] = state.choices.get(id);
-      const label = el("input", { value: `testdev_批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
+      const label = el("input", { value: `baize_批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
       let dlg;
       dlg = dialog("提交批跑", el("div", {},
         el("p", {}, `${caseIds.length} 条用例；提交时冻结用例版本与框架。`),
@@ -308,8 +308,8 @@ PAGES.testdev = async (root, params) => {
     }
 
     function openRunAllDialog() {
-      const scope = [state.q ? `关键词：${state.q}` : "", state.framework ? `框架：${state.framework}` : ""].filter(Boolean).join("，") || "全部 test-dev 用例";
-      const label = el("input", { value: `testdev_全量批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
+      const scope = [state.q ? `关键词：${state.q}` : "", state.framework ? `框架：${state.framework}` : ""].filter(Boolean).join("，") || "全部 Baize 用例";
+      const label = el("input", { value: `baize_全量批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
       let dlg;
       dlg = dialog("全量批跑", el("div", {},
         el("p", {}, `将按当前筛选条件提交：${scope}`),
@@ -329,7 +329,7 @@ PAGES.testdev = async (root, params) => {
 
     view.append(
       el("div", { class: "section-head td-head" },
-        el("div", {}, el("h2", {}, "test-dev 用例")),
+        el("div", {}, el("h2", {}, "Baize 用例")),
         el("div", { class: "td-head-actions" }, ...[syncBtn, resetAllBtn, runAllBtn, runBtn].filter(Boolean))),
       el("div", { class: "panel td-toolbar-panel" },
         el("div", { class: "td-filter-row" }, filterDetails, importBtn),
