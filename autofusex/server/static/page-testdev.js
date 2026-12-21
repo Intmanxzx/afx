@@ -176,7 +176,7 @@ PAGES.testdev = async (root, params) => {
         );
         return el("tr", {},
           el("td", {}, checkbox),
-          el("td", {}, el("strong", {}, c.case_name), el("br"), el("small", { class: "muted mono" }, c.path)),
+          el("td", { title: c.path }, el("strong", { title: c.path }, c.case_name)),
           el("td", {}, frameworkCell),
           el("td", {}, el("span", { class: "chip " + (c.source_type === "imported" ? "warn" : "") }, sourceLabel), ` v${c.revision} `, baselineChip),
           el("td", {}, actions),
