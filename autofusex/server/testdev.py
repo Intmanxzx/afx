@@ -819,10 +819,14 @@ def task_bundle(store, task_id):
     return {"commit": commit, "suite": suite, "files": files}
 
 
-def claim_tasks(store, principal, *, machine_id, limit=10):
+def claim_tasks(store, principal, *, machine_id, limit=10, versions=None):
     principal.require_write()
     if not isinstance(machine_id, str) or not machine_id:
         raise IssueError("invalid", "machine_id is required", 400)
+    if versions is not None and (not isinstance(versions, dict) or len(versions) > 32
+            or not all(isinstance(k, str) and len(k) <= 64 and (v is None or isinstance(v, str) and len(v) <= 256)
+                       for k, v in versions.items())):
+        raise IssueError("invalid", "versions must map component to version string", 400)
     limit = max(1, min(int(limit), 50))
     stamp = now_ms()
     with store.write() as conn:
@@ -837,13 +841,21 @@ def claim_tasks(store, principal, *, machine_id, limit=10):
             "SELECT npu_arch, afx_version, backend_versions FROM clients WHERE machine_id=? ORDER BY client_id DESC LIMIT 1",
             (machine_id,),
         ).fetchone()
+        merged_versions = {}
+        if client and client["backend_versions"]:
+            try:
+                merged_versions.update(json.loads(client["backend_versions"]))
+            except (TypeError, ValueError):
+                pass
+        if versions:
+            merged_versions.update({k: v for k, v in versions.items() if v is not None})
         tasks = []
         for row in rows:
             conn.execute(
                 "UPDATE testdev_tasks SET status='claimed', claimed_by=?, lease_expires_at=?, "
                 "env_versions=?, env_afx_version=?, env_npu_arch=? WHERE task_id=?",
                 (machine_id, stamp + 3600_000,
-                 json.dumps(client["backend_versions"]) if client and client["backend_versions"] else None,
+                 json.dumps(merged_versions) if merged_versions else None,
                  client["afx_version"] if client else None,
                  client["npu_arch"] if client else None,
                  row["task_id"]),

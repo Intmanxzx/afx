@@ -398,6 +398,7 @@ class TestdevImport(Payload):
 class TestdevClaim(Payload):
     machine_id: str = Field(min_length=1, max_length=128)
     limit: int = Field(default=10, ge=1, le=50)
+    versions: Optional[dict[str, Optional[str]]] = None
 
 
 class TestdevComplete(Payload):

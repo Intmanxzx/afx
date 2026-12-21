@@ -4,6 +4,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -53,6 +54,23 @@ def _device(client_config, settings):
         value = devices[0] if devices else "npu:0"
     value = str(value)
     return value[4:] if value.startswith("npu:") else value
+
+
+def _detect_versions(settings):
+    versions = {}
+    tf_python = settings.get("tf_python")
+    if tf_python and Path(tf_python).is_file():
+        try:
+            completed = subprocess.run(
+                [tf_python, "-c", "import tensorflow as tf; print(tf.__version__)"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=60,
+            )
+            matches = re.findall(r"\d+\.\d+\.\d+[^\s]*", completed.stdout or "")
+            if matches:
+                versions["tensorflow"] = matches[-1]
+        except Exception:
+            pass
+    return versions
 
 
 def _materialize(bundle, work):
@@ -143,10 +161,11 @@ def run(home):
         store = Store(home)
         machine_id = store.get("machine_id") or socket.gethostname()
         settings = _settings(home)
-        _log(f"started machine_id={machine_id} endpoint={client_config['endpoint']}")
+        versions = _detect_versions(settings)
+        _log(f"started machine_id={machine_id} endpoint={client_config['endpoint']} versions={versions}")
         while True:
             try:
-                result = api.call("POST", "/api/testdev/tasks/claim", {"machine_id": machine_id, "limit": 1})
+                result = api.call("POST", "/api/testdev/tasks/claim", {"machine_id": machine_id, "limit": 1, "versions": versions})
                 tasks = result.get("tasks") or []
             except Exception as error:
                 _log(f"claim failed: {type(error).__name__}: {error}")
