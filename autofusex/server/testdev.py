@@ -611,17 +611,48 @@ def _run_npu_arches(conn, run_id, environments):
 
 def _environment_stats(conn, run_id, environments):
     rows = conn.execute(
-        "SELECT claimed_by AS environment, COUNT(DISTINCT case_id) AS case_count, COUNT(*) AS execution_count "
+        "SELECT claimed_by AS environment, COUNT(DISTINCT case_id) AS case_count, COUNT(*) AS execution_count, "
+        "COALESCE(SUM(CASE WHEN status='done' AND result='pass' THEN 1 ELSE 0 END),0) AS success_count, "
+        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' THEN 1 ELSE 0 END),0) AS fail_count "
         "FROM testdev_tasks WHERE run_id=? AND claimed_by IS NOT NULL AND claimed_by<>'' GROUP BY claimed_by",
         (run_id,),
     ).fetchall()
-    by_env = {row["environment"]: row for row in rows}
+    by_env = {row["environment"]: dict(row) for row in rows}
     names = list(environments or []) + [key for key in by_env if key not in (environments or [])]
-    return [
-        {"environment": name, "case_count": by_env[name]["case_count"] if name in by_env else 0,
-         "execution_count": by_env[name]["execution_count"] if name in by_env else 0}
-        for name in dict.fromkeys(names)
-    ]
+    result = []
+    for name in dict.fromkeys(names):
+        stats = by_env.get(name) or {"case_count": 0, "execution_count": 0, "success_count": 0, "fail_count": 0}
+        snapshot = conn.execute(
+            "SELECT env_versions, env_afx_version, env_npu_arch FROM testdev_tasks "
+            "WHERE run_id=? AND claimed_by=? AND (env_versions IS NOT NULL OR env_afx_version IS NOT NULL OR env_npu_arch IS NOT NULL) "
+            "ORDER BY task_id DESC LIMIT 1", (run_id, name)).fetchone()
+        client = conn.execute(
+            "SELECT display_name, hostname, npu_arch, afx_version, backend_versions FROM clients "
+            "WHERE machine_id=? ORDER BY client_id DESC LIMIT 1", (name,)).fetchone()
+        versions = {}
+        raw_versions = snapshot["env_versions"] if snapshot and snapshot["env_versions"] else (client["backend_versions"] if client else None)
+        if raw_versions:
+            try:
+                versions = json.loads(raw_versions)
+            except ValueError:
+                versions = {}
+        afx_version = (snapshot["env_afx_version"] if snapshot and snapshot["env_afx_version"] else None) or (client["afx_version"] if client else None)
+        npu_arch = (snapshot["env_npu_arch"] if snapshot and snapshot["env_npu_arch"] else None) or (client["npu_arch"] if client else None)
+        result.append({
+            "environment": name,
+            "display_name": (client["display_name"] or client["hostname"]) if client else name,
+            "npu_arch": npu_arch,
+            "afx_version": afx_version,
+            "backend_versions": versions,
+            "case_count": stats["case_count"],
+            "execution_count": stats["execution_count"],
+            "success_count": stats["success_count"],
+            "fail_count": stats["fail_count"],
+            "function_fail_count": stats["fail_count"],
+            "accuracy_fail_count": 0,
+            "performance_fail_count": 0,
+        })
+    return result
 
 
 def get_run(store, run_id, *, page=1, limit=200, principal=None):
@@ -762,11 +793,20 @@ def claim_tasks(store, principal, *, machine_id, limit=10):
             "EXISTS (SELECT 1 FROM json_each(r.environments) WHERE value=?)) ORDER BY t.task_id LIMIT ?",
             (machine_id, limit),
         ).fetchall()
+        client = conn.execute(
+            "SELECT npu_arch, afx_version, backend_versions FROM clients WHERE machine_id=? ORDER BY client_id DESC LIMIT 1",
+            (machine_id,),
+        ).fetchone()
         tasks = []
         for row in rows:
             conn.execute(
-                "UPDATE testdev_tasks SET status='claimed', claimed_by=?, lease_expires_at=? WHERE task_id=?",
-                (machine_id, stamp + 3600_000, row["task_id"]),
+                "UPDATE testdev_tasks SET status='claimed', claimed_by=?, lease_expires_at=?, "
+                "env_versions=?, env_afx_version=?, env_npu_arch=? WHERE task_id=?",
+                (machine_id, stamp + 3600_000,
+                 json.dumps(client["backend_versions"]) if client and client["backend_versions"] else None,
+                 client["afx_version"] if client else None,
+                 client["npu_arch"] if client else None,
+                 row["task_id"]),
             )
             conn.execute("UPDATE testdev_runs SET status='running' WHERE run_id=? AND status='pending'", (row["run_id"],))
             task = dict(row)

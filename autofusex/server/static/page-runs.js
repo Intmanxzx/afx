@@ -18,6 +18,32 @@ function downloadText(name, text) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function environmentStatsTable(stats) {
+  const rows = (stats || []).map(item => {
+    const versions = item.backend_versions || {};
+    const af = versions.autofuse || versions.af || "未上报";
+    const tf = versions.tensorflow || versions.tf || "未上报";
+    const torchNpu = versions["torch-npu"] || versions.torch_npu || "未上报";
+    return el("tr", {},
+      el("td", {}, el("strong", {}, item.display_name || item.environment),
+        el("div", { class: "muted small mono" }, item.environment),
+        el("div", { class: "muted small" }, `AFX ${item.afx_version || "未上报"}`)),
+      el("td", {}, archLabel(item.npu_arch)),
+      el("td", { class: "small" }, af),
+      el("td", { class: "small" }, tf),
+      el("td", { class: "small" }, torchNpu),
+      el("td", {}, fmt(item.case_count || 0)),
+      el("td", {}, fmt(item.execution_count || 0)),
+      el("td", {}, fmt(item.success_count || 0)),
+      el("td", {}, fmt(item.function_fail_count || 0)),
+      el("td", {}, fmt(item.performance_fail_count || 0)),
+      el("td", {}, fmt(item.accuracy_fail_count || 0)));
+  });
+  return el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+    el("thead", {}, el("tr", {}, ["执行环境", "架构", "AF版本", "TF版本", "Torch_npu版本", "执行用例数", "执行数量", "成功", "功能失败", "性能失败", "精度失败"].map(t => el("th", {}, t)))),
+    el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "11", class: "empty" }, "暂无环境执行记录"))])));
+}
+
 PAGES.runs = async (root, params) => {
   const state = {
     sub: params.get("sub") === "cases" ? "cases" : "batch",
@@ -129,19 +155,11 @@ PAGES.runs = async (root, params) => {
     return client?.display_name || client?.hostname || machineId;
   }
 
-  function openEnvDetail(run, clients) {
-    const stats = run.environment_stats || [];
-    const rows = stats.map(item => el("tr", {},
-      el("td", {}, envLabel(item.environment, clients), el("div", { class: "muted small mono" }, item.environment)),
-      el("td", {}, fmt(item.case_count)),
-      el("td", {}, fmt(item.execution_count)),
-    ));
+  function openEnvDetail(run) {
     openDrawer(
       el("h2", {}, "执行环境详情"),
       el("p", { class: "muted" }, `批次：${run.label || `批次 ${run.run_id}`}`),
-      el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-        el("thead", {}, el("tr", {}, ["执行环境", "执行用例数", "执行数量"].map(t => el("th", {}, t)))),
-        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "3", class: "empty" }, "暂无环境执行记录"))]))),
+      environmentStatsTable(run.environment_stats),
     );
   }
 
@@ -179,7 +197,7 @@ PAGES.runs = async (root, params) => {
           el("td", {},
             el("button", { class: "run-link", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; draw(); } }, run.label || `批次 ${run.run_id}`)),
           el("td", {},
-            envs.length ? el("button", { class: "mini-btn", type: "button", onclick: () => openEnvDetail(run, clients) }, "查看详情") : "—"),
+            envs.length ? el("button", { class: "mini-btn", type: "button", onclick: () => openEnvDetail(run) }, "查看详情") : "—"),
           el("td", {}, (run.npu_arches || []).length ? run.npu_arches.map(archLabel).join("、") : "—"),
           el("td", {}, fmt(run.task_total)),
           el("td", {}, fmt((run.passed || 0) + (run.failed || 0))),
@@ -226,12 +244,7 @@ PAGES.runs = async (root, params) => {
         el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
         cards,
         envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
-          el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-            el("thead", {}, el("tr", {}, ["执行环境", "执行用例数", "执行数量"].map(t => el("th", {}, t)))),
-            el("tbody", {}, envStats.map(item => el("tr", {},
-              el("td", { class: "mono small" }, item.environment),
-              el("td", {}, fmt(item.case_count)),
-              el("td", {}, fmt(item.execution_count)))))))) : null,
+          environmentStatsTable(envStats)) : null,
         el("h3", { class: "section-label" }, "逐用例执行记录"),
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, ["用例 / 快照", "框架", "批跑状态", "结果", "执行机器", "操作"].map(t => el("th", {}, t)))),

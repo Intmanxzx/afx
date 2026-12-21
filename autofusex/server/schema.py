@@ -1358,6 +1358,13 @@ CREATE TABLE retest_batch_clients(
 """))
 
 
+CORE.append((72, """
+ALTER TABLE testdev_tasks ADD COLUMN env_versions TEXT;
+ALTER TABLE testdev_tasks ADD COLUMN env_afx_version TEXT;
+ALTER TABLE testdev_tasks ADD COLUMN env_npu_arch TEXT;
+"""))
+
+
 def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
     """Apply pending migrations for one attached schema ('main', 'content', 'stats')."""
     conn.execute(f"CREATE TABLE IF NOT EXISTS {schema}.schema_migrations("
