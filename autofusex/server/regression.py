@@ -14,6 +14,7 @@ from autofusex.server import db as read_db
 
 import hashlib
 import random
+import time
 
 from autofusex.server.issues import _setting
 
@@ -314,7 +315,7 @@ def full_regression(store, principal, body):
     conn = store.reader()
     marks = ','.join('?' for _ in client_ids)
     clients = read_db.fetch_all(conn, 'regression.full_clients',
-        f'SELECT client_id,user_id,npu_arch FROM clients WHERE deleted_at IS NULL AND client_id IN ({marks})', client_ids)
+        f'SELECT client_id,user_id,npu_arch,machine_id FROM clients WHERE deleted_at IS NULL AND client_id IN ({marks})', client_ids)
     if len({c['client_id'] for c in clients}) != len(set(client_ids)):
         raise IssueError('not_found', 'unknown client in selection', 404)
     cases = full_cases(store)
@@ -335,9 +336,28 @@ def full_regression(store, principal, body):
         active_users = [principal.user_id]
     arches = {c['npu_arch'] for c in clients if c['npu_arch']}
     arch = next(iter(arches)) if len(arches) == 1 else None
-    plan = retest_plans.prepare(store, principal, {'cases': cases})
+    import re
+    model_ids, other_cases = [], []
+    for key in cases:
+        match = re.fullmatch(r'M:testdev:(\d+)', key or '')
+        if match:
+            model_ids.append(int(match.group(1)))
+        else:
+            other_cases.append(key)
     request_key = body.get('request_key') or 'full-regression'
-    result = retests.create_manual(store, principal, {
-        'request_key': request_key, 'plan_id': plan['plan_id'], 'backends': backends,
-        'user_ids': active_users, 'npu_arch': arch, 'update_latest_result': False})
-    return dict(result, cases=plan['count'], backends=backends, user_ids=active_users, npu_arch=arch)
+    testdev_result = None
+    if model_ids:
+        from autofusex.server import testdev
+        testdev_result = testdev.create_run(store, principal, case_ids=list(dict.fromkeys(model_ids)),
+            environments=[c['machine_id'] for c in clients],
+            label=f'baize_全量回归_{time.strftime("%Y-%m-%d")}')
+    if other_cases:
+        plan = retest_plans.prepare(store, principal, {'cases': other_cases})
+        result = retests.create_manual(store, principal, {
+            'request_key': request_key, 'plan_id': plan['plan_id'], 'backends': backends,
+            'user_ids': active_users, 'npu_arch': arch, 'update_latest_result': False})
+    else:
+        result = {'batch': None, 'cases': 0, 'tasks': 0, 'skipped_without_arch': 0, 'skipped_no_coverage': 0}
+    return dict(result, cases=len(cases), tasks=(result.get('tasks') or 0) + ((testdev_result or {}).get('task_count') or 0),
+                testdev_run_id=(testdev_result or {}).get('run', {}).get('run_id'),
+                backends=backends, user_ids=active_users, npu_arch=arch)

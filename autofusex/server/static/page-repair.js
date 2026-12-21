@@ -91,7 +91,9 @@ function openFullRegressionFlow() {
         body.replaceChildren(
           el("p", {}, `已将 ${names} 替换为最新版本的包${version ? `（${version}）` : ""}，并提交用例复测。`),
           el("p", { class: "muted small" }, `回归用例 ${fmt(result.cases)} 个，首批复测任务 ${fmt(result.tasks)} 个。`),
-          el("div", { class: "toolbar" }, el("button", { class: "primary", type: "button", onclick: () => { closeDrawer(); go("discovery", { sub: "retests" }); } }, "查看复测记录")));
+          el("div", { class: "toolbar" },
+            result.testdev_run_id ? el("button", { class: "primary", type: "button", onclick: () => { closeDrawer(); go("runs", { run: result.testdev_run_id }); } }, "查看批跑记录") : null,
+            el("button", { class: "primary", type: "button", onclick: () => { closeDrawer(); go("discovery", { sub: "retests" }); } }, "查看复测记录")));
       } catch (err) {
         status.textContent = "";
         error.replaceChildren(errorBox(err));
