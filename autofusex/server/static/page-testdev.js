@@ -121,10 +121,6 @@ PAGES.testdev = async (root, params) => {
     filterValue.textContent = filterSummary();
     filterValue.classList.toggle("placeholder", !state.q && !state.framework);
 
-    const selectAllBtn = el("button", { class: "mini-btn", type: "button", onclick: () => {
-      for (const c of (listBox._cases || [])) state.selected.add(c.case_id);
-      redrawCases();
-    } }, "全选可见");
     const importBtn = el("button", { class: "mini-btn", type: "button", onclick: openImport }, "导入用例");
     const resetSelectedBtn = el("button", { class: "mini-btn", type: "button", onclick: () => resetCases([...state.selected], false) }, "重置选中");
     const resetAllBtn = el("button", { class: "mini-btn", type: "button", onclick: () => resetCases([], true) }, "重置全部基线");
@@ -183,13 +179,24 @@ PAGES.testdev = async (root, params) => {
           el("td", {}, actions),
         );
       });
+      const allSelected = pageData.cases.length > 0 && pageData.cases.every(c => state.selected.has(c.case_id));
+      const someSelected = pageData.cases.some(c => state.selected.has(c.case_id));
+      const selectAllBox = el("input", { type: "checkbox", "aria-label": "全选当前页", title: "全选 / 取消全选当前页" });
+      selectAllBox.checked = allSelected;
+      selectAllBox.indeterminate = someSelected && !allSelected;
+      selectAllBox.addEventListener("change", e => {
+        for (const c of pageData.cases) {
+          if (e.target.checked) state.selected.add(c.case_id); else state.selected.delete(c.case_id);
+        }
+        redrawCases();
+      });
       const totalPages = Math.max(1, Math.ceil(pageData.total / state.limit));
       const sizeSelect = el("select", { "aria-label": "每页条数" }, ...[20, 50, 100, 200].map(n => el("option", { value: String(n) }, `每页 ${n} 条`)));
       sizeSelect.value = String(state.limit);
       sizeSelect.addEventListener("change", () => { state.limit = Number(sizeSelect.value); state.page = 1; loadCases(); });
       tableBox.replaceChildren(
         el("div", { class: "table-wrap" }, el("table", { class: "grid td-table" },
-          el("thead", {}, el("tr", {}, ["选中", "用例", "框架", "来源 / 版本", "操作记录", "操作"].map(t => el("th", {}, t)))),
+          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例", "框架", "来源 / 版本", "操作记录", "操作"].map(t => el("th", {}, t))])),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无用例，请先同步 test-dev 或导入用例。"))]))),
         el("div", { class: "toolbar td-pager" },
           el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
@@ -297,7 +304,7 @@ PAGES.testdev = async (root, params) => {
         syncBtn),
       el("div", { class: "panel td-toolbar-panel" },
         el("div", { class: "td-filter-row" }, filterDetails, importBtn, resetAllBtn),
-        el("div", { class: "td-action-row" }, selectAllBtn, resetSelectedBtn, selectedInfo, el("span", { class: "td-spacer" }), runBtn),
+        el("div", { class: "td-action-row" }, resetSelectedBtn, selectedInfo, el("span", { class: "td-spacer" }), runBtn),
         el("div", { class: "td-status" }, notice, error), listBox),
     );
     async function pollClassifyStatus() {
