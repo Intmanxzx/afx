@@ -126,9 +126,21 @@ def heartbeat(store: Store, principal: Principal, body: dict) -> dict:
         client_id = upsert_client(conn, principal.user_id, {
             "machine_id": machine_id, "client_home": body.get("client_home"), "hostname": body.get("hostname"), "npu_arch": body.get("npu_arch"),
             "afx_version": body.get("afx_version")})
+        existing_versions_row = read_db.fetch_one(conn, 'ops.heartbeat.versions', 'SELECT backend_versions FROM clients WHERE client_id=?', (client_id,))
+        merged_versions = {}
+        if existing_versions_row and existing_versions_row['backend_versions']:
+            try:
+                loaded = json.loads(existing_versions_row['backend_versions'])
+                if isinstance(loaded, dict):
+                    merged_versions.update(loaded)
+            except (TypeError, ValueError):
+                pass
+        for key, value in versions.items():
+            if value is not None:
+                merged_versions[key] = value
         conn.execute("UPDATE clients SET backend_versions=COALESCE(?, backend_versions), last_heartbeat_at=?, "
                      "busy=?, pending_uploads=?, deleted_at=NULL WHERE client_id=?",
-                     (json.dumps(versions, sort_keys=True) if versions else None, now, int(bool(body.get("busy"))),
+                     (json.dumps(merged_versions, sort_keys=True) if merged_versions else None, now, int(bool(body.get("busy"))),
                       pending, client_id))
         if "devices" in body:
             conn.execute("UPDATE clients SET devices=? WHERE client_id=?",
