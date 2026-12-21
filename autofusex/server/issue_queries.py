@@ -41,7 +41,7 @@ def issue_classifications(conn, issue_id):
 
 def list_issues(store, *, dimension=None, backend=None, status=None, q=None, after=None,
                 limit=50, page=None, results=None, selected_backends=None, chips=None,
-                categories=None, treatment=None, scope="all", case_q=None, comparison_scope=None, issue_type=None, membership_status=None, view="full", associations=True):
+                categories=None, treatment=None, scope="all", case_q=None, comparison_scope=None, issue_type=None, membership_status=None, view="full", associations=True, owner=None):
     from autofusex.server import search
     if view not in {"full", "rows", "count"}:
         raise IssueError("invalid", "invalid list view")
@@ -85,6 +85,9 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
         match = match.replace('ic.', 'e.')
     match_args = [*ha, *ca]
     where, args = [], []
+    if owner:
+        where.append("issues.owner_user=?")
+        args.append(owner)
     if issue_type:
         from autofusex.server.issue_assignment import TYPES
         types = issue_type.split(',')

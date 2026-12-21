@@ -903,12 +903,12 @@ def set_treatment(store, principal, issue_id, body):
 
 def list_issues(store, *, dimension=None, backend=None, status=None, q=None, after=None,
                 limit=50, page=None, results=None, selected_backends=None, chips=None,
-                categories=None, treatment=None, scope="all", case_q=None, comparison_scope=None, issue_type=None, membership_status=None, view="full", associations=True):
+                categories=None, treatment=None, scope="all", case_q=None, comparison_scope=None, issue_type=None, membership_status=None, view="full", associations=True, owner=None):
     from autofusex.server import issue_queries
     return issue_queries.list_issues(store, dimension=dimension, backend=backend, status=status,
         q=q, after=after, limit=limit, page=page, results=results, selected_backends=selected_backends,
         chips=chips, categories=categories, treatment=treatment, scope=scope, case_q=case_q,
-        comparison_scope=comparison_scope, issue_type=issue_type, membership_status=membership_status, view=view, associations=associations)
+        comparison_scope=comparison_scope, issue_type=issue_type, membership_status=membership_status, view=view, associations=associations, owner=owner)
 
 
 def detail(conn, issue_id: str, *, repro: bool = False) -> dict:
