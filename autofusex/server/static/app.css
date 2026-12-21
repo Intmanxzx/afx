@@ -682,8 +682,9 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .login-form { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
 .login-form label, .login-field { display: flex; flex-direction: column; gap: 4px; margin: 0; }
 .login-form input, .login-field input { width: 100%; }
-.login-form .login-remember { flex-direction: row !important; align-items: center; gap: 6px !important; margin: 2px 0 0 !important; }
-.login-form .toolbar { margin-bottom: 0; margin-top: 2px; }
+.login-form .login-remember { flex-direction: row !important; align-items: center; gap: 6px !important; margin: 0 4px 0 0 !important; }
+.login-form .toolbar { margin-bottom: 0; margin-top: 2px; gap: 8px; }
+.login-actions { flex-wrap: wrap; }
 .login-token { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
 .login-token summary { cursor: pointer; color: var(--muted); }
 .login-token-body { margin-top: 8px; }

@@ -71,8 +71,9 @@ export function showLogin(message) {
     el("div", { class: "login-form" },
       el("label", {}, el("span", {}, "用户名"), userId),
       el("label", {}, el("span", {}, "密码"), password),
-      el("label", { class: "login-remember" }, remember, " 记住此设备"),
-      el("div", { class: "toolbar" }, el("button", { class: "primary", onclick: passwordLogin }, "登录"),
+      el("div", { class: "toolbar login-actions" },
+        el("label", { class: "login-remember" }, remember, " 记住此设备"),
+        el("button", { class: "primary", onclick: passwordLogin }, "登录"),
         el("button", { onclick: () => go("apply", { q: null }) }, "申请加入"),
         el("button", { onclick: () => render() }, "返回浏览"))),
     passwordMsg, tokenPanel));
