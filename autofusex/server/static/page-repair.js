@@ -65,10 +65,10 @@ PAGES.repair = async (root, params) => {
   root.append(
     el("div", { class: "section-head td-head" }, el("div", {}, el("h2", {}, "问题处理"))),
     el("div", { class: "panel td-toolbar-panel" },
-      tabs,
-      el("div", { class: "td-action-row" },
-        el("label", { class: "muted small" }, "每页 ", select([[20, "20"], [50, "50"], [100, "100"]], state.limit, limit => navigate({ limit, page: 1 })))),
-      status, list.element),
+      status, list.element,
+      el("div", { class: "td-action-row td-bottom-tabs" },
+        tabs,
+        el("label", { class: "muted small" }, "每页 ", select([[20, "20"], [50, "50"], [100, "100"]], state.limit, limit => navigate({ limit, page: 1 }))))),
   );
   renderTabs();
   async function load() {
