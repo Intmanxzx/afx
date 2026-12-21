@@ -56,16 +56,19 @@ PAGES.runs = async (root, params) => {
   };
   const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "执行记录视图" });
   const view = el("div");
+  const resumeBtn = el("button", { class: "primary", type: "button", onclick: resumeSelectedRuns }, "继续复跑");
   const stopBtn = el("button", { class: "primary", type: "button", onclick: stopSelectedRuns }, "停止批跑");
   const retestBtn = el("button", { class: "primary", type: "button", onclick: openBatchRetest }, "批量复测");
-  const tabsRow = el("div", { class: "td-tabs-row" }, tabs, stopBtn, retestBtn);
+  const tabsRow = el("div", { class: "td-tabs-row" }, tabs, resumeBtn, stopBtn, retestBtn);
   root.append(tabsRow, view);
 
   function updateRetestBtn() {
     retestBtn.textContent = state.selectedRuns.size ? `批量复测（${state.selectedRuns.size}）` : "批量复测";
     stopBtn.textContent = state.selectedRuns.size ? `停止批跑（${state.selectedRuns.size}）` : "停止批跑";
+    resumeBtn.textContent = state.selectedRuns.size ? `继续复跑（${state.selectedRuns.size}）` : "继续复跑";
     retestBtn.hidden = state.sub !== "batch";
     stopBtn.hidden = state.sub !== "batch";
+    resumeBtn.hidden = state.sub !== "batch";
   }
 
   function renderTabs() {
@@ -206,6 +209,29 @@ PAGES.runs = async (root, params) => {
     if (failed) alert(`有 ${failed} 条批跑停止失败`);
   }
 
+  async function resumeRun(runId, reload = () => loadBatchList()) {
+    try {
+      const result = await api(`/api/testdev/runs/${runId}/resume`, { method: "POST", body: { request_key: rkey() } });
+      if (state.detailRun === runId) draw();
+      else reload();
+      return result;
+    } catch (err) { alert(err.message); return null; }
+  }
+
+  async function resumeSelectedRuns() {
+    if (!state.selectedRuns.size) { alert("请先勾选要继续复跑的批跑记录"); return; }
+    let failed = 0;
+    for (const runId of state.selectedRuns) {
+      try {
+        await api(`/api/testdev/runs/${runId}/resume`, { method: "POST", body: { request_key: rkey() } });
+      } catch (err) { failed += 1; }
+    }
+    state.selectedRuns.clear();
+    renderToolbar();
+    await loadBatchList();
+    if (failed) alert(`有 ${failed} 条批跑无法继续复跑（可能没有已停止的用例）`);
+  }
+
   async function loadBatchList() {
     view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
     try {
@@ -289,7 +315,8 @@ PAGES.runs = async (root, params) => {
       const envStats = detail.run.environment_stats || [];
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "bar" }, el("button", { type: "button", onclick: () => { state.detailRun = null; draw(); } }, "← 返回批跑记录"),
-          ["pending", "running"].includes(detail.run.status) ? el("button", { class: "primary", type: "button", onclick: () => stopRun(runId) }, "停止批跑") : null),
+          ["pending", "running"].includes(detail.run.status) ? el("button", { class: "primary", type: "button", onclick: () => stopRun(runId) }, "停止批跑") : null,
+          detail.run.status === "cancelled" && (detail.cancelled || 0) > 0 ? el("button", { class: "primary", type: "button", onclick: () => resumeRun(runId) }, "继续复跑") : null),
         el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
         envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
           environmentStatsTable(envStats)) : null,

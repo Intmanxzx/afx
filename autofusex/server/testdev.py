@@ -713,6 +713,24 @@ def stop_run(store, principal, run_id):
     return dict(get_run(store, run_id, page=1, limit=1, principal=principal), cancelled=cancelled)
 
 
+def resume_run(store, principal, run_id):
+    principal.require_write()
+    with store.write() as conn:
+        run = conn.execute("SELECT * FROM testdev_runs WHERE run_id=?", (run_id,)).fetchone()
+        if run is None:
+            raise IssueError("not_found", "test-dev run not found", 404)
+        if principal.role != "admin" and run["created_by"] != principal.user_id:
+            raise IssueError("forbidden", "cannot resume another user's run", 403)
+        count = conn.execute(
+            "UPDATE testdev_tasks SET status='pending', result=NULL, log=NULL, claimed_by=NULL, "
+            "lease_expires_at=NULL, finished_at=NULL, env_versions=NULL, env_afx_version=NULL, env_npu_arch=NULL "
+            "WHERE run_id=? AND status='cancelled'", (run_id,)).rowcount
+        if count == 0:
+            raise IssueError("invalid", "没有可继续的用例", 400)
+        conn.execute("UPDATE testdev_runs SET status='pending', finished_at=NULL WHERE run_id=?", (run_id,))
+    return dict(get_run(store, run_id, page=1, limit=1, principal=principal), resumed=count)
+
+
 def task_status(store, task_id, principal=None):
     conn = store.reader()
     row = conn.execute(

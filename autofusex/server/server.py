@@ -701,6 +701,11 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         from autofusex.server import testdev
         return _success(testdev.stop_run(store, principal, run_id))
 
+    @route('/api/testdev/runs/{run_id}/resume', 'POST')
+    def testdev_resume_run(run_id: int, body: m.RequestKey, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.resume_run(store, principal, run_id))
+
     @route('/api/testdev/tasks/{task_id}/status')
     def testdev_task_status(task_id: int, principal=Depends(identity)):
         from autofusex.server import testdev
