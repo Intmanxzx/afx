@@ -66,7 +66,6 @@ PAGES.testdev = async (root, params) => {
         const result = await api("/api/testdev/sync", { method: "POST", body: { ref: "master", suite: "", limit: 0 } });
         notice.textContent = `已同步 ${result.commit.slice(0, 12)}：枚举 ${fmt(result.total)} 条，入库 ${fmt(result.synced)} 条`;
         await loadCases();
-        pollClassifyStatus();
       } catch (err) { error.replaceChildren(errorBox(err)); }
       finally { syncBtn.disabled = false; }
     } }, "同步最新用例");
@@ -353,19 +352,7 @@ PAGES.testdev = async (root, params) => {
         el("div", { class: "td-filter-row" }, filterDetails, importBtn),
         el("div", { class: "td-status" }, notice, error), listBox),
     );
-    async function pollClassifyStatus() {
-      try {
-        const status = await api("/api/testdev/classify/status");
-        if (status.pending > 0) {
-          notice.textContent = `后台识别中：已识别 ${fmt(status.classified)} / ${fmt(status.total)}，待识别 ${fmt(status.pending)}`;
-          setTimeout(pollClassifyStatus, 2000);
-        } else if (status.total) {
-          notice.textContent = `框架识别完成：已识别 ${fmt(status.classified)} / ${fmt(status.total)}`;
-        }
-      } catch { /* ignore */ }
-    }
     await loadCases();
-    pollClassifyStatus();
   }
 
   await drawCases();
