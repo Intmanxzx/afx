@@ -123,20 +123,16 @@ PAGES.testdev = async (root, params) => {
     filterValue.classList.toggle("placeholder", !state.q && !state.framework);
 
     const importBtn = el("button", { class: "mini-btn", type: "button", onclick: openImport }, "导入用例");
-    const resetSelectedBtn = el("button", { class: "mini-btn", type: "button", onclick: () => resetCases([...state.selected], false) }, "重置选中");
     const resetAllBtn = el("button", { class: "mini-btn", type: "button", onclick: () => resetCases([], true) }, "重置全部基线");
     const runBtn = el("button", { class: "primary", type: "button", onclick: openRunDialog }, "批跑选中");
     const runAllBtn = el("button", { class: "mini-btn", type: "button", onclick: openRunAllDialog }, "全量批跑");
-    const selectedInfo = el("small", { class: "muted td-selected" });
 
     const tableBox = el("div");
     listBox.append(tableBox);
     let pageData = { cases: [], total: 0, page: 1 };
 
     function updateSelected() {
-      selectedInfo.textContent = `已选 ${state.selected.size} 条`;
       runBtn.textContent = state.selected.size ? `批跑选中（${state.selected.size}）` : "批跑选中";
-      resetSelectedBtn.disabled = state.selected.size === 0;
     }
     function redrawCases() {
       listBox._cases = pageData.cases;
@@ -328,7 +324,6 @@ PAGES.testdev = async (root, params) => {
         el("div", { class: "td-head-actions" }, runAllBtn, runBtn)),
       el("div", { class: "panel td-toolbar-panel" },
         el("div", { class: "td-filter-row" }, filterDetails, syncBtn, importBtn, resetAllBtn),
-        el("div", { class: "td-action-row" }, resetSelectedBtn, selectedInfo),
         el("div", { class: "td-status" }, notice, error), listBox),
     );
     async function pollClassifyStatus() {
