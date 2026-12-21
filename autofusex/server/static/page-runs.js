@@ -63,8 +63,9 @@ PAGES.runs = async (root, params) => {
       const rows = data.runs.map(run => {
         const envs = Array.isArray(run.environments) ? run.environments : [];
         return el("tr", {},
-          el("td", {}, el("strong", {}, run.label || `批次 ${run.run_id}`), el("br"),
-            el("button", { class: "run-link", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; draw(); } }, `#${run.run_id} ↗`),
+          el("td", {},
+            el("button", { class: "run-link", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; draw(); } }, run.label || `批次 ${run.run_id}`),
+            el("div", { class: "muted small" }, `#${run.run_id}`),
             envs.length ? el("div", { class: "muted small" }, "环境：" + envs.join("、")) : null),
           el("td", {}, fmt(run.task_total)),
           el("td", {}, fmt(run.passed)),
@@ -128,7 +129,9 @@ PAGES.runs = async (root, params) => {
       const totalPages = Math.max(1, Math.ceil(data.total / 100));
       const rows = data.cases.map(task => el("tr", {},
         el("td", { title: task.case_path }, el("strong", { class: "mono small" }, task.case_path.split("/").pop()), el("div", { class: "muted small" }, task.case_path)),
-        el("td", {}, el("strong", {}, task.run_label || `批次 ${task.run_id}`), el("br"), el("small", { class: "muted" }, `#${task.run_id}`)),
+        el("td", {},
+          el("button", { class: "run-link", type: "button", onclick: () => go("runs", { run: task.run_id }) }, task.run_label || `批次 ${task.run_id}`),
+          el("div", { class: "muted small" }, `#${task.run_id}`)),
         el("td", {}, frameworkChip(task.framework)),
         el("td", {}, el("span", { class: "chip " + (task.status === "done" ? (task.result === "pass" ? "ok" : "warn") : task.status === "claimed" ? "info" : "gray") },
           task.status === "done" ? (task.result === "pass" ? "成功" : "失败") : task.status === "claimed" ? "执行中" : "待执行")),
