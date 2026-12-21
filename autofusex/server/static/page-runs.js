@@ -295,7 +295,7 @@ PAGES.runs = async (root, params) => {
                 el("div", { class: "muted small" }, `最近 ${time(latest)}`),
                 el("button", { class: "mini-btn", type: "button", onclick: () => openRetestRecords(run.run_id) }, "查看"));
             })(),
-        );
+        ));
       });
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
