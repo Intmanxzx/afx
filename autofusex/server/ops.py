@@ -355,6 +355,16 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
             "WHERE received_at>? AND backend<>'cpu' GROUP BY client_id", (now - 86_400_000,), time_window=True):
         uploaded[row["client_id"]] = row["uploads"]
     clients = []
+    reported_versions = {}
+    try:
+        for row in read_db.fetch_all(conn, 'ops.summary.reported_versions',
+                "SELECT machine_id, versions FROM testdev_environment_versions"):
+            try:
+                reported_versions[row["machine_id"]] = json.loads(row["versions"] or "{}")
+            except (TypeError, ValueError):
+                pass
+    except Exception:
+        pass
     for row in read_db.fetch_all(conn, 'ops.summary.3', "SELECT client_id, user_id, machine_id, client_home, display_name, hostname, npu_arch, afx_version, backend_versions, "
             "workload_controls, workload_states, target_afx_version, update_status, target_daemon_state, daemon_request_id, daemon_state, daemon_state_at, last_heartbeat_at, last_seen_at, busy, pending_uploads, runtime, runtime_at, devices, "
             "execution_environment_key, legacy_environment_key "
@@ -366,6 +376,8 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
             item[key] = json.loads(item[key] or '{}')
         item["update_status"] = json.loads(item["update_status"]) if item["update_status"] else {"state":"idle"}
         item["backend_versions"] = json.loads(item["backend_versions"]) if item["backend_versions"] else {}
+        for key, value in (reported_versions.get(item["machine_id"]) or {}).items():
+            item["backend_versions"].setdefault(key, value)
         mine = see_all or (viewer is not None and item["user_id"] == viewer)
         raw_runtime = json.loads(item["runtime"]) if item["runtime"] else []
         item["runtime"] = raw_runtime if mine else []
