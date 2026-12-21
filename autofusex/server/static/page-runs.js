@@ -28,10 +28,10 @@ PAGES.runs = async (root, params) => {
     selectedRuns: new Set(),
   };
   const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "执行记录视图" });
-  const toolbar = el("div", { class: "toolbar td-runs-toolbar" });
   const view = el("div");
   const retestBtn = el("button", { class: "primary", type: "button", onclick: openBatchRetest }, "批量复测");
-  root.append(tabs, toolbar, view);
+  const tabsRow = el("div", { class: "td-tabs-row" }, tabs, retestBtn);
+  root.append(tabsRow, view);
 
   function updateRetestBtn() {
     retestBtn.textContent = state.selectedRuns.size ? `批量复测（${state.selectedRuns.size}）` : "批量复测";
@@ -46,7 +46,6 @@ PAGES.runs = async (root, params) => {
     );
   }
   function renderToolbar() {
-    toolbar.replaceChildren(el("span", { class: "td-spacer" }), retestBtn);
     updateRetestBtn();
   }
 
