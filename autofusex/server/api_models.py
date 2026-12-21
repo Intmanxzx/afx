@@ -167,6 +167,10 @@ class ClientUpdate(RequestKey):
     version: Optional[str] = None
 
 
+class FullRegression(RequestKey):
+    client_ids: list[int] = Field(min_length=1, max_length=200)
+
+
 class ClientControl(RequestKey):
     client_id: int
     state: Literal['running', 'stopped', 'restart']

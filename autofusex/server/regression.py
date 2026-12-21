@@ -291,3 +291,48 @@ def revoke_pin(store, principal, pin_id: int, body: dict):
             raise IssueError("not_found", "pin not found", 404)
         return {"pin_id": pin_id, "revoked": True}
     return idempotent(store, principal, f"pins-revoke:{pin_id}", body.pop("request_key", None), body, action)
+
+
+def full_regression(store, principal, body):
+    """Queue a retest batch for all affected cases of active issues on the selected clients."""
+    principal.require_write()
+    client_ids = body.get('client_ids')
+    if not isinstance(client_ids, list) or not 1 <= len(client_ids) <= 200 \
+            or not all(isinstance(i, int) and not isinstance(i, bool) for i in client_ids):
+        raise IssueError('invalid', 'client_ids must list 1..200 client ids')
+    from autofusex.server import retest_plans, retests
+    conn = store.reader()
+    marks = ','.join('?' for _ in client_ids)
+    clients = read_db.fetch_all(conn, 'regression.full_clients',
+        f'SELECT client_id,user_id,npu_arch FROM clients WHERE deleted_at IS NULL AND client_id IN ({marks})', client_ids)
+    if len({c['client_id'] for c in clients}) != len(set(client_ids)):
+        raise IssueError('not_found', 'unknown client in selection', 404)
+    cases = [r[0] for r in read_db.fetch_all(conn, 'regression.full_cases', """
+        SELECT DISTINCT c.case_key FROM issues i
+        JOIN issue_cases ic ON ic.issue_id=i.issue_id AND ic.role='affected'
+        JOIN cases c ON c.case_id=ic.case_id
+        WHERE i.status NOT IN ('resolved','closed') AND i.duplicate_of IS NULL
+        ORDER BY c.case_key""")]
+    if not cases:
+        raise IssueError('invalid', '当前没有需要回归的问题用例', 400)
+    backends = [r[0] for r in read_db.fetch_all(conn, 'regression.full_backends', """
+        SELECT DISTINCT ic.backend FROM issues i
+        JOIN issue_cases ic ON ic.issue_id=i.issue_id AND ic.role='affected'
+        WHERE i.status NOT IN ('resolved','closed') AND i.duplicate_of IS NULL
+          AND ic.backend IS NOT NULL AND ic.backend<>'cpu'
+        ORDER BY ic.backend LIMIT 4""")]
+    if not backends:
+        backends = ['af-legacy']
+    users = sorted({c['user_id'] for c in clients})
+    active_users = [r[0] for r in read_db.fetch_all(conn, 'regression.full_users',
+        "SELECT user_id FROM users WHERE status='active' AND role IN ('admin','developer') AND user_id IN (" + ','.join('?' for _ in users) + ')', users)] if users else []
+    if not active_users:
+        active_users = [principal.user_id]
+    arches = {c['npu_arch'] for c in clients if c['npu_arch']}
+    arch = next(iter(arches)) if len(arches) == 1 else None
+    plan = retest_plans.prepare(store, principal, {'cases': cases})
+    request_key = body.get('request_key') or 'full-regression'
+    result = retests.create_manual(store, principal, {
+        'request_key': request_key, 'plan_id': plan['plan_id'], 'backends': backends,
+        'user_ids': active_users, 'npu_arch': arch, 'update_latest_result': True})
+    return dict(result, cases=plan['count'], backends=backends, user_ids=active_users, npu_arch=arch)

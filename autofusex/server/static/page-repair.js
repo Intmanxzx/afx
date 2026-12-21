@@ -2,10 +2,10 @@
 // 修复闭环: issue list with a subway-style status track, and the issue detail drawer.
 import { el, api, qs, rkey, time, label, fmt, archLabel, STATUS_LABEL, errorBox } from "./core.js";
 import { select, paginatedList, statusChip } from "./widgets.js";
-import { PAGES, openCase } from "./router.js";
+import { PAGES, go, openCase } from "./router.js";
 import { sourceFilterQuery, DEFAULT_BACKENDS, TREATMENTS, REPAIR_DEFAULT_RESULTS, REPAIR_DEFAULT_STATUSES } from "./result-filter.js";
 import { isAdmin, me } from "./auth.js";
-import { openDrawer } from "./ui.js";
+import { openDrawer, closeDrawer } from "./ui.js";
 import { knowledgeDrawer } from "./page-knowledge.js";
 
 import { reportPanel, assignmentEditor, membershipHistory, operationHistory, retryableMutation, eventHistory, mergeEditor } from "./issue-actions.js";
@@ -40,6 +40,85 @@ function subway(issue) {
   return box;
 }
 const REPAIR_TYPE_LABEL = { function: "功能失败", accuracy: "精度失败", performance: "性能失败" };
+
+function openFullRegressionFlow() {
+  const body = el("div");
+  const error = el("div", { role: "alert" });
+  const status = el("p", { class: "muted small", role: "status" });
+  openDrawer(el("h2", {}, "全量回归"), body, status, error);
+  body.replaceChildren(el("p", { class: "muted" }, "加载执行环境…"));
+  api("/api/ops/summary?scope=all").then(data => {
+    const clients = (data.clients || []).filter(c => c.online);
+    if (!clients.length) { body.replaceChildren(el("div", { class: "muted" }, "暂无在线执行环境，无法进行全量回归。")); return; }
+    const checks = clients.map(c => {
+      const input = el("input", { type: "checkbox", value: String(c.client_id) });
+      return { client: c, input };
+    });
+    const envBox = el("div", {}, checks.map(({ client: c, input }) => el("label", { style: { display: "block", margin: "6px 0" } },
+      input, " ", el("strong", {}, c.display_name || c.machine_id || ("环境 " + c.client_id)),
+      el("span", { class: "muted small" }, ` · ${c.machine_id || "—"} · ${c.npu_arch || "—"} · AFX ${c.afx_version || "—"}`))));
+    const next = el("button", { class: "primary", type: "button" }, "下一步");
+    next.addEventListener("click", () => {
+      error.replaceChildren();
+      const selected = checks.filter(x => x.input.checked).map(x => x.client);
+      if (!selected.length) { error.replaceChildren(el("span", { class: "dialog-error" }, "请至少选择一个回归环境")); return; }
+      showConfirm(selected);
+    });
+    body.replaceChildren(
+      el("p", { class: "muted small" }, "选择用于全量回归的执行环境（可多选）。"),
+      envBox,
+      el("div", { class: "toolbar", style: { marginTop: "12px" } }, next));
+  }).catch(err => body.replaceChildren(errorBox(err)));
+
+  function showConfirm(selected) {
+    error.replaceChildren();
+    const back = el("button", { type: "button" }, "返回");
+    const confirm = el("button", { class: "primary", type: "button" }, "确认替换并回归");
+    back.addEventListener("click", () => openFullRegressionFlow());
+    confirm.addEventListener("click", async () => {
+      confirm.disabled = true; back.disabled = true; error.replaceChildren();
+      const ids = selected.map(c => c.client_id);
+      const names = selected.map(c => c.display_name || c.machine_id || ("环境 " + c.client_id)).join("、");
+      try {
+        status.textContent = "正在将环境替换为最新版本的包…";
+        const update = await api("/api/admin/clients/update", { method: "POST", body: { request_key: rkey(), client_ids: ids } });
+        const version = update.version;
+        await waitForUpdate(ids, version);
+        status.textContent = "环境替换完成，正在提交用例复测…";
+        const result = await api("/api/regression/full", { method: "POST", body: { request_key: rkey(), client_ids: ids } });
+        status.textContent = "";
+        body.replaceChildren(
+          el("p", {}, `已将 ${names} 替换为最新版本的包${version ? `（${version}）` : ""}，并提交用例复测。`),
+          el("p", { class: "muted small" }, `回归用例 ${fmt(result.cases)} 个，首批复测任务 ${fmt(result.tasks)} 个。`),
+          el("div", { class: "toolbar" }, el("button", { class: "primary", type: "button", onclick: () => { closeDrawer(); go("discovery", { sub: "retests" }); } }, "查看复测记录")));
+      } catch (err) {
+        status.textContent = "";
+        error.replaceChildren(errorBox(err));
+        confirm.disabled = false; back.disabled = false;
+      }
+    });
+    body.replaceChildren(
+      el("p", {}, "所选环境将被替换成最新版本的包，替换完成后进行用例复测。"),
+      el("p", { class: "muted small" }, "环境：" + selected.map(c => c.display_name || c.machine_id || ("环境 " + c.client_id)).join("、")),
+      el("div", { class: "toolbar", style: { marginTop: "12px" } }, confirm, back));
+  }
+
+  async function waitForUpdate(ids, version) {
+    const deadline = Date.now() + 300000;
+    while (Date.now() < deadline) {
+      const data = await api("/api/ops/summary?scope=all");
+      const selected = (data.clients || []).filter(c => ids.includes(c.client_id));
+      if (selected.length === ids.length) {
+        const failed = selected.find(c => c.update_status?.state === "failed" || c.update_status?.phase === "stop_timeout" || c.update_status?.phase === "upgrade_timeout");
+        if (failed) throw new Error(`环境 ${failed.display_name || failed.machine_id || failed.client_id} 替换失败`);
+        const done = selected.every(c => !c.target_afx_version && c.update_status?.state !== "running" && c.update_status?.phase !== "upgrading" && (!version || c.afx_version === version));
+        if (done) return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+    throw new Error("环境替换超时，请稍后在执行环境页面查看升级状态");
+  }
+}
 
 PAGES.repair = async (root, params) => {
   const state = {
@@ -127,7 +206,10 @@ PAGES.repair = async (root, params) => {
   }
 
   root.append(
-    el("div", { class: "section-head td-head" }, el("div", {}, el("h2", {}, "问题处理"))),
+    el("div", { class: "section-head td-head" },
+      el("div", {}, el("h2", {}, "问题处理")),
+      el("div", { class: "td-head-actions" },
+        el("button", { class: "primary", type: "button", onclick: openFullRegressionFlow }, "全量回归"))),
     el("div", { class: "panel td-toolbar-panel" }, tabs, status, tableBox),
   );
   renderTabs();
