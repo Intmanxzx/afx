@@ -7,6 +7,7 @@ import { sourceFilterQuery, DEFAULT_BACKENDS, TREATMENTS, REPAIR_DEFAULT_RESULTS
 import { isAdmin, me } from "./auth.js";
 import { openDrawer, closeDrawer } from "./ui.js";
 import { knowledgeDrawer } from "./page-knowledge.js";
+import { retestDrawer } from "./page-discovery.js";
 
 import { reportPanel, assignmentEditor, membershipHistory, operationHistory, retryableMutation, eventHistory, mergeEditor } from "./issue-actions.js";
 
@@ -136,6 +137,16 @@ PAGES.repair = async (root, params) => {
   let pageData = { issues: [], total: 0, page: 1 };
   let caseData = [];
 
+  async function retestIssue(issue) {
+    try {
+      const data = await api(`/api/issues/${issue.issue_id}/cases?role=affected&limit=500`);
+      const keys = (data.cases || []).map(c => c.case_key).filter(Boolean);
+      if (!keys.length) { status.replaceChildren(el("span", { class: "dialog-error" }, "该问题暂无关联用例")); return; }
+      status.textContent = "";
+      retestDrawer(keys, []);
+    } catch (err) { status.replaceChildren(errorBox(err)); }
+  }
+
   function renderTabs() {
     tabs.replaceChildren(
       el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "mine"), onclick: () => { if (state.scope === "mine") return; state.scope = "mine"; state.page = 1; syncUrl(); renderTabs(); load(); } }, "我负责的"),
@@ -152,7 +163,8 @@ PAGES.repair = async (root, params) => {
           (data.total || caseKeys.length) > caseKeys.length ? el("div", { class: "muted small" }, `等 ${fmt(data.total)} 个用例`) : null)
         : el("span", { class: "muted small" }, `${fmt(issue.current_case_count ?? 0)} / ${fmt(issue.case_count)}`));
       return el("tr", {},
-        el("td", {}, el("button", { class: "run-link mono", type: "button", onclick: () => issueDrawer(issue.issue_id) }, issue.issue_id)),
+        el("td", {}, el("button", { class: "run-link mono", type: "button", onclick: () => issueDrawer(issue.issue_id) }, issue.issue_id),
+          " ", el("button", { class: "mini-btn", type: "button", onclick: () => retestIssue(issue) }, "复测")),
         el("td", {}, el("span", { class: "chip warn" }, REPAIR_TYPE_LABEL[issue.dimension] || issue.dimension || "—")),
         el("td", {}, el("strong", {}, issue.title || issue.log_summary || "—"), el("div", { class: "muted small" }, issue.primary_category || "")),
         caseCell,
