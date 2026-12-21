@@ -344,7 +344,7 @@ PAGES.runs = async (root, params) => {
       const data = await api(`/api/testdev/task-records?scope=${state.scope}&page=${state.casePage}&limit=100`);
       const totalPages = Math.max(1, Math.ceil(data.total / 100));
       const rows = data.cases.map(task => el("tr", {},
-        el("td", { title: task.case_path }, el("strong", { class: "mono small" }, task.case_path.split("/").pop()), el("div", { class: "muted small" }, task.case_path)),
+        el("td", { title: task.case_path }, el("strong", { class: "mono small" }, task.case_path.split("/").pop())),
         el("td", {},
           el("button", { class: "run-link", type: "button", onclick: () => go("runs", { run: task.run_id }) }, task.run_label || `批次 ${task.run_id}`),
           ),
