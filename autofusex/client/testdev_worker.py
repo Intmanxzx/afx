@@ -33,6 +33,7 @@ def _settings(home):
     for key, env in (("tf_python", "AFX_TESTDEV_TF_PYTHON"),
                      ("inductor_python", "AFX_TESTDEV_INDUCTOR_PYTHON"),
                      ("tf_plugin", "AFX_TESTDEV_TF_PLUGIN"),
+                     ("cann_home", "AFX_TESTDEV_CANN_HOME"),
                      ("device", "AFX_TESTDEV_DEVICE")):
         if not value.get(key) and os.environ.get(env):
             value[key] = os.environ[env]
@@ -139,13 +140,21 @@ def _execute(api, home, task, settings, client_config):
             env["PYTHONPATH"] = plugin_dir + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     if task.get("suite") == "AutoFuse":
         env["AUTOFUSE_FLAGS"] = "--enable_autofuse=true;--autofuse_enable_pass=reduce,concat,slice,transpose,gather,split"
-    argv = [python, "xfusion_fmk.py", task["iter_name"], task["feature_name"], task["case_name"], _device(client_config, settings)]
+    argv = ["bash", "xfusion_fmk.sh", task["case_name"], _device(client_config, settings)]
+    if settings.get("cann_home"):
+        env["CANN_HOME"] = settings["cann_home"]
     log_path = work / "run.log"
     try:
         with log_path.open("wb") as output:
             completed = subprocess.run(argv, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=1800)
         log = log_path.read_text(encoding="utf-8", errors="replace")[-90000:]
         passed = completed.returncode == 0
+        result_txt = cwd / "result.txt"
+        if result_txt.is_file():
+            for line in result_txt.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.strip().startswith(task["case_name"] + "|"):
+                    passed = line.strip().endswith("|pass")
+                    break
         csv_path = cwd / "result" / task["suite"] / f"{task['feature_name']}_result.csv"
         if csv_path.is_file():
             lines = [line for line in csv_path.read_text(encoding="utf-8", errors="replace").splitlines()

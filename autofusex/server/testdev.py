@@ -803,7 +803,7 @@ def task_bundle(store, task_id):
         shared = _BUNDLE_CACHE.get(key)
     repo = _repo_dir(store)
     if shared is None:
-        base = ["smoke-testing/cann-ge/libs", "smoke-testing/cann-ge/config", "smoke-testing/cann-ge/xfusion_fmk.py"]
+        base = ["smoke-testing/cann-ge/libs", "smoke-testing/cann-ge/config", "smoke-testing/cann-ge/xfusion_fmk.py", "smoke-testing/cann-ge/xfusion_fmk.sh"]
         names = _git(["ls-tree", "-r", "--name-only", commit, "--", *base], cwd=repo).splitlines()
         from concurrent.futures import ThreadPoolExecutor
 
