@@ -670,5 +670,6 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .drawer .table-wrap table.grid { width: max-content; min-width: 100%; }
 .drawer .table-wrap table.grid td { white-space: nowrap; }
 .issue-current-cases .paginated-list > .list-pagination:first-child { display: none; }
-.report-editor textarea { width: 100%; min-height: 360px; resize: vertical; box-sizing: border-box; }
-.report-editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.report-editor { position: relative; }
+.report-editor textarea { width: 100%; min-height: 360px; resize: vertical; box-sizing: border-box; padding-bottom: 46px; }
+.report-editor-actions { position: absolute; right: 10px; bottom: 10px; display: flex; justify-content: flex-end; gap: 8px; }
