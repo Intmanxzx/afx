@@ -1371,6 +1371,12 @@ ALTER TABLE testdev_runs ADD COLUMN source_run_ids TEXT;
 """))
 
 
+CORE.append((74, """
+UPDATE testdev_runs SET run_kind='retest'
+WHERE run_kind='batch' AND (label LIKE 'baize_复测_%' OR label LIKE 'baize_全量回归_%');
+"""))
+
+
 def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
     """Apply pending migrations for one attached schema ('main', 'content', 'stats')."""
     conn.execute(f"CREATE TABLE IF NOT EXISTS {schema}.schema_migrations("
