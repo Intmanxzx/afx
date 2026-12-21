@@ -20,7 +20,7 @@ function downloadText(name, text) {
 
 PAGES.runs = async (root, params) => {
   const state = {
-    sub: params.get("sub") === "cases" ? "cases" : "batch",
+    sub: ["cases", "retests"].includes(params.get("sub")) ? params.get("sub") : "batch",
     scope: "mine",
     detailRun: params.get("run") ? Number(params.get("run")) : null,
     runPage: 1,
@@ -43,6 +43,7 @@ PAGES.runs = async (root, params) => {
       el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "batch"), onclick: () => { state.sub = "batch"; state.detailRun = null; renderTabs(); updateRetestBtn(); draw(); } }, "批跑记录"),
       el("span", { class: "th-help", "data-tooltip": "只显示当前用户的执行记录", "aria-label": "批跑记录说明" }, "?"),
       el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "cases"), onclick: () => { state.sub = "cases"; state.detailRun = null; renderTabs(); updateRetestBtn(); draw(); } }, "用例执行记录"),
+      el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "retests"), onclick: () => { state.sub = "retests"; state.detailRun = null; renderTabs(); updateRetestBtn(); draw(); } }, "复测记录"),
     );
   }
   function renderToolbar() {
@@ -119,8 +120,10 @@ PAGES.runs = async (root, params) => {
     if (state.sub === "batch") {
       if (state.detailRun) drawRunDetail(state.detailRun);
       else loadBatchList();
-    } else {
+    } else if (state.sub === "cases") {
       loadCaseExecutionList();
+    } else {
+      loadRetestList();
     }
   }
 
@@ -240,6 +243,37 @@ PAGES.runs = async (root, params) => {
           el("button", { class: "mini-btn", type: "button", disabled: detail.page <= 1 ? "" : null, onclick: () => { state.runPage = Math.max(1, state.runPage - 1); draw(); } }, "上一页"),
           el("button", { class: "mini-btn", type: "button", disabled: detail.page >= totalPages ? "" : null, onclick: () => { state.runPage += 1; draw(); } }, "下一页")),
       ));
+    } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
+  }
+
+  async function loadRetestList() {
+    view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
+    try {
+      const records = await api("/api/retests?limit=100");
+      const rows = records.map(r => {
+        const isRound = r.kind === "issue";
+        const name = isRound ? `${r.issue_id} · 第 ${r.round_no} 轮` : (r.batch || "—");
+        const kind = isRound ? ({ verify: "验证", regress: "回归" }[r.round_kind] || "验证/回归") : "普通复测";
+        const done = (r.passed || 0) + (r.failed || 0) + (r.unknown || 0) + (r.skipped || 0) + (r.invalid || 0) + (r.cancelled || 0);
+        const pending = r.running ?? Math.max(0, (r.tasks || 0) - done);
+        return el("tr", {},
+          el("td", { class: "small" }, time(r.created_at)),
+          el("td", {}, el("strong", { class: "mono small" }, name)),
+          el("td", {}, kind),
+          el("td", {}, r.cases == null ? "—" : fmt(r.cases)),
+          el("td", {}, fmt(r.tasks || 0)),
+          el("td", {}, fmt(done)),
+          el("td", {}, fmt(r.passed || 0)),
+          el("td", {}, fmt(r.failed || 0)),
+          el("td", {}, fmt(pending)),
+          el("td", {}, el("span", { class: "chip " + (pending > 0 ? "info" : "ok") }, pending > 0 ? "执行中" : "已完成")),
+          el("td", { class: "small" }, (r.participants || []).join("、") || "—"),
+        );
+      });
+      view.replaceChildren(el("div", { class: "panel" },
+        el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+          el("thead", {}, el("tr", {}, ["复测时间", "复测批次 / 问题", "类型", "用例数", "执行数量", "已完成", "成功", "失败", "待执行", "状态", "参与用户"].map(t => el("th", {}, t)))),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "11", class: "empty" }, "暂无复测记录"))])))));
     } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
   }
 
