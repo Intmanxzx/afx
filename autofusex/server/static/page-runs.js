@@ -182,10 +182,12 @@ PAGES.runs = async (root, params) => {
   async function loadBatchList() {
     view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
     try {
-      const [data, clients] = await Promise.all([
+      const [data, clients, retests] = await Promise.all([
         api(`/api/testdev/runs?limit=200&scope=${state.scope}`),
         api("/api/clients").catch(() => []),
+        api("/api/retests?limit=100").catch(() => []),
       ]);
+      const retestLatest = retests.length ? retests[0] : null;
       const selectAllBox = el("input", { type: "checkbox", "aria-label": "全选批跑记录" });
       const syncSelectAll = () => {
         const total = data.runs.length;
@@ -223,7 +225,10 @@ PAGES.runs = async (root, params) => {
           el("td", {}, fmt(run.pending)),
           el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : run.status === "running" ? "info" : "gray") }, `${({ done: "已完成", running: "执行中", pending: "排队中" }[run.status] || run.status)} ${(run.passed || 0) + (run.failed || 0)}/${run.task_total}`)),
           el("td", { class: "small" }, time(run.created_at)),
-          el("td", {}, el("button", { class: "mini-btn", type: "button", onclick: openRetestRecords }, "查看")),
+          el("td", {},
+            retestLatest ? el("div", { class: "small" }, `共 ${fmt(retests.length)} 条`,
+              el("div", { class: "muted small" }, `最近 ${time(retestLatest.created_at)}`),
+              el("button", { class: "mini-btn", type: "button", onclick: openRetestRecords }, "查看")) : "—"),
         );
       });
       view.replaceChildren(el("div", { class: "panel" },
