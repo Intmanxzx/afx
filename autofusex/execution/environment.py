@@ -147,7 +147,8 @@ def collect_versions(home=None):
               'machine': platform.machine(), 'device_name': identity.get('display_name'),
               'user_id': identity.get('user_id'), 'installation_id': config.get('source_id')}
     for package, key in [('torch','torch'),('torch-npu','torch_npu'),
-                         ('triton-ascend','triton'),('autofusex','package_version')]:
+                         ('triton-ascend','triton'),('tensorflow','tensorflow'),
+                         ('autofusex','package_version')]:
         try: result[key] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError: result[key] = None
     # Prefer the graph-autofusion run package's version.info, derived from the
@@ -270,5 +271,6 @@ def backend_versions(environment):
             # client host's timezone setting.
             version += '+' + time.strftime('%Y%m%d%H%M', time.gmtime(mtime + 8 * 3600))
     return {'autofuse': version,
+            'tensorflow': environment.get('tensorflow'),
             'torch-npu': environment.get('torch_npu'),
             'triton-ascend': environment.get('triton')}
