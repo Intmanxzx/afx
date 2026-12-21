@@ -7,6 +7,9 @@ import json
 import os
 import re
 import subprocess
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from autofusex.server.issues import IssueError
@@ -183,6 +186,7 @@ def sync(store, principal, *, repo=DEFAULT_REPO, ref=DEFAULT_REF, suite=DEFAULT_
                     "framework='UNKNOWN', evidence='{}', classified_by='pending', updated_at=excluded.updated_at",
                     (item["path"], item["suite"], item["iter_name"], item["feature_name"], item["case_name"], commit, stamp),
                 )
+    start_background(store)
     return {"commit": commit, "suite": suite, "total": total, "synced": len(paths), "limit": limit}
 
 
@@ -209,28 +213,95 @@ def _batch_sources(repo, rows):
     return values
 
 
+def classify_pending(store, *, limit=None, batch_size=100, workers=32):
+    """Classify pending test-dev cases synchronously in parallel batches."""
+    repo = _repo_dir(store)
+    processed = 0
+    while limit is None or processed < limit:
+        conn = store.reader()
+        rows = conn.execute(
+            "SELECT * FROM testdev_cases WHERE classified_by='pending' ORDER BY case_id LIMIT ?",
+            (batch_size if limit is None else min(batch_size, limit - processed),),
+        ).fetchall()
+        if not rows:
+            break
+
+        def read(row):
+            try:
+                return _git(["show", f"{row['source_commit']}:{row['path']}"], cwd=repo)
+            except Exception as error:
+                return None
+
+        with ThreadPoolExecutor(max_workers=min(workers, len(rows))) as pool:
+            sources = list(pool.map(read, rows))
+        with store.write() as wc:
+            for row, source in zip(rows, sources):
+                if source is None:
+                    framework, evidence = "UNKNOWN", {"reason": "source read failed"}
+                    content_id = None
+                else:
+                    framework, evidence = classify_source(source, row["path"])
+                    content_id = put_content(wc, source.encode("utf-8"))
+                digest = hashlib.sha256((source or "").encode("utf-8")).hexdigest() if source is not None else row["content_sha256"]
+                wc.execute(
+                    "UPDATE testdev_cases SET content_id=COALESCE(?, content_id), base_content_id=COALESCE(?, base_content_id), "
+                    "content_sha256=?, framework=?, evidence=?, classified_by='auto', updated_at=? "
+                    "WHERE case_id=? AND classified_by='pending'",
+                    (content_id, content_id, digest, framework, json.dumps(evidence, ensure_ascii=False), now_ms(), row["case_id"]),
+                )
+                processed += 1
+        if len(rows) < batch_size:
+            break
+    return processed
+
+
+_WORKERS = {}
+_STATUS = {}
+_WORKER_LOCK = threading.Lock()
+
+
+def _worker_loop(store, key):
+    try:
+        while True:
+            processed = classify_pending(store)
+            status = status_info(store)
+            _STATUS[key] = status
+            if not processed or not status["pending"]:
+                break
+    except Exception as error:
+        _STATUS[key] = dict(_STATUS.get(key, {}), running=False, last_error=str(error))
+    finally:
+        with _WORKER_LOCK:
+            _WORKERS.pop(key, None)
+        _STATUS.setdefault(key, {})["running"] = False
+
+
+def status_info(store):
+    conn = store.reader()
+    total = conn.execute("SELECT COUNT(*) FROM testdev_cases WHERE source_type='testdev'").fetchone()[0]
+    pending = conn.execute("SELECT COUNT(*) FROM testdev_cases WHERE classified_by='pending'").fetchone()[0]
+    classified = total - pending
+    with _WORKER_LOCK:
+        running = bool(_WORKERS.get(str(store.dir)))
+    return {"total": total, "classified": classified, "pending": pending, "running": running,
+            "last_error": _STATUS.get(str(store.dir), {}).get("last_error")}
+
+
+def start_background(store):
+    key = str(store.dir)
+    with _WORKER_LOCK:
+        if key in _WORKERS and _WORKERS[key].is_alive():
+            return status_info(store)
+        thread = threading.Thread(target=_worker_loop, args=(store, key), name="testdev-classify", daemon=True)
+        _WORKERS[key] = thread
+        thread.start()
+    return status_info(store)
+
+
 def _ensure_classified(store, rows):
     pending = [r for r in rows if r["classified_by"] == "pending"]
-    if not pending:
-        return
-    repo = _repo_dir(store)
-    from concurrent.futures import ThreadPoolExecutor
-
-    def read(row):
-        return _git(["show", f"{row['source_commit']}:{row['path']}"], cwd=repo)
-
-    with ThreadPoolExecutor(max_workers=min(32, len(pending))) as pool:
-        sources = list(pool.map(read, pending))
-    with store.write() as conn:
-        for row, source in zip(pending, sources):
-            framework, evidence = classify_source(source, row["path"])
-            digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
-            content_id = put_content(conn, source.encode("utf-8"))
-            conn.execute(
-                "UPDATE testdev_cases SET content_id=?, base_content_id=?, content_sha256=?, framework=?, "
-                "evidence=?, classified_by='auto', updated_at=? WHERE case_id=? AND classified_by='pending'",
-                (content_id, content_id, digest, framework, json.dumps(evidence, ensure_ascii=False), now_ms(), row["case_id"]),
-            )
+    if pending:
+        classify_pending(store, limit=len(pending))
 
 
 def _row(row):
@@ -266,12 +337,6 @@ def list_cases(store, *, framework=None, q="", page=1, limit=100):
         "SELECT * FROM testdev_cases" + where + " ORDER BY case_id LIMIT ? OFFSET ?",
         [*args, limit, offset],
     ).fetchall()
-    _ensure_classified(store, rows)
-    if any(r["classified_by"] == "pending" for r in rows):
-        rows = store.reader().execute(
-            "SELECT * FROM testdev_cases" + where + " ORDER BY case_id LIMIT ? OFFSET ?",
-            [*args, limit, offset],
-        ).fetchall()
     return {"total": total, "page": page, "limit": limit, "cases": [_row(r) for r in rows]}
 
 

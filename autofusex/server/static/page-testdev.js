@@ -123,7 +123,9 @@ PAGES.testdev = async (root, params) => {
         } });
         checkbox.checked = state.selected.has(c.case_id);
         let frameworkCell;
-        if (c.framework === "UNKNOWN") {
+        if (c.classified_by === "pending") {
+          frameworkCell = el("span", { class: "chip gray" }, "待识别");
+        } else if (c.framework === "UNKNOWN") {
           const select = el("select", {}, el("option", { value: "" }, "请选择"), el("option", { value: "tf" }, "TF"), el("option", { value: "pytorch" }, "PyTorch"));
           select.value = state.choices.get(c.case_id) || "";
           select.addEventListener("change", () => state.choices.set(c.case_id, select.value));
@@ -273,7 +275,19 @@ PAGES.testdev = async (root, params) => {
           el("label", {}, "框架 ", frameworkSelect), selectAllBtn, importBtn, resetSelectedBtn, resetAllBtn, runBtn, selectedInfo),
         listBox),
     );
+    async function pollClassifyStatus() {
+      try {
+        const status = await api("/api/testdev/classify/status");
+        if (status.pending > 0) {
+          notice.textContent = `后台识别中：已识别 ${fmt(status.classified)} / ${fmt(status.total)}，待识别 ${fmt(status.pending)}`;
+          setTimeout(pollClassifyStatus, 2000);
+        } else if (status.total) {
+          notice.textContent = `框架识别完成：已识别 ${fmt(status.classified)} / ${fmt(status.total)}`;
+        }
+      } catch { /* ignore */ }
+    }
     await loadCases();
+    pollClassifyStatus();
   }
 
   // ---------------- 执行记录 ----------------

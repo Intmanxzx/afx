@@ -619,6 +619,16 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         from autofusex.server import testdev
         return _success(testdev.sync(store, principal, **data(body)))
 
+    @route('/api/testdev/classify/start', 'POST')
+    def testdev_classify_start(principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.start_background(store))
+
+    @route('/api/testdev/classify/status')
+    def testdev_classify_status(principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.status_info(store))
+
     @route('/api/testdev/cases')
     def testdev_cases(framework: QueryValue = None, q: QueryText = None, page: int = Query(default=1, ge=1),
                       limit: int = Query(default=100, ge=1, le=500), principal=Depends(identity)):

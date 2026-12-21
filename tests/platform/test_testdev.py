@@ -1,4 +1,5 @@
 import subprocess
+import time
 
 from fastapi.testclient import TestClient
 
@@ -9,6 +10,17 @@ from autofusex.server.store import Store
 
 def _git(cwd, *args):
     subprocess.run(["git", "-C", str(cwd), *args], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+
+
+def wait_classified(client, headers):
+    for _ in range(200):
+        status = client.get("/api/testdev/classify/status", headers=headers).json()["data"]
+        if status["pending"] == 0:
+            return status
+        time.sleep(0.05)
+    raise AssertionError("classification did not finish")
 
 
 def make_repo(tmp_path):
@@ -49,6 +61,7 @@ def test_sync_classify_manual_framework_and_dispatch(tmp_path):
     headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
     with TestClient(create_app(store)) as client:
         response = client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
         assert response.status_code == 200, response.text
         data = response.json()["data"]
         assert data["synced"] == 3 and data["total"] == 3
@@ -92,6 +105,7 @@ def test_edit_history_reset_and_import(tmp_path):
     headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
     with TestClient(create_app(store)) as client:
         client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
         cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
         tf = next(c for c in cases if c["case_name"] == "tc_af_tf_0001")
         detail = client.get(f"/api/testdev/cases/{tf['case_id']}", headers=headers).json()["data"]
@@ -130,6 +144,7 @@ def test_filter_unknown_framework(tmp_path):
     headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
     with TestClient(create_app(store)) as client:
         client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
         # 先加载第一页完成识别，再筛选未知框架
         assert client.get("/api/testdev/cases?limit=100", headers=headers).status_code == 200
         response = client.get("/api/testdev/cases?framework=UNKNOWN", headers=headers)
