@@ -151,14 +151,6 @@ PAGES.repair = async (root, params) => {
         ? el("div", {}, caseKeys.map(key => el("div", { class: "mono small", title: key }, key.length > 18 ? key.slice(0, 18) + "…" : key)),
           (data.total || caseKeys.length) > caseKeys.length ? el("div", { class: "muted small" }, `等 ${fmt(data.total)} 个用例`) : null)
         : el("span", { class: "muted small" }, `${fmt(issue.current_case_count ?? 0)} / ${fmt(issue.case_count)}`));
-      const claim = issue.status === "open" && !issue.owner_user
-        ? el("button", { class: "mini-btn primary", type: "button", onclick: async () => {
-          try {
-            await api("/api/issues/claim", { method: "POST", body: { request_key: rkey(), agent_id: "web", issue_id: issue.issue_id } });
-            await load();
-          } catch (err) { status.replaceChildren(errorBox(err)); }
-        } }, "认领")
-        : null;
       return el("tr", {},
         el("td", {}, el("button", { class: "run-link mono", type: "button", onclick: () => issueDrawer(issue.issue_id) }, issue.issue_id)),
         el("td", {}, el("span", { class: "chip warn" }, REPAIR_TYPE_LABEL[issue.dimension] || issue.dimension || "—")),
@@ -167,7 +159,6 @@ PAGES.repair = async (root, params) => {
         el("td", {}, issue.owner_user || "待认领"),
         el("td", {}, el("span", { class: "chip " + (issue.status === "open" ? "warn" : issue.status === "closed" || issue.status === "resolved" ? "ok" : "info") }, STATUS_LABEL[issue.status] || issue.status)),
         el("td", { class: "small" }, time(issue.resolved_at)),
-        el("td", {}, el("div", { class: "td-row-actions" }, claim, el("button", { class: "mini-btn", type: "button", onclick: () => issueDrawer(issue.issue_id) }, "查看详情"))),
         el("td", {}, el("span", { class: "chip warn" }, "未验证"), el("div", { class: "muted small" }, "主线包：—"), el("div", { class: "muted small" }, "验证时间：—")),
       );
     });
@@ -178,11 +169,11 @@ PAGES.repair = async (root, params) => {
     tableBox.replaceChildren(
       el("div", { class: "table-wrap" }, el("table", { class: "grid" },
         el("thead", {}, el("tr", {}, [
-          ...[ "问题编号", "问题类型", "问题根因", "失败用例", "当前处理人", "问题状态", "完成时间", "操作"].map(t => el("th", {}, t)),
+          ...[ "问题编号", "问题类型", "问题根因", "失败用例", "当前处理人", "问题状态", "完成时间"].map(t => el("th", {}, t)),
           el("th", { "data-tooltip": "每天会有定时任务拉取最新的主线包，对问题进行回归验证。" },
             "最新主线验证情况", el("span", { class: "th-help", "data-tooltip": "每天会有定时任务拉取最新的主线包，对问题进行回归验证。", "aria-label": "最新主线验证情况说明" }, "?")),
         ])),
-        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无问题"))]))),
+        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "8", class: "empty" }, "暂无问题"))]))),
       el("div", { class: "toolbar td-pager" },
         el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
         el("span", { class: "td-spacer" }),
