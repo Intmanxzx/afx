@@ -213,15 +213,33 @@ export async function retestDrawer(keys, groups, options = {}) {
     const clientIds = selectedEnvs.map(c => c.client_id);
     submitted = true; submitButton.disabled = true;
     try {
-      if (!plan) {
-        const source = options.previousBatch ? {previous_batch:options.previousBatch} : {cases:keys};
-        plan = (await api('/api/retest-plans', {method:'POST', body:source})).plan_id;
+      const modelIds = [];
+      const otherKeys = [];
+      for (const key of keys) {
+        const match = /^M:testdev:(\d+)$/.exec(key || "");
+        if (match) modelIds.push(Number(match[1])); else otherKeys.push(key);
       }
-      const res = await api('/api/retests', {method:'POST', body:{request_key:requestKey, plan_id:plan,
-        ...(options.plan && keys.length ? {exclude:keys} : {}), user_ids:users, client_ids:clientIds, backends:chosen,
-        force:false, update_latest_result:false, repetitions:Number(reps.value) || 1}});
-      out.replaceChildren(el('div', {class:'chip ok'}, '已提交复测批次，首批已生成 ' + res.tasks + ' 个任务'),
-        el('button', {onclick:()=>go('discovery', {sub:'retests'})}, '查看复测记录'));
+      const results = [];
+      if (modelIds.length) {
+        const run = await api('/api/testdev/runs', {method:'POST', body:{
+          case_ids: [...new Set(modelIds)],
+          environments: selectedEnvs.map(c => c.machine_id),
+          label: `baize_复测_${new Date().toISOString().slice(0, 10)}`,
+        }});
+        results.push(el('div', {class:'chip ok'}, `已创建 Baize 复测批次 #${run.run?.run_id ?? ""}，共 ${run.task_total ?? modelIds.length} 个任务`));
+      }
+      if (otherKeys.length) {
+        if (!plan) {
+          const source = options.previousBatch ? {previous_batch:options.previousBatch} : {cases:otherKeys};
+          plan = (await api('/api/retest-plans', {method:'POST', body:source})).plan_id;
+        }
+        const res = await api('/api/retests', {method:'POST', body:{request_key:requestKey, plan_id:plan,
+          ...(options.plan && otherKeys.length ? {exclude:otherKeys} : {}), user_ids:users, client_ids:clientIds, backends:chosen,
+          force:false, update_latest_result:false, repetitions:Number(reps.value) || 1}});
+        results.push(el('div', {class:'chip ok'}, '已提交复测批次，首批已生成 ' + res.tasks + ' 个任务'));
+      }
+      out.replaceChildren(...results,
+        el('div', {class:'toolbar'}, el('button', {onclick:()=>go('runs', {})}, '查看批跑记录'), el('button', {onclick:()=>go('discovery', {sub:'retests'})}, '查看复测记录')));
     } catch (err) { submitted = false; submitButton.disabled = false; out.replaceChildren(errorBox(err)); }
   };
   const submitButton = el("button", { class: "primary", onclick: submit, disabled: !usersReady }, "提交复测");
