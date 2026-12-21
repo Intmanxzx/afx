@@ -46,7 +46,7 @@ $("#logout").addEventListener("click", async () => {
   clearSession();
   render();
 });
-$("#change-password")?.addEventListener("click", () => showChangePassword());
+$("#change-password")?.addEventListener("click", () => { if (!me) return showLogin("请先登录后再修改密码"); showChangePassword(); });
 if (matchMedia("(hover: none)").matches) document.body.classList.add("touch");
 initAutoRefresh();
 let sessionCheck = 0;

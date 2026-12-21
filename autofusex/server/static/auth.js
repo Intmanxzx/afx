@@ -121,7 +121,7 @@ export function showChangePassword() {
 }
 export function updateWho() {
   $("#users-nav")?.classList.toggle("hidden", !isAdmin());
-  $("#change-password")?.classList.toggle("hidden", !me);
+  $("#change-password")?.classList.remove("hidden");
   $("#who").textContent = me ? `${me.user_id} · ${me.role === "admin" ? "管理员" : me.role}` : "";
   $("#logout").textContent = me ? "退出" : "登录";
 }
