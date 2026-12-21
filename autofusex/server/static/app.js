@@ -11,12 +11,10 @@ import { batchSearchQuery } from "./result-filter.js";
 import "./ui.js";
 
 // Side-effect imports: each page module registers itself into router.js's PAGES.
-import "./page-overview.js";
 import "./page-discovery.js";
 import "./page-case.js";
 import "./page-repair.js";
 import "./page-knowledge.js";
-import "./page-profile.js";
 import "./page-ops.js";
 import "./page-full-regression.js";
 import "./page-testdev.js";

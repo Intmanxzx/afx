@@ -27,7 +27,7 @@ function loginError(error) {
 
 function afterLogin() {
   const { page } = route();
-  if (["apply", "application", "login"].includes(page)) go("overview");
+  if (["apply", "application", "login"].includes(page)) go("testdev");
   else render();
 }
 

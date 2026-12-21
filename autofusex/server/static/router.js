@@ -8,7 +8,7 @@ import { closeDrawer, hideActionBar, isMenuOpen } from "./ui.js";
 
 // ---------- routing ----------
 export function route() {
-  const raw = location.hash.replace(/^#/, "") || "overview";
+  const raw = location.hash.replace(/^#/, "") || "testdev";
   const [page, query] = raw.split("?");
   return { page, params: new URLSearchParams(query || "") };
 }
@@ -44,7 +44,7 @@ export async function render() {
   hideActionBar();
   overviewRedraw = null;
   const currentFilter = document.querySelector(".result-filter");
-  const filterable = ["overview", "discovery"].includes(page) && params.get("sub") !== "retests";
+  const filterable = ["discovery"].includes(page) && params.get("sub") !== "retests";
   document.body.classList.toggle("has-result-filter", filterable || page === "models");
   if (!filterable || currentFilter?.filterPage !== page || !currentFilter?.matchesFilter(params, page === "repair")) {
     currentFilter?.remove();
@@ -79,7 +79,7 @@ export async function render() {
     document.body.append(loadingToast);
   }, 200);
   try {
-    await (PAGES[page] || PAGES.overview)(content, params);
+    await (PAGES[page] || PAGES.testdev)(content, params);
     if (visualChange && content.settled) await content.settled;
   } catch (err) {
     if (ticket === renderToken && err.name !== "AbortError" && !(err instanceof ApiError && err.status === 401))
@@ -96,7 +96,7 @@ export async function render() {
   if (ticket === renderToken) {
     if (visualChange) { content.style.cssText = ""; main.replaceChildren(content); }
     overviewRedraw = content.redraw || null;
-    view = { ticket, page: PAGES[page] ? page : "overview", params, content };
+    view = { ticket, page: PAGES[page] ? page : "testdev", params, content };
     lastRefresh = Date.now();
   } else content.remove();
 }
@@ -118,7 +118,7 @@ window.addEventListener("resize", () => {
 // so there is no loading flash and the scroll position is untouched. It backs off whenever the
 // user is busy (tab hidden, drawer open, typing, picking) and keeps the old content on any error.
 const AUTO_REFRESH_MS = 60000;
-const AUTO_REFRESH_PAGES = new Set(["overview", "discovery", "repair", "ops"]);
+const AUTO_REFRESH_PAGES = new Set(["discovery", "repair", "ops"]);
 let view = null, lastRefresh = 0, refreshing = false;
 // manual = the user pressed 刷新: any page, and sections they customised are refreshed too.
 export async function softRefresh(manual = false) {
