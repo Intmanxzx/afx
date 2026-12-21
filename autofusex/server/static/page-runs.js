@@ -2,7 +2,7 @@
 // 执行记录：按 baize-workbench.html 重构批跑记录 / 用例执行记录，默认仅看当前用户。
 import { el, api, time, fmt, errorBox, rkey } from "./core.js";
 import { PAGES, go } from "./router.js";
-import { isAdmin, me } from "./auth.js";
+import { me } from "./auth.js";
 import { openDrawer } from "./ui.js";
 
 const FRAMEWORK_LABEL = { TF: "TF", PyTorch: "PyTorch" };
@@ -48,11 +48,6 @@ PAGES.runs = async (root, params) => {
   function renderToolbar() {
     const scopeText = el("span", { class: "muted small" }, state.scope === "mine" ? `仅显示我的执行记录（${me?.user_id || ""}）` : "显示全部用户的执行记录");
     toolbar.replaceChildren(scopeText);
-    if (isAdmin()) {
-      const checkbox = el("input", { type: "checkbox", onchange: e => { state.scope = e.target.checked ? "all" : "mine"; state.detailRun = null; state.runPage = 1; state.casePage = 1; state.selectedRuns.clear(); renderToolbar(); draw(); } });
-      checkbox.checked = state.scope === "all";
-      toolbar.append(el("label", { class: "td-scope-toggle" }, checkbox, " 查看全部用户"));
-    }
     toolbar.append(el("span", { class: "td-spacer" }), retestBtn);
     updateRetestBtn();
   }
