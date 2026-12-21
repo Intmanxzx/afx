@@ -41,8 +41,16 @@ function subway(issue) {
 }
 const REPAIR_TYPE_LABEL = { function: "功能失败", accuracy: "精度失败", performance: "性能失败" };
 
-PAGES.repair = async (root) => {
-  const state = { scope: "mine", page: 1, limit: 20 };
+PAGES.repair = async (root, params) => {
+  const state = {
+    scope: params.get("scope") === "all" ? "all" : "mine",
+    page: Math.max(1, Number(params.get("page") || 1)),
+    limit: [20, 50, 100, 200].includes(Number(params.get("limit"))) ? Number(params.get("limit")) : 20,
+  };
+  const syncUrl = () => {
+    const query = new URLSearchParams({ scope: state.scope, page: String(state.page), limit: String(state.limit) }).toString();
+    history.replaceState(null, "", "#repair?" + query);
+  };
   const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "问题处理视图" });
   const status = el("div", { class: "muted small", role: "status" });
   const tableBox = el("div");
@@ -51,8 +59,8 @@ PAGES.repair = async (root) => {
 
   function renderTabs() {
     tabs.replaceChildren(
-      el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "mine"), onclick: () => { if (state.scope === "mine") return; state.scope = "mine"; state.page = 1; renderTabs(); load(); } }, "我负责的"),
-      el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "all"), onclick: () => { if (state.scope === "all") return; state.scope = "all"; state.page = 1; renderTabs(); load(); } }, "全部问题"),
+      el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "mine"), onclick: () => { if (state.scope === "mine") return; state.scope = "mine"; state.page = 1; syncUrl(); renderTabs(); load(); } }, "我负责的"),
+      el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "all"), onclick: () => { if (state.scope === "all") return; state.scope = "all"; state.page = 1; syncUrl(); renderTabs(); load(); } }, "全部问题"),
     );
   }
 
@@ -86,7 +94,7 @@ PAGES.repair = async (root) => {
     const totalPages = Math.max(1, Math.ceil(pageData.total / state.limit));
     const sizeSelect = el("select", { "aria-label": "每页条数" }, ...[20, 50, 100, 200].map(n => el("option", { value: String(n) }, `每页 ${n} 条`)));
     sizeSelect.value = String(state.limit);
-    sizeSelect.addEventListener("change", () => { state.limit = Number(sizeSelect.value); state.page = 1; load(); });
+    sizeSelect.addEventListener("change", () => { state.limit = Number(sizeSelect.value); state.page = 1; syncUrl(); load(); });
     tableBox.replaceChildren(
       el("div", { class: "table-wrap" }, el("table", { class: "grid" },
         el("thead", {}, el("tr", {}, ["问题编号", "问题类型", "问题根因", "失败用例", "当前处理人", "问题状态", "完成时间", "操作"].map(t => el("th", {}, t)))),
@@ -95,8 +103,8 @@ PAGES.repair = async (root) => {
         el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
         el("span", { class: "td-spacer" }),
         sizeSelect,
-        el("button", { class: "mini-btn", type: "button", disabled: pageData.page <= 1 ? "" : null, onclick: () => { state.page = Math.max(1, state.page - 1); load(); } }, "上一页"),
-        el("button", { class: "mini-btn", type: "button", disabled: pageData.page >= totalPages ? "" : null, onclick: () => { state.page += 1; load(); } }, "下一页")),
+        el("button", { class: "mini-btn", type: "button", disabled: pageData.page <= 1 ? "" : null, onclick: () => { state.page = Math.max(1, state.page - 1); syncUrl(); load(); } }, "上一页"),
+        el("button", { class: "mini-btn", type: "button", disabled: pageData.page >= totalPages ? "" : null, onclick: () => { state.page += 1; syncUrl(); load(); } }, "下一页")),
     );
   }
 
