@@ -329,7 +329,7 @@ PAGES.testdev = async (root, params) => {
 
     view.append(
       el("div", { class: "section-head td-head" },
-        el("div", {}, el("h2", {}, "用例执行")),
+        el("div", {}, el("h2", {}, "test-dev 用例")),
         el("div", { class: "td-head-actions" }, ...[syncBtn, resetAllBtn, runAllBtn, runBtn].filter(Boolean))),
       el("div", { class: "panel td-toolbar-panel" },
         el("div", { class: "td-filter-row" }, filterDetails, importBtn),
