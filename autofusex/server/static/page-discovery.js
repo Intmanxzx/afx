@@ -259,9 +259,6 @@ export async function retestDrawer(keys, groups, options = {}) {
     });
     envPanel.replaceChildren(el("h3", {}, "复跑环境"),
       el("div", { class: "muted small" }, "所选环境是允许领取的范围，不提前均分任务。范围内环境按后端能力、芯片和优先级领取；回收任务仍只在该范围内重新分配。"),
-      el("div", { class: "toolbar" },
-        el("button", { onclick: () => envChecks.forEach(x => { x.input.checked = true; }) }, "全选"),
-        el("button", { onclick: () => envChecks.forEach(x => { x.input.checked = false; }) }, "清空选择")),
       el("div", { class: "table-wrap" }, el("table", { class: "grid" },
         el("thead", {}, el("tr", {}, ["选择", "环境名称", "AF版本", "TF版本", "Torch_npu版本", "架构", "状态"].map(t => el("th", {}, t)))),
         el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "7", class: "empty" }, "暂无可用环境"))]))));
