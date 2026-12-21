@@ -339,5 +339,5 @@ def full_regression(store, principal, body):
     request_key = body.get('request_key') or 'full-regression'
     result = retests.create_manual(store, principal, {
         'request_key': request_key, 'plan_id': plan['plan_id'], 'backends': backends,
-        'user_ids': active_users, 'npu_arch': arch, 'update_latest_result': True})
+        'user_ids': active_users, 'npu_arch': arch, 'update_latest_result': False})
     return dict(result, cases=plan['count'], backends=backends, user_ids=active_users, npu_arch=arch)
