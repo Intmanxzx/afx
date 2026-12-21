@@ -13,6 +13,7 @@ import { reportPanel, assignmentEditor, membershipHistory, operationHistory, ret
 
 import {issueClassification, accuracyReason, treatmentChip, issueSummary} from "./issue-summary.js";
 import { caseTable, roundTaskStatus, roundTaskDetail } from "./round-tasks.js";
+import { openCaseDrawer } from "./page-case.js";
 
 const STATIONS = [["claimed", "领取"], ["verifying", "验证"], ["regressing", "回归"], ["summarizing", "总结"], ["resolved", "关闭"]];
 let issueDrawerStack = [];
@@ -148,7 +149,7 @@ function openLatestRetestDetail(issue) {
       el("tbody", {}, rows.map(([k, v]) => el("tr", {}, el("th", {}, k), el("td", {}, v)))))),
     el("h3", { class: "section-label" }, "日志摘要"),
     el("pre", { class: "log" }, r.log_summary || "—"),
-    el("div", { class: "toolbar" }, el("button", { class: "primary", type: "button", onclick: () => { closeDrawer(); openCase(r.case_key, r.exec_uuid); } }, "查看用例详情")),
+    el("div", { class: "toolbar" }, el("button", { class: "primary", type: "button", onclick: () => openCaseDrawer(r.case_key, () => issueDrawer(issue.issue_id)) }, "查看用例详情")),
   );
 }
 
@@ -427,7 +428,7 @@ function roundPanel(issueId, round, issue) {
       const extra = rows.some(task => task.case_id && actionable(task)) ? [
         ['操作', task => task.case_id && actionable(task) ? assignmentEditor(task.case_id, refreshTasks, {...task, reassign:!!canReassign(task)}) : null, 'issue-case-actions'],
       ] : [];
-      taskBody.replaceChildren(rows.length ? el('div', {class:'table-wrap'}, caseTable(rows, {openCase, openIssue:openRelatedIssue, extra}))
+      taskBody.replaceChildren(rows.length ? el('div', {class:'table-wrap'}, caseTable(rows, {openCase: key => openCaseDrawer(key, () => issueDrawer(issueId)), openIssue:openRelatedIssue, extra}))
         : el('div', {class:'empty'}, '暂无任务'));
       if (rows.length) {
         tasks.replaceChildren(taskPager.element);
@@ -475,7 +476,7 @@ function evidenceVerdict(c) {
   const [cls, text] = verdicts[c.result] || ["gray", "未记录"];
   return el("span", {class:"chip " + cls}, text);
 }
-function caseList(cases, mode = "evidence") {
+function caseList(cases, mode = "evidence", issueId = issueDrawerCurrent) {
   const current = mode === "current";
   const currentStatus = c => {
     if (c.regression_exclusion) return el('span', {class:'chip gray'}, '跳过');
@@ -502,7 +503,7 @@ function caseList(cases, mode = "evidence") {
         {npu_arch:row.npu_arch, task_id:row.pending_task_id, reassign:true}) : null;
     return el('span', {}, dest, edit ? [' ', edit] : null);
   };
-  return caseTable(cases, {openCase, openIssue:openRelatedIssue, result:currentStatus,
+  return caseTable(cases, {openCase: key => openCaseDrawer(key, () => issueDrawer(issueId)), openIssue:openRelatedIssue, result:currentStatus,
     detail: row => detail(row) || pending(row)});
 }
 function lazyCaseSection(issueId, scope, title, immediate = false) {
@@ -521,7 +522,7 @@ function lazyCaseSection(issueId, scope, title, immediate = false) {
       if (!section.isConnected || request !== requestNo) return;
       currentPage = result.page;
       content.replaceChildren(result.cases.length
-        ? el("div", {class:"table-wrap"}, caseList(result.cases, scope === "current" ? "current" : "evidence"))
+        ? el("div", {class:"table-wrap"}, caseList(result.cases, scope === "current" ? "current" : "evidence", issueId))
         : el("div", {class:"muted"}, "无"));
       if (result.total) pager.update(result.page, result.total_pages, result.total);
       loaded = true;

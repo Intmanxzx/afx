@@ -5,11 +5,22 @@ import { statusChip, caseLabel } from "./widgets.js";
 import { PAGES, go } from "./router.js";
 import { isAdmin } from "./auth.js";
 import { retestDrawer, pinGlobal, batchClasses, replayCommand } from "./page-discovery.js";
+import { openDrawer } from "./ui.js";
 
 const DTYPE_SHORT = { float16: "fp16", float32: "fp32", float64: "fp64", bfloat16: "bf16" };
 
+export async function openCaseDrawer(key, onBack) {
+  const content = el("div");
+  openDrawer(
+    el("div", { class: "bar" },
+      onBack ? el("button", { type: "button", onclick: onBack }, "← 返回问题") : null),
+    content);
+  await PAGES.case(content, new URLSearchParams({ key, embed: "1" }));
+}
+
 PAGES.case = async (root, params) => {
-  root.classList.add("case-page");
+  const embedded = params.get("embed") === "1";
+  if (!embedded) root.classList.add("case-page");
   const key = params.get("key");
   if (!key) { root.append(el("div", { class: "empty" }, "缺少用例 ID")); return; }
   let spec = {}, shapes = 0;
@@ -21,7 +32,7 @@ PAGES.case = async (root, params) => {
   const issueDimension = params.get("dimension") || null;
   const command = replayCommand(c.case_key, executions);
   const copy = el("button", { onclick: () => navigator.clipboard && navigator.clipboard.writeText(command).then(() => { copy.textContent = "已复制"; }) }, "复制");
-  root.append(el("button", { class: "back-btn", "aria-label": "返回上一页",
+  if (!embedded) root.append(el("button", { class: "back-btn", "aria-label": "返回上一页",
     onclick: () => { if (window.history.length > 1) window.history.back(); else go("discovery"); } }, "← 返回"));
   root.append(el("section", { class: "panel" },
     el("h2", {}, "用例详情 · ", el("span", { class: "mono", title: c.external_ref || c.case_key }, caseLabel(c) + (shape >= 0 && c.is_dynamic ? String(shape) : "")), el("span", { class: "spacer" }),
