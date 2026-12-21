@@ -582,6 +582,13 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
     if principal is not None and principal.role != "admin" and run["created_by"] != principal.user_id:
         raise IssueError("not_found", "test-dev run not found", 404)
     total = conn.execute("SELECT COUNT(*) FROM testdev_tasks WHERE run_id=?", (run_id,)).fetchone()[0]
+    counts = conn.execute(
+        "SELECT "
+        "COALESCE(SUM(CASE WHEN status='done' AND result='pass' THEN 1 ELSE 0 END), 0) AS passed, "
+        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' THEN 1 ELSE 0 END), 0) AS failed, "
+        "COALESCE(SUM(CASE WHEN status<>'done' THEN 1 ELSE 0 END), 0) AS pending "
+        "FROM testdev_tasks WHERE run_id=?", (run_id,)
+    ).fetchone()
     offset = (page - 1) * limit
     tasks = conn.execute(
         "SELECT * FROM testdev_tasks WHERE run_id=? ORDER BY task_id LIMIT ? OFFSET ?",
@@ -593,7 +600,9 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
             run_data["environments"] = json.loads(run_data["environments"])
         except ValueError:
             run_data["environments"] = []
+    passed, failed, pending = counts["passed"], counts["failed"], counts["pending"]
     return {"run": run_data, "tasks": [dict(t) for t in tasks], "task_total": total,
+            "passed": passed, "failed": failed, "pending": pending, "completed": passed + failed,
             "page": page, "limit": limit}
 
 

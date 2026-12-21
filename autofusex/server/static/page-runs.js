@@ -67,18 +67,19 @@ PAGES.runs = async (root, params) => {
             el("button", { class: "run-link", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; draw(); } }, run.label || `批次 ${run.run_id}`),
             envs.length ? el("div", { class: "muted small" }, "环境：" + envs.join("、")) : null),
           el("td", {}, fmt(run.task_total)),
+          el("td", {}, fmt((run.passed || 0) + (run.failed || 0))),
           el("td", {}, fmt(run.passed)),
           el("td", {}, fmt(run.failed)),
           el("td", {}, fmt(run.pending)),
-          el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : run.status === "running" ? "info" : "gray") }, { done: "已完成", running: "执行中", pending: "排队中" }[run.status] || run.status)),
+          el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : run.status === "running" ? "info" : "gray") }, `${({ done: "已完成", running: "执行中", pending: "排队中" }[run.status] || run.status)} ${(run.passed || 0) + (run.failed || 0)}/${run.task_total}`)),
           el("td", {}, el("button", { class: "mini-btn primary", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; draw(); } }, "查看详情")),
           el("td", { class: "small" }, time(run.created_at)),
         );
       });
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, ["批次 / 环境", "执行数量", "成功数量", "失败数量", "待执行", "状态", "操作", "批跑时间"].map(t => el("th", {}, t)))),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "8", class: "empty" }, "暂无批跑记录"))])))));
+          el("thead", {}, el("tr", {}, ["批次 / 环境", "执行数量", "已完成", "成功数量", "失败数量", "待执行", "状态", "操作", "批跑时间"].map(t => el("th", {}, t)))),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无批跑记录"))])))));
     } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
   }
 
@@ -89,11 +90,10 @@ PAGES.runs = async (root, params) => {
       const tasks = detail.tasks;
       const totalTasks = detail.task_total;
       const totalPages = Math.max(1, Math.ceil(totalTasks / 100));
-      const passed = tasks.filter(t => t.status === "done" && t.result === "pass").length;
-      const failed = tasks.filter(t => t.status === "done" && t.result !== "pass").length;
-      const pending = tasks.filter(t => t.status !== "done").length;
-      const cards = el("div", { class: "grid" }, ...[["执行数量", totalTasks], ["本页成功", passed], ["本页失败", failed], ["本页待执行", pending]].map(([label, value]) =>
-        el("div", { class: "card" }, el("small", {}, label), el("br"), el("strong", {}, value))));
+      const cards = el("div", { class: "grid" }, ...[
+        ["执行数量", detail.task_total], ["已完成", detail.completed], ["成功数量", detail.passed],
+        ["失败数量", detail.failed], ["待执行", detail.pending],
+      ].map(([label, value]) => el("div", { class: "card" }, el("small", {}, label), el("br"), el("strong", {}, value))));
       const rows = tasks.map(task => el("tr", {},
         el("td", { title: task.case_path }, el("strong", { class: "mono small" }, task.case_path.split("/").pop()), el("div", { class: "muted small" }, task.source_commit.slice(0, 12))),
         el("td", {}, frameworkChip(task.framework)),
