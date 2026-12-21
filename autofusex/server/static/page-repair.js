@@ -140,8 +140,13 @@ PAGES.repair = async (root, params) => {
   let caseData = [];
 
   async function issueCaseKeys(issueId) {
-    const data = await api(`/api/issues/${issueId}/cases?role=affected&limit=500`);
-    return (data.cases || []).map(c => c.case_key).filter(Boolean);
+    const keys = [];
+    for (let page = 1; ; page += 1) {
+      const data = await api(`/api/issues/${issueId}/cases?role=affected&limit=200&page=${page}`);
+      keys.push(...(data.cases || []).map(c => c.case_key).filter(Boolean));
+      if (!data.total_pages || page >= data.total_pages) break;
+    }
+    return [...new Set(keys)];
   }
 
   async function batchRetest() {
