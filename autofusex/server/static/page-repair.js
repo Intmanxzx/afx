@@ -2,7 +2,7 @@
 // 修复闭环: issue list with a subway-style status track, and the issue detail drawer.
 import { el, api, qs, rkey, time, label, fmt, archLabel, STATUS_LABEL, errorBox } from "./core.js";
 import { select, paginatedList, statusChip } from "./widgets.js";
-import { PAGES, go, openCase } from "./router.js";
+import { PAGES, go } from "./router.js";
 import { sourceFilterQuery, DEFAULT_BACKENDS, TREATMENTS, REPAIR_DEFAULT_RESULTS, REPAIR_DEFAULT_STATUSES } from "./result-filter.js";
 import { isAdmin, me } from "./auth.js";
 import { openDrawer, closeDrawer } from "./ui.js";
