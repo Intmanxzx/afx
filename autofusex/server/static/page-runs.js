@@ -52,6 +52,7 @@ PAGES.runs = async (root, params) => {
     runPage: 1,
     casePage: Number(params.get("page") || 1),
     selectedRuns: new Set(),
+    runMeta: new Map(),
   };
   const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "执行记录视图" });
   const view = el("div");
@@ -88,12 +89,23 @@ PAGES.runs = async (root, params) => {
     dlg.addEventListener("close", () => dlg.remove());
     document.body.append(dlg);
     dlg.showModal();
+    const sourceArches = new Set();
+    for (const runId of state.selectedRuns) {
+      for (const arch of state.runMeta.get(runId)?.npu_arches || []) sourceArches.add(arch);
+    }
+    const requiredArch = sourceArches.size === 1 ? [...sourceArches][0] : "";
+    if (sourceArches.size > 1) {
+      error.textContent = "所选批跑记录的执行芯片型号不一致，无法一起复测";
+      error.hidden = false;
+      confirm.disabled = true;
+    }
     let checks = [];
     const updateAvailability = () => {
       const selected = checks.filter(x => x.input.checked);
-      const arch = selected[0]?.client.npu_arch || "";
+      const arch = requiredArch || selected[0]?.client.npu_arch || "";
       for (const item of checks) {
-        item.input.disabled = !item.input.checked && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch;
+        const mismatch = !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch;
+        item.input.disabled = mismatch || (!item.input.checked && !!selected[0] && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch);
       }
     };
     api("/api/clients").then(clients => {
@@ -106,14 +118,15 @@ PAGES.runs = async (root, params) => {
           return el("tr", {},
             el("td", {}, input),
             el("td", {}, el("strong", {}, c.display_name || c.hostname || c.machine_id), el("div", { class: "muted small mono" }, c.machine_id)),
-            el("td", {}, c.npu_arch || "—"),
+            el("td", {}, archLabel(c.npu_arch)),
             el("td", {}, c.afx_version || "—"));
         }))));
+      updateAvailability();
       body.replaceChildren(
-        el("p", {}, `将复测所选 ${state.selectedRuns.size} 条批跑记录中的用例；不能同时选择不同芯片版本的环境。`),
+        el("p", {}, `将复测所选 ${state.selectedRuns.size} 条批跑记录中的用例；${requiredArch ? `复测环境芯片型号必须与原始批跑一致（${archLabel(requiredArch)}）。` : "不能同时选择不同芯片版本的环境。"}`),
         envBox,
         el("label", {}, "复测名称", label));
-      confirm.disabled = false;
+      confirm.disabled = sourceArches.size > 1;
     }).catch(err => body.replaceChildren(errorBox(err)));
     confirm.addEventListener("click", async () => {
       error.hidden = true; error.textContent = "";
@@ -121,6 +134,9 @@ PAGES.runs = async (root, params) => {
       if (!selected.length) { error.textContent = "请至少选择一个执行环境"; error.hidden = false; return; }
       if (new Set(selected.map(x => x.client.npu_arch || "").filter(Boolean)).size > 1) {
         error.textContent = "不能同时选择不同芯片版本的环境"; error.hidden = false; return;
+      }
+      if (requiredArch && selected.some(x => x.client.npu_arch && x.client.npu_arch !== requiredArch)) {
+        error.textContent = "复测环境芯片型号必须与原始批跑一致"; error.hidden = false; return;
       }
       confirm.disabled = true;
       try {
@@ -184,6 +200,7 @@ PAGES.runs = async (root, params) => {
         renderToolbar(); loadBatchList();
       });
       syncSelectAll();
+      state.runMeta = new Map(data.runs.map(run => [run.run_id, run]));
       const rows = data.runs.map(run => {
         const envs = Array.isArray(run.environments) ? run.environments : [];
         const runBox = el("input", { type: "checkbox", "aria-label": "选择批次 " + (run.label || run.run_id) });

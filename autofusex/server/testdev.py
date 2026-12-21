@@ -587,13 +587,37 @@ def retest_runs(store, principal, *, run_ids=None, environments=None, label=None
             or not all(isinstance(i, int) and not isinstance(i, bool) for i in run_ids):
         raise IssueError("invalid", "run_ids must list 1..200 run ids", 400)
     run_ids = list(dict.fromkeys(run_ids))
+    if not isinstance(environments, list) or not environments or not all(isinstance(x, str) and x for x in environments):
+        raise IssueError("invalid", "environments must be a nonempty list", 400)
     conn = store.reader()
     marks = ','.join('?' for _ in run_ids)
-    runs = conn.execute(f"SELECT run_id, created_by FROM testdev_runs WHERE run_id IN ({marks})", run_ids).fetchall()
+    runs = conn.execute(f"SELECT run_id, created_by, environments FROM testdev_runs WHERE run_id IN ({marks})", run_ids).fetchall()
     if len(runs) != len(run_ids):
         raise IssueError("not_found", "unknown run in selection", 404)
     if principal.role != "admin" and any(row["created_by"] != principal.user_id for row in runs):
         raise IssueError("forbidden", "cannot retest another user's run", 403)
+    required_arches = set()
+    for run in runs:
+        envs = []
+        if run["environments"]:
+            try:
+                envs = json.loads(run["environments"])
+            except ValueError:
+                envs = []
+        required_arches.update(_run_npu_arches(conn, run["run_id"], envs))
+    if len(required_arches) > 1:
+        raise IssueError("invalid", "所选批跑记录的执行芯片型号不一致，无法一起复测", 400)
+    env_marks = ','.join('?' for _ in environments)
+    selected_clients = conn.execute(
+        f"SELECT machine_id, npu_arch FROM clients WHERE deleted_at IS NULL AND machine_id IN ({env_marks})", environments
+    ).fetchall()
+    if len(selected_clients) != len(set(environments)):
+        raise IssueError("not_found", "unknown environment in selection", 404)
+    env_arches = {row["npu_arch"] for row in selected_clients if row["npu_arch"]}
+    if len(env_arches) > 1:
+        raise IssueError("invalid", "不能同时选择不同芯片版本的环境", 400)
+    if required_arches and env_arches and env_arches != required_arches:
+        raise IssueError("invalid", "复测环境芯片型号必须与原始批跑一致", 400)
     tasks = conn.execute(
         f"SELECT DISTINCT case_id, framework FROM testdev_tasks WHERE run_id IN ({marks}) ORDER BY case_id",
         run_ids,
