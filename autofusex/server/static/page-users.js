@@ -1,7 +1,7 @@
 "use strict";
 import { el, api, time, errorBox, store } from "./core.js";
 import { PAGES, go } from "./router.js";
-import { isAdmin } from "./auth.js";
+import { isAdmin, showChangePassword } from "./auth.js";
 
 function copy(text) {
   return el("button", { onclick: async e => {
@@ -65,7 +65,8 @@ PAGES.users = async (root, params) => {
   const tab = params.get("tab") || "requests";
   root.append(el("h1", {}, "用户管理"), el("div", { class: "toolbar" },
     el("button", { onclick: () => go("users", { tab: "requests", q: null }) }, "待审核（" + data.requests.length + "）"),
-    el("button", { onclick: () => go("users", { tab: "users", q: null }) }, "已有用户")));
+    el("button", { onclick: () => go("users", { tab: "users", q: null }) }, "已有用户"),
+    el("button", { onclick: showChangePassword }, "修改我的密码")));
   const notice = el("div"); root.append(notice);
   // Render into a staging node first.  Clearing the live page before the
   // follow-up request completes leaves an empty page when that request fails
