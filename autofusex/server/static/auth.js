@@ -74,7 +74,8 @@ export function showLogin(message) {
       el("div", { class: "toolbar login-actions" },
         el("label", { class: "login-remember" }, remember, " 记住此设备"),
         el("button", { class: "primary", onclick: passwordLogin }, "登录"),
-        el("button", { onclick: () => go("apply", { q: null }) }, "申请加入"))),
+        el("button", { onclick: () => go("apply", { q: null }) }, "申请加入"),
+        el("button", { onclick: () => showChangePassword(userId.value.trim()) }, "修改密码"))),
     passwordMsg, tokenPanel));
 }
 export async function loadMe() {
@@ -131,7 +132,6 @@ export function showChangePassword(initialUser = "") {
 
 export function updateWho() {
   $("#users-nav")?.classList.toggle("hidden", !isAdmin());
-  $("#change-password")?.classList.remove("hidden");
   $("#who").textContent = me ? `${me.user_id} · ${me.role === "admin" ? "管理员" : me.role}` : "";
   $("#logout").textContent = me ? "退出" : "登录";
 }

@@ -5,7 +5,7 @@
 // router.js, auth.js, ui.js, widgets.js, search-ui.js and the page-*.js files.
 import { $, setToken, migrateToken, TOKEN_KEY } from "./core.js";
 import { route, go, render, initAutoRefresh } from "./router.js";
-import { me, loadMe, updateWho, showLogin, showChangePassword, clearSession } from "./auth.js";
+import { me, loadMe, updateWho, showLogin, clearSession } from "./auth.js";
 import { hideSearchPanel } from "./search-ui.js";
 import { batchSearchQuery } from "./result-filter.js";
 import "./ui.js";
@@ -46,7 +46,6 @@ $("#logout").addEventListener("click", async () => {
   clearSession();
   render();
 });
-$("#change-password")?.addEventListener("click", () => { if (!me) return showLogin("请先登录后再修改密码"); showChangePassword(); });
 if (matchMedia("(hover: none)").matches) document.body.classList.add("touch");
 initAutoRefresh();
 let sessionCheck = 0;
