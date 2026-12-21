@@ -91,8 +91,7 @@ PAGES.runs = async (root, params) => {
           el("td", {},
             el("button", { class: "run-link", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; draw(); } }, run.label || `批次 ${run.run_id}`)),
           el("td", {},
-            envs.length ? el("div", {}, envs.map(id => el("div", { class: "small" }, envLabel(id, clients))),
-              el("button", { class: "mini-btn", type: "button", style: { marginTop: "4px" }, onclick: () => openEnvDetail(run, clients) }, "查看详情")) : "—"),
+            envs.length ? el("button", { class: "mini-btn", type: "button", onclick: () => openEnvDetail(run, clients) }, "查看详情") : "—"),
           el("td", {}, fmt(run.task_total)),
           el("td", {}, fmt((run.passed || 0) + (run.failed || 0))),
           el("td", {}, fmt(run.passed)),
@@ -134,7 +133,7 @@ PAGES.runs = async (root, params) => {
       const envStats = detail.run.environment_stats || [];
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "bar" }, el("button", { type: "button", onclick: () => { state.detailRun = null; draw(); } }, "← 返回批跑记录")),
-        el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}${envs.length ? "　环境：" + envs.join("、") : ""}`),
+        el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
         cards,
         envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
           el("div", { class: "table-wrap" }, el("table", { class: "grid" },
