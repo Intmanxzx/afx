@@ -208,10 +208,14 @@ PAGES.repair = async (root, params) => {
   function redraw() {
     const rows = pageData.issues.map((issue, index) => {
       const data = caseData[index] || { cases: [], total: 0 };
-      const caseKeys = (data.cases || []).map(item => item.case_key).filter(Boolean);
-      const caseCell = el("td", {}, caseKeys.length
-        ? el("div", {}, caseKeys.map(key => el("div", { class: "mono small", title: key }, key.length > 18 ? key.slice(0, 18) + "…" : key)),
-          (data.total || caseKeys.length) > caseKeys.length ? el("div", { class: "muted small" }, `等 ${fmt(data.total)} 个用例`) : null)
+      const caseItems = (data.cases || []).map(item => {
+        const ref = item.external_ref || "";
+        const name = ref ? ref.split("/").pop() : item.case_key;
+        return { key: item.case_key, label: name || item.case_key, title: ref || item.case_key };
+      }).filter(item => item.key);
+      const caseCell = el("td", {}, caseItems.length
+        ? el("div", {}, caseItems.map(item => el("div", { class: "mono small", title: item.title }, item.label.length > 32 ? item.label.slice(0, 32) + "…" : item.label)),
+          (data.total || caseItems.length) > caseItems.length ? el("div", { class: "muted small" }, `等 ${fmt(data.total)} 个用例`) : null)
         : el("span", { class: "muted small" }, `${fmt(issue.current_case_count ?? 0)} / ${fmt(issue.case_count)}`));
       const issueBox = el("input", { type: "checkbox", "aria-label": "选择问题 " + issue.issue_id });
       issueBox.checked = state.selectedIssues.has(issue.issue_id);
