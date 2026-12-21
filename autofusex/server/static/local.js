@@ -93,7 +93,7 @@ const preferenceKey='af-fuzz.record-columns.v3';
 let columnPreferences={order:[],visibility:{}},currentColumns=[],lastData='',lastRows=[];
 try{const saved=JSON.parse(localStorage.getItem(preferenceKey));if(saved&&Array.isArray(saved.order)&&saved.visibility&&typeof saved.visibility==='object')columnPreferences=saved;}catch{}
 function orderedColumns(){return [...columnPreferences.order.map(key=>currentColumns.find(c=>c.key===key)).filter(Boolean),...currentColumns.filter(c=>!columnPreferences.order.includes(c.key))].sort((a,b)=>a.key==='history'?-1:b.key==='history'?1:0);}
-function isVisible(c){return columnPreferences.visibility[c.key]??(c.defaultVisible&&(c.populated||c.key==='af-mlir:total'));}
+function isVisible(c){return columnPreferences.visibility[c.key]??(c.defaultVisible&&(c.populated||c.key==='af-legacy:total'));}
 function saveColumns(){try{localStorage.setItem(preferenceKey,JSON.stringify(columnPreferences));}catch{}applyColumns();renderColumnPicker();}
 function configureColumns(definitions){currentColumns=definitions;applyColumns();if(!$('column-picker').open)renderColumnPicker();}
 window.afFuzzColumns={setVisibility(key,visible){if(!currentColumns.some(c=>c.key===key))return;columnPreferences.visibility[key]=visible;applyColumns();if(!$('column-picker').open)renderColumnPicker();}};
@@ -122,7 +122,7 @@ function unknown(){const span=document.createElement('span');span.className='unk
 function seconds(ns){return ns==null?null:(ns/1e9).toFixed(1)+' s';}
 function recordAttempt(item, column=''){
  const backend=column.includes(':')?column.split(':')[0]:null;
- return (backend&&item.backends[backend]?.[0])||item.backends['af-mlir']?.[0]||
+ return (backend&&item.backends[backend]?.[0])||item.backends['af-legacy']?.[0]||
   Object.entries(item.backends).find(([name,attempts])=>name!=='cpu'&&attempts.length)?.[1][0]||
   Object.values(item.backends).find(attempts=>attempts.length)?.[0];
 }
@@ -177,7 +177,7 @@ function renderRecords(items){
  // Existing column preferences keep their order; place the newly split column
  // beside Seed on the first visit, rather than at the far end of the table.
  if(columnPreferences.order.length&&!columnPreferences.order.includes('ops'))columnPreferences.order.splice(Math.max(0,columnPreferences.order.indexOf('seed')+1),0,'ops');
- for(const b of backends){if(b!=='cpu')definitions.push({key:b+':function',label:b+' 功能',width:130,defaultVisible:true},{key:b+':accuracy',label:b+' 精度',width:130,defaultVisible:true},{key:b+':kernel',label:b+' 性能',width:150,defaultVisible:false});definitions.push({key:b+':total',label:b+' 处理耗时（s）',width:150,defaultVisible:b==='af-mlir'},{key:b+':e2e',label:b+' 端到端延迟（s）',width:150,defaultVisible:false},{key:b+':logs',label:b+' 运行日志摘要',width:300,defaultVisible:true});}
+ for(const b of backends){if(b!=='cpu')definitions.push({key:b+':function',label:b+' 功能',width:130,defaultVisible:true},{key:b+':accuracy',label:b+' 精度',width:130,defaultVisible:true},{key:b+':kernel',label:b+' 性能',width:150,defaultVisible:false});definitions.push({key:b+':total',label:b+' 处理耗时（s）',width:150,defaultVisible:b==='af-legacy'},{key:b+':e2e',label:b+' 端到端延迟（s）',width:150,defaultVisible:false},{key:b+':logs',label:b+' 运行日志摘要',width:300,defaultVisible:true});}
  definitions.push({key:'source_label',label:'来源',width:76,defaultVisible:true},{key:'time',label:'时间',width:180,defaultVisible:true},...extraColumns.map(([key,label])=>({key,label,width:210,defaultVisible:false})));
  const fragment=document.createDocumentFragment();
  for(const item of items){const tr=document.createElement('tr');bindRecordRow(tr,item);tr.dataset.recordId=item.record_id||'';if(item.historical)tr.classList.add('case-history-row');

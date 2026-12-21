@@ -12,7 +12,7 @@ PAGES.profile = async (root, params) => {
   const arch = params.get("arch") || arches[0] || "";
   const pipeline = await api("/api/overview/pipeline" + qs({ arch }));
   const backends = pipeline.lanes.map(l => l.backend).filter(b => b !== "cpu");
-  const x = params.get("x") || (backends.includes("af-mlir") ? "af-mlir" : backends[0]);
+  const x = params.get("x") || (backends.includes("af-legacy") ? "af-legacy" : backends[0]);
   const y = params.get("y") || (backends.includes("triton-npu") ? "triton-npu" : backends.find(b => b !== x));
   const fx = params.get("fx") || (axes.includes("node_count") ? "node_count" : axes[0]);
   const fy = params.get("fy") || (axes.includes("max_numel") ? "max_numel" : axes[1] || axes[0]);

@@ -32,7 +32,7 @@ PAGES.overview = async (root, params) => {
   const tabsDone = renderBackendTabs(box, lanes, arch, cohort, active, pipeline.lanes.filter(l => !l.baseline).map(l => l.backend));
   const perfBox = el("section", { class: "panel" }); root.append(perfBox);
   const npuBackends = shown.map(l => l.backend).filter(b => b !== "cpu");
-  const perfDone = renderPerf(perfBox, npuBackends, arch, params.get("x") || (npuBackends.includes("af-mlir") ? "af-mlir" : npuBackends[0]), params.get("y") || (npuBackends.includes("triton-npu") ? "triton-npu" : npuBackends.find(b => b !== "af-mlir")), params.get("pdim") || "op_category", false, filters);
+  const perfDone = renderPerf(perfBox, npuBackends, arch, params.get("x") || (npuBackends.includes("af-legacy") ? "af-legacy" : npuBackends[0]), params.get("y") || (npuBackends.includes("triton-npu") ? "triton-npu" : npuBackends.find(b => b !== "af-legacy")), params.get("pdim") || "op_category", false, filters);
   root.settled = Promise.all([totalsDone, tabsDone, perfDone]);
 };
 

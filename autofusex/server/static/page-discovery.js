@@ -192,7 +192,7 @@ export async function retestDrawer(keys, groups, options = {}) {
   let plan = options.plan;
   const known = new Set(groups.flatMap(g => g.executions.map(e => e.backend)).filter(b => b !== "cpu"));
   const backends = options.backends || Object.keys(BACKEND_LABEL).filter(b => b !== "cpu");
-  const checks = backends.map(b => el("label", {}, el("input", { type: "checkbox", value: b, checked: options.selectedBackends ? options.selectedBackends.includes(b) : options.backends ? true : known.size ? known.has(b) : b === "af-mlir" }), " ", label(b)));
+  const checks = backends.map(b => el("label", {}, el("input", { type: "checkbox", value: b, checked: options.selectedBackends ? options.selectedBackends.includes(b) : options.backends ? true : known.size ? known.has(b) : b === "af-legacy" }), " ", label(b)));
   const force = el("input", { type: "checkbox", checked: !!options.force });
   const updateLatest = el("input", { type: "radio", name: "retest-update-latest", value: "yes", checked: !!options.updateLatestResult });
   const keepLatest = el("input", { type: "radio", name: "retest-update-latest", value: "no", checked: !options.updateLatestResult });
