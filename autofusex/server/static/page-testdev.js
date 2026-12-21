@@ -68,7 +68,7 @@ PAGES.testdev = async (root, params) => {
   }
 
   // ---------------- 用例执行 ----------------
-  function drawCases() {
+  async function drawCases() {
     const notice = el("div", { class: "muted small", role: "status" });
     const error = el("div", { class: "muted small", role: "alert" });
     const listBox = el("div");

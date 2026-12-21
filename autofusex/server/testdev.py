@@ -157,14 +157,37 @@ def sync(store, principal, *, repo=DEFAULT_REPO, ref=DEFAULT_REF, suite=DEFAULT_
     return {"commit": commit, "suite": suite, "total": total, "synced": len(paths), "limit": limit}
 
 
+def _batch_sources(repo, rows):
+    """Read multiple blobs with one git cat-file process to avoid per-file fetch overhead."""
+    request = "".join(f"{row['source_commit']}:{row['path']}\n" for row in rows).encode()
+    result = subprocess.run(["git", "cat-file", "--batch"], cwd=repo, input=request,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.returncode != 0:
+        raise IssueError("testdev_git_failed", result.stderr.decode("utf-8", "replace"), 502)
+    data = result.stdout
+    pos = 0
+    values = []
+    for _ in rows:
+        newline = data.index(b"\n", pos)
+        header = data[pos:newline].decode("utf-8", "replace").split()
+        pos = newline + 1
+        if len(header) < 3 or header[1] != "blob":
+            values.append("")
+            continue
+        size = int(header[2])
+        values.append(data[pos:pos + size].decode("utf-8", "replace"))
+        pos += size + 1
+    return values
+
+
 def _ensure_classified(store, rows):
     pending = [r for r in rows if r["classified_by"] == "pending"]
     if not pending:
         return
     repo = _repo_dir(store)
+    sources = _batch_sources(repo, pending)
     with store.write() as conn:
-        for row in pending:
-            source = _git(["show", f"{row['source_commit']}:{row['path']}"], cwd=repo)
+        for row, source in zip(pending, sources):
             framework, evidence = classify_source(source)
             digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
             content_id = put_content(conn, source.encode("utf-8"))
