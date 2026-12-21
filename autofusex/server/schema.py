@@ -1348,6 +1348,16 @@ INSERT INTO stats_meta(key, value) VALUES('applied_seq', '0');
 ]
 
 
+CORE.append((71, """
+CREATE TABLE retest_batch_clients(
+ requested_by TEXT NOT NULL,
+ batch TEXT NOT NULL,
+ client_id INTEGER NOT NULL,
+ PRIMARY KEY(requested_by,batch,client_id)
+);
+"""))
+
+
 def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
     """Apply pending migrations for one attached schema ('main', 'content', 'stats')."""
     conn.execute(f"CREATE TABLE IF NOT EXISTS {schema}.schema_migrations("

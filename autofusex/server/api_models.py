@@ -146,6 +146,7 @@ class ManualRetest(RequestKey):
     backends: list[str] = Field(min_length=1, max_length=4)
     npu_arch: Optional[str] = None
     user_ids: Optional[list[str]] = None
+    client_ids: Optional[list[int]] = Field(default=None, max_length=200)
     repetitions: int = Field(default=1, ge=1, le=5)
 
 

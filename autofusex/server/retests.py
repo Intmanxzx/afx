@@ -210,9 +210,11 @@ def claim(store: Store, principal: Principal, body: dict):
                 "ON r.issue_id=t.issue_id AND r.round_no=t.round_no WHERE t.status='pending' AND t.npu_arch=? "
                 "AND (t.lease_expires_at IS NULL OR t.lease_expires_at<=?) AND (t.retry_environment_key IS NULL OR t.retry_environment_key IN (?,?)) AND t.required_backend=? AND ((t.required_version=? AND t.required_sha256=?) "
                 "OR t.required_version='*') AND ((t.issue_id<>'' AND (t.assigned_user=? OR (t.assigned_user IS NULL AND EXISTS (SELECT 1 FROM issue_round_users ru WHERE ru.issue_id=t.issue_id AND ru.round_no=t.round_no AND ru.user_id=?)))) OR (t.issue_id='' AND EXISTS (SELECT 1 FROM retest_batch_users u "
-                "WHERE u.requested_by=t.requested_by AND u.batch=t.batch AND u.user_id=?))) "
+                "WHERE u.requested_by=t.requested_by AND u.batch=t.batch AND u.user_id=?) "
+                "AND (NOT EXISTS (SELECT 1 FROM retest_batch_clients bc WHERE bc.requested_by=t.requested_by AND bc.batch=t.batch) "
+                "OR EXISTS (SELECT 1 FROM retest_batch_clients bc WHERE bc.requested_by=t.requested_by AND bc.batch=t.batch AND bc.client_id=?)))) "
                 "AND c.case_source IN (" + ','.join('?' for _ in sources) + ") "
-                "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id", (arch, now_ms(), execution_key_value, legacy_key_value, backend, version, sha, principal.user_id, principal.user_id, principal.user_id, *sources, priorities['verify'], priorities['regress'], priorities['retest']))
+                "ORDER BY CASE COALESCE(r.kind,t.task_kind) WHEN 'verify' THEN ? WHEN 'regress' THEN ? ELSE ? END DESC,t.task_id", (arch, now_ms(), execution_key_value, legacy_key_value, backend, version, sha, principal.user_id, principal.user_id, principal.user_id, client_id, *sources, priorities['verify'], priorities['regress'], priorities['retest']))
             candidates.extend(rows)
         compatibility_by_case = {}
         for row in sorted(candidates, key=lambda row: (-priorities[task_class(row['kind'])], row['task_id'])):
@@ -648,6 +650,12 @@ def create_manual(store: Store, principal: Principal, body: dict):
         users = list(dict.fromkeys(users))
     else:
         users = [principal.user_id]
+    client_ids = body.get("client_ids")
+    if client_ids is not None:
+        if not isinstance(client_ids, list) or not 1 <= len(client_ids) <= 200 \
+                or not all(isinstance(i, int) and not isinstance(i, bool) for i in client_ids):
+            raise IssueError("invalid", "client_ids must list 1..200 client ids")
+        client_ids = list(dict.fromkeys(client_ids))
     request_key = body.get("request_key")
 
     def action(conn):
@@ -656,6 +664,14 @@ def create_manual(store: Store, principal: Principal, body: dict):
                 raise IssueError("invalid", f"inactive or unknown user: {user}")
         conn.executemany('INSERT OR IGNORE INTO retest_batch_users VALUES(?,?,?)',
                          [(principal.user_id, request_key, user) for user in users])
+        if client_ids:
+            marks = ','.join('?' for _ in client_ids)
+            known = {r[0] for r in read_db.fetch_all(conn, 'retests.action.15',
+                f"SELECT client_id FROM clients WHERE deleted_at IS NULL AND client_id IN ({marks})", client_ids)}
+            if len(known) != len(client_ids):
+                raise IssueError('not_found', 'unknown client in selection', 404)
+            conn.executemany('INSERT OR IGNORE INTO retest_batch_clients VALUES(?,?,?)',
+                             [(principal.user_id, request_key, client_id) for client_id in client_ids])
         total = read_db.scalar(conn, 'retests.plan_owner', 'SELECT cases FROM retest_plans WHERE plan_id=? AND owner=?', (plan, principal.user_id))
         if not total:
             raise IssueError('invalid', 'empty, expired or unknown retest plan')
