@@ -663,3 +663,4 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .td-bottom-tabs { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .td-bottom-tabs .subtabs { margin: 0; }
 .th-help { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-left: 4px; border: 1px solid #8a9a98; border-radius: 50%; font-size: 10px; font-weight: 700; line-height: 1; color: #506664; cursor: help; vertical-align: 1px; }
+.subtabs .th-help { align-self: center; margin: 0 10px 0 4px; }
