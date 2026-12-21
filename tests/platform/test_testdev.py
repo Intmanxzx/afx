@@ -212,3 +212,21 @@ def test_task_bundle_contains_case_and_libs(tmp_path):
         bundle = client.get(f"/api/testdev/tasks/{task_id}/bundle", headers=headers).json()["data"]
         assert bundle["files"]["smoke-testing/cann-ge/xfusion_fmk.py"]
         assert any(path.endswith("tc_af_tf_0001.py") for path in bundle["files"])
+
+
+def test_completed_testdev_failure_enters_issue_list(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        case_id = next(c["case_id"] for c in cases if c["framework"] == "TF")
+        run = client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers).json()["data"]
+        task = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"][0]
+        client.post(f"/api/testdev/tasks/{task['task_id']}/complete",
+                    json={"result": "fail", "log": "RuntimeError: testdev compile failed"}, headers=headers)
+        issues = client.get("/api/issues?view=rows&limit=20", headers=headers).json()["data"]["issues"]
+        assert any(i["dimension"] == "function" for i in issues)

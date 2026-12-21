@@ -719,6 +719,73 @@ def claim_tasks(store, principal, *, machine_id, limit=10):
     return {"tasks": tasks}
 
 
+def _failure_summary(log):
+    for line in reversed((log or "").splitlines()):
+        text = line.strip()
+        if text and ("Error" in text or "Exception" in text or "Failed" in text or "fail" in text.lower()):
+            return text[:500]
+    return "testdev case failed"
+
+
+def _record_execution(store, principal, task_id):
+    conn = store.reader()
+    task = conn.execute(
+        "SELECT t.*, c.suite, c.iter_name, c.feature_name, c.case_name, c.path, c.content_sha256, c.revision "
+        "FROM testdev_tasks t JOIN testdev_cases c ON c.case_id=t.case_id WHERE t.task_id=?", (task_id,)
+    ).fetchone()
+    if task is None:
+        return
+    client = conn.execute(
+        "SELECT hostname, npu_arch, afx_version FROM clients WHERE machine_id=? ORDER BY client_id DESC LIMIT 1",
+        (task["claimed_by"] or "",),
+    ).fetchone()
+    machine_id = task["claimed_by"] or "testdev"
+    fingerprint = task["content_sha256"] if len(task["content_sha256"] or "") == 64 else hashlib.sha256(task["path"].encode()).hexdigest()
+    passed = task["result"] == "pass"
+    log = (task["log"] or "")[-200000:]
+    body = {
+        "protocol_version": 1,
+        "request_key": f"testdev-task-{task_id}-{task['result']}",
+        "client": {
+            "machine_id": machine_id,
+            "hostname": client["hostname"] if client else None,
+            "npu_arch": client["npu_arch"] if client else "",
+            "afx_version": client["afx_version"] if client else None,
+        },
+        "run": {"run_uuid": f"testdev-run-{task['run_id']}-{machine_id[:24]}", "kind": "import"},
+        "items": [{
+            "exec_uuid": f"testdev-{task_id}",
+            "case": {
+                "case_key": f"M:testdev:{task['case_id']}",
+                "case_source": "model",
+                "graph_fingerprint": fingerprint,
+                "is_dynamic": False,
+                "shape_count": 1,
+                "external_ref": task["path"][:512],
+                "features": {"op_category": ["TestDev"]},
+                "op_types": ["testdev"],
+                "dtypes": [],
+            },
+            "backend": "af-legacy",
+            "npu_arch": client["npu_arch"] if client else "",
+            "env": {},
+            "function_status": "pass" if passed else "runtime_fail",
+            "fail_stage": None if passed else "runtime",
+            "accuracy_status": "pass" if passed else None,
+            "accuracy_ref": "cpu" if passed else None,
+            "e2e_ns": 0,
+            "compile_ns": 0,
+            "kernel_ns": 0,
+            "log_summary": "pass" if passed else _failure_summary(log),
+            "log": log or None,
+            "created_at": now_ms(),
+            "capture_version": 1,
+        }],
+    }
+    from autofusex.server.ingest import Ingestor
+    Ingestor(store).upload(principal, body, json.dumps(body, ensure_ascii=False).encode("utf-8"))
+
+
 def complete_task(store, principal, task_id, *, result="pass", log=""):
     principal.require_write()
     if not isinstance(result, str) or len(result) > 200:
@@ -742,4 +809,8 @@ def complete_task(store, principal, task_id, *, result="pass", log=""):
                 "UPDATE testdev_runs SET status='done', finished_at=? WHERE run_id=?",
                 (stamp, row["run_id"]),
             )
+    try:
+        _record_execution(store, principal, task_id)
+    except Exception:
+        pass
     return get_run(store, row["run_id"])
