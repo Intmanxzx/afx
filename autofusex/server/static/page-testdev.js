@@ -179,8 +179,8 @@ PAGES.testdev = async (root, params) => {
           el("td", {}, el("strong", {}, c.case_name), el("br"), el("small", { class: "muted mono" }, c.path)),
           el("td", {}, frameworkCell),
           el("td", {}, el("span", { class: "chip " + (c.source_type === "imported" ? "warn" : "") }, sourceLabel), ` v${c.revision} `, baselineChip),
-          el("td", {}, el("button", { class: "mini-btn", type: "button", onclick: () => openHistory(c) }, "操作记录")),
           el("td", {}, actions),
+          el("td", {}, el("button", { class: "mini-btn", type: "button", onclick: () => openHistory(c) }, "操作记录")),
         );
       });
       const allSelected = pageData.cases.length > 0 && pageData.cases.every(c => state.selected.has(c.case_id));
@@ -200,7 +200,7 @@ PAGES.testdev = async (root, params) => {
       sizeSelect.addEventListener("change", () => { state.limit = Number(sizeSelect.value); state.page = 1; loadCases(); });
       tableBox.replaceChildren(
         el("div", { class: "table-wrap" }, el("table", { class: "grid td-table" },
-          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例", "框架", "来源 / 版本", "操作记录", "操作"].map(t => el("th", {}, t))])),
+          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例", "框架", "来源 / 版本", "操作", "操作记录"].map(t => el("th", {}, t))])),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无用例，请先同步 test-dev 或导入用例。"))]))),
         el("div", { class: "toolbar td-pager" },
           el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
