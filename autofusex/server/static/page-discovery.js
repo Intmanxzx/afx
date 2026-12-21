@@ -220,6 +220,7 @@ export async function retestDrawer(keys, groups, options = {}) {
         if (match) modelIds.push(Number(match[1])); else otherKeys.push(key);
       }
       const results = [];
+      let modelRunId = null;
       if (modelIds.length) {
         const run = await api('/api/testdev/runs', {method:'POST', body:{
           case_ids: [...new Set(modelIds)],
@@ -227,7 +228,8 @@ export async function retestDrawer(keys, groups, options = {}) {
           label: `baize_复测_${new Date().toISOString().slice(0, 10)}`,
           run_kind: "retest",
         }});
-        results.push(el('div', {class:'chip ok'}, `已创建 Baize 复测批次 #${run.run?.run_id ?? ""}，共 ${run.task_total ?? modelIds.length} 个任务`));
+        modelRunId = run.run?.run_id ?? null;
+        results.push(el('div', {class:'chip ok'}, `已创建 Baize 复测批次 #${modelRunId ?? ""}，共 ${run.task_total ?? modelIds.length} 个任务`));
       }
       if (otherKeys.length) {
         if (!plan) {
@@ -240,7 +242,9 @@ export async function retestDrawer(keys, groups, options = {}) {
         results.push(el('div', {class:'chip ok'}, '已提交复测批次，首批已生成 ' + res.tasks + ' 个任务'));
       }
       out.replaceChildren(...results,
-        el('div', {class:'toolbar'}, el('button', {onclick:()=>go('runs', {})}, '查看批跑记录'), el('button', {onclick:()=>go('discovery', {sub:'retests'})}, '查看复测记录')));
+        el('div', {class:'toolbar'},
+          modelRunId ? el('button', {onclick:()=>go('runs', {run: modelRunId})}, '查看复测详情') : null,
+          otherKeys.length ? el('button', {onclick:()=>go('discovery', {sub:'retests'})}, '查看复测记录') : null));
     } catch (err) { submitted = false; submitButton.disabled = false; out.replaceChildren(errorBox(err)); }
   };
   const submitButton = el("button", { class: "primary", onclick: submit, disabled: !usersReady }, "提交复测");
