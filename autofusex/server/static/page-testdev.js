@@ -5,7 +5,7 @@ import { el, api, time, fmt, errorBox } from "./core.js";
 import { PAGES, go } from "./router.js";
 
 const FRAMEWORK_LABEL = { TF: "TF", PyTorch: "PyTorch", UNKNOWN: "未知" };
-const TABS = ["用例执行", "执行记录", "问题处理", "执行环境"];
+const TABS = ["用例执行", "问题发现", "修复闭环", "平台运维"];
 
 function frameworkChip(value) {
   const cls = value === "TF" ? "ok" : value === "PyTorch" ? "info" : "warn";
@@ -329,7 +329,7 @@ PAGES.testdev = async (root, params) => {
   function drawRuns() {
     const box = el("div");
     view.append(
-      el("div", { class: "section-head" }, el("div", {}, el("h2", {}, "执行记录"), el("p", { class: "muted" }, "查看批跑记录、每个用例的执行状态与日志"))),
+      el("div", { class: "section-head" }, el("div", {}, el("h2", {}, "问题发现"), el("p", { class: "muted" }, "查看批跑记录、每个用例的执行状态与日志"))),
       el("div", { class: "subtabs" },
         el("button", { type: "button", "aria-selected": String(state.sub === "batch"), onclick: () => { state.sub = "batch"; state.detailRun = null; draw(); } }, "批跑记录"),
         el("button", { type: "button", "aria-selected": String(state.sub === "cases"), onclick: () => { state.sub = "cases"; state.detailRun = null; draw(); } }, "用例执行记录")),
@@ -417,12 +417,12 @@ PAGES.testdev = async (root, params) => {
 
   // ---------------- 问题处理 / 执行环境 ----------------
   function drawIssuesLink() {
-    view.append(el("div", { class: "section-head" }, el("div", {}, el("h2", {}, "问题处理"), el("p", { class: "muted" }, "问题认领、按组复跑、验证情况在修复闭环页面处理。"))),
-      el("div", { class: "panel" }, el("button", { class: "primary", type: "button", onclick: () => go("repair") }, "前往问题处理")));
+    view.append(el("div", { class: "section-head" }, el("div", {}, el("h2", {}, "修复闭环"), el("p", { class: "muted" }, "问题认领、按组复跑、验证情况在修复闭环页面处理。"))),
+      el("div", { class: "panel" }, el("button", { class: "primary", type: "button", onclick: () => go("repair") }, "前往修复闭环")));
   }
   async function drawEnv() {
     const box = el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…"));
-    view.append(el("div", { class: "section-head" }, el("div", {}, el("h2", {}, "执行环境"), el("p", { class: "muted" }, "查看已登记客户端；环境升级在平台运维页面操作。"))), box);
+    view.append(el("div", { class: "section-head" }, el("div", {}, el("h2", {}, "平台运维"), el("p", { class: "muted" }, "查看已登记客户端；环境升级在平台运维页面操作。"))), box);
     try {
       const clients = await api("/api/clients");
       const rows = clients.map(c => el("tr", {},
