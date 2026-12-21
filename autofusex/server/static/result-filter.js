@@ -37,7 +37,7 @@ export const RESULT_ITEMS = RESULT_GROUPS.flatMap(([, items]) => items);
 export const COMPARISON_GROUPS = ['F', 'A', 'P'].map((prefix, i) => [
   ['功能', '精度', '性能'][i],
   ['LegacyPassMlirFail', 'LegacyFailMlirPass', 'BothFail', 'BothPass'].map((suffix, j) =>
-    [prefix + suffix, ['L通过/M不过', 'L不过/M通过', '双方未通过', '双方通过'][j]])
+    [prefix + suffix, ['AF-AscIR通过/AF-MLIR未通过', 'AF-AscIR未通过/AF-MLIR通过', '双方未通过', '双方通过'][j]])
 ]);
 export const COMPARISON_TAGS = [...COMPARISON_GROUPS.flatMap(([, entries]) => entries.map(([tag]) => tag)), 'Unknown'];
 function selectedComparisonTags(params) {
