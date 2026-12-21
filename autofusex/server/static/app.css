@@ -653,3 +653,4 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .td-table th:last-child, .td-table td:last-child { width: 150px; }
 .td-table .bar { gap: 6px; flex-wrap: wrap; }
 .td-row-actions { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.td-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
