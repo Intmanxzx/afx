@@ -112,14 +112,14 @@ def test_edit_history_reset_and_import(tmp_path):
         assert "tensorflow" in detail["source"]
         # edit changes content + framework, increments revision, records history
         edited = client.post(f"/api/testdev/cases/{tf['case_id']}/edit", json={"source": "import torch\n"}, headers=headers).json()["data"]
-        assert edited["framework"] == "PyTorch" and edited["revision"] == 2
+        assert edited["framework"] == "PyTorch" and edited["revision"] == 2 and edited["baseline_status"] == "modified"
         history = client.get(f"/api/testdev/cases/{tf['case_id']}/history", headers=headers).json()["data"]["history"]
         assert history[0]["action"] == "页面修改"
         # reset restores baseline content/framework, keeps history
         reset = client.post("/api/testdev/reset", json={"case_ids": [tf["case_id"]]}, headers=headers).json()["data"]
         assert reset["applied"] == 1
         detail = client.get(f"/api/testdev/cases/{tf['case_id']}", headers=headers).json()["data"]
-        assert detail["framework"] == "TF" and detail["revision"] == 3
+        assert detail["framework"] == "TF" and detail["revision"] == 3 and detail["baseline_status"] == "same"
         # import creates a fixed imported case and is excluded from reset all
         imported = client.post("/api/testdev/import", json={"name": "local_case.py", "source": "import tensorflow as tf\n"}, headers=headers).json()["data"]
         assert imported["source_type"] == "imported" and imported["framework"] == "TF"

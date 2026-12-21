@@ -311,6 +311,14 @@ def _row(row):
             item["evidence"] = json.loads(item["evidence"])
         except ValueError:
             pass
+    if item.get("source_type") == "imported":
+        item["baseline_status"] = "imported"
+    elif item.get("classified_by") == "pending" or item.get("content_id") is None:
+        item["baseline_status"] = "pending"
+    elif item.get("base_content_id") is not None and item.get("content_id") == item.get("base_content_id"):
+        item["baseline_status"] = "same"
+    else:
+        item["baseline_status"] = "modified"
     return item
 
 

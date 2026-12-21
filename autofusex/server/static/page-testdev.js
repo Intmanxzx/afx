@@ -166,6 +166,10 @@ PAGES.testdev = async (root, params) => {
           frameworkCell = frameworkChip(c.framework);
         }
         const sourceLabel = c.source_type === "imported" ? "导入" : "test-dev";
+        const baselineChip = c.baseline_status === "same" ? el("span", { class: "chip ok", title: "内容与代码仓当前基线一致" }, "与代码仓一致")
+          : c.baseline_status === "modified" ? el("span", { class: "chip warn", title: "内容已被修改，可点击重置恢复基线" }, "已修改")
+          : c.baseline_status === "pending" ? el("span", { class: "chip gray" }, "待识别")
+          : el("span", { class: "chip warn" }, "导入");
         const actions = el("div", { class: "bar" },
           el("button", { class: "mini-btn primary", type: "button", onclick: () => openEdit(c) }, "编辑"),
           c.source_type === "imported" ? null : el("button", { class: "mini-btn", type: "button", onclick: () => resetCases([c.case_id], false) }, "重置"),
@@ -174,7 +178,7 @@ PAGES.testdev = async (root, params) => {
           el("td", {}, checkbox),
           el("td", {}, el("strong", {}, c.case_name), el("br"), el("small", { class: "muted mono" }, c.path)),
           el("td", {}, frameworkCell),
-          el("td", {}, el("span", { class: "chip " + (c.source_type === "imported" ? "warn" : "") }, sourceLabel), ` v${c.revision}`),
+          el("td", {}, el("span", { class: "chip " + (c.source_type === "imported" ? "warn" : "") }, sourceLabel), ` v${c.revision} `, baselineChip),
           el("td", {}, el("button", { class: "mini-btn", type: "button", onclick: () => openHistory(c) }, "操作记录")),
           el("td", {}, actions),
         );
