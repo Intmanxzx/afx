@@ -6,7 +6,6 @@ import { PAGES, go } from "./router.js";
 import { isAdmin } from "./auth.js";
 
 const FRAMEWORK_LABEL = { TF: "TF", PyTorch: "PyTorch", UNKNOWN: "未知" };
-const TABS = ["用例执行", "执行记录", "问题处理", "执行环境"];
 
 function frameworkChip(value) {
   const cls = value === "TF" ? "ok" : value === "PyTorch" ? "info" : "warn";
@@ -51,24 +50,8 @@ PAGES.testdev = async (root, params) => {
     runPage: 1,
     syncInfo: null,
   };
-  const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "用例执行视图" });
   const view = el("div");
-  root.append(tabs, view);
-
-  function renderTabs() {
-    tabs.replaceChildren(...TABS.map((title, index) => el("button", {
-      type: "button", role: "tab", "aria-selected": String(index === state.tab),
-      onclick: () => { state.tab = index; if (index !== 1) state.detailRun = null; renderTabs(); draw(); },
-    }, title)));
-  }
-
-  function draw() {
-    view.replaceChildren();
-    if (state.tab === 0) drawCases();
-    else if (state.tab === 1) drawRuns();
-    else if (state.tab === 2) drawIssuesLink();
-    else drawEnv();
-  }
+  root.append(view);
 
   // ---------------- 用例执行 ----------------
   async function drawCases() {
@@ -319,8 +302,8 @@ PAGES.testdev = async (root, params) => {
         const environments = selectedEnvironments(dlg);
         const result = await api("/api/testdev/runs", { method: "POST", body: { case_ids: caseIds, frameworks, label: label.value.trim(), environments } });
         state.selected.clear(); state.choices.clear();
-        state.tab = 1; state.detailRun = result.run.run_id; state.runPage = 1;
-        renderTabs(); draw();
+        notice.textContent = `已创建批次 #${result.run.run_id}，共 ${fmt(result.task_count ?? result.tasks.length)} 个任务`;
+        await loadCases();
       }, "提交批次");
     }
 
@@ -339,9 +322,8 @@ PAGES.testdev = async (root, params) => {
         if (state.q) body.q = state.q;
         if (state.framework) body.framework = state.framework;
         const result = await api("/api/testdev/runs", { method: "POST", body });
-        state.tab = 1; state.sub = "batch"; state.detailRun = result.run.run_id; state.runPage = 1;
-        renderTabs(); draw();
         notice.textContent = `已创建全量批次 #${result.run.run_id}：任务 ${fmt(result.task_count)}，跳过未知 ${fmt(result.skipped_unknown)}，待识别 ${fmt(result.skipped_pending)}`;
+        await loadCases();
       }, "提交全量批跑");
     }
 
@@ -368,121 +350,5 @@ PAGES.testdev = async (root, params) => {
     pollClassifyStatus();
   }
 
-  // ---------------- 执行记录 ----------------
-  function drawRuns() {
-    const box = el("div");
-    view.append(
-      el("div", { class: "section-head" }, el("div", {}, el("h2", {}, "执行记录"), el("p", { class: "muted" }, "查看批跑记录、每个用例的执行状态与日志"))),
-      el("div", { class: "subtabs" },
-        el("button", { type: "button", "aria-selected": String(state.sub === "batch"), onclick: () => { state.sub = "batch"; state.detailRun = null; draw(); } }, "批跑记录"),
-        el("button", { type: "button", "aria-selected": String(state.sub === "cases"), onclick: () => { state.sub = "cases"; state.detailRun = null; draw(); } }, "用例执行记录")),
-      el("div", { class: "panel" }, box),
-    );
-    if (state.detailRun && state.sub === "batch") { drawRunDetail(box, state.detailRun); return; }
-    if (state.sub === "cases") { drawCaseExecutionList(box); return; }
-    loadBatchList(box);
-  }
-  async function loadBatchList(box) {
-    box.replaceChildren(el("div", { class: "muted" }, "加载中…"));
-    try {
-      const data = await api("/api/testdev/runs");
-      const rows = data.runs.map(run => el("tr", {},
-        el("td", {}, el("strong", {}, run.label || `批次 ${run.run_id}`), el("br"), el("button", { class: "run-link", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; state.sub = "batch"; draw(); } }, `#${run.run_id} ↗`)),
-        el("td", { class: "small" }, time(run.created_at)),
-        el("td", {}, fmt(run.task_total)),
-        el("td", {}, fmt(run.passed)),
-        el("td", {}, fmt(run.failed)),
-        el("td", {}, fmt(run.pending)),
-        el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : "info") }, run.status === "done" ? "已完成" : "执行中")),
-        el("td", {}, el("button", { class: "mini-btn primary", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; state.sub = "batch"; draw(); } }, "查看详情")),
-      ));
-      box.replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-        el("thead", {}, el("tr", {}, ["批次", "批跑时间", "执行数量", "成功数量", "失败数量", "待执行", "状态", "操作"].map(t => el("th", {}, t)))),
-        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "8", class: "empty" }, "暂无执行批次"))]))));
-    } catch (err) { box.replaceChildren(errorBox(err)); }
-  }
-  async function drawRunDetail(box, runId) {
-    box.replaceChildren(el("div", { class: "muted" }, "加载中…"));
-    try {
-      const detail = await api(`/api/testdev/runs/${runId}?page=${state.runPage}&limit=100`);
-      const tasks = detail.tasks;
-      const totalTasks = detail.task_total;
-      const totalPages = Math.max(1, Math.ceil(totalTasks / 100));
-      const passed = tasks.filter(t => t.status === "done" && t.result === "pass").length;
-      const failed = tasks.filter(t => t.status === "done" && t.result !== "pass").length;
-      const pending = tasks.filter(t => t.status !== "done").length;
-      const cards = el("div", { class: "grid" }, ...[["执行数量", totalTasks], ["本页成功", passed], ["本页失败", failed], ["本页待执行", pending]].map(([label, value]) => el("div", { class: "card" }, el("small", {}, label), el("br"), el("strong", {}, value))));
-      const rows = tasks.map(task => el("tr", {},
-        el("td", {}, el("strong", { class: "mono small" }, task.case_path), el("br"), el("small", { class: "muted" }, task.source_commit.slice(0, 12))),
-        el("td", {}, frameworkChip(task.framework)),
-        el("td", {}, el("span", { class: "chip " + (task.status === "done" ? (task.result === "pass" ? "ok" : "warn") : task.status === "claimed" ? "info" : "gray") }, task.status === "done" ? (task.result === "pass" ? "成功" : "失败") : task.status === "claimed" ? "执行中" : "待执行")),
-        el("td", {}, task.result || "—"),
-        el("td", {}, task.claimed_by || "—"),
-        el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"),
-      ));
-      box.replaceChildren(
-        el("div", { class: "bar" }, el("button", { type: "button", onclick: () => { state.detailRun = null; draw(); } }, "← 返回批跑记录")),
-        el("p", { class: "muted" }, `批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
-        cards,
-        el("h3", { class: "section-label" }, "逐用例执行记录"),
-        el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, ["用例 / 快照", "框架", "批跑状态", "结果", "执行机器", "操作"].map(t => el("th", {}, t)))),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无任务"))]))),
-        el("div", { class: "toolbar td-pager" },
-          el("span", { class: "muted small" }, `共 ${fmt(totalTasks)} 个任务，第 ${detail.page} / ${totalPages} 页`),
-          el("span", { class: "td-spacer" }),
-          el("button", { class: "mini-btn", type: "button", disabled: detail.page <= 1 ? "" : null, onclick: () => { state.runPage = Math.max(1, state.runPage - 1); draw(); } }, "上一页"),
-          el("button", { class: "mini-btn", type: "button", disabled: detail.page >= totalPages ? "" : null, onclick: () => { state.runPage += 1; draw(); } }, "下一页")),
-      );
-    } catch (err) { box.replaceChildren(errorBox(err)); }
-  }
-  async function drawCaseExecutionList(box) {
-    box.replaceChildren(el("div", { class: "muted" }, "加载中…"));
-    try {
-      const data = await api("/api/testdev/runs");
-      const rows = [];
-      for (const run of data.runs) {
-        const detail = await api(`/api/testdev/runs/${run.run_id}`);
-        for (const task of detail.tasks) rows.push(el("tr", {},
-          el("td", {}, el("strong", { class: "mono small" }, task.case_path)),
-          el("td", {}, el("strong", {}, run.label || `批次 ${run.run_id}`), el("br"), el("small", { class: "muted" }, `#${run.run_id}`)),
-          el("td", { class: "small" }, time(run.created_at)),
-          el("td", {}, frameworkChip(task.framework)),
-          el("td", {}, task.status === "done" ? (task.result === "pass" ? "成功" : "失败") : task.status),
-          el("td", {}, task.result || "—"),
-        ));
-      }
-      box.replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-        el("thead", {}, el("tr", {}, ["用例 / 快照", "批跑执行名称 / 编号", "批跑时间", "框架", "批跑状态", "结果"].map(t => el("th", {}, t)))),
-        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无执行记录"))]))));
-    } catch (err) { box.replaceChildren(errorBox(err)); }
-  }
-
-  // ---------------- 问题处理 / 执行环境 ----------------
-  function drawIssuesLink() {
-    view.append(el("div", { class: "section-head" }, el("div", {}, el("h2", {}, "问题处理"), el("p", { class: "muted" }, "问题认领、按组复跑、验证情况在问题处理页面处理。"))),
-      el("div", { class: "panel" }, el("button", { class: "primary", type: "button", onclick: () => go("repair") }, "前往问题处理")));
-  }
-  async function drawEnv() {
-    const box = el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…"));
-    view.append(el("div", { class: "section-head" }, el("div", {}, el("h2", {}, "执行环境"), el("p", { class: "muted" }, "查看已登记客户端；环境升级在执行环境页面操作。"))), box);
-    try {
-      const clients = await api("/api/clients");
-      const rows = clients.map(c => el("tr", {},
-        el("td", {}, el("strong", {}, c.display_name || c.hostname || c.machine_id), el("br"), el("small", { class: "muted" }, c.machine_id)),
-        el("td", {}, c.npu_arch || "—"),
-        el("td", {}, c.afx_version || "—"),
-        el("td", { class: "small" }, time(c.last_seen_at)),
-      ));
-      box.replaceChildren(
-        el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, ["节点", "芯片", "AFX", "最后心跳"].map(t => el("th", {}, t)))),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "4", class: "empty" }, "暂无客户端"))]))),
-        el("div", { class: "toolbar" }, el("button", { type: "button", onclick: () => go("ops") }, "前往执行环境")),
-      );
-    } catch (err) { box.replaceChildren(errorBox(err)); }
-  }
-
-  renderTabs();
-  draw();
+  await drawCases();
 };
