@@ -220,7 +220,7 @@ PAGES.repair = async (root, params) => {
       return el("tr", {},
         el("td", {}, issueBox),
         el("td", {}, el("button", { class: "run-link mono", type: "button", onclick: () => issueDrawer(issue.issue_id) }, issue.issue_id),
-          issue.issue_id === "F23" ? null : [" ", el("button", { class: "mini-btn", type: "button", onclick: () => retestIssue(issue) }, "复测")]),
+          state.scope === "all" || issue.issue_id === "F23" ? null : [" ", el("button", { class: "mini-btn", type: "button", onclick: () => retestIssue(issue) }, "复测")]),
         el("td", {}, el("span", { class: "chip warn" }, REPAIR_TYPE_LABEL[issue.dimension] || issue.dimension || "—")),
         el("td", {}, el("strong", {}, issue.title || issue.log_summary || "—"), el("div", { class: "muted small" }, issue.primary_category || "")),
         caseCell,
