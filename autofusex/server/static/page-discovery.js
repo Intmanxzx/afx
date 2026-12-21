@@ -238,26 +238,33 @@ export async function retestDrawer(keys, groups, options = {}) {
   try {
     const data = await api("/api/ops/summary?scope=all");
     const clients = data.clients || [];
-    const labels = clients.map(c => {
+    const rows = clients.map(c => {
       const versions = c.backend_versions || {};
       const afVersion = versions.autofuse || versions.af || "未上报";
       const tfVersion = versions.tensorflow || versions.tf || "未上报";
       const torchNpuVersion = versions["torch-npu"] || versions.torch_npu || "未上报";
       const defaultChecked = options.clientIds ? options.clientIds.includes(c.client_id)
         : options.userIds ? options.userIds.includes(c.user_id) : c.user_id === me?.user_id;
-      const input = el("input", { type: "checkbox", value: String(c.client_id), checked: defaultChecked });
+      const input = el("input", { type: "checkbox", value: String(c.client_id), checked: defaultChecked, "aria-label": "选择环境 " + (c.display_name || c.machine_id || c.client_id) });
       envChecks.push({ client: c, input });
-      return el("label", { style: { display: "flex", alignItems: "center", gap: "6px", margin: "6px 0" } },
-        input, el("strong", {}, c.display_name || c.hostname || c.machine_id || `环境 ${c.client_id}`),
-        el("span", { class: "muted small" }, `环境 ${c.machine_id || "—"} · ${archLabel(c.npu_arch)} · AF ${afVersion} · TF ${tfVersion} · Torch_npu ${torchNpuVersion}`),
-        el("span", { class: "chip " + (c.online ? "ok" : "gray") }, c.online ? "在线" : "离线"));
+      return el("tr", {},
+        el("td", {}, input),
+        el("td", {}, el("strong", {}, c.display_name || c.hostname || c.machine_id || `环境 ${c.client_id}`),
+          el("div", { class: "muted small mono" }, c.machine_id || "—")),
+        el("td", { class: "small" }, afVersion),
+        el("td", { class: "small" }, tfVersion),
+        el("td", { class: "small" }, torchNpuVersion),
+        el("td", {}, archLabel(c.npu_arch)),
+        el("td", {}, el("span", { class: "chip " + (c.online ? "ok" : "gray") }, c.online ? "在线" : "离线")));
     });
     envPanel.replaceChildren(el("h3", {}, "复跑环境"),
       el("div", { class: "muted small" }, "所选环境是允许领取的范围，不提前均分任务。范围内环境按后端能力、芯片和优先级领取；回收任务仍只在该范围内重新分配。"),
       el("div", { class: "toolbar" },
         el("button", { onclick: () => envChecks.forEach(x => { x.input.checked = true; }) }, "全选"),
         el("button", { onclick: () => envChecks.forEach(x => { x.input.checked = false; }) }, "清空选择")),
-      el("div", { class: "toolbar", style: { display: "flex", flexDirection: "column", alignItems: "flex-start" } }, labels.length ? labels : el("span", { class: "muted" }, "暂无可用环境")));
+      el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+        el("thead", {}, el("tr", {}, ["选择", "环境名称", "AF版本", "TF版本", "Torch_npu版本", "架构", "状态"].map(t => el("th", {}, t)))),
+        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "7", class: "empty" }, "暂无可用环境"))]))));
     usersReady = true; submitButton.disabled = false;
   } catch (err) { envPanel.replaceChildren(errorBox(err)); }
 }
