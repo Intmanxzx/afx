@@ -7,8 +7,8 @@ export const RESULT_GROUPS = [
   ]],
   ["编译失败", [
     ["schedule", "c-compile", "Schedule", "Schedule 失败"],
-    ["legacy_codegen", "c-compile", "Legacy Codegen", "Legacy Codegen 失败"],
-    ["mlir", "c-compile", "MLIR Codegen", "MLIR Codegen 失败"],
+    ["legacy_codegen", "c-compile", "AF-AscIR Codegen", "AF-AscIR Codegen 失败"],
+    ["mlir", "c-compile", "AF-MLIR Codegen", "AF-MLIR Codegen 失败"],
     ["triton_ascend", "c-compile", "TritonNPU", "TritonNPU 编译失败"],
     ["af_common", "c-compile", "AF其他", "AF其他失败"],
     ["compile_unknown", "c-compile", "未知", "编译失败 · 未知"]

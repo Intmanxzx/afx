@@ -289,7 +289,7 @@ export async function issueDrawer(issueId) {
       ["主算子类别", issue.primary_category || "—"], ["处理标签", treatmentChip(issue)],
       ["代码链接", issue.fix_ref ? el("a", {href:issue.fix_ref, target:"_blank", rel:"noopener noreferrer"}, issue.fix_ref) : "—"],
       ["知识", issue.knowledge_id ? el("a", {href:"#", onclick:e => {e.preventDefault(); knowledgeDrawer(issue.knowledge_id);}}, issue.knowledge_id) : "—"],
-      ["范围", issue.comparison_scope === "mlir" ? "Legacy 精度通过的 MLIR 问题" : "其他失败"],
+      ["范围", issue.comparison_scope === "mlir" ? "AF-AscIR 精度通过的 AF-MLIR 问题" : "其他失败"],
       ["首次出现", time(issue.first_seen_at)],
     ].flat().map(value => el("div", {}, value))), related);
   const loadRelated = async () => {

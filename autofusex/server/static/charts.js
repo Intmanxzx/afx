@@ -20,7 +20,7 @@ const VIZ = {
 };
 const FONT = 'system-ui, -apple-system, sans-serif';
 const STATUS_KEYS = ['gen_failed', 'gen_error', 'mlir_failed', 'fail', 'pass', 'unknown'];
-const STATUS_LABELS = {pass:'Pass',fail:'精度Failed',gen_failed:'构图Failed',gen_error:'功能Failed',mlir_failed:'MLIR Failed',unknown:'Unknown'};
+const STATUS_LABELS = {pass:'Pass',fail:'精度Failed',gen_failed:'构图Failed',gen_error:'功能Failed',mlir_failed:'AF-MLIR Failed',unknown:'Unknown'};
 
 // ---- 悬停浮层（替代原生 <title>）：跟随鼠标，内容用 textContent 写入，
 // 系列名/分类名来自用户数据，不能走 innerHTML 拼接。 ----

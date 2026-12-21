@@ -194,7 +194,7 @@ function renderRecords(items){
  else if(c.key==='time'){td.textContent=beijing(item.created_at);td.title='服务器首次入库时间';populated=true;}
  else if(c.key.includes(':')){const [b,kind]=c.key.split(':'),attempts=item.backends[b]||[],latest=attempts[0];
  if(latest){let text=null,state='';const log=b==='af-mlir'?(latest.run_log||''):latest.core_error;if(kind==='accuracy'){state=latest.correctness_status==='pass'?'pass':latest.correctness_status==='fail'?'accuracy-failed':'';text=state==='pass'?'Pass':state==='accuracy-failed'?'精度Failed':null;}
- if(kind==='function'){const category=latest.function_status||'unknown';state=category==='gen_failed'?'graph-failed':category==='function_failed'?'failed':category==='pass'?'pass':'';text=state==='pass'?'Pass':state==='graph-failed'?'构图Failed':state==='failed'?(latest.mlir_failure?.path==='mlir_failed'?'功能Failed · MLIR':'功能Failed · 路径未确认'):null;}
+ if(kind==='function'){const category=latest.function_status||'unknown';state=category==='gen_failed'?'graph-failed':category==='function_failed'?'failed':category==='pass'?'pass':'';text=state==='pass'?'Pass':state==='graph-failed'?'构图Failed':state==='failed'?(latest.mlir_failure?.path==='mlir_failed'?'功能Failed · AF-MLIR':'功能Failed · 路径未确认'):null;}
  if(kind==='logs'&&(log||['error','unsupported','fail'].includes(latest.status)))text=shortLog(log||(b==='af-mlir'?'未保存运行日志 · 查看详情':latest.status==='fail'?'精度不一致 · 查看误差':'错误摘要未采集 · 查看详情'));
  if(kind==='kernel'&&latest.measurement_status==='error'){text='性能Failed';state='failed';}
  if(kind==='kernel'&&latest.measurement_status!=='error'&&latest.kernel_ns.length)text=latest.kernel_ns.map(m=>'S'+m.shape_index+' '+(m.duration_ns/1e6).toFixed(3)+' ms').join(' · ');
@@ -456,8 +456,8 @@ function stageName(stage){return ({generate:'共享生成',reference:'CPU 期望
 function renderFailureDetails(result){
  const view=result.diagnostic_view||{};
  const path=result.mlir_failure;
- if(path?.path==='mlir_failed')view.explanation='MLIR 路径失败（'+(path.scope==='shape'?'当前 Shape':'单 Shape 运行日志')+'）：'+path.evidence;
- else if(path?.path==='unconfirmed')view.explanation='已确认 AF 功能失败，但现有日志不能确认是 MLIR 路径失败。';
+ if(path?.path==='mlir_failed')view.explanation='AF-MLIR 路径失败（'+(path.scope==='shape'?'当前 Shape':'单 Shape 运行日志')+'）：'+path.evidence;
+ else if(path?.path==='unconfirmed')view.explanation='已确认 AF 功能失败，但现有日志不能确认是 AF-MLIR 路径失败。';
  function section(id,title,content){const box=$(id);box.replaceChildren();const heading=document.createElement('h3'),pre=document.createElement('pre');heading.textContent=title;pre.textContent=content;box.append(heading,pre);return box;}
  section('ascir-detail','ASCIR 表达的图结构',result.ascir_source||'未采集当前 Shape 的 ASCIR 构图代码');
  // Full saved run log already contains its extracted shared lines; do not repeat them.
