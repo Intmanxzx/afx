@@ -174,7 +174,7 @@ PAGES.repair = async (root, params) => {
         : el("span", { class: "muted small" }, `${fmt(issue.current_case_count ?? 0)} / ${fmt(issue.case_count)}`));
       return el("tr", {},
         el("td", {}, el("button", { class: "run-link mono", type: "button", onclick: () => issueDrawer(issue.issue_id) }, issue.issue_id),
-          " ", el("button", { class: "mini-btn", type: "button", onclick: () => retestIssue(issue) }, "复测")),
+          issue.issue_id === "F23" ? null : [" ", el("button", { class: "mini-btn", type: "button", onclick: () => retestIssue(issue) }, "复测")]),
         el("td", {}, el("span", { class: "chip warn" }, REPAIR_TYPE_LABEL[issue.dimension] || issue.dimension || "—")),
         el("td", {}, el("strong", {}, issue.title || issue.log_summary || "—"), el("div", { class: "muted small" }, issue.primary_category || "")),
         caseCell,
