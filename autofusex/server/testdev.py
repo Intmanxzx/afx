@@ -770,6 +770,11 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
             run_data["environments"] = json.loads(run_data["environments"])
         except ValueError:
             run_data["environments"] = []
+    if isinstance(run_data.get("source_run_ids"), str):
+        try:
+            run_data["source_run_ids"] = json.loads(run_data["source_run_ids"])
+        except ValueError:
+            run_data["source_run_ids"] = []
     passed, failed, pending = counts["passed"], counts["failed"], counts["pending"]
     run_data["environment_stats"] = _environment_stats(conn, run_id, run_data.get("environments"))
     run_data["npu_arches"] = _run_npu_arches(conn, run_id, run_data.get("environments"))
@@ -805,6 +810,11 @@ def list_runs(store, principal, limit=50, scope="mine", run_kind="batch"):
                 item["environments"] = json.loads(item["environments"])
             except ValueError:
                 item["environments"] = []
+        if isinstance(item.get("source_run_ids"), str):
+            try:
+                item["source_run_ids"] = json.loads(item["source_run_ids"])
+            except ValueError:
+                item["source_run_ids"] = []
         item["environment_stats"] = _environment_stats(conn, item["run_id"], item.get("environments"))
         item["npu_arches"] = _run_npu_arches(conn, item["run_id"], item.get("environments"))
         runs.append(item)
