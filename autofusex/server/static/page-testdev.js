@@ -270,7 +270,7 @@ PAGES.testdev = async (root, params) => {
     view.append(
       el("div", { class: "section-head td-head" },
         el("div", {}, el("h2", {}, "Baize 用例")),
-        el("div", { class: "td-head-actions" }, ...[syncBtn, runAllBtn, runBtn].filter(Boolean))),
+        el("div", { class: "td-head-actions" }, ...[syncBtn, resetAllBtn, runAllBtn, runBtn].filter(Boolean))),
       el("div", { class: "panel td-toolbar-panel" },
         el("div", { class: "td-filter-row" }, filterDetails, importBtn),
         el("div", { class: "td-status" }, notice, error), listBox),
