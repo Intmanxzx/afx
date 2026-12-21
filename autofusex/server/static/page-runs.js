@@ -182,12 +182,10 @@ PAGES.runs = async (root, params) => {
   async function loadBatchList() {
     view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
     try {
-      const [data, clients, retests] = await Promise.all([
+      const [data, clients] = await Promise.all([
         api(`/api/testdev/runs?limit=200&scope=${state.scope}`),
         api("/api/clients").catch(() => []),
-        api("/api/retests?limit=100").catch(() => []),
       ]);
-      const retestLatest = retests.length ? retests[0] : null;
       const selectAllBox = el("input", { type: "checkbox", "aria-label": "全选批跑记录" });
       const syncSelectAll = () => {
         const total = data.runs.length;
@@ -225,16 +223,12 @@ PAGES.runs = async (root, params) => {
           el("td", {}, fmt(run.pending)),
           el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : run.status === "running" ? "info" : "gray") }, `${({ done: "已完成", running: "执行中", pending: "排队中" }[run.status] || run.status)} ${(run.passed || 0) + (run.failed || 0)}/${run.task_total}`)),
           el("td", { class: "small" }, time(run.created_at)),
-          el("td", {},
-            retestLatest ? el("div", { class: "small" }, `共 ${fmt(retests.length)} 条`,
-              el("div", { class: "muted small" }, `最近 ${time(retestLatest.created_at)}`),
-              el("button", { class: "mini-btn", type: "button", onclick: openRetestRecords }, "查看")) : "—"),
         );
       });
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["批次", "执行环境", "执行NPU型号", "执行数量", "已完成", "成功数量", "失败数量", "待执行", "状态", "批跑时间", "复测记录"].map(t => el("th", {}, t))])),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "12", class: "empty" }, "暂无批跑记录"))])))));
+          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["批次", "执行环境", "执行NPU型号", "执行数量", "已完成", "成功数量", "失败数量", "待执行", "状态", "批跑时间"].map(t => el("th", {}, t))])),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "11", class: "empty" }, "暂无批跑记录"))])))));
       updateRetestBtn();
     } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
   }
