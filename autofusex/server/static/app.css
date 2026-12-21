@@ -636,3 +636,19 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .td-toolbar { flex-wrap: nowrap; align-items: stretch; }
 .td-toolbar .multi-filter { flex: 1 1 auto; width: auto; min-width: 240px; }
 @media (max-width: 720px) { .td-toolbar { flex-wrap: wrap; } }
+
+/* test-dev 页面整洁布局 */
+.td-head { align-items: flex-start; }
+.td-sync { white-space: nowrap; }
+.td-toolbar-panel { padding: 14px 16px; }
+.td-filter-row, .td-action-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.td-filter-row { margin-bottom: 8px; }
+.td-filter-row .multi-filter { flex: 1 1 360px; width: auto; min-width: 260px; }
+.td-action-row .td-spacer, .td-pager .td-spacer { flex: 1; }
+.td-selected { white-space: nowrap; }
+.td-status { min-height: 18px; margin: 4px 0 6px; }
+.td-status .muted { font-size: 12px; }
+.td-pager { margin-top: 10px; margin-bottom: 0; }
+.td-table th:first-child, .td-table td:first-child { width: 48px; }
+.td-table th:last-child, .td-table td:last-child { width: 150px; }
+.td-table .bar { gap: 6px; flex-wrap: wrap; }

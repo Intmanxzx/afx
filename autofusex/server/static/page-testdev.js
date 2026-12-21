@@ -73,7 +73,7 @@ PAGES.testdev = async (root, params) => {
     const notice = el("div", { class: "muted small", role: "status" });
     const error = el("div", { class: "muted small", role: "alert" });
     const listBox = el("div");
-    const syncBtn = el("button", { class: "primary", type: "button", onclick: async () => {
+    const syncBtn = el("button", { class: "mini-btn td-sync", type: "button", onclick: async () => {
       syncBtn.disabled = true; error.replaceChildren(); notice.textContent = "同步中…";
       try {
         const result = await api("/api/testdev/sync", { method: "POST", body: { ref: "master", suite: "", limit: 0 } });
@@ -121,15 +121,15 @@ PAGES.testdev = async (root, params) => {
     filterValue.textContent = filterSummary();
     filterValue.classList.toggle("placeholder", !state.q && !state.framework);
 
-    const selectAllBtn = el("button", { type: "button", onclick: () => {
+    const selectAllBtn = el("button", { class: "mini-btn", type: "button", onclick: () => {
       for (const c of (listBox._cases || [])) state.selected.add(c.case_id);
       redrawCases();
     } }, "全选可见");
-    const importBtn = el("button", { type: "button", onclick: openImport }, "导入用例");
-    const resetSelectedBtn = el("button", { type: "button", onclick: () => resetCases([...state.selected], false) }, "重置选中");
-    const resetAllBtn = el("button", { type: "button", onclick: () => resetCases([], true) }, "重置全部基线");
+    const importBtn = el("button", { class: "mini-btn", type: "button", onclick: openImport }, "导入用例");
+    const resetSelectedBtn = el("button", { class: "mini-btn", type: "button", onclick: () => resetCases([...state.selected], false) }, "重置选中");
+    const resetAllBtn = el("button", { class: "mini-btn", type: "button", onclick: () => resetCases([], true) }, "重置全部基线");
     const runBtn = el("button", { class: "primary", type: "button", onclick: openRunDialog }, "批跑选中");
-    const selectedInfo = el("small", { class: "muted" });
+    const selectedInfo = el("small", { class: "muted td-selected" });
 
     const tableBox = el("div");
     listBox.append(tableBox);
@@ -188,11 +188,12 @@ PAGES.testdev = async (root, params) => {
       sizeSelect.value = String(state.limit);
       sizeSelect.addEventListener("change", () => { state.limit = Number(sizeSelect.value); state.page = 1; loadCases(); });
       tableBox.replaceChildren(
-        el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+        el("div", { class: "table-wrap" }, el("table", { class: "grid td-table" },
           el("thead", {}, el("tr", {}, ["选中", "用例", "框架", "来源 / 版本", "操作记录", "操作"].map(t => el("th", {}, t)))),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无用例，请先同步 test-dev 或导入用例。"))]))),
-        el("div", { class: "toolbar" },
+        el("div", { class: "toolbar td-pager" },
           el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
+          el("span", { class: "td-spacer" }),
           sizeSelect,
           el("button", { class: "mini-btn", type: "button", disabled: pageData.page <= 1 ? "" : null, onclick: () => { state.page = Math.max(1, state.page - 1); loadCases(); } }, "上一页"),
           el("button", { class: "mini-btn", type: "button", disabled: pageData.page >= totalPages ? "" : null, onclick: () => { state.page += 1; loadCases(); } }, "下一页")),
@@ -291,12 +292,13 @@ PAGES.testdev = async (root, params) => {
     }
 
     view.append(
-      el("div", { class: "section-head" },
-        el("div", {}, el("h2", {}, "用例执行"), el("p", { class: "muted" }, "test-dev 用例支持同步、编辑、重置与批跑；页面修改会生成新版本并记录操作人和修改内容。"))),
-      el("div", { class: "panel" },
-        el("div", { class: "bar td-toolbar" }, filterDetails, importBtn, resetAllBtn),
-        el("div", { class: "bar" }, syncBtn, selectAllBtn, resetSelectedBtn, runBtn, selectedInfo),
-        notice, error, listBox),
+      el("div", { class: "section-head td-head" },
+        el("div", {}, el("h2", {}, "用例执行"), el("p", { class: "muted" }, "test-dev 用例支持同步、编辑、重置与批跑；页面修改会生成新版本并记录操作人和修改内容。")),
+        syncBtn),
+      el("div", { class: "panel td-toolbar-panel" },
+        el("div", { class: "td-filter-row" }, filterDetails, importBtn, resetAllBtn),
+        el("div", { class: "td-action-row" }, selectAllBtn, resetSelectedBtn, selectedInfo, el("span", { class: "td-spacer" }), runBtn),
+        el("div", { class: "td-status" }, notice, error), listBox),
     );
     async function pollClassifyStatus() {
       try {
