@@ -114,6 +114,8 @@ def _materialize(bundle, work):
     else:
         text = f"[COMMON]\nservice_under_test = {bundle.get('suite', 'AutoFuse')}\n" + text
     xman.write_text(text, encoding="utf-8")
+    (work / "logs").mkdir(parents=True, exist_ok=True)
+    (work / "smoke-testing" / "cann-ge" / "logs").mkdir(parents=True, exist_ok=True)
     return work
 
 
