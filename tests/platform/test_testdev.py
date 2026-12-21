@@ -121,3 +121,16 @@ def test_classify_ignores_unused_import():
     source = "import tensorflow as tf\nimport torch\nprint(tf.add)\n"
     framework, evidence = testdev.classify_source(source, "tc_af_tf1_tmpbuf_reuse_0001.py")
     assert framework == "TF" and evidence["reason"] == "torch imported but unused"
+
+
+def test_filter_unknown_framework(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "developer")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        response = client.get("/api/testdev/cases?framework=UNKNOWN", headers=headers)
+        assert response.status_code == 200, response.text
+        cases = response.json()["data"]["cases"]
+        assert len(cases) == 1 and cases[0]["framework"] == "UNKNOWN"

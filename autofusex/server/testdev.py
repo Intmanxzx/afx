@@ -248,7 +248,7 @@ def list_cases(store, *, framework=None, q="", page=1, limit=100):
         raise IssueError("invalid", "invalid page or limit", 400)
     clauses, args = [], []
     if framework:
-        wanted = _normalize(framework)
+        wanted = "UNKNOWN" if str(framework).strip().upper() == "UNKNOWN" else _normalize(framework)
         if wanted:
             clauses.append("framework=?")
             args.append(wanted)
