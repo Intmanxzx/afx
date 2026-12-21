@@ -75,6 +75,7 @@ export function showLogin(message) {
         el("label", { class: "login-remember" }, remember, " 记住此设备"),
         el("button", { class: "primary", onclick: passwordLogin }, "登录"),
         el("button", { onclick: () => go("apply", { q: null }) }, "申请加入"),
+        el("button", { onclick: showChangePassword }, "修改密码"),
         el("button", { onclick: () => render() }, "返回浏览"))),
     passwordMsg, tokenPanel));
 }
@@ -109,7 +110,7 @@ export function showChangePassword() {
         old_password: oldPassword.value || null, new_password: newPassword.value,
       } });
       closeDrawer();
-      alert("密码已更新");
+      alert("密码已更新，请重新登录");
     } catch (err) { error.textContent = err.message; }
     finally { submit.disabled = false; }
   } }, "保存密码");
