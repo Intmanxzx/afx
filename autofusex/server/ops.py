@@ -30,7 +30,9 @@ def latest_pypi_version(store, *, refresh=False):
     now = now_ms()
     with _PYPI_LOCK:
         cached = dict(_PYPI_CACHE)
-    if not refresh and cached.get('version') and now - cached.get('at', 0) < 300_000:
+    if not refresh:
+        return cached.get('version') if now - cached.get('at', 0) < 300_000 else None
+    if cached.get('version') and now - cached.get('at', 0) < 300_000:
         return cached['version']
     try:
         with urllib.request.urlopen('https://pypi.org/pypi/autofusex/json', timeout=5) as response:
@@ -41,9 +43,7 @@ def latest_pypi_version(store, *, refresh=False):
             return value
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    if refresh:
-        raise IssueError('unavailable', '查询 PyPI 最新版本失败，请稍后重试', 502)
-    return cached.get('version')
+    raise IssueError('unavailable', '查询 PyPI 最新版本失败，请稍后重试', 502)
 
 
 def _reconcile_update_timeouts(store):
