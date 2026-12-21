@@ -70,7 +70,7 @@ PAGES.runs = async (root, params) => {
           el("td", {}, fmt(run.passed)),
           el("td", {}, fmt(run.failed)),
           el("td", {}, fmt(run.pending)),
-          el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : "info") }, run.status === "done" ? "已完成" : "执行中")),
+          el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : run.status === "running" ? "info" : "gray") }, { done: "已完成", running: "执行中", pending: "排队中" }[run.status] || run.status)),
           el("td", {}, el("button", { class: "mini-btn primary", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; draw(); } }, "查看详情")),
           el("td", { class: "small" }, time(run.created_at)),
         );
