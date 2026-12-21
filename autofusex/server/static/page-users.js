@@ -27,15 +27,15 @@ function button(label, action, notice) {
 PAGES.apply = async root => {
   const user = el("input", { placeholder: "用户名", maxlength: 64, "aria-label": "用户名" });
   const notice = el("div");
-  const panel = el("div", { class: "panel login" }, el("h2", {}, "申请加入 AFX"),
-    el("p", {}, "填写用户名，管理员审核后即可领取 token。"), user, notice);
-  panel.append(button("提交申请", async () => {
+  const actions = el("div", { class: "toolbar app-actions" }, button("提交申请", async () => {
     const data = await api("/api/registration/apply", { method: "POST", body: { user_id: user.value.trim() } });
     store.set("afx.application", data.receipt);
     go("application", { receipt: data.receipt, q: null });
   }, notice));
   const saved = store.get("afx.application", null);
-  if (saved) panel.append(el("button", { onclick: () => go("application", { receipt: saved, q: null }) }, "查看已有申请"));
+  if (saved) actions.append(el("button", { onclick: () => go("application", { receipt: saved, q: null }) }, "查看已有申请"));
+  const panel = el("div", { class: "panel login" }, el("h2", {}, "申请加入 AFX"),
+    el("p", {}, "填写用户名，管理员审核后即可领取 token。"), user, notice, actions);
   root.append(panel);
 };
 
