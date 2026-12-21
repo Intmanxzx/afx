@@ -26,7 +26,7 @@ function loginError(error) {
 }
 
 export function showLogin(message) {
-  if ($("#main .login")) return;
+  if ($("#main .login-form")) return;
   closeDrawer();
   hideActionBar();
   const userId = el("input", { placeholder: "用户名", maxlength: 64, autocomplete: "username", "aria-label": "用户名" });
