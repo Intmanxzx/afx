@@ -265,12 +265,68 @@ PAGES.runs = async (root, params) => {
           el("td", {}, fmt(pending)),
           el("td", {}, el("span", { class: "chip " + (pending > 0 ? "info" : "ok") }, pending > 0 ? "执行中" : "已完成")),
           el("td", { class: "small" }, (r.participants || []).join("、") || "—"),
+          el("td", {}, el("button", { class: "mini-btn", type: "button", onclick: () => openRetestRecordDetail(r, () => openRetestRecords()) }, "查看详情")),
         );
       });
       content.replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-        el("thead", {}, el("tr", {}, ["复测时间", "复测批次 / 问题", "类型", "用例数", "执行数量", "成功", "失败", "待执行", "状态", "参与用户"].map(t => el("th", {}, t)))),
-        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "10", class: "empty" }, "暂无复测记录"))]))));
+        el("thead", {}, el("tr", {}, ["复测时间", "复测批次 / 问题", "类型", "用例数", "执行数量", "成功", "失败", "待执行", "状态", "参与用户", "操作"].map(t => el("th", {}, t)))),
+        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "11", class: "empty" }, "暂无复测记录"))]))));
     }).catch(err => content.replaceChildren(errorBox(err)));
+  }
+
+  function retestTaskResult(task) {
+    if (task.status === "pending") return ["待执行", "gray"];
+    if (task.status === "leased") return ["执行中", "info"];
+    if (task.status === "cancelled") return ["已取消", "gray"];
+    if (task.result === "pass") return ["成功", "ok"];
+    if (task.result === "fail") return ["失败", "warn"];
+    if (task.result === "skip") return ["跳过", "gray"];
+    if (task.result === "invalid" || task.status === "invalid") return ["无效", "warn"];
+    return [task.result || task.status || "—", "gray"];
+  }
+
+  function openRetestRecordDetail(record, back) {
+    const isRound = record.kind === "issue";
+    const content = el("div");
+    let page = 1;
+    const title = isRound ? `${record.issue_id} · 第 ${record.round_no} 轮` : `复测批次 ${record.batch}`;
+    openDrawer(
+      el("div", { class: "bar" }, el("button", { type: "button", onclick: back }, "← 返回复测记录")),
+      el("h2", {}, "复测详情"),
+      el("p", { class: "muted small" }, `${title} · ${time(record.created_at)}`),
+      content);
+    const load = async (nextPage = 1) => {
+      content.replaceChildren(el("div", { class: "muted" }, "加载中…"));
+      try {
+        const data = isRound
+          ? await api(`/api/issues/${encodeURIComponent(record.issue_id)}/rounds/${record.round_no}/tasks?page=${nextPage}&limit=100`)
+          : await api(`/api/retests/batch/${encodeURIComponent(record.batch)}?page=${nextPage}&limit=100&requested_by=${encodeURIComponent(record.requested_by || "")}`);
+        page = data.page || nextPage;
+        const tasks = isRound ? data.tasks : data.items;
+        const total = isRound ? data.total : data.tasks;
+        const pages = isRound ? data.total_pages : data.pages;
+        const rows = (tasks || []).map(task => {
+          const [text, cls] = retestTaskResult(task);
+          return el("tr", {},
+            el("td", { class: "mono small", title: task.case_key }, task.case_key || task.external_ref || "—"),
+            el("td", {}, task.backend || "—"),
+            el("td", {}, task.npu_arch || "—"),
+            el("td", {}, el("span", { class: "chip " + cls }, text)),
+            el("td", { class: "small" }, task.detail || "—"),
+            el("td", { class: "small" }, task.assigned_user || "—"));
+        });
+        content.replaceChildren(
+          el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+            el("thead", {}, el("tr", {}, ["用例", "后端", "芯片", "结果", "详情", "执行用户"].map(t => el("th", {}, t)))),
+            el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无任务"))]))),
+          el("div", { class: "toolbar td-pager" },
+            el("span", { class: "muted small" }, `共 ${fmt(total || 0)} 个任务，第 ${page} / ${Math.max(1, pages || 1)} 页`),
+            el("span", { class: "td-spacer" }),
+            el("button", { class: "mini-btn", type: "button", disabled: page <= 1 ? "" : null, onclick: () => load(page - 1) }, "上一页"),
+            el("button", { class: "mini-btn", type: "button", disabled: page >= (pages || 1) ? "" : null, onclick: () => load(page + 1) }, "下一页")));
+      } catch (err) { content.replaceChildren(errorBox(err)); }
+    };
+    load(1);
   }
 
   async function loadCaseExecutionList() {
