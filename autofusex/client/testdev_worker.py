@@ -1,6 +1,7 @@
 """Background worker that claims test-dev tasks and executes them with the framework's Python."""
 from __future__ import annotations
 
+import concurrent.futures
 import fcntl
 import json
 import os
@@ -10,6 +11,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -48,13 +50,95 @@ def _python_for(framework, settings):
     return None, None
 
 
+def _devices(client_config, settings):
+    raw = settings.get("devices")
+    if not raw and settings.get("device"):
+        raw = [settings["device"]]
+    if not raw:
+        raw = client_config.get("devices") or ["npu:0"]
+    if isinstance(raw, str):
+        raw = [item.strip() for item in raw.split(",") if item.strip()]
+    devices = []
+    for value in raw:
+        value = str(value)
+        if value.startswith("npu:"):
+            value = value[4:]
+        if value and value not in devices:
+            devices.append(value)
+    return devices or ["0"]
+
+
 def _device(client_config, settings):
-    value = settings.get("device")
-    if not value:
-        devices = client_config.get("devices") or []
-        value = devices[0] if devices else "npu:0"
-    value = str(value)
-    return value[4:] if value.startswith("npu:") else value
+    return _devices(client_config, settings)[0]
+
+
+def _host_resources(home, settings):
+    memory_gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024 ** 3 if hasattr(os, "sysconf") else 0
+    available_gb = memory_gb
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                available_gb = int(line.split()[1]) / 1024 ** 2
+                break
+    except OSError:
+        pass
+    disk_gb = shutil.disk_usage(home if home.exists() else home.parent).free / 1024 ** 3
+    return available_gb, disk_gb
+
+
+def _npu_free_memory_mb(device, settings):
+    cann_home = settings.get("cann_home") or os.environ.get("CANN_HOME") or "/usr/local/Ascend"
+    env = dict(os.environ)
+    paths = [
+        str(Path(cann_home) / "cann" / "lib64"),
+        str(Path(cann_home) / "lib64"),
+        "/usr/local/Ascend/driver/lib64/driver",
+        "/usr/local/Ascend/driver/lib64/common",
+    ]
+    if env.get("LD_LIBRARY_PATH"):
+        paths.append(env["LD_LIBRARY_PATH"])
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(paths)
+    try:
+        completed = subprocess.run(["npu-smi", "info"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   text=True, timeout=10, env=env)
+        rows = []
+        for line in completed.stdout.splitlines():
+            matches = re.findall(r"(\d+)\s*/\s*(\d+)", line)
+            if matches:
+                used, total = map(int, matches[-1])
+                if total > 0:
+                    rows.append(max(0, total - used))
+        index = int(device) if str(device).isdigit() else 0
+        return rows[index] if index < len(rows) else None
+    except Exception:
+        return None
+
+
+def _wait_resources(device, home, settings, task_id):
+    min_host_gb = float(settings.get("min_host_memory_gb", 2))
+    min_disk_gb = float(settings.get("min_disk_gb", 2))
+    min_npu_mb = int(settings.get("min_free_npu_mb", 1024))
+    deadline = time.monotonic() + float(settings.get("resource_wait_seconds", 600))
+    logged = 0
+    while True:
+        available_gb, disk_gb = _host_resources(home, settings)
+        npu_free = _npu_free_memory_mb(device, settings)
+        reasons = []
+        if available_gb < min_host_gb:
+            reasons.append(f"主机内存不足 {available_gb:.1f}/{min_host_gb}GB")
+        if disk_gb < min_disk_gb:
+            reasons.append(f"磁盘空间不足 {disk_gb:.1f}/{min_disk_gb}GB")
+        if npu_free is not None and npu_free < min_npu_mb:
+            reasons.append(f"NPU{device} 显存不足 {npu_free}/{min_npu_mb}MB")
+        if not reasons:
+            return True
+        if time.monotonic() >= deadline:
+            _log(f"task {task_id} resource wait timeout on device {device}: {'; '.join(reasons)}; executing anyway")
+            return False
+        if time.monotonic() - logged > 30:
+            _log(f"task {task_id} waiting for resources on device {device}: {'; '.join(reasons)}")
+            logged = time.monotonic()
+        time.sleep(3)
 
 
 def _detect_versions(settings):
@@ -119,7 +203,7 @@ def _materialize(bundle, work):
     return work
 
 
-def _execute(api, home, task, settings, client_config):
+def _execute(api, home, task, settings, client_config, device):
     task_id = task["task_id"]
     framework = task["framework"]
     python, plugin = _python_for(framework, settings)
@@ -142,7 +226,7 @@ def _execute(api, home, task, settings, client_config):
             env["PYTHONPATH"] = plugin_dir + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     if task.get("suite") == "AutoFuse":
         env["AUTOFUSE_FLAGS"] = "--enable_autofuse=true;--autofuse_enable_pass=reduce,concat,slice,transpose,gather,split"
-    argv = ["bash", "xfusion_fmk.sh", task["case_name"], _device(client_config, settings)]
+    argv = ["bash", "xfusion_fmk.sh", task["case_name"], device]
     if settings.get("cann_home"):
         env["CANN_HOME"] = settings["cann_home"]
     log_path = work / "run.log"
@@ -197,28 +281,65 @@ def run(home):
                 api.call("POST", "/api/client/heartbeat", {"machine_id": machine_id, "backend_versions": versions})
             except Exception as error:
                 _log(f"report versions failed: {type(error).__name__}: {error}")
-        while True:
-            try:
-                result = api.call("POST", "/api/testdev/tasks/claim", {"machine_id": machine_id, "limit": 1, "versions": versions})
-                tasks = result.get("tasks") or []
-            except Exception as error:
-                _log(f"claim failed: {type(error).__name__}: {error}")
-                time.sleep(5)
-                continue
-            if not tasks:
-                time.sleep(2)
-                continue
-            for task in tasks:
-                _log(f"task {task['task_id']} framework={task['framework']} case={task.get('case_name')}")
+        devices = _devices(client_config, settings)
+        per_device = max(1, int(settings.get("per_device_workers", 4)))
+        workers = int(settings.get("workers") or len(devices) * per_device)
+        workers = max(1, min(workers, 64))
+        _log(f"concurrency workers={workers} devices={devices} per_device={per_device}")
+        device_semaphores = {device: threading.Semaphore(per_device) for device in devices}
+        device_lock = threading.Lock()
+        device_cursor = {"next": 0}
+
+        def pick_device():
+            with device_lock:
+                device = devices[device_cursor["next"] % len(devices)]
+                device_cursor["next"] += 1
+                return device
+
+        def execute_task(task):
+            device = pick_device()
+            with device_semaphores[device]:
+                _wait_resources(device, home, settings, task["task_id"])
+                _log(f"task {task['task_id']} device={device} framework={task['framework']} case={task.get('case_name')}")
                 try:
-                    outcome, log = _execute(api, home, task, settings, client_config)
+                    return _execute(api, home, task, settings, client_config, device)
                 except Exception as error:
-                    outcome, log = "fail", f"[testdev] {type(error).__name__}: {error}"
-                try:
-                    api.call("POST", f"/api/testdev/tasks/{task['task_id']}/complete", {"result": outcome, "log": log[:100000]})
-                except Exception as error:
-                    _log(f"complete failed: {type(error).__name__}: {error}")
-                _log(f"task {task['task_id']} {outcome}")
+                    return "fail", f"[testdev] {type(error).__name__}: {error}"
+
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="testdev-exec")
+        inflight = {}
+        try:
+            while True:
+                for future in list(inflight):
+                    if not future.done():
+                        continue
+                    task = inflight.pop(future)
+                    outcome, log = future.result()
+                    try:
+                        api.call("POST", f"/api/testdev/tasks/{task['task_id']}/complete", {"result": outcome, "log": log[:100000]})
+                    except Exception as error:
+                        _log(f"complete failed: {type(error).__name__}: {error}")
+                    _log(f"task {task['task_id']} {outcome}")
+                slots = workers - len(inflight)
+                tasks = []
+                if slots > 0:
+                    available_gb, disk_gb = _host_resources(home, settings)
+                    if available_gb >= float(settings.get("min_host_memory_gb", 2)) and disk_gb >= float(settings.get("min_disk_gb", 2)):
+                        try:
+                            result = api.call("POST", "/api/testdev/tasks/claim", {
+                                "machine_id": machine_id, "limit": min(slots, 10), "versions": versions})
+                            tasks = result.get("tasks") or []
+                        except Exception as error:
+                            _log(f"claim failed: {type(error).__name__}: {error}")
+                            time.sleep(5)
+                            continue
+                for task in tasks:
+                    future = executor.submit(execute_task, task)
+                    inflight[future] = task
+                if not tasks:
+                    time.sleep(1 if inflight else 2)
+        finally:
+            executor.shutdown(wait=False)
 
 
 if __name__ == "__main__":
