@@ -10,11 +10,11 @@ import subprocess
 from pathlib import Path
 
 from autofusex.server.issues import IssueError
-from autofusex.server.store import now_ms
+from autofusex.server.store import get_content, now_ms, put_content
 
 DEFAULT_REPO = "https://gitcode.com/cann/test-dev.git"
 DEFAULT_REF = "master"
-DEFAULT_SUITE = "AutoFuse"
+DEFAULT_SUITE = ""
 CASE_PATH = re.compile(
     r"^smoke-testing/cann-ge/feature/([^/]+)/([^/]+)/([^/]+)/([^/]+)\.py$"
 )
@@ -130,33 +130,49 @@ def sync(store, principal, *, repo=DEFAULT_REPO, ref=DEFAULT_REF, suite=DEFAULT_
         paths = paths[:limit]
     stamp = now_ms()
     with store.write() as conn:
+        existing = {
+            row["path"]: row for row in conn.execute(
+                "SELECT path, classified_by, revision FROM testdev_cases"
+            ).fetchall()
+        }
         for item in paths:
-            source = _git(["show", f"{commit}:{item['path']}"], cwd=repo_path)
-            framework, evidence = classify_source(source)
-            digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
-            existing = conn.execute(
-                "SELECT case_id, classified_by, framework, evidence FROM testdev_cases WHERE path=?",
-                (item["path"],),
-            ).fetchone()
-            if existing and existing["classified_by"] == "manual":
+            current = existing.get(item["path"])
+            if current and (current["classified_by"] == "manual" or current["revision"] > 1):
                 conn.execute(
                     "UPDATE testdev_cases SET suite=?, iter_name=?, feature_name=?, case_name=?, "
-                    "source_commit=?, content_sha256=?, updated_at=? WHERE case_id=?",
+                    "source_commit=?, updated_at=? WHERE path=?",
                     (item["suite"], item["iter_name"], item["feature_name"], item["case_name"],
-                     commit, digest, stamp, existing["case_id"]),
+                     commit, stamp, item["path"]),
                 )
             else:
                 conn.execute(
                     "INSERT INTO testdev_cases(path,suite,iter_name,feature_name,case_name,source_commit,"
-                    "content_sha256,framework,evidence,classified_by,updated_at) VALUES(?,?,?,?,?,?,?,?,?, 'auto', ?) "
+                    "content_sha256,framework,evidence,classified_by,updated_at,content_id,base_content_id,revision,source_type) "
+                    "VALUES(?,?,?,?,?,?,'','UNKNOWN','{}','pending',?,NULL,NULL,1,'testdev') "
                     "ON CONFLICT(path) DO UPDATE SET suite=excluded.suite, iter_name=excluded.iter_name, "
-                    "feature_name=excluded.feature_name, case_name=excluded.case_name, "
-                    "source_commit=excluded.source_commit, content_sha256=excluded.content_sha256, "
-                    "framework=excluded.framework, evidence=excluded.evidence, classified_by='auto', updated_at=excluded.updated_at",
-                    (item["path"], item["suite"], item["iter_name"], item["feature_name"], item["case_name"],
-                     commit, digest, framework, json.dumps(evidence, ensure_ascii=False), stamp),
+                    "feature_name=excluded.feature_name, case_name=excluded.case_name, source_commit=excluded.source_commit, "
+                    "framework='UNKNOWN', evidence='{}', classified_by='pending', updated_at=excluded.updated_at",
+                    (item["path"], item["suite"], item["iter_name"], item["feature_name"], item["case_name"], commit, stamp),
                 )
     return {"commit": commit, "suite": suite, "total": total, "synced": len(paths), "limit": limit}
+
+
+def _ensure_classified(store, rows):
+    pending = [r for r in rows if r["classified_by"] == "pending"]
+    if not pending:
+        return
+    repo = _repo_dir(store)
+    with store.write() as conn:
+        for row in pending:
+            source = _git(["show", f"{row['source_commit']}:{row['path']}"], cwd=repo)
+            framework, evidence = classify_source(source)
+            digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+            content_id = put_content(conn, source.encode("utf-8"))
+            conn.execute(
+                "UPDATE testdev_cases SET content_id=?, base_content_id=?, content_sha256=?, framework=?, "
+                "evidence=?, classified_by='auto', updated_at=? WHERE case_id=? AND classified_by='pending'",
+                (content_id, content_id, digest, framework, json.dumps(evidence, ensure_ascii=False), now_ms(), row["case_id"]),
+            )
 
 
 def _row(row):
@@ -189,7 +205,142 @@ def list_cases(store, *, framework=None, q="", page=1, limit=100):
         "SELECT * FROM testdev_cases" + where + " ORDER BY case_id LIMIT ? OFFSET ?",
         [*args, limit, offset],
     ).fetchall()
+    _ensure_classified(store, rows)
+    if any(r["classified_by"] == "pending" for r in rows):
+        rows = store.reader().execute(
+            "SELECT * FROM testdev_cases" + where + " ORDER BY case_id LIMIT ? OFFSET ?",
+            [*args, limit, offset],
+        ).fetchall()
     return {"total": total, "page": page, "limit": limit, "cases": [_row(r) for r in rows]}
+
+
+def _history(conn, case_id, action, actor, before, after):
+    conn.execute(
+        "INSERT INTO testdev_history(case_id, action, actor, before, after, at) VALUES(?,?,?,?,?,?)",
+        (case_id, action, actor, before, after, now_ms()),
+    )
+
+
+def _source(conn, row):
+    content_id = row["content_id"] if "content_id" in row.keys() else None
+    if content_id is None:
+        return ""
+    value = get_content(conn, content_id)
+    return value.decode("utf-8", "replace") if value is not None else ""
+
+
+def get_case(store, case_id):
+    conn = store.reader()
+    row = conn.execute("SELECT * FROM testdev_cases WHERE case_id=?", (case_id,)).fetchone()
+    if row is None:
+        raise IssueError("not_found", "test-dev case not found", 404)
+    if row["classified_by"] == "pending":
+        _ensure_classified(store, [row])
+        row = store.reader().execute("SELECT * FROM testdev_cases WHERE case_id=?", (case_id,)).fetchone()
+    item = _row(row)
+    item["source"] = _source(store.reader(), row)
+    return item
+
+
+def edit_case(store, principal, case_id, source):
+    principal.require_write()
+    if not isinstance(source, str) or not source or len(source.encode("utf-8")) > 512 * 1024:
+        raise IssueError("invalid", "source must be 1 byte..512 KiB", 400)
+    with store.write() as conn:
+        row = conn.execute("SELECT * FROM testdev_cases WHERE case_id=?", (case_id,)).fetchone()
+        if row is None:
+            raise IssueError("not_found", "test-dev case not found", 404)
+        if row["classified_by"] == "pending":
+            _ensure_classified(store, [row])
+            row = conn.execute("SELECT * FROM testdev_cases WHERE case_id=?", (case_id,)).fetchone()
+        before = _source(conn, row)
+        framework, evidence = classify_source(source)
+        content_id = put_content(conn, source.encode("utf-8"))
+        digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+        conn.execute(
+            "UPDATE testdev_cases SET content_id=?, content_sha256=?, framework=?, evidence=?, "
+            "classified_by='auto', revision=revision+1, updated_at=? WHERE case_id=?",
+            (content_id, digest, framework, json.dumps(evidence, ensure_ascii=False), now_ms(), case_id),
+        )
+        _history(conn, case_id, "页面修改", principal.user_id, before, source)
+    return get_case(store, case_id)
+
+
+def reset_cases(store, principal, *, case_ids=None, all_cases=False):
+    principal.require_write()
+    conn = store.write()
+    with conn as c:
+        if all_cases:
+            rows = c.execute("SELECT * FROM testdev_cases ORDER BY case_id").fetchall()
+        else:
+            if not case_ids:
+                raise IssueError("invalid", "case_ids is required", 400)
+            rows = []
+            for case_id in case_ids:
+                row = c.execute("SELECT * FROM testdev_cases WHERE case_id=?", (case_id,)).fetchone()
+                if row is not None:
+                    rows.append(row)
+        applied, skipped, items = 0, 0, []
+        for row in rows:
+            if row["source_type"] != "testdev" or row["base_content_id"] is None:
+                skipped += 1
+                items.append({"case_id": row["case_id"], "status": "skipped"})
+                continue
+            before = _source(c, row)
+            base_id = row["base_content_id"]
+            if base_id is None and row["source_commit"] and row["path"]:
+                source_text = _git(["show", f"{row['source_commit']}:{row['path']}"], cwd=_repo_dir(store))
+                base_id = put_content(c, source_text.encode("utf-8"))
+            base = get_content(c, base_id) if base_id is not None else None
+            source = base.decode("utf-8", "replace") if base is not None else before
+            framework, evidence = classify_source(source)
+            digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+            c.execute(
+                "UPDATE testdev_cases SET content_id=?, content_sha256=?, framework=?, evidence=?, "
+                "classified_by='auto', revision=revision+1, updated_at=? WHERE case_id=?",
+                (base_id, digest, framework, json.dumps(evidence, ensure_ascii=False), now_ms(), row["case_id"]),
+            )
+            _history(c, row["case_id"], "基线重置", principal.user_id, before, source)
+            applied += 1
+            items.append({"case_id": row["case_id"], "status": "applied"})
+    return {"applied": applied, "skipped": skipped, "items": items}
+
+
+def import_case(store, principal, *, name, source):
+    principal.require_write()
+    if not isinstance(name, str) or not name.lower().endswith(".py") or "/" in name or "\\" in name or len(name) > 200:
+        raise IssueError("invalid", "name must be a .py filename", 400)
+    if not isinstance(source, str) or not source or len(source.encode("utf-8")) > 512 * 1024:
+        raise IssueError("invalid", "source must be 1 byte..512 KiB", 400)
+    framework, evidence = classify_source(source)
+    digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
+    with store.write() as conn:
+        base_name = Path(name).stem
+        existing = conn.execute("SELECT path FROM testdev_cases WHERE path LIKE ?", ("imported/%",)).fetchall()
+        used = {row["path"] for row in existing}
+        path = f"imported/{name}"
+        suffix = 1
+        while path in used:
+            suffix += 1
+            path = f"imported/{base_name}_{suffix}.py"
+        content_id = put_content(conn, source.encode("utf-8"))
+        cur = conn.execute(
+            "INSERT INTO testdev_cases(path,suite,iter_name,feature_name,case_name,source_commit,content_sha256,"
+            "framework,evidence,classified_by,updated_at,content_id,base_content_id,revision,source_type) "
+            "VALUES(?, 'Imported','imported','imported',?, '', ?, ?, ?, 'auto', ?, ?, NULL, 1, 'imported')",
+            (path, base_name, digest, framework, json.dumps(evidence, ensure_ascii=False), now_ms(), content_id),
+        )
+        case_id = cur.lastrowid
+        _history(conn, case_id, "导入用例", principal.user_id, "—", source)
+    return get_case(store, case_id)
+
+
+def case_history(store, case_id):
+    conn = store.reader()
+    if conn.execute("SELECT 1 FROM testdev_cases WHERE case_id=?", (case_id,)).fetchone() is None:
+        raise IssueError("not_found", "test-dev case not found", 404)
+    rows = conn.execute("SELECT * FROM testdev_history WHERE case_id=? ORDER BY history_id DESC", (case_id,)).fetchall()
+    return {"case_id": case_id, "history": [dict(r) for r in rows]}
 
 
 def set_framework(store, principal, case_id, framework):
@@ -212,7 +363,7 @@ def set_framework(store, principal, case_id, framework):
     return _row(row)
 
 
-def create_run(store, principal, *, case_ids, frameworks=None):
+def create_run(store, principal, *, case_ids, frameworks=None, label=None):
     principal.require_write()
     if not case_ids:
         raise IssueError("invalid", "case_ids is required", 400)
@@ -235,8 +386,8 @@ def create_run(store, principal, *, case_ids, frameworks=None):
             raise IssueError("framework_required", "请先为未知框架用例选择框架: " + ", ".join(map(str, unknown)), 409)
         stamp = now_ms()
         cur = conn.execute(
-            "INSERT INTO testdev_runs(status, created_by, created_at) VALUES('pending', ?, ?)",
-            (principal.user_id, stamp),
+            "INSERT INTO testdev_runs(status, created_by, created_at, label) VALUES('pending', ?, ?, ?)",
+            (principal.user_id, stamp, (label or "").strip()[:80] or None),
         )
         run_id = cur.lastrowid
         for row, chosen in rows:

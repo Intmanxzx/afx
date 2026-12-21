@@ -605,3 +605,14 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .profile-probability progress { width: clamp(50px, 10vw, 120px); margin-right: 8px; accent-color: var(--accent); }
 .profile-targets { margin: 0; padding-left: 1.25em; overflow-wrap: anywhere; }
 .profile-config-source { overflow: auto; margin: 6px 0; padding: 12px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; }
+
+/* test-dev 用例执行 */
+.subtabs { display: flex; gap: 0; margin: 4px 0 16px; border-bottom: 1px solid var(--line); }
+.subtabs button { border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: transparent; }
+.subtabs button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.run-link { padding: 0; border: 0; background: transparent; color: var(--accent); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.testdev-dialog { max-width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 18px 20px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); overflow: auto; }
+.testdev-dialog::backdrop { background: rgba(10, 18, 32, .45); }
+.testdev-dialog textarea { width: 100%; min-height: 160px; }
+.testdev-dialog pre { max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--panel-2); padding: 8px; border-radius: 6px; }
+.testdev-dialog .CodeMirror { height: 340px; border: 1px solid var(--line); border-radius: 6px; }

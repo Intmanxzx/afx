@@ -83,3 +83,35 @@ def test_sync_classify_manual_framework_and_dispatch(tmp_path):
         final = client.get("/api/testdev/runs/1", headers=headers).json()["data"]
         assert final["run"]["status"] == "done"
         assert all(t["status"] == "done" for t in final["tasks"])
+
+
+def test_edit_history_reset_and_import(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "developer")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        tf = next(c for c in cases if c["case_name"] == "tc_af_tf_0001")
+        detail = client.get(f"/api/testdev/cases/{tf['case_id']}", headers=headers).json()["data"]
+        assert "tensorflow" in detail["source"]
+        # edit changes content + framework, increments revision, records history
+        edited = client.post(f"/api/testdev/cases/{tf['case_id']}/edit", json={"source": "import torch\n"}, headers=headers).json()["data"]
+        assert edited["framework"] == "PyTorch" and edited["revision"] == 2
+        history = client.get(f"/api/testdev/cases/{tf['case_id']}/history", headers=headers).json()["data"]["history"]
+        assert history[0]["action"] == "页面修改"
+        # reset restores baseline content/framework, keeps history
+        reset = client.post("/api/testdev/reset", json={"case_ids": [tf["case_id"]]}, headers=headers).json()["data"]
+        assert reset["applied"] == 1
+        detail = client.get(f"/api/testdev/cases/{tf['case_id']}", headers=headers).json()["data"]
+        assert detail["framework"] == "TF" and detail["revision"] == 3
+        # import creates a fixed imported case and is excluded from reset all
+        imported = client.post("/api/testdev/import", json={"name": "local_case.py", "source": "import tensorflow as tf\n"}, headers=headers).json()["data"]
+        assert imported["source_type"] == "imported" and imported["framework"] == "TF"
+        reset_all = client.post("/api/testdev/reset", json={"all": True}, headers=headers).json()["data"]
+        assert reset_all["skipped"] == 1
+        still = client.get(f"/api/testdev/cases/{imported['case_id']}", headers=headers).json()["data"]
+        assert still["revision"] == 1
+        run = client.post("/api/testdev/runs", json={"case_ids": [tf["case_id"]], "label": "回归批跑"}, headers=headers).json()["data"]
+        assert run["run"]["label"] == "回归批跑"

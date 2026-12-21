@@ -362,6 +362,21 @@ class TestdevFramework(Payload):
 class TestdevRun(Payload):
     case_ids: list[int] = Field(min_length=1, max_length=500)
     frameworks: Optional[dict[str, str]] = None
+    label: Optional[str] = Field(default=None, max_length=80)
+
+
+class TestdevEdit(Payload):
+    source: str = Field(min_length=1, max_length=600000)
+
+
+class TestdevReset(Payload):
+    case_ids: Optional[list[int]] = None
+    all: bool = False
+
+
+class TestdevImport(Payload):
+    name: str = Field(min_length=1, max_length=200)
+    source: str = Field(min_length=1, max_length=600000)
 
 
 class TestdevClaim(Payload):

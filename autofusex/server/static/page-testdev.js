@@ -1,180 +1,390 @@
 "use strict";
-// test-dev 用例执行：下载仓库、按 import 识别框架、未知框架人工选择、按框架创建执行任务。
+// 用例执行：参考 baize-workbench.html 的用例执行台，支持 test-dev 同步、按 import 识别框架、
+// 未知框架人工选择、编辑/重置/导入、操作记录以及按框架创建执行任务。
 import { el, api, time, fmt, errorBox } from "./core.js";
-import { PAGES } from "./router.js";
+import { PAGES, go } from "./router.js";
 
 const FRAMEWORK_LABEL = { TF: "TF", PyTorch: "PyTorch", UNKNOWN: "未知" };
+const TABS = ["用例执行", "执行记录", "问题处理", "执行环境"];
 
 function frameworkChip(value) {
   const cls = value === "TF" ? "ok" : value === "PyTorch" ? "info" : "warn";
   return el("span", { class: "chip " + cls }, FRAMEWORK_LABEL[value] || value || "未知");
 }
 
+function dialog(title, body, onConfirm, confirmLabel = "确认") {
+  const dlg = el("dialog", { class: "testdev-dialog" });
+  const error = el("p", { class: "dialog-error", role: "alert", hidden: "" });
+  const close = el("button", { type: "button", onclick: () => dlg.close() }, "取消");
+  const confirm = el("button", { class: "primary", type: "button", onclick: async () => {
+    confirm.disabled = true; error.hidden = true; error.textContent = "";
+    try { await onConfirm(); dlg.close(); }
+    catch (err) { error.textContent = err.message || String(err); error.hidden = false; }
+    finally { confirm.disabled = false; }
+  } }, confirmLabel);
+  dlg.append(el("h2", {}, title), body, error, el("div", { class: "toolbar" }, confirm, close));
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  return dlg;
+}
+
+function downloadText(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  const a = el("a", { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 PAGES.testdev = async (root, params) => {
   const state = {
+    tab: Number(params.get("tab") || 0),
+    sub: params.get("sub") || "batch",
     framework: params.get("framework") || "",
     q: params.get("q") || "",
     page: Number(params.get("page") || 1),
     selected: new Set(),
     choices: new Map(),
-    runId: params.get("run") ? Number(params.get("run")) : null,
+    detailRun: params.get("run") ? Number(params.get("run")) : null,
+    syncInfo: null,
   };
-  const notice = el("div", { class: "muted small", role: "status" });
-  const error = el("div", { class: "muted small", role: "alert" });
-  const listBox = el("div");
-  const runsBox = el("div");
-  const detailBox = el("div");
+  const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "用例执行视图" });
+  const view = el("div");
+  root.append(tabs, view);
 
-  const repo = el("input", { placeholder: "仓库地址（留空使用 test-dev 默认地址）", value: params.get("repo") || "" });
-  const ref = el("input", { placeholder: "分支/commit，默认 master", value: params.get("ref") || "master" });
-  const suite = el("input", { placeholder: "suite，默认 AutoFuse", value: params.get("suite") || "AutoFuse" });
-  const limit = el("input", { type: "number", min: "0", max: "100000", value: params.get("limit") || "500", style: { width: "100px" } });
-  const syncBtn = el("button", { class: "primary", type: "button", onclick: async () => {
-    syncBtn.disabled = true; error.textContent = ""; notice.textContent = "同步中…";
-    try {
-      const body = { ref: ref.value.trim() || "master", suite: suite.value.trim() || "AutoFuse", limit: Number(limit.value || 0) };
-      if (repo.value.trim()) body.repo = repo.value.trim();
-      const result = await api("/api/testdev/sync", { method: "POST", body });
-      notice.textContent = `已同步 commit ${result.commit.slice(0, 12)}，枚举 ${fmt(result.total)} 条，入库 ${fmt(result.synced)} 条`;
-      await loadCases();
-    } catch (err) { error.replaceChildren(errorBox(err)); }
-    finally { syncBtn.disabled = false; }
-  } }, "同步 test-dev");
-
-  const frameworkSelect = el("select", {}, ...[["", "全部框架"], ["TF", "TF"], ["PyTorch", "PyTorch"], ["UNKNOWN", "未知"]].map(([v, t]) => el("option", { value: v, selected: state.framework === v ? "" : null }, t)));
-  frameworkSelect.value = state.framework;
-  frameworkSelect.addEventListener("change", () => { state.framework = frameworkSelect.value; state.page = 1; loadCases(); });
-  const searchInput = el("input", { placeholder: "搜索路径或 case 名称", value: state.q });
-  searchInput.addEventListener("keydown", e => { if (e.key === "Enter") { state.q = searchInput.value.trim(); state.page = 1; loadCases(); } });
-  const searchBtn = el("button", { type: "button", onclick: () => { state.q = searchInput.value.trim(); state.page = 1; loadCases(); } }, "查询");
-
-  async function loadCases() {
-    listBox.replaceChildren(el("div", { class: "muted" }, "加载中…"));
-    try {
-      const query = new URLSearchParams({ page: String(state.page), limit: "100" });
-      if (state.framework) query.set("framework", state.framework);
-      if (state.q) query.set("q", state.q);
-      const page = await api("/api/testdev/cases?" + query.toString());
-      renderCases(page);
-    } catch (err) { listBox.replaceChildren(errorBox(err)); }
+  function renderTabs() {
+    tabs.replaceChildren(...TABS.map((title, index) => el("button", {
+      type: "button", role: "tab", "aria-selected": String(index === state.tab),
+      onclick: () => { state.tab = index; if (index !== 1) state.detailRun = null; renderTabs(); draw(); },
+    }, title)));
   }
 
-  function renderCases(page) {
-    const rows = page.cases.map(c => {
-      const checkbox = el("input", { type: "checkbox", "aria-label": "选择 " + c.case_name, onchange: e => {
-        if (e.target.checked) state.selected.add(c.case_id); else state.selected.delete(c.case_id);
-        updateRunButton();
-      } });
-      checkbox.checked = state.selected.has(c.case_id);
-      let frameworkCell;
-      if (c.framework === "UNKNOWN") {
-        const select = el("select", {}, el("option", { value: "" }, "请选择"), el("option", { value: "TF" }, "TF"), el("option", { value: "PyTorch" }, "PyTorch"));
-        select.value = state.choices.get(c.case_id) || "";
-        select.addEventListener("change", () => state.choices.set(c.case_id, select.value));
-        frameworkCell = el("div", {}, frameworkChip("UNKNOWN"), " ", select, " ",
-          el("button", { class: "mini-btn", type: "button", onclick: async () => {
-            const value = select.value;
-            if (!value) { error.replaceChildren(el("span", { class: "dialog-error" }, "请先选择框架")); return; }
-            try {
-              await api(`/api/testdev/cases/${c.case_id}/framework`, { method: "POST", body: { framework: value } });
-              state.choices.delete(c.case_id);
-              notice.textContent = `已保存 ${c.case_name} 的框架为 ${value}`;
-              await loadCases();
-            } catch (err) { error.replaceChildren(errorBox(err)); }
-          } }, "保存"));
-      } else {
-        frameworkCell = frameworkChip(c.framework);
-      }
-      return el("tr", {},
-        el("td", {}, checkbox),
-        el("td", {}, el("div", { class: "mono small" }, c.path), el("div", { class: "muted small" }, `${c.suite} / ${c.iter_name} / ${c.feature_name}`)),
-        el("td", {}, frameworkCell),
-        el("td", { class: "small" }, el("div", { class: "mono" }, c.source_commit.slice(0, 12)), el("div", { class: "muted" }, time(c.updated_at))),
+  function draw() {
+    view.replaceChildren();
+    if (state.tab === 0) drawCases();
+    else if (state.tab === 1) drawRuns();
+    else if (state.tab === 2) drawIssuesLink();
+    else drawEnv();
+  }
+
+  // ---------------- 用例执行 ----------------
+  function drawCases() {
+    const notice = el("div", { class: "muted small", role: "status" });
+    const error = el("div", { class: "muted small", role: "alert" });
+    const listBox = el("div");
+    const repo = el("input", { placeholder: "仓库（留空默认 test-dev）", value: params.get("repo") || "" });
+    const ref = el("input", { placeholder: "分支，默认 master", value: params.get("ref") || "master" });
+    const suite = el("input", { placeholder: "suite（留空显示 cann-ge 全部 suite）", value: params.get("suite") || "" });
+    const limit = el("input", { type: "number", min: "0", max: "1000000", value: params.get("limit") || "0", style: { width: "100px" }, title: "0 表示同步全部用例" });
+    const syncBtn = el("button", { class: "primary", type: "button", onclick: async () => {
+      syncBtn.disabled = true; error.replaceChildren(); notice.textContent = "同步中…";
+      try {
+        const body = { ref: ref.value.trim() || "master", suite: suite.value.trim(), limit: Number(limit.value || 0) };
+        if (repo.value.trim()) body.repo = repo.value.trim();
+        const result = await api("/api/testdev/sync", { method: "POST", body });
+        notice.textContent = `已同步 ${result.commit.slice(0, 12)}：枚举 ${fmt(result.total)} 条，入库 ${fmt(result.synced)} 条`;
+        await loadCases();
+      } catch (err) { error.replaceChildren(errorBox(err)); }
+      finally { syncBtn.disabled = false; }
+    } }, "同步 test-dev");
+
+    const search = el("input", { placeholder: "搜索编号或文件名", value: state.q, "aria-label": "搜索用例" });
+    search.addEventListener("keydown", e => { if (e.key === "Enter") { state.q = search.value.trim(); state.page = 1; loadCases(); } });
+    const frameworkSelect = el("select", {}, ...[["", "全部框架"], ["TF", "TF"], ["PyTorch", "PyTorch"], ["UNKNOWN", "未知"]].map(([v, t]) => el("option", { value: v }, t)));
+    frameworkSelect.value = state.framework;
+    frameworkSelect.addEventListener("change", () => { state.framework = frameworkSelect.value; state.page = 1; loadCases(); });
+
+    const selectAllBtn = el("button", { type: "button", onclick: () => {
+      for (const c of (listBox._cases || [])) state.selected.add(c.case_id);
+      redrawCases();
+    } }, "全选可见");
+    const importBtn = el("button", { type: "button", onclick: openImport }, "导入用例");
+    const resetSelectedBtn = el("button", { type: "button", onclick: () => resetCases([...state.selected], false) }, "重置选中");
+    const resetAllBtn = el("button", { type: "button", onclick: () => resetCases([], true) }, "重置全部基线");
+    const runBtn = el("button", { class: "primary", type: "button", onclick: openRunDialog }, "批跑选中");
+    const selectedInfo = el("small", { class: "muted" });
+
+    const tableBox = el("div");
+    listBox.append(tableBox);
+    let pageData = { cases: [], total: 0, page: 1 };
+
+    function updateSelected() {
+      selectedInfo.textContent = `已选 ${state.selected.size} 条`;
+      runBtn.textContent = state.selected.size ? `批跑选中（${state.selected.size}）` : "批跑选中";
+      resetSelectedBtn.disabled = state.selected.size === 0;
+    }
+    function redrawCases() {
+      listBox._cases = pageData.cases;
+      const rows = pageData.cases.map(c => {
+        const checkbox = el("input", { type: "checkbox", "aria-label": "选中 " + c.case_name, onchange: e => {
+          if (e.target.checked) state.selected.add(c.case_id); else state.selected.delete(c.case_id);
+          updateSelected();
+        } });
+        checkbox.checked = state.selected.has(c.case_id);
+        let frameworkCell;
+        if (c.framework === "UNKNOWN") {
+          const select = el("select", {}, el("option", { value: "" }, "请选择"), el("option", { value: "TF" }, "TF"), el("option", { value: "PyTorch" }, "PyTorch"));
+          select.value = state.choices.get(c.case_id) || "";
+          select.addEventListener("change", () => state.choices.set(c.case_id, select.value));
+          frameworkCell = el("div", {}, frameworkChip("UNKNOWN"), " ", select, " ",
+            el("button", { class: "mini-btn", type: "button", onclick: async () => {
+              const value = select.value;
+              if (!value) { error.replaceChildren(el("span", { class: "dialog-error" }, "请先选择框架")); return; }
+              try {
+                await api(`/api/testdev/cases/${c.case_id}/framework`, { method: "POST", body: { framework: value } });
+                state.choices.delete(c.case_id);
+                notice.textContent = `已保存 ${c.case_name} 的框架为 ${value}`;
+                await loadCases();
+              } catch (err) { error.replaceChildren(errorBox(err)); }
+            } }, "保存"));
+        } else {
+          frameworkCell = frameworkChip(c.framework);
+        }
+        const sourceLabel = c.source_type === "imported" ? "导入" : "test-dev";
+        const actions = el("div", { class: "bar" },
+          el("button", { class: "mini-btn primary", type: "button", onclick: () => openEdit(c) }, "编辑"),
+          c.source_type === "imported" ? null : el("button", { class: "mini-btn", type: "button", onclick: () => resetCases([c.case_id], false) }, "重置"),
+        );
+        return el("tr", {},
+          el("td", {}, checkbox),
+          el("td", {}, el("strong", {}, c.case_name), el("br"), el("small", { class: "muted mono" }, c.path)),
+          el("td", {}, frameworkCell),
+          el("td", {}, el("span", { class: "chip " + (c.source_type === "imported" ? "warn" : "") }, sourceLabel), ` v${c.revision}`),
+          el("td", {}, el("button", { class: "mini-btn", type: "button", onclick: () => openHistory(c) }, "操作记录")),
+          el("td", {}, actions),
+        );
+      });
+      tableBox.replaceChildren(
+        el("div", { class: "toolbar" },
+          el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，第 ${pageData.page} / ${Math.max(1, Math.ceil(pageData.total / 100))} 页`),
+          el("button", { class: "mini-btn", type: "button", disabled: pageData.page <= 1 ? "" : null, onclick: () => { state.page = Math.max(1, state.page - 1); loadCases(); } }, "上一页"),
+          el("button", { class: "mini-btn", type: "button", disabled: pageData.page >= Math.ceil(pageData.total / 100) ? "" : null, onclick: () => { state.page += 1; loadCases(); } }, "下一页")),
+        el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+          el("thead", {}, el("tr", {}, ["选中", "用例", "框架", "来源 / 版本", "操作记录", "操作"].map(t => el("th", {}, t)))),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无用例，请先同步 test-dev 或导入用例。"))]))),
       );
-    });
-    listBox.replaceChildren(
-      el("div", { class: "toolbar" }, el("span", { class: "muted small" }, `共 ${fmt(page.total)} 条，第 ${page.page} 页`)),
-      el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-        el("thead", {}, el("tr", {}, ["选择", "用例", "框架", "来源版本 / 更新时间"].map(t => el("th", {}, t)))),
-        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "4", class: "empty" }, "暂无 test-dev 用例，请先点击“同步 test-dev”。"))]))),
+      updateSelected();
+    }
+    async function loadCases() {
+      tableBox.replaceChildren(el("div", { class: "muted" }, "加载中…"));
+      try {
+        const query = new URLSearchParams({ page: String(state.page), limit: "100" });
+        if (state.framework) query.set("framework", state.framework);
+        if (state.q) query.set("q", state.q);
+        pageData = await api("/api/testdev/cases?" + query.toString());
+        redrawCases();
+      } catch (err) { tableBox.replaceChildren(errorBox(err)); }
+    }
+    async function openEdit(c) {
+      let source;
+      try { source = (await api(`/api/testdev/cases/${c.case_id}`)).source; }
+      catch (err) { error.replaceChildren(errorBox(err)); return; }
+      const textarea = el("textarea", { id: "td-edit-source", spellcheck: "false", autocomplete: "off", autocapitalize: "off", autocorrect: "off", wrap: "off" });
+      textarea.value = source;
+      let editor = null;
+      const body = el("div", {}, el("p", { class: "muted small" }, `${c.case_name} · v${c.revision} · 仅支持修改 Python 源码`), el("label", {}, "Python 源码", textarea));
+      const dlg = dialog("编辑用例", body, async () => {
+        if (editor) editor.save();
+        const value = textarea.value;
+        if (value === source) throw new Error("用例内容未变化。");
+        await api(`/api/testdev/cases/${c.case_id}/edit`, { method: "POST", body: { source: value } });
+        notice.textContent = `已保存 ${c.case_name}，框架按最新源码重新识别。`;
+        await loadCases();
+      }, "保存版本");
+      dlg.addEventListener("close", () => { if (editor) { editor.toTextArea(); editor = null; } });
+      if (typeof CodeMirror !== "undefined") {
+        editor = CodeMirror.fromTextArea(textarea, { mode: "python", lineNumbers: true, indentUnit: 4, tabSize: 4, lineWrapping: false });
+        editor.setSize(null, 340);
+      }
+    }
+    async function openHistory(c) {
+      let data;
+      try { data = await api(`/api/testdev/cases/${c.case_id}/history`); }
+      catch (err) { error.replaceChildren(errorBox(err)); return; }
+      const rows = data.history.map(h => el("tr", {},
+        el("td", { class: "small" }, time(h.at)),
+        el("td", {}, h.actor),
+        el("td", {}, h.action),
+        el("td", {}, el("details", {}, el("summary", {}, "查看修改内容"),
+          el("strong", {}, "修改前"), el("pre", {}, h.before || "—"), el("strong", {}, "修改后"), el("pre", {}, h.after || "—"))),
+      ));
+      dialog("用例操作记录", el("div", {},
+        el("p", {}, el("strong", {}, c.case_name), ` · 当前 v${c.revision}`),
+        el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+          el("thead", {}, el("tr", {}, ["操作时间", "操作人", "操作类型", "修改内容"].map(t => el("th", {}, t)))),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "4", class: "empty" }, "暂无操作记录"))]))),
+      ), async () => {}, "关闭");
+    }
+    function openImport() {
+      const file = el("input", { type: "file", accept: ".py", required: "" });
+      const body = el("div", {}, el("label", {}, "选择 Python 文件", file),
+        el("p", { class: "muted small" }, "导入用例进入固定来源“导入”，框架按源码 import 自动识别；全部重置不会影响导入用例。"));
+      dialog("导入用例", body, async () => {
+        const f = file.files[0];
+        if (!f) throw new Error("请选择 Python 文件");
+        if (!f.name.toLowerCase().endsWith(".py") || f.size > 524288) throw new Error("请选择不超过 512 KiB 的 Python 文件");
+        const source = await f.text();
+        await api("/api/testdev/import", { method: "POST", body: { name: f.name, source } });
+        notice.textContent = `已导入 ${f.name}`;
+        await loadCases();
+      }, "导入");
+    }
+    function resetCases(caseIds, all) {
+      const count = all ? "全部基线用例" : `${caseIds.length} 条用例`;
+      dialog("重置用例", el("p", {}, `将重置 ${count}；导入用例会被跳过。历史版本和操作记录保留。`), async () => {
+        const result = await api("/api/testdev/reset", { method: "POST", body: all ? { all: true } : { case_ids: caseIds } });
+        notice.textContent = `已重置 ${result.applied} 条，跳过 ${result.skipped} 条导入用例。`;
+        state.selected.clear();
+        await loadCases();
+      }, "确认重置");
+    }
+    function openRunDialog() {
+      const caseIds = [...state.selected];
+      if (!caseIds.length) { error.replaceChildren(el("span", { class: "dialog-error" }, "请先勾选要执行的用例")); return; }
+      const frameworks = {};
+      for (const id of caseIds) if (state.choices.get(id)) frameworks[String(id)] = state.choices.get(id);
+      const label = el("input", { value: `testdev_批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
+      dialog("提交批跑", el("div", {},
+        el("p", {}, `${caseIds.length} 条用例；提交时冻结用例版本与框架。`),
+        el("label", {}, "批跑名称", label),
+        el("p", { class: "muted small" }, "执行任务按框架下发：TF → tf 环境，PyTorch → inductor 环境；未知框架需先选择。"),
+      ), async () => {
+        const result = await api("/api/testdev/runs", { method: "POST", body: { case_ids: caseIds, frameworks, label: label.value.trim() } });
+        state.selected.clear(); state.choices.clear();
+        state.tab = 1; state.detailRun = result.run.run_id;
+        renderTabs(); draw();
+      }, "提交批次");
+    }
+
+    view.append(
+      el("div", { class: "section-head" },
+        el("div", {}, el("h2", {}, "用例执行"), el("p", { class: "muted" }, "test-dev 用例支持同步、编辑、重置与批跑；页面修改会生成新版本并记录操作人和修改内容。"))),
+      el("div", { class: "panel" },
+        el("div", { class: "bar" }, el("label", {}, "仓库 ", repo), el("label", {}, "分支 ", ref), el("label", {}, "suite ", suite), el("label", {}, "同步条数 ", limit), syncBtn),
+        notice, error),
+      el("div", { class: "panel" },
+        el("div", { class: "bar" }, search, el("button", { type: "button", onclick: () => { state.q = search.value.trim(); state.page = 1; loadCases(); } }, "搜索"),
+          el("label", {}, "框架 ", frameworkSelect), selectAllBtn, importBtn, resetSelectedBtn, resetAllBtn, runBtn, selectedInfo),
+        listBox),
     );
-    updateRunButton();
+    await loadCases();
   }
 
-  const runBtn = el("button", { class: "primary", type: "button", onclick: async () => {
-    error.textContent = "";
-    const caseIds = [...state.selected];
-    if (!caseIds.length) { error.replaceChildren(el("span", { class: "dialog-error" }, "请先勾选用例")); return; }
-    const frameworks = {};
-    for (const id of caseIds) if (state.choices.get(id)) frameworks[String(id)] = state.choices.get(id);
-    runBtn.disabled = true;
-    try {
-      const result = await api("/api/testdev/runs", { method: "POST", body: { case_ids: caseIds, frameworks } });
-      state.selected.clear();
-      state.choices.clear();
-      state.runId = result.run.run_id;
-      notice.textContent = `已创建批次 ${result.run.run_id}，共 ${result.tasks.length} 个任务`;
-      await Promise.all([loadRuns(), loadRunDetail(result.run.run_id)]);
-    } catch (err) { error.replaceChildren(errorBox(err)); }
-    finally { runBtn.disabled = false; updateRunButton(); }
-  } }, "执行选中");
-  function updateRunButton() {
-    runBtn.disabled = state.selected.size === 0;
-    runBtn.textContent = state.selected.size ? `执行选中（${state.selected.size}）` : "执行选中";
+  // ---------------- 执行记录 ----------------
+  function drawRuns() {
+    const box = el("div");
+    view.append(
+      el("div", { class: "section-head" }, el("div", {}, el("h2", {}, "执行记录"), el("p", { class: "muted" }, "查看批跑记录、每个用例的执行状态与日志"))),
+      el("div", { class: "subtabs" },
+        el("button", { type: "button", "aria-selected": String(state.sub === "batch"), onclick: () => { state.sub = "batch"; state.detailRun = null; draw(); } }, "批跑记录"),
+        el("button", { type: "button", "aria-selected": String(state.sub === "cases"), onclick: () => { state.sub = "cases"; state.detailRun = null; draw(); } }, "用例执行记录")),
+      el("div", { class: "panel" }, box),
+    );
+    if (state.detailRun && state.sub === "batch") { drawRunDetail(box, state.detailRun); return; }
+    if (state.sub === "cases") { drawCaseExecutionList(box); return; }
+    loadBatchList(box);
   }
-
-  async function loadRuns() {
+  async function loadBatchList(box) {
+    box.replaceChildren(el("div", { class: "muted" }, "加载中…"));
     try {
       const data = await api("/api/testdev/runs");
-      runsBox.replaceChildren(
-        el("h3", {}, "执行批次"),
-        data.runs.length ? el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, ["批次", "状态", "创建人", "创建时间", "操作"].map(t => el("th", {}, t)))),
-          el("tbody", {}, data.runs.map(run => el("tr", {},
-            el("td", { class: "mono" }, "#" + run.run_id),
-            el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : "info") }, run.status)),
-            el("td", {}, run.created_by),
-            el("td", { class: "small" }, time(run.created_at)),
-            el("td", {}, el("button", { class: "mini-btn", type: "button", onclick: () => loadRunDetail(run.run_id) }, "查看任务")),
-          )))
-        )) : el("div", { class: "muted" }, "暂无执行批次"));
-    } catch (err) { runsBox.replaceChildren(errorBox(err)); }
+      const rows = await Promise.all(data.runs.map(async run => {
+        let tasks = [];
+        try { tasks = (await api(`/api/testdev/runs/${run.run_id}`)).tasks; } catch { /* ignore */ }
+        const done = tasks.filter(t => t.status === "done").length;
+        const passed = tasks.filter(t => t.status === "done" && t.result === "pass").length;
+        const failed = tasks.filter(t => t.status === "done" && t.result !== "pass").length;
+        return el("tr", {},
+          el("td", {}, el("strong", {}, run.label || `批次 ${run.run_id}`), el("br"), el("button", { class: "run-link", type: "button", onclick: () => { state.detailRun = run.run_id; state.sub = "batch"; draw(); } }, `#${run.run_id} ↗`)),
+          el("td", { class: "small" }, time(run.created_at)),
+          el("td", {}, fmt(tasks.length)),
+          el("td", {}, fmt(passed)),
+          el("td", {}, fmt(failed)),
+          el("td", {}, fmt(tasks.length - done)),
+          el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : "info") }, run.status === "done" ? "已完成" : "执行中")),
+          el("td", {}, el("button", { class: "mini-btn primary", type: "button", onclick: () => { state.detailRun = run.run_id; state.sub = "batch"; draw(); } }, "查看详情")),
+        );
+      }));
+      box.replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+        el("thead", {}, el("tr", {}, ["批次", "批跑时间", "执行数量", "成功数量", "失败数量", "待执行", "状态", "操作"].map(t => el("th", {}, t)))),
+        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "8", class: "empty" }, "暂无执行批次"))]))));
+    } catch (err) { box.replaceChildren(errorBox(err)); }
   }
-
-  async function loadRunDetail(runId) {
+  async function drawRunDetail(box, runId) {
+    box.replaceChildren(el("div", { class: "muted" }, "加载中…"));
     try {
       const detail = await api(`/api/testdev/runs/${runId}`);
-      state.runId = runId;
-      detailBox.replaceChildren(
-        el("h3", {}, `批次 #${runId} 任务`),
+      const tasks = detail.tasks;
+      const passed = tasks.filter(t => t.status === "done" && t.result === "pass").length;
+      const failed = tasks.filter(t => t.status === "done" && t.result !== "pass").length;
+      const pending = tasks.filter(t => t.status !== "done").length;
+      const cards = el("div", { class: "grid" }, ...[["执行数量", tasks.length], ["成功数量", passed], ["失败数量", failed], ["待执行", pending]].map(([label, value]) => el("div", { class: "card" }, el("small", {}, label), el("br"), el("strong", {}, value))));
+      const rows = tasks.map(task => el("tr", {},
+        el("td", {}, el("strong", { class: "mono small" }, task.case_path), el("br"), el("small", { class: "muted" }, task.source_commit.slice(0, 12))),
+        el("td", {}, frameworkChip(task.framework)),
+        el("td", {}, el("span", { class: "chip " + (task.status === "done" ? (task.result === "pass" ? "ok" : "warn") : task.status === "claimed" ? "info" : "gray") }, task.status === "done" ? (task.result === "pass" ? "成功" : "失败") : task.status === "claimed" ? "执行中" : "待执行")),
+        el("td", {}, task.result || "—"),
+        el("td", {}, task.claimed_by || "—"),
+        el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"),
+      ));
+      box.replaceChildren(
+        el("div", { class: "bar" }, el("button", { type: "button", onclick: () => { state.detailRun = null; draw(); } }, "← 返回批跑记录")),
+        el("p", { class: "muted" }, `批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
+        cards,
+        el("h3", { class: "section-label" }, "逐用例执行记录"),
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, ["任务", "用例", "下发框架", "状态", "结果", "领取机器"].map(t => el("th", {}, t)))),
-          el("tbody", {}, detail.tasks.map(task => el("tr", {},
-            el("td", { class: "mono" }, "#" + task.task_id),
-            el("td", {}, el("div", { class: "mono small" }, task.case_path), el("div", { class: "muted small" }, task.source_commit.slice(0, 12))),
-            el("td", {}, frameworkChip(task.framework)),
-            el("td", {}, el("span", { class: "chip " + (task.status === "done" ? "ok" : task.status === "claimed" ? "info" : "gray") }, task.status)),
-            el("td", {}, task.result || "—"),
-            el("td", {}, task.claimed_by || "—"),
-          )))
-        ))
+          el("thead", {}, el("tr", {}, ["用例 / 快照", "框架", "批跑状态", "结果", "执行机器", "操作"].map(t => el("th", {}, t)))),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无任务"))]))),
       );
-    } catch (err) { detailBox.replaceChildren(errorBox(err)); }
+    } catch (err) { box.replaceChildren(errorBox(err)); }
+  }
+  async function drawCaseExecutionList(box) {
+    box.replaceChildren(el("div", { class: "muted" }, "加载中…"));
+    try {
+      const data = await api("/api/testdev/runs");
+      const rows = [];
+      for (const run of data.runs) {
+        const detail = await api(`/api/testdev/runs/${run.run_id}`);
+        for (const task of detail.tasks) rows.push(el("tr", {},
+          el("td", {}, el("strong", { class: "mono small" }, task.case_path)),
+          el("td", {}, el("strong", {}, run.label || `批次 ${run.run_id}`), el("br"), el("small", { class: "muted" }, `#${run.run_id}`)),
+          el("td", { class: "small" }, time(run.created_at)),
+          el("td", {}, frameworkChip(task.framework)),
+          el("td", {}, task.status === "done" ? (task.result === "pass" ? "成功" : "失败") : task.status),
+          el("td", {}, task.result || "—"),
+        ));
+      }
+      box.replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+        el("thead", {}, el("tr", {}, ["用例 / 快照", "批跑执行名称 / 编号", "批跑时间", "框架", "批跑状态", "结果"].map(t => el("th", {}, t)))),
+        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无执行记录"))]))));
+    } catch (err) { box.replaceChildren(errorBox(err)); }
   }
 
-  root.append(
-    el("section", { class: "panel" },
-      el("h2", {}, "用例执行 · test-dev"),
-      el("p", { class: "muted small" }, "从 gitcode 下载 test-dev 用例，按源码 import 识别框架：tensorflow → TF，torch → PyTorch；无法识别时请人工选择后再执行。执行任务会把框架下发给执行端。"),
-      el("div", { class: "toolbar" }, el("label", {}, "仓库 ", repo), el("label", {}, "分支 ", ref), el("label", {}, "suite ", suite), el("label", {}, "同步条数 ", limit), syncBtn),
-      notice, error,
-    ),
-    el("section", { class: "panel" },
-      el("div", { class: "toolbar" }, el("label", {}, "框架 ", frameworkSelect), searchInput, searchBtn, el("span", { class: "spacer" }), runBtn),
-      listBox,
-    ),
-    el("section", { class: "panel" }, runsBox, detailBox),
-  );
-  await Promise.all([loadCases(), loadRuns()]);
-  if (state.runId) await loadRunDetail(state.runId);
+  // ---------------- 问题处理 / 执行环境 ----------------
+  function drawIssuesLink() {
+    view.append(el("div", { class: "section-head" }, el("div", {}, el("h2", {}, "问题处理"), el("p", { class: "muted" }, "问题认领、按组复跑、验证情况在修复闭环页面处理。"))),
+      el("div", { class: "panel" }, el("button", { class: "primary", type: "button", onclick: () => go("repair") }, "前往问题处理")));
+  }
+  async function drawEnv() {
+    const box = el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…"));
+    view.append(el("div", { class: "section-head" }, el("div", {}, el("h2", {}, "执行环境"), el("p", { class: "muted" }, "查看已登记客户端；环境升级在平台运维页面操作。"))), box);
+    try {
+      const clients = await api("/api/clients");
+      const rows = clients.map(c => el("tr", {},
+        el("td", {}, el("strong", {}, c.display_name || c.hostname || c.machine_id), el("br"), el("small", { class: "muted" }, c.machine_id)),
+        el("td", {}, c.npu_arch || "—"),
+        el("td", {}, c.afx_version || "—"),
+        el("td", { class: "small" }, time(c.last_seen_at)),
+      ));
+      box.replaceChildren(
+        el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+          el("thead", {}, el("tr", {}, ["节点", "芯片", "AFX", "最后心跳"].map(t => el("th", {}, t)))),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "4", class: "empty" }, "暂无客户端"))]))),
+        el("div", { class: "toolbar" }, el("button", { type: "button", onclick: () => go("ops") }, "前往平台运维")),
+      );
+    } catch (err) { box.replaceChildren(errorBox(err)); }
+  }
+
+  renderTabs();
+  draw();
 };

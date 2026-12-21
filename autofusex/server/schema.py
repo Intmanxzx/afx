@@ -1268,6 +1268,24 @@ CREATE INDEX testdev_tasks_pending ON testdev_tasks(status, task_id);
 CREATE INDEX testdev_tasks_run ON testdev_tasks(run_id, task_id);
 """))
 
+CORE.append((69, """
+ALTER TABLE testdev_cases ADD COLUMN content_id INTEGER;
+ALTER TABLE testdev_cases ADD COLUMN base_content_id INTEGER;
+ALTER TABLE testdev_cases ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE testdev_cases ADD COLUMN source_type TEXT NOT NULL DEFAULT 'testdev';
+ALTER TABLE testdev_runs ADD COLUMN label TEXT;
+CREATE TABLE testdev_history(
+  history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  case_id INTEGER NOT NULL REFERENCES testdev_cases(case_id) ON DELETE CASCADE,
+  action TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  before TEXT,
+  after TEXT,
+  at INTEGER NOT NULL
+);
+CREATE INDEX testdev_history_case ON testdev_history(case_id, history_id);
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(

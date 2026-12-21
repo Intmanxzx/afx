@@ -630,6 +630,34 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         from autofusex.server import testdev
         return _success(testdev.set_framework(store, principal, case_id, body.framework))
 
+    @route('/api/testdev/cases/{case_id}')
+    def testdev_get_case(case_id: int, principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.get_case(store, case_id))
+
+    @route('/api/testdev/cases/{case_id}/edit', 'POST')
+    def testdev_edit_case(case_id: int, body: m.TestdevEdit, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.edit_case(store, principal, case_id, body.source))
+
+    @route('/api/testdev/cases/{case_id}/history')
+    def testdev_case_history(case_id: int, principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.case_history(store, case_id))
+
+    @route('/api/testdev/reset', 'POST')
+    def testdev_reset(body: m.TestdevReset, principal=Depends(writer)):
+        from autofusex.server import testdev
+        values = data(body)
+        if "all" in values:
+            values["all_cases"] = values.pop("all")
+        return _success(testdev.reset_cases(store, principal, **values))
+
+    @route('/api/testdev/import', 'POST')
+    def testdev_import(body: m.TestdevImport, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.import_case(store, principal, **data(body)))
+
     @route('/api/testdev/runs', 'POST')
     def testdev_create_run(body: m.TestdevRun, principal=Depends(writer)):
         from autofusex.server import testdev
