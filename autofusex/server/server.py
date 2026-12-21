@@ -676,15 +676,21 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(testdev.create_run(store, principal, **data(body)))
 
     @route('/api/testdev/runs')
-    def testdev_list_runs(limit: int = Query(default=50, ge=1, le=200), principal=Depends(identity)):
+    def testdev_list_runs(limit: int = Query(default=50, ge=1, le=200), scope: str = "mine", principal=Depends(identity)):
         from autofusex.server import testdev
-        return _success(testdev.list_runs(store, limit=limit))
+        return _success(testdev.list_runs(store, principal, limit=limit, scope=scope))
+
+    @route('/api/testdev/task-records')
+    def testdev_task_records(scope: str = "mine", page: int = Query(default=1, ge=1),
+                             limit: int = Query(default=100, ge=1, le=500), principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.list_task_records(store, principal, scope=scope, page=page, limit=limit))
 
     @route('/api/testdev/runs/{run_id}')
     def testdev_get_run(run_id: int, page: int = Query(default=1, ge=1),
                         limit: int = Query(default=200, ge=1, le=500), principal=Depends(identity)):
         from autofusex.server import testdev
-        return _success(testdev.get_run(store, run_id, page=page, limit=limit))
+        return _success(testdev.get_run(store, run_id, page=page, limit=limit, principal=principal))
 
     @route('/api/testdev/tasks/claim', 'POST')
     def testdev_claim_tasks(body: m.TestdevClaim, principal=Depends(writer)):

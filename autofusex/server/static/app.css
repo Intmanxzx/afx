@@ -658,3 +658,5 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .td-env-field legend { padding: 0 4px; font-weight: 600; }
 .td-env-option { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
 .td-env-option small { margin-left: 4px; }
+.td-runs-toolbar { margin: 0 0 10px; }
+.td-scope-toggle { display: inline-flex; align-items: center; gap: 4px; margin-left: 12px; }

@@ -303,7 +303,7 @@ PAGES.testdev = async (root, params) => {
         const result = await api("/api/testdev/runs", { method: "POST", body: { case_ids: caseIds, frameworks, label: label.value.trim(), environments } });
         state.selected.clear(); state.choices.clear();
         notice.textContent = `已创建批次 #${result.run.run_id}，共 ${fmt(result.task_count ?? result.tasks.length)} 个任务`;
-        await loadCases();
+        go("runs", { run: result.run.run_id });
       }, "提交批次");
     }
 
@@ -323,7 +323,7 @@ PAGES.testdev = async (root, params) => {
         if (state.framework) body.framework = state.framework;
         const result = await api("/api/testdev/runs", { method: "POST", body });
         notice.textContent = `已创建全量批次 #${result.run.run_id}：任务 ${fmt(result.task_count)}，跳过未知 ${fmt(result.skipped_unknown)}，待识别 ${fmt(result.skipped_pending)}`;
-        await loadCases();
+        go("runs", { run: result.run.run_id });
       }, "提交全量批跑");
     }
 

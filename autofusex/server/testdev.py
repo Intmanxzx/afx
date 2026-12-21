@@ -572,12 +572,14 @@ def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
     return result
 
 
-def get_run(store, run_id, *, page=1, limit=200):
+def get_run(store, run_id, *, page=1, limit=200, principal=None):
     page = max(1, int(page))
     limit = max(1, min(int(limit), 500))
     conn = store.reader()
     run = conn.execute("SELECT * FROM testdev_runs WHERE run_id=?", (run_id,)).fetchone()
     if run is None:
+        raise IssueError("not_found", "test-dev run not found", 404)
+    if principal is not None and principal.role != "admin" and run["created_by"] != principal.user_id:
         raise IssueError("not_found", "test-dev run not found", 404)
     total = conn.execute("SELECT COUNT(*) FROM testdev_tasks WHERE run_id=?", (run_id,)).fetchone()[0]
     offset = (page - 1) * limit
@@ -595,14 +597,19 @@ def get_run(store, run_id, *, page=1, limit=200):
             "page": page, "limit": limit}
 
 
-def list_runs(store, limit=50):
+def list_runs(store, principal, limit=50, scope="mine"):
+    clauses, args = [], []
+    if not (scope == "all" and principal.role == "admin"):
+        clauses.append("r.created_by=?")
+        args.append(principal.user_id)
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
     rows = store.reader().execute(
         "SELECT r.*, COUNT(t.task_id) AS task_total, "
         "COALESCE(SUM(CASE WHEN t.status='done' AND t.result='pass' THEN 1 ELSE 0 END), 0) AS passed, "
         "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' THEN 1 ELSE 0 END), 0) AS failed, "
         "COALESCE(SUM(CASE WHEN t.status<>'done' THEN 1 ELSE 0 END), 0) AS pending "
-        "FROM testdev_runs r LEFT JOIN testdev_tasks t ON t.run_id=r.run_id "
-        "GROUP BY r.run_id ORDER BY r.run_id DESC LIMIT ?", (limit,)
+        "FROM testdev_runs r LEFT JOIN testdev_tasks t ON t.run_id=r.run_id" + where +
+        " GROUP BY r.run_id ORDER BY r.run_id DESC LIMIT ?", (*args, limit)
     ).fetchall()
     runs = []
     for row in rows:
@@ -614,6 +621,27 @@ def list_runs(store, limit=50):
                 item["environments"] = []
         runs.append(item)
     return {"runs": runs}
+
+
+def list_task_records(store, principal, *, scope="mine", page=1, limit=100):
+    page = max(1, int(page))
+    limit = max(1, min(int(limit), 500))
+    clauses, args = [], []
+    if not (scope == "all" and principal.role == "admin"):
+        clauses.append("r.created_by=?")
+        args.append(principal.user_id)
+    where = " WHERE " + " AND ".join(clauses) if clauses else ""
+    conn = store.reader()
+    total = conn.execute(
+        "SELECT COUNT(*) FROM testdev_tasks t JOIN testdev_runs r ON r.run_id=t.run_id" + where, args
+    ).fetchone()[0]
+    offset = (page - 1) * limit
+    rows = conn.execute(
+        "SELECT t.*, r.label AS run_label, r.created_at AS run_created_at, r.created_by, r.status AS run_status "
+        "FROM testdev_tasks t JOIN testdev_runs r ON r.run_id=t.run_id" + where +
+        " ORDER BY t.task_id DESC LIMIT ? OFFSET ?", (*args, limit, offset)
+    ).fetchall()
+    return {"total": total, "page": page, "limit": limit, "cases": [dict(r) for r in rows]}
 
 
 def claim_tasks(store, principal, *, machine_id, limit=10):

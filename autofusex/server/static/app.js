@@ -20,6 +20,7 @@ import "./page-profile.js";
 import "./page-ops.js";
 import "./page-full-regression.js";
 import "./page-testdev.js";
+import "./page-runs.js";
 import "./page-users.js";
 
 window.addEventListener("hashchange", render);
