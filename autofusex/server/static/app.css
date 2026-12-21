@@ -697,3 +697,4 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .login-form .login-remember { white-space: nowrap; flex-wrap: nowrap; }
 .login-form .login-remember input[type="checkbox"] { width: auto; margin: 0; flex: 0 0 auto; }
 .login-actions { flex-wrap: nowrap; }
+.app-actions { justify-content: flex-end; margin-top: 8px; }

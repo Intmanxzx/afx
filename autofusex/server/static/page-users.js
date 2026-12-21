@@ -49,8 +49,10 @@ PAGES.application = async (root, params) => {
   const notice = el("div");
   panel.append(el("h2", {}, data.user_id + " · 申请进度"), el("p", {}, labels[data.status]),
     el("p", {}, "进度链接有效至 " + time(data.expires_at) + "。此链接可用于领取 token，请私下保存，不要分享。"),
-    el("textarea", { readonly: true, "aria-label": "申请进度链接" }, link), copy(link), notice);
-  if (data.status === "pending") panel.append(button("刷新状态", async () => { root.replaceChildren(); await PAGES.application(root, params); }, notice));
+    el("textarea", { readonly: true, "aria-label": "申请进度链接" }, link), notice);
+  const actions = el("div", { class: "toolbar app-actions" }, copy(link));
+  if (data.status === "pending") actions.append(button("刷新状态", async () => { root.replaceChildren(); await PAGES.application(root, params); }, notice));
+  panel.append(actions);
   if (data.status === "approved") panel.append(button("领取 token（仅一次）", async () => {
     const result = await api("/api/registration/claim", { method: "POST", body: { receipt } });
     store.set("afx.application", null);
