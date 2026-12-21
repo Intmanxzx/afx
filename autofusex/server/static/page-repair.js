@@ -121,6 +121,30 @@ function openFullRegressionFlow() {
   }
 }
 
+function openLatestRetestDetail(issue) {
+  const r = issue.latest_retest;
+  if (!r) return;
+  const rows = [
+    ["问题编号", issue.issue_id],
+    ["用例", r.case_key],
+    ["结果", r.result === "pass" ? "通过" : "未通过"],
+    ["执行后端", label(r.backend)],
+    ["芯片", archLabel(r.npu_arch)],
+    ["功能状态", r.function_status || "—"],
+    ["失败阶段", r.fail_stage || "—"],
+    ["精度状态", r.accuracy_status || "—"],
+    ["执行时间", time(r.created_at)],
+  ];
+  openDrawer(
+    el("h2", {}, "最新复测结果"),
+    el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+      el("tbody", {}, rows.map(([k, v]) => el("tr", {}, el("th", {}, k), el("td", {}, v)))))),
+    el("h3", { class: "section-label" }, "日志摘要"),
+    el("pre", { class: "log" }, r.log_summary || "—"),
+    el("div", { class: "toolbar" }, el("button", { class: "primary", type: "button", onclick: () => { closeDrawer(); openCase(r.case_key, r.exec_uuid); } }, "查看用例详情")),
+  );
+}
+
 PAGES.repair = async (root, params) => {
   const state = {
     scope: params.get("scope") === "all" ? "all" : "mine",
@@ -204,6 +228,11 @@ PAGES.repair = async (root, params) => {
         el("td", {}, el("span", { class: "chip " + (issue.status === "open" ? "warn" : issue.status === "closed" || issue.status === "resolved" ? "ok" : "info") }, STATUS_LABEL[issue.status] || issue.status)),
         el("td", { class: "small" }, time(issue.resolved_at)),
         el("td", {}, el("span", { class: "chip warn" }, "未验证"), el("div", { class: "muted small" }, "主线包：—"), el("div", { class: "muted small" }, "验证时间：—")),
+        issue.latest_retest
+          ? el("td", {}, el("span", { class: "chip " + (issue.latest_retest.result === "pass" ? "ok" : "warn") }, issue.latest_retest.result === "pass" ? "通过" : "未通过"),
+            el("div", { class: "muted small" }, time(issue.latest_retest.created_at)),
+            el("button", { class: "mini-btn", type: "button", onclick: () => openLatestRetestDetail(issue) }, "查看详情"))
+          : el("td", {}, el("span", { class: "chip gray" }, "未复测")),
       );
     });
     const totalPages = Math.max(1, Math.ceil(pageData.total / state.limit));
@@ -229,8 +258,9 @@ PAGES.repair = async (root, params) => {
           ...[ "问题编号", "问题类型", "问题根因", "失败用例", "当前处理人", "问题状态", "完成时间"].map(t => el("th", {}, t)),
           el("th", { "data-tooltip": "每天会有定时任务拉取最新的主线包，对问题进行回归验证。" },
             "最新主线验证情况", el("span", { class: "th-help", "data-tooltip": "每天会有定时任务拉取最新的主线包，对问题进行回归验证。", "aria-label": "最新主线验证情况说明" }, "?")),
+          el("th", {}, "最新复测结果"),
         ])),
-        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无问题"))]))),
+        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "10", class: "empty" }, "暂无问题"))]))),
       el("div", { class: "toolbar td-pager" },
         el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
         el("span", { class: "td-spacer" }),

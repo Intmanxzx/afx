@@ -187,7 +187,7 @@ def enrich_issues(conn, items):
     ids = list(by_id)
     placeholders = ','.join('?' for _ in ids)
     for item in items:
-        item.update(backends=[], classifications=[], current_case_count=0)
+        item.update(backends=[], classifications=[], current_case_count=0, latest_retest=None)
     for row in db.fetch_all(conn, 'issues.page_backends',
             f"SELECT DISTINCT issue_id,backend FROM issue_cases WHERE issue_id IN ({placeholders}) "
             "AND role='affected' ORDER BY issue_id,backend", ids):
@@ -203,6 +203,19 @@ def enrich_issues(conn, items):
             f"SELECT issue_id,COUNT(DISTINCT case_id) AS n FROM issue_current "
             f"WHERE issue_id IN ({placeholders}) GROUP BY issue_id", ids):
         by_id[row['issue_id']]['current_case_count'] = row['n']
+    for issue_id in ids:
+        row = db.fetch_one(conn, 'issues.page_latest_retest',
+            "SELECT e.exec_id,e.exec_uuid,e.case_id,c.case_key,e.backend,e.npu_arch,"
+            "e.function_status,e.fail_stage,e.accuracy_status,e.log_summary,e.created_at,e.run_id "
+            "FROM issue_cases ic JOIN cases c ON c.case_id=ic.case_id "
+            "JOIN executions e ON e.case_id=ic.case_id AND e.run_kind='retest' "
+            "WHERE ic.issue_id=? AND ic.role='affected' "
+            "ORDER BY e.created_at DESC,e.exec_id DESC LIMIT 1", (issue_id,))
+        if row:
+            value = dict(row)
+            passed = value['function_status'] == 'pass' and value['accuracy_status'] in (None, 'pass')
+            value['result'] = 'pass' if passed else 'fail'
+            by_id[issue_id]['latest_retest'] = value
 
 
 def detail(conn, issue_id: str, *, repro: bool = False, view="full") -> dict:
