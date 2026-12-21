@@ -74,8 +74,7 @@ export function showLogin(message) {
       el("div", { class: "toolbar login-actions" },
         el("label", { class: "login-remember" }, remember, " 记住此设备"),
         el("button", { class: "primary", onclick: passwordLogin }, "登录"),
-        el("button", { onclick: () => go("apply", { q: null }) }, "申请加入"),
-        el("button", { onclick: () => showChangePassword(userId.value.trim()) }, "修改密码"))),
+        el("button", { onclick: () => go("apply", { q: null }) }, "申请加入"))),
     passwordMsg, tokenPanel));
 }
 export async function loadMe() {
