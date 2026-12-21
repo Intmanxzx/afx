@@ -68,7 +68,7 @@ export function reportPanel(issueId) {
           finally { save.disabled = false; }
         }}, '保存');
         const actions = el('div', {class:'report-editor-actions'},
-          el('button', {onclick:load}, '取消'), save);
+          save, el('button', {onclick:load}, '取消'));
         body.replaceChildren(el('div', {class:'report-editor'}, input, actions, error));
       }}, '编辑报告'));
     } catch (err) {
