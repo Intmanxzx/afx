@@ -669,3 +669,4 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .drawer:has(.table-wrap) { width: min(1280px, 100vw); }
 .drawer .table-wrap table.grid { width: max-content; min-width: 100%; }
 .drawer .table-wrap table.grid td { white-space: nowrap; }
+.issue-current-cases .paginated-list > .list-pagination:first-child { display: none; }
