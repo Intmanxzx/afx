@@ -67,14 +67,15 @@ export function showLogin(message) {
     el("div", { class: "login-token-body" }, token, tokenMsg,
       el("div", { class: "toolbar", style: { marginTop: "8px" } }, el("button", { onclick: tokenLogin }, "Token 登录"))));
   $("#main").replaceChildren(el("div", { class: "panel login" },
-    el("h2", {}, "登录 AutofuseX 平台"),
+    el("div", { class: "login-head" },
+      el("h2", {}, "登录 AutofuseX 平台"),
+      el("button", { onclick: () => go("apply", { q: null }) }, "申请加入")),
     el("div", { class: "login-form" },
       el("label", {}, el("span", {}, "用户名"), userId),
       el("label", {}, el("span", {}, "密码"), password),
       el("div", { class: "toolbar login-actions" },
         el("label", { class: "login-remember" }, remember, " 记住此设备"),
         el("button", { class: "primary", onclick: passwordLogin }, "登录"),
-        el("button", { onclick: () => go("apply", { q: null }) }, "申请加入"),
         el("button", { onclick: () => showChangePassword(userId.value.trim()) }, "修改密码"))),
     passwordMsg, tokenPanel));
 }
