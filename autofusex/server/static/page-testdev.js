@@ -154,14 +154,15 @@ PAGES.testdev = async (root, params) => {
           el("td", {}, actions),
         );
       });
+      const totalPages = Math.max(1, Math.ceil(pageData.total / 100));
       tableBox.replaceChildren(
-        el("div", { class: "toolbar" },
-          el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，第 ${pageData.page} / ${Math.max(1, Math.ceil(pageData.total / 100))} 页`),
-          el("button", { class: "mini-btn", type: "button", disabled: pageData.page <= 1 ? "" : null, onclick: () => { state.page = Math.max(1, state.page - 1); loadCases(); } }, "上一页"),
-          el("button", { class: "mini-btn", type: "button", disabled: pageData.page >= Math.ceil(pageData.total / 100) ? "" : null, onclick: () => { state.page += 1; loadCases(); } }, "下一页")),
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, ["选中", "用例", "框架", "来源 / 版本", "操作记录", "操作"].map(t => el("th", {}, t)))),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无用例，请先同步 test-dev 或导入用例。"))]))),
+        el("div", { class: "toolbar" },
+          el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，第 ${pageData.page} / ${totalPages} 页`),
+          el("button", { class: "mini-btn", type: "button", disabled: pageData.page <= 1 ? "" : null, onclick: () => { state.page = Math.max(1, state.page - 1); loadCases(); } }, "上一页"),
+          el("button", { class: "mini-btn", type: "button", disabled: pageData.page >= totalPages ? "" : null, onclick: () => { state.page += 1; loadCases(); } }, "下一页")),
       );
       updateSelected();
     }
