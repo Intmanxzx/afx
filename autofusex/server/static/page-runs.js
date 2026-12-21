@@ -66,18 +66,18 @@ PAGES.runs = async (root, params) => {
           el("td", {}, el("strong", {}, run.label || `批次 ${run.run_id}`), el("br"),
             el("button", { class: "run-link", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; draw(); } }, `#${run.run_id} ↗`),
             envs.length ? el("div", { class: "muted small" }, "环境：" + envs.join("、")) : null),
-          el("td", { class: "small" }, time(run.created_at)),
           el("td", {}, fmt(run.task_total)),
           el("td", {}, fmt(run.passed)),
           el("td", {}, fmt(run.failed)),
           el("td", {}, fmt(run.pending)),
           el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : "info") }, run.status === "done" ? "已完成" : "执行中")),
           el("td", {}, el("button", { class: "mini-btn primary", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; draw(); } }, "查看详情")),
+          el("td", { class: "small" }, time(run.created_at)),
         );
       });
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, ["批次 / 环境", "批跑时间", "执行数量", "成功数量", "失败数量", "待执行", "状态", "操作"].map(t => el("th", {}, t)))),
+          el("thead", {}, el("tr", {}, ["批次 / 环境", "执行数量", "成功数量", "失败数量", "待执行", "状态", "操作", "批跑时间"].map(t => el("th", {}, t)))),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "8", class: "empty" }, "暂无批跑记录"))])))));
     } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
   }
@@ -129,16 +129,16 @@ PAGES.runs = async (root, params) => {
       const rows = data.cases.map(task => el("tr", {},
         el("td", { title: task.case_path }, el("strong", { class: "mono small" }, task.case_path.split("/").pop()), el("div", { class: "muted small" }, task.case_path)),
         el("td", {}, el("strong", {}, task.run_label || `批次 ${task.run_id}`), el("br"), el("small", { class: "muted" }, `#${task.run_id}`)),
-        el("td", { class: "small" }, time(task.run_created_at)),
         el("td", {}, frameworkChip(task.framework)),
         el("td", {}, el("span", { class: "chip " + (task.status === "done" ? (task.result === "pass" ? "ok" : "warn") : task.status === "claimed" ? "info" : "gray") },
           task.status === "done" ? (task.result === "pass" ? "成功" : "失败") : task.status === "claimed" ? "执行中" : "待执行")),
         el("td", {}, task.result || "—"),
         el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${task.run_id}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"),
+        el("td", { class: "small" }, time(task.run_created_at)),
       ));
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, ["用例 / 快照", "批跑执行名称 / 编号", "批跑时间", "框架", "批跑状态", "结果", "操作"].map(t => el("th", {}, t)))),
+          el("thead", {}, el("tr", {}, ["用例 / 快照", "批跑执行名称 / 编号", "框架", "批跑状态", "结果", "操作", "批跑时间"].map(t => el("th", {}, t)))),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "7", class: "empty" }, "暂无用例执行记录"))]))),
         el("div", { class: "toolbar td-pager" },
           el("span", { class: "muted small" }, `共 ${fmt(data.total)} 条，第 ${data.page} / ${totalPages} 页`),
