@@ -294,7 +294,8 @@ PAGES.testdev = async (root, params) => {
       el("div", { class: "section-head" },
         el("div", {}, el("h2", {}, "用例执行"), el("p", { class: "muted" }, "test-dev 用例支持同步、编辑、重置与批跑；页面修改会生成新版本并记录操作人和修改内容。"))),
       el("div", { class: "panel" },
-        el("div", { class: "bar" }, syncBtn, filterDetails, selectAllBtn, importBtn, resetSelectedBtn, resetAllBtn, runBtn, selectedInfo),
+        el("div", { class: "bar td-toolbar" }, filterDetails, importBtn, resetAllBtn),
+        el("div", { class: "bar" }, syncBtn, selectAllBtn, resetSelectedBtn, runBtn, selectedInfo),
         notice, error, listBox),
     );
     async function pollClassifyStatus() {

@@ -633,3 +633,6 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .filter-groups fieldset { min-width: 0; margin: 0; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; }
 .filter-groups legend { padding: 0 4px; font-weight: 700; }
 .filter-groups input[type="text"], .filter-groups input:not([type]) { width: 100%; }
+.td-toolbar { flex-wrap: nowrap; align-items: stretch; }
+.td-toolbar .multi-filter { flex: 1 1 auto; width: auto; min-width: 240px; }
+@media (max-width: 720px) { .td-toolbar { flex-wrap: wrap; } }
