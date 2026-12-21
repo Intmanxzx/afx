@@ -119,7 +119,7 @@ function openFullRegressionFlow() {
       }
       await new Promise(resolve => setTimeout(resolve, 2000));
     }
-    throw new Error("环境替换超时，请稍后在执行环境页面查看升级状态");
+    throw new Error("环境替换超时，请稍后在环境管理页面查看升级状态");
   }
 }
 
