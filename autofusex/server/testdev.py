@@ -226,14 +226,16 @@ def classify_pending(store, *, limit=None, batch_size=100, workers=32):
         if not rows:
             break
 
-        def read(row):
-            try:
-                return _git(["show", f"{row['source_commit']}:{row['path']}"], cwd=repo)
-            except Exception as error:
-                return None
-
-        with ThreadPoolExecutor(max_workers=min(workers, len(rows))) as pool:
-            sources = list(pool.map(read, rows))
+        try:
+            sources = _batch_sources(repo, rows)
+        except Exception:
+            def read(row):
+                try:
+                    return _git(["show", f"{row['source_commit']}:{row['path']}"], cwd=repo)
+                except Exception:
+                    return None
+            with ThreadPoolExecutor(max_workers=min(workers, len(rows))) as pool:
+                sources = list(pool.map(read, rows))
         with store.write() as wc:
             for row, source in zip(rows, sources):
                 if source is None:
@@ -296,6 +298,13 @@ def start_background(store):
         _WORKERS[key] = thread
         thread.start()
     return status_info(store)
+
+
+def resume_background(store):
+    status = status_info(store)
+    if status["pending"] > 0 and not status["running"]:
+        return start_background(store)
+    return status
 
 
 def _ensure_classified(store, rows):

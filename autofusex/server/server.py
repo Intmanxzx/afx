@@ -180,6 +180,10 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     from autofusex.server.classification_jobs import RefreshJobs
     refresh_jobs = RefreshJobs(store)
     app.add_event_handler('startup', refresh_jobs.start)
+    @app.on_event('startup')
+    def resume_testdev_classification():
+        from autofusex.server import testdev
+        testdev.resume_background(store)
     slots = threading.BoundedSemaphore(MAX_CONCURRENT)
     aggregate_slots = threading.BoundedSemaphore(MAX_AGGREGATE_CONCURRENT)
     overview_cache = ReadCache(max_entries=128, max_bytes=32 * 1024 * 1024, size=len)
