@@ -827,6 +827,10 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def revoke_pin(pin_id: int, body: m.RequestKey, principal=Depends(administrator)):
         return _success(regression.revoke_pin(store, principal, pin_id, data(body)))
 
+    @route('/api/regression/full/cases')
+    def full_regression_cases(principal=Depends(identity)):
+        return _success({'cases': regression.full_cases(store)})
+
     @route('/api/regression/full', 'POST')
     def full_regression(body: m.FullRegression, principal=Depends(administrator)):
         return _success(regression.full_regression(store, principal, data(body)))

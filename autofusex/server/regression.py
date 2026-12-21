@@ -293,6 +293,16 @@ def revoke_pin(store, principal, pin_id: int, body: dict):
     return idempotent(store, principal, f"pins-revoke:{pin_id}", body.pop("request_key", None), body, action)
 
 
+def full_cases(store):
+    conn = store.reader()
+    return [r[0] for r in read_db.fetch_all(conn, 'regression.full_cases', """
+        SELECT DISTINCT c.case_key FROM issues i
+        JOIN issue_cases ic ON ic.issue_id=i.issue_id AND ic.role='affected'
+        JOIN cases c ON c.case_id=ic.case_id
+        WHERE i.status NOT IN ('resolved','closed') AND i.duplicate_of IS NULL
+        ORDER BY c.case_key""")]
+
+
 def full_regression(store, principal, body):
     """Queue a retest batch for all affected cases of active issues on the selected clients."""
     principal.require_write()
@@ -307,12 +317,7 @@ def full_regression(store, principal, body):
         f'SELECT client_id,user_id,npu_arch FROM clients WHERE deleted_at IS NULL AND client_id IN ({marks})', client_ids)
     if len({c['client_id'] for c in clients}) != len(set(client_ids)):
         raise IssueError('not_found', 'unknown client in selection', 404)
-    cases = [r[0] for r in read_db.fetch_all(conn, 'regression.full_cases', """
-        SELECT DISTINCT c.case_key FROM issues i
-        JOIN issue_cases ic ON ic.issue_id=i.issue_id AND ic.role='affected'
-        JOIN cases c ON c.case_id=ic.case_id
-        WHERE i.status NOT IN ('resolved','closed') AND i.duplicate_of IS NULL
-        ORDER BY c.case_key""")]
+    cases = full_cases(store)
     if not cases:
         raise IssueError('invalid', '当前没有需要回归的问题用例', 400)
     backends = [r[0] for r in read_db.fetch_all(conn, 'regression.full_backends', """

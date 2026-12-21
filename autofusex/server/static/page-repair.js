@@ -137,6 +137,16 @@ PAGES.repair = async (root, params) => {
   let pageData = { issues: [], total: 0, page: 1 };
   let caseData = [];
 
+  async function batchRetest() {
+    try {
+      const data = await api("/api/regression/full/cases");
+      const keys = data.cases || [];
+      if (!keys.length) { status.replaceChildren(el("span", { class: "dialog-error" }, "当前没有需要复测的问题用例")); return; }
+      status.textContent = "";
+      retestDrawer(keys, []);
+    } catch (err) { status.replaceChildren(errorBox(err)); }
+  }
+
   async function retestIssue(issue) {
     try {
       const data = await api(`/api/issues/${issue.issue_id}/cases?role=affected&limit=500`);
@@ -211,8 +221,9 @@ PAGES.repair = async (root, params) => {
   root.append(
     el("div", { class: "section-head td-head" },
       el("div", {}, el("h2", {}, "问题处理")),
-      isAdmin() ? el("div", { class: "td-head-actions" },
-        el("button", { class: "primary", type: "button", onclick: openFullRegressionFlow }, "全量回归")) : null),
+      el("div", { class: "td-head-actions" },
+        el("button", { type: "button", onclick: batchRetest }, "批量复测"),
+        isAdmin() ? el("button", { class: "primary", type: "button", onclick: openFullRegressionFlow }, "全量回归") : null)),
     el("div", { class: "panel td-toolbar-panel" }, tabs, status, tableBox),
   );
   renderTabs();
