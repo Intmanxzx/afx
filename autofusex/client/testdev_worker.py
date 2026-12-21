@@ -109,7 +109,16 @@ def _execute(api, home, task, settings, client_config):
         with log_path.open("wb") as output:
             completed = subprocess.run(argv, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT, timeout=1800)
         log = log_path.read_text(encoding="utf-8", errors="replace")[-90000:]
-        return ("pass" if completed.returncode == 0 else "fail"), log
+        passed = completed.returncode == 0
+        csv_path = cwd / "result" / task["suite"] / f"{task['feature_name']}_result.csv"
+        if csv_path.is_file():
+            lines = [line for line in csv_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                     if line.startswith(task["case_name"] + ",")]
+            if lines:
+                passed = "Failed" not in lines[-1]
+        if "result=[Failed]" in log:
+            passed = False
+        return ("pass" if passed else "fail"), log
     except subprocess.TimeoutExpired:
         log = log_path.read_text(encoding="utf-8", errors="replace")[-90000:]
         return "fail", log + "\n[testdev] timeout after 1800s"

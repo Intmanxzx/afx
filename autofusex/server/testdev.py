@@ -665,29 +665,30 @@ def task_bundle(store, task_id):
     ).fetchone()
     if task is None:
         raise IssueError("not_found", "test-dev task not found", 404)
-    commit, suite = task["source_commit"], task["suite"]
+    commit, suite, case_path = task["source_commit"], task["suite"], task["case_path"]
     key = (str(store.dir), commit, suite)
     with _BUNDLE_LOCK:
-        cached = _BUNDLE_CACHE.get(key)
-    if cached is not None:
-        return cached
+        shared = _BUNDLE_CACHE.get(key)
     repo = _repo_dir(store)
-    base = ["smoke-testing/cann-ge/libs", "smoke-testing/cann-ge/config", "smoke-testing/cann-ge/xfusion_fmk.py", task["case_path"]]
-    names = _git(["ls-tree", "-r", "--name-only", commit, "--", *base], cwd=repo).splitlines()
-    from concurrent.futures import ThreadPoolExecutor
+    if shared is None:
+        base = ["smoke-testing/cann-ge/libs", "smoke-testing/cann-ge/config", "smoke-testing/cann-ge/xfusion_fmk.py"]
+        names = _git(["ls-tree", "-r", "--name-only", commit, "--", *base], cwd=repo).splitlines()
+        from concurrent.futures import ThreadPoolExecutor
 
-    def read(path):
-        try:
-            return path, _git(["show", f"{commit}:{path}"], cwd=repo)
-        except Exception:
-            return path, None
+        def read(path):
+            try:
+                return path, _git(["show", f"{commit}:{path}"], cwd=repo)
+            except Exception:
+                return path, None
 
-    with ThreadPoolExecutor(max_workers=min(32, max(1, len(names)))) as pool:
-        files = {path: content for path, content in pool.map(read, names) if content is not None}
-    result = {"commit": commit, "suite": suite, "files": files}
-    with _BUNDLE_LOCK:
-        _BUNDLE_CACHE[key] = result
-    return result
+        with ThreadPoolExecutor(max_workers=min(32, max(1, len(names)))) as pool:
+            shared = {path: content for path, content in pool.map(read, names) if content is not None}
+        with _BUNDLE_LOCK:
+            _BUNDLE_CACHE[key] = shared
+    case_source = _git(["show", f"{commit}:{case_path}"], cwd=repo)
+    files = dict(shared)
+    files[case_path] = case_source
+    return {"commit": commit, "suite": suite, "files": files}
 
 
 def claim_tasks(store, principal, *, machine_id, limit=10):
