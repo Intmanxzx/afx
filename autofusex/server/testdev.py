@@ -497,54 +497,103 @@ def set_framework(store, principal, case_id, framework):
     return _row(row)
 
 
-def create_run(store, principal, *, case_ids, frameworks=None, label=None):
+def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
+               all_cases=False, framework=None, q=None):
     principal.require_write()
-    if not case_ids:
-        raise IssueError("invalid", "case_ids is required", 400)
+    if not all_cases and not case_ids:
+        raise IssueError("invalid", "case_ids is required unless all_cases is true", 400)
     overrides = {str(k): v for k, v in (frameworks or {}).items()}
     with store.write() as conn:
         rows = []
         unknown = []
-        for case_id in case_ids:
-            row = conn.execute("SELECT * FROM testdev_cases WHERE case_id=?", (case_id,)).fetchone()
-            if row is None:
-                raise IssueError("not_found", f"test-dev case not found: {case_id}", 404)
-            chosen = _normalize(overrides.get(str(case_id)))
-            if not chosen:
-                chosen = row["framework"] if row["framework"] in ("TF", "PyTorch") else None
-            if not chosen:
-                unknown.append(case_id)
-                continue
-            rows.append((row, chosen))
-        if unknown:
-            raise IssueError("framework_required", "请先为未知框架用例选择框架: " + ", ".join(map(str, unknown)), 409)
+        skipped_unknown = 0
+        skipped_pending = 0
+        if all_cases:
+            clauses, args = ["source_type='testdev'"], []
+            if framework:
+                if str(framework).strip().upper() == "UNKNOWN":
+                    raise IssueError("invalid", "全量批跑只能使用已识别为 TF/PyTorch 的用例", 400)
+                wanted = _normalize(framework)
+                if wanted:
+                    clauses.append("framework=?")
+                    args.append(wanted)
+            if q:
+                clauses.append("(path LIKE ? OR case_name LIKE ? OR feature_name LIKE ?)")
+                args.extend([f"%{q}%"] * 3)
+            candidates = conn.execute(
+                "SELECT * FROM testdev_cases WHERE " + " AND ".join(clauses) + " ORDER BY case_id", args
+            ).fetchall()
+            for row in candidates:
+                if row["classified_by"] == "pending":
+                    skipped_pending += 1
+                    continue
+                if row["framework"] not in ("TF", "PyTorch"):
+                    skipped_unknown += 1
+                    continue
+                rows.append((row, row["framework"]))
+        else:
+            for case_id in case_ids:
+                row = conn.execute("SELECT * FROM testdev_cases WHERE case_id=?", (case_id,)).fetchone()
+                if row is None:
+                    raise IssueError("not_found", f"test-dev case not found: {case_id}", 404)
+                chosen = _normalize(overrides.get(str(case_id)))
+                if not chosen:
+                    chosen = row["framework"] if row["framework"] in ("TF", "PyTorch") else None
+                if not chosen:
+                    unknown.append(case_id)
+                    continue
+                rows.append((row, chosen))
+            if unknown:
+                raise IssueError("framework_required", "请先为未知框架用例选择框架: " + ", ".join(map(str, unknown)), 409)
         stamp = now_ms()
         cur = conn.execute(
             "INSERT INTO testdev_runs(status, created_by, created_at, label) VALUES('pending', ?, ?, ?)",
             (principal.user_id, stamp, (label or "").strip()[:80] or None),
         )
         run_id = cur.lastrowid
-        for row, chosen in rows:
-            conn.execute(
+        tasks = [
+            (run_id, row["case_id"], row["path"], row["source_commit"], chosen, stamp)
+            for row, chosen in rows
+        ]
+        if tasks:
+            conn.executemany(
                 "INSERT INTO testdev_tasks(run_id,case_id,case_path,source_commit,framework,status,created_at) "
-                "VALUES(?,?,?,?,?,'pending',?)",
-                (run_id, row["case_id"], row["path"], row["source_commit"], chosen, stamp),
+                "VALUES(?,?,?,?,?,'pending',?)", tasks
             )
-    return get_run(store, run_id)
+        else:
+            conn.execute("UPDATE testdev_runs SET status='done', finished_at=? WHERE run_id=?", (stamp, run_id))
+    result = get_run(store, run_id, page=1, limit=min(100, max(1, len(rows))))
+    result["skipped_unknown"] = skipped_unknown
+    result["skipped_pending"] = skipped_pending
+    result["task_count"] = len(rows)
+    return result
 
 
-def get_run(store, run_id):
+def get_run(store, run_id, *, page=1, limit=200):
+    page = max(1, int(page))
+    limit = max(1, min(int(limit), 500))
     conn = store.reader()
     run = conn.execute("SELECT * FROM testdev_runs WHERE run_id=?", (run_id,)).fetchone()
     if run is None:
         raise IssueError("not_found", "test-dev run not found", 404)
-    tasks = conn.execute("SELECT * FROM testdev_tasks WHERE run_id=? ORDER BY task_id", (run_id,)).fetchall()
-    return {"run": dict(run), "tasks": [dict(t) for t in tasks]}
+    total = conn.execute("SELECT COUNT(*) FROM testdev_tasks WHERE run_id=?", (run_id,)).fetchone()[0]
+    offset = (page - 1) * limit
+    tasks = conn.execute(
+        "SELECT * FROM testdev_tasks WHERE run_id=? ORDER BY task_id LIMIT ? OFFSET ?",
+        (run_id, limit, offset),
+    ).fetchall()
+    return {"run": dict(run), "tasks": [dict(t) for t in tasks], "task_total": total,
+            "page": page, "limit": limit}
 
 
 def list_runs(store, limit=50):
     rows = store.reader().execute(
-        "SELECT * FROM testdev_runs ORDER BY run_id DESC LIMIT ?", (limit,)
+        "SELECT r.*, COUNT(t.task_id) AS task_total, "
+        "COALESCE(SUM(CASE WHEN t.status='done' AND t.result='pass' THEN 1 ELSE 0 END), 0) AS passed, "
+        "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' THEN 1 ELSE 0 END), 0) AS failed, "
+        "COALESCE(SUM(CASE WHEN t.status<>'done' THEN 1 ELSE 0 END), 0) AS pending "
+        "FROM testdev_runs r LEFT JOIN testdev_tasks t ON t.run_id=r.run_id "
+        "GROUP BY r.run_id ORDER BY r.run_id DESC LIMIT ?", (limit,)
     ).fetchall()
     return {"runs": [dict(r) for r in rows]}
 

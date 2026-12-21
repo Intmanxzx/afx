@@ -679,9 +679,10 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(testdev.list_runs(store, limit=limit))
 
     @route('/api/testdev/runs/{run_id}')
-    def testdev_get_run(run_id: int, principal=Depends(identity)):
+    def testdev_get_run(run_id: int, page: int = Query(default=1, ge=1),
+                        limit: int = Query(default=200, ge=1, le=500), principal=Depends(identity)):
         from autofusex.server import testdev
-        return _success(testdev.get_run(store, run_id))
+        return _success(testdev.get_run(store, run_id, page=page, limit=limit))
 
     @route('/api/testdev/tasks/claim', 'POST')
     def testdev_claim_tasks(body: m.TestdevClaim, principal=Depends(writer)):

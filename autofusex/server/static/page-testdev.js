@@ -47,6 +47,7 @@ PAGES.testdev = async (root, params) => {
     selected: new Set(),
     choices: new Map(),
     detailRun: params.get("run") ? Number(params.get("run")) : null,
+    runPage: 1,
     syncInfo: null,
   };
   const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "用例执行视图" });
@@ -125,6 +126,7 @@ PAGES.testdev = async (root, params) => {
     const resetSelectedBtn = el("button", { class: "mini-btn", type: "button", onclick: () => resetCases([...state.selected], false) }, "重置选中");
     const resetAllBtn = el("button", { class: "mini-btn", type: "button", onclick: () => resetCases([], true) }, "重置全部基线");
     const runBtn = el("button", { class: "primary", type: "button", onclick: openRunDialog }, "批跑选中");
+    const runAllBtn = el("button", { class: "mini-btn", type: "button", onclick: openRunAllDialog }, "全量批跑");
     const selectedInfo = el("small", { class: "muted td-selected" });
 
     const tableBox = el("div");
@@ -297,9 +299,27 @@ PAGES.testdev = async (root, params) => {
       ), async () => {
         const result = await api("/api/testdev/runs", { method: "POST", body: { case_ids: caseIds, frameworks, label: label.value.trim() } });
         state.selected.clear(); state.choices.clear();
-        state.tab = 1; state.detailRun = result.run.run_id;
+        state.tab = 1; state.detailRun = result.run.run_id; state.runPage = 1;
         renderTabs(); draw();
       }, "提交批次");
+    }
+
+    function openRunAllDialog() {
+      const scope = [state.q ? `关键词：${state.q}` : "", state.framework ? `框架：${state.framework}` : ""].filter(Boolean).join("，") || "全部 test-dev 用例";
+      const label = el("input", { value: `testdev_全量批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
+      dialog("全量批跑", el("div", {},
+        el("p", {}, `将按当前筛选条件提交：${scope}`),
+        el("p", { class: "muted small" }, "只提交已识别为 TF/PyTorch 的用例；未知框架和待识别用例会跳过并在结果中显示数量。"),
+        el("label", {}, "批跑名称", label),
+      ), async () => {
+        const body = { all_cases: true, label: label.value.trim() };
+        if (state.q) body.q = state.q;
+        if (state.framework) body.framework = state.framework;
+        const result = await api("/api/testdev/runs", { method: "POST", body });
+        state.tab = 1; state.sub = "batch"; state.detailRun = result.run.run_id; state.runPage = 1;
+        renderTabs(); draw();
+        notice.textContent = `已创建全量批次 #${result.run.run_id}：任务 ${fmt(result.task_count)}，跳过未知 ${fmt(result.skipped_unknown)}，待识别 ${fmt(result.skipped_pending)}`;
+      }, "提交全量批跑");
     }
 
     view.append(
@@ -307,7 +327,7 @@ PAGES.testdev = async (root, params) => {
         el("div", {}, el("h2", {}, "用例执行"))),
       el("div", { class: "panel td-toolbar-panel" },
         el("div", { class: "td-filter-row" }, filterDetails, syncBtn, importBtn, resetAllBtn),
-        el("div", { class: "td-action-row" }, resetSelectedBtn, selectedInfo, el("span", { class: "td-spacer" }), runBtn),
+        el("div", { class: "td-action-row" }, resetSelectedBtn, selectedInfo, el("span", { class: "td-spacer" }), runAllBtn, runBtn),
         el("div", { class: "td-status" }, notice, error), listBox),
     );
     async function pollClassifyStatus() {
@@ -343,23 +363,16 @@ PAGES.testdev = async (root, params) => {
     box.replaceChildren(el("div", { class: "muted" }, "加载中…"));
     try {
       const data = await api("/api/testdev/runs");
-      const rows = await Promise.all(data.runs.map(async run => {
-        let tasks = [];
-        try { tasks = (await api(`/api/testdev/runs/${run.run_id}`)).tasks; } catch { /* ignore */ }
-        const done = tasks.filter(t => t.status === "done").length;
-        const passed = tasks.filter(t => t.status === "done" && t.result === "pass").length;
-        const failed = tasks.filter(t => t.status === "done" && t.result !== "pass").length;
-        return el("tr", {},
-          el("td", {}, el("strong", {}, run.label || `批次 ${run.run_id}`), el("br"), el("button", { class: "run-link", type: "button", onclick: () => { state.detailRun = run.run_id; state.sub = "batch"; draw(); } }, `#${run.run_id} ↗`)),
-          el("td", { class: "small" }, time(run.created_at)),
-          el("td", {}, fmt(tasks.length)),
-          el("td", {}, fmt(passed)),
-          el("td", {}, fmt(failed)),
-          el("td", {}, fmt(tasks.length - done)),
-          el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : "info") }, run.status === "done" ? "已完成" : "执行中")),
-          el("td", {}, el("button", { class: "mini-btn primary", type: "button", onclick: () => { state.detailRun = run.run_id; state.sub = "batch"; draw(); } }, "查看详情")),
-        );
-      }));
+      const rows = data.runs.map(run => el("tr", {},
+        el("td", {}, el("strong", {}, run.label || `批次 ${run.run_id}`), el("br"), el("button", { class: "run-link", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; state.sub = "batch"; draw(); } }, `#${run.run_id} ↗`)),
+        el("td", { class: "small" }, time(run.created_at)),
+        el("td", {}, fmt(run.task_total)),
+        el("td", {}, fmt(run.passed)),
+        el("td", {}, fmt(run.failed)),
+        el("td", {}, fmt(run.pending)),
+        el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : "info") }, run.status === "done" ? "已完成" : "执行中")),
+        el("td", {}, el("button", { class: "mini-btn primary", type: "button", onclick: () => { state.detailRun = run.run_id; state.runPage = 1; state.sub = "batch"; draw(); } }, "查看详情")),
+      ));
       box.replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "grid" },
         el("thead", {}, el("tr", {}, ["批次", "批跑时间", "执行数量", "成功数量", "失败数量", "待执行", "状态", "操作"].map(t => el("th", {}, t)))),
         el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "8", class: "empty" }, "暂无执行批次"))]))));
@@ -368,12 +381,14 @@ PAGES.testdev = async (root, params) => {
   async function drawRunDetail(box, runId) {
     box.replaceChildren(el("div", { class: "muted" }, "加载中…"));
     try {
-      const detail = await api(`/api/testdev/runs/${runId}`);
+      const detail = await api(`/api/testdev/runs/${runId}?page=${state.runPage}&limit=100`);
       const tasks = detail.tasks;
+      const totalTasks = detail.task_total;
+      const totalPages = Math.max(1, Math.ceil(totalTasks / 100));
       const passed = tasks.filter(t => t.status === "done" && t.result === "pass").length;
       const failed = tasks.filter(t => t.status === "done" && t.result !== "pass").length;
       const pending = tasks.filter(t => t.status !== "done").length;
-      const cards = el("div", { class: "grid" }, ...[["执行数量", tasks.length], ["成功数量", passed], ["失败数量", failed], ["待执行", pending]].map(([label, value]) => el("div", { class: "card" }, el("small", {}, label), el("br"), el("strong", {}, value))));
+      const cards = el("div", { class: "grid" }, ...[["执行数量", totalTasks], ["本页成功", passed], ["本页失败", failed], ["本页待执行", pending]].map(([label, value]) => el("div", { class: "card" }, el("small", {}, label), el("br"), el("strong", {}, value))));
       const rows = tasks.map(task => el("tr", {},
         el("td", {}, el("strong", { class: "mono small" }, task.case_path), el("br"), el("small", { class: "muted" }, task.source_commit.slice(0, 12))),
         el("td", {}, frameworkChip(task.framework)),
@@ -390,6 +405,11 @@ PAGES.testdev = async (root, params) => {
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, ["用例 / 快照", "框架", "批跑状态", "结果", "执行机器", "操作"].map(t => el("th", {}, t)))),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无任务"))]))),
+        el("div", { class: "toolbar td-pager" },
+          el("span", { class: "muted small" }, `共 ${fmt(totalTasks)} 个任务，第 ${detail.page} / ${totalPages} 页`),
+          el("span", { class: "td-spacer" }),
+          el("button", { class: "mini-btn", type: "button", disabled: detail.page <= 1 ? "" : null, onclick: () => { state.runPage = Math.max(1, state.runPage - 1); draw(); } }, "上一页"),
+          el("button", { class: "mini-btn", type: "button", disabled: detail.page >= totalPages ? "" : null, onclick: () => { state.runPage += 1; draw(); } }, "下一页")),
       );
     } catch (err) { box.replaceChildren(errorBox(err)); }
   }

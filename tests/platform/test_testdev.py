@@ -152,3 +152,22 @@ def test_filter_unknown_framework(tmp_path):
         data = response.json()["data"]
         assert data["total"] == 1 and len(data["cases"]) == 1
         assert data["cases"][0]["framework"] == "UNKNOWN"
+
+
+def test_full_batch_run_skips_unknown(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "developer")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        response = client.post("/api/testdev/runs", json={"all_cases": True, "label": "全量批跑"}, headers=headers)
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert data["task_count"] == 2 and data["skipped_unknown"] == 1 and data["skipped_pending"] == 0
+        assert {t["framework"] for t in data["tasks"]} == {"TF", "PyTorch"}
+        runs = client.get("/api/testdev/runs", headers=headers).json()["data"]["runs"]
+        assert runs[0]["task_total"] == 2 and runs[0]["pending"] == 2
+        page = client.get("/api/testdev/runs/1?page=1&limit=1", headers=headers).json()["data"]
+        assert page["task_total"] == 2 and len(page["tasks"]) == 1
