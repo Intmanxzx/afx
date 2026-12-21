@@ -126,6 +126,7 @@ PAGES.repair = async (root, params) => {
     scope: params.get("scope") === "all" ? "all" : "mine",
     page: Math.max(1, Number(params.get("page") || 1)),
     limit: [20, 50, 100, 200].includes(Number(params.get("limit"))) ? Number(params.get("limit")) : 20,
+    selectedIssues: new Set(),
   };
   const syncUrl = () => {
     const query = new URLSearchParams({ scope: state.scope, page: String(state.page), limit: String(state.limit) }).toString();
@@ -137,11 +138,20 @@ PAGES.repair = async (root, params) => {
   let pageData = { issues: [], total: 0, page: 1 };
   let caseData = [];
 
+  async function issueCaseKeys(issueId) {
+    const data = await api(`/api/issues/${issueId}/cases?role=affected&limit=500`);
+    return (data.cases || []).map(c => c.case_key).filter(Boolean);
+  }
+
   async function batchRetest() {
+    if (!state.selectedIssues.size) {
+      status.replaceChildren(el("span", { class: "dialog-error" }, "请先勾选要复测的问题"));
+      return;
+    }
     try {
-      const data = await api("/api/regression/full/cases");
-      const keys = data.cases || [];
-      if (!keys.length) { status.replaceChildren(el("span", { class: "dialog-error" }, "当前没有需要复测的问题用例")); return; }
+      const lists = await Promise.all([...state.selectedIssues].map(issueCaseKeys));
+      const keys = [...new Set(lists.flat())];
+      if (!keys.length) { status.replaceChildren(el("span", { class: "dialog-error" }, "所选问题暂无关联用例")); return; }
       status.textContent = "";
       retestDrawer(keys, []);
     } catch (err) { status.replaceChildren(errorBox(err)); }
@@ -149,8 +159,7 @@ PAGES.repair = async (root, params) => {
 
   async function retestIssue(issue) {
     try {
-      const data = await api(`/api/issues/${issue.issue_id}/cases?role=affected&limit=500`);
-      const keys = (data.cases || []).map(c => c.case_key).filter(Boolean);
+      const keys = await issueCaseKeys(issue.issue_id);
       if (!keys.length) { status.replaceChildren(el("span", { class: "dialog-error" }, "该问题暂无关联用例")); return; }
       status.textContent = "";
       retestDrawer(keys, []);
@@ -172,7 +181,14 @@ PAGES.repair = async (root, params) => {
         ? el("div", {}, caseKeys.map(key => el("div", { class: "mono small", title: key }, key.length > 18 ? key.slice(0, 18) + "…" : key)),
           (data.total || caseKeys.length) > caseKeys.length ? el("div", { class: "muted small" }, `等 ${fmt(data.total)} 个用例`) : null)
         : el("span", { class: "muted small" }, `${fmt(issue.current_case_count ?? 0)} / ${fmt(issue.case_count)}`));
+      const issueBox = el("input", { type: "checkbox", "aria-label": "选择问题 " + issue.issue_id });
+      issueBox.checked = state.selectedIssues.has(issue.issue_id);
+      issueBox.addEventListener("change", () => {
+        if (issueBox.checked) state.selectedIssues.add(issue.issue_id); else state.selectedIssues.delete(issue.issue_id);
+        redraw();
+      });
       return el("tr", {},
+        el("td", {}, issueBox),
         el("td", {}, el("button", { class: "run-link mono", type: "button", onclick: () => issueDrawer(issue.issue_id) }, issue.issue_id),
           issue.issue_id === "F23" ? null : [" ", el("button", { class: "mini-btn", type: "button", onclick: () => retestIssue(issue) }, "复测")]),
         el("td", {}, el("span", { class: "chip warn" }, REPAIR_TYPE_LABEL[issue.dimension] || issue.dimension || "—")),
@@ -188,14 +204,26 @@ PAGES.repair = async (root, params) => {
     const sizeSelect = el("select", { "aria-label": "每页条数" }, ...[20, 50, 100, 200].map(n => el("option", { value: String(n) }, `每页 ${n} 条`)));
     sizeSelect.value = String(state.limit);
     sizeSelect.addEventListener("change", () => { state.limit = Number(sizeSelect.value); state.page = 1; syncUrl(); load(); });
+    const allSelected = pageData.issues.length > 0 && pageData.issues.every(issue => state.selectedIssues.has(issue.issue_id));
+    const someSelected = pageData.issues.some(issue => state.selectedIssues.has(issue.issue_id));
+    const selectAllBox = el("input", { type: "checkbox", "aria-label": "全选当前页问题" });
+    selectAllBox.checked = allSelected;
+    selectAllBox.indeterminate = someSelected && !allSelected;
+    selectAllBox.addEventListener("change", () => {
+      for (const issue of pageData.issues) {
+        if (selectAllBox.checked) state.selectedIssues.add(issue.issue_id); else state.selectedIssues.delete(issue.issue_id);
+      }
+      redraw();
+    });
     tableBox.replaceChildren(
       el("div", { class: "table-wrap" }, el("table", { class: "grid" },
         el("thead", {}, el("tr", {}, [
+          el("th", {}, selectAllBox),
           ...[ "问题编号", "问题类型", "问题根因", "失败用例", "当前处理人", "问题状态", "完成时间"].map(t => el("th", {}, t)),
           el("th", { "data-tooltip": "每天会有定时任务拉取最新的主线包，对问题进行回归验证。" },
             "最新主线验证情况", el("span", { class: "th-help", "data-tooltip": "每天会有定时任务拉取最新的主线包，对问题进行回归验证。", "aria-label": "最新主线验证情况说明" }, "?")),
         ])),
-        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "8", class: "empty" }, "暂无问题"))]))),
+        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无问题"))]))),
       el("div", { class: "toolbar td-pager" },
         el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
         el("span", { class: "td-spacer" }),
@@ -222,7 +250,7 @@ PAGES.repair = async (root, params) => {
     el("div", { class: "section-head td-head" },
       el("div", {}, el("h2", {}, "问题处理")),
       el("div", { class: "td-head-actions" },
-        el("button", { class: "primary", type: "button", onclick: batchRetest }, "批量复测"),
+        el("button", { class: "primary", type: "button", onclick: batchRetest }, state.selectedIssues.size ? `批量复测（${state.selectedIssues.size}）` : "批量复测"),
         isAdmin() ? el("button", { class: "primary", type: "button", onclick: openFullRegressionFlow }, "全量回归") : null)),
     el("div", { class: "panel td-toolbar-panel" }, tabs, status, tableBox),
   );
