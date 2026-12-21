@@ -225,6 +225,7 @@ export async function retestDrawer(keys, groups, options = {}) {
           case_ids: [...new Set(modelIds)],
           environments: selectedEnvs.map(c => c.machine_id),
           label: `baize_复测_${new Date().toISOString().slice(0, 10)}`,
+          run_kind: "retest",
         }});
         results.push(el('div', {class:'chip ok'}, `已创建 Baize 复测批次 #${run.run?.run_id ?? ""}，共 ${run.task_total ?? modelIds.length} 个任务`));
       }

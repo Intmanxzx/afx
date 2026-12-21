@@ -350,7 +350,7 @@ def full_regression(store, principal, body):
         from autofusex.server import testdev
         testdev_result = testdev.create_run(store, principal, case_ids=list(dict.fromkeys(model_ids)),
             environments=[c['machine_id'] for c in clients],
-            label=f'baize_全量回归_{time.strftime("%Y-%m-%d")}')
+            label=f'baize_全量回归_{time.strftime("%Y-%m-%d")}', run_kind="retest")
     if other_cases:
         plan = retest_plans.prepare(store, principal, {'cases': other_cases})
         result = retests.create_manual(store, principal, {

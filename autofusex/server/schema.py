@@ -1365,6 +1365,12 @@ ALTER TABLE testdev_tasks ADD COLUMN env_npu_arch TEXT;
 """))
 
 
+CORE.append((73, """
+ALTER TABLE testdev_runs ADD COLUMN run_kind TEXT NOT NULL DEFAULT 'batch';
+ALTER TABLE testdev_runs ADD COLUMN source_run_ids TEXT;
+"""))
+
+
 def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
     """Apply pending migrations for one attached schema ('main', 'content', 'stats')."""
     conn.execute(f"CREATE TABLE IF NOT EXISTS {schema}.schema_migrations("

@@ -507,7 +507,8 @@ def set_framework(store, principal, case_id, framework):
 
 
 def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
-               all_cases=False, framework=None, q=None, environments=None):
+               all_cases=False, framework=None, q=None, environments=None,
+               run_kind="batch", source_run_ids=None):
     principal.require_write()
     if not all_cases and not case_ids:
         raise IssueError("invalid", "case_ids is required unless all_cases is true", 400)
@@ -559,8 +560,11 @@ def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
                 raise IssueError("framework_required", "请先为未知框架用例选择框架: " + ", ".join(map(str, unknown)), 409)
         stamp = now_ms()
         cur = conn.execute(
-            "INSERT INTO testdev_runs(status, created_by, created_at, label, environments) VALUES('pending', ?, ?, ?, ?)",
-            (principal.user_id, stamp, (label or "").strip()[:80] or None, json.dumps(environments, ensure_ascii=False)),
+            "INSERT INTO testdev_runs(status, created_by, created_at, label, environments, run_kind, source_run_ids) "
+            "VALUES('pending', ?, ?, ?, ?, ?, ?)",
+            (principal.user_id, stamp, (label or "").strip()[:80] or None, json.dumps(environments, ensure_ascii=False),
+             run_kind if run_kind in ("batch", "retest") else "batch",
+             json.dumps(source_run_ids) if source_run_ids else None),
         )
         run_id = cur.lastrowid
         tasks = [
@@ -631,7 +635,7 @@ def retest_runs(store, principal, *, run_ids=None, environments=None, label=None
     if not case_ids:
         raise IssueError("invalid", "所选批跑记录没有可复测的用例", 400)
     return create_run(store, principal, case_ids=case_ids, frameworks=frameworks,
-                      label=label, environments=environments)
+                      label=label, environments=environments, run_kind="retest", source_run_ids=run_ids)
 
 
 def _run_npu_arches(conn, run_id, environments):
@@ -724,8 +728,11 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
             "page": page, "limit": limit}
 
 
-def list_runs(store, principal, limit=50, scope="mine"):
+def list_runs(store, principal, limit=50, scope="mine", run_kind="batch"):
     clauses, args = [], []
+    if run_kind in ("batch", "retest"):
+        clauses.append("r.run_kind=?")
+        args.append(run_kind)
     if not (scope == "all" and principal.role == "admin"):
         clauses.append("r.created_by=?")
         args.append(principal.user_id)

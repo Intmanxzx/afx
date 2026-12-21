@@ -378,6 +378,7 @@ class TestdevRun(Payload):
     framework: Optional[str] = Field(default=None, max_length=32)
     q: Optional[str] = Field(default=None, max_length=256)
     environments: Optional[list[str]] = None
+    run_kind: Literal["batch", "retest"] = "batch"
 
 
 class TestdevEdit(Payload):
