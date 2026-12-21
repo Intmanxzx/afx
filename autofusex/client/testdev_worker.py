@@ -163,6 +163,11 @@ def run(home):
         settings = _settings(home)
         versions = _detect_versions(settings)
         _log(f"started machine_id={machine_id} endpoint={client_config['endpoint']} versions={versions}")
+        if versions:
+            try:
+                api.call("POST", "/api/testdev/environments/report", {"machine_id": machine_id, "versions": versions})
+            except Exception as error:
+                _log(f"report versions failed: {type(error).__name__}: {error}")
         while True:
             try:
                 result = api.call("POST", "/api/testdev/tasks/claim", {"machine_id": machine_id, "limit": 1, "versions": versions})

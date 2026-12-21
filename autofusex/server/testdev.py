@@ -646,6 +646,23 @@ def _run_npu_arches(conn, run_id, environments):
         "ORDER BY npu_arch", (json.dumps(environments or []), run_id))]
 
 
+def report_environment_versions(store, principal, *, machine_id, versions):
+    principal.require_write()
+    if not isinstance(machine_id, str) or not 1 <= len(machine_id) <= 128:
+        raise IssueError("invalid", "machine_id is required", 400)
+    if not isinstance(versions, dict) or len(versions) > 32 or not all(
+            isinstance(k, str) and len(k) <= 64 and (v is None or isinstance(v, str) and len(v) <= 256)
+            for k, v in versions.items()):
+        raise IssueError("invalid", "versions must map component to version string", 400)
+    clean = {k: v for k, v in versions.items() if v is not None}
+    with store.write() as conn:
+        conn.execute(
+            "INSERT INTO testdev_environment_versions(machine_id,versions,updated_at) VALUES(?,?,?) "
+            "ON CONFLICT(machine_id) DO UPDATE SET versions=excluded.versions, updated_at=excluded.updated_at",
+            (machine_id, json.dumps(clean, ensure_ascii=False), now_ms()))
+    return {"machine_id": machine_id, "versions": clean}
+
+
 def _environment_stats(conn, run_id, environments):
     rows = conn.execute(
         "SELECT claimed_by AS environment, COUNT(DISTINCT case_id) AS case_count, COUNT(*) AS execution_count, "
@@ -673,6 +690,14 @@ def _environment_stats(conn, run_id, environments):
                 versions = json.loads(raw_versions)
             except ValueError:
                 versions = {}
+        reported = conn.execute(
+            "SELECT versions FROM testdev_environment_versions WHERE machine_id=?", (name,)).fetchone()
+        if reported and reported["versions"]:
+            try:
+                for key, value in json.loads(reported["versions"]).items():
+                    versions.setdefault(key, value)
+            except ValueError:
+                pass
         afx_version = (snapshot["env_afx_version"] if snapshot and snapshot["env_afx_version"] else None) or (client["afx_version"] if client else None)
         npu_arch = (snapshot["env_npu_arch"] if snapshot and snapshot["env_npu_arch"] else None) or (client["npu_arch"] if client else None)
         result.append({

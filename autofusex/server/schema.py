@@ -1377,6 +1377,15 @@ WHERE run_kind='batch' AND (label LIKE 'baize_复测_%' OR label LIKE 'baize_全
 """))
 
 
+CORE.append((75, """
+CREATE TABLE testdev_environment_versions(
+ machine_id TEXT PRIMARY KEY,
+ versions TEXT NOT NULL,
+ updated_at INTEGER NOT NULL
+);
+"""))
+
+
 def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
     """Apply pending migrations for one attached schema ('main', 'content', 'stats')."""
     conn.execute(f"CREATE TABLE IF NOT EXISTS {schema}.schema_migrations("
