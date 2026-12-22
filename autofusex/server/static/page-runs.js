@@ -125,17 +125,17 @@ PAGES.runs = async (root, params) => {
   let detailSelectionRun = null;
   let detailSelection = new Set();
 
-  function openCaseRetest(runId, caseIds, arches, after) {
-    if (!caseIds.length) { alert("请先勾选要复跑的用例"); return; }
+  function openCaseRetest(runId, caseIds, arches, after, allCases = false) {
+    if (!allCases && !caseIds.length) { alert("请先勾选要复跑的用例"); return; }
     const requiredArch = Array.isArray(arches) && arches.length === 1 ? arches[0] : "";
     const dlg = el("dialog", { class: "testdev-dialog" });
     const body = el("div", {}, el("p", { class: "muted" }, "加载执行环境…"));
     const error = el("p", { class: "dialog-error", role: "alert", hidden: "" });
     const cancel = el("button", { type: "button", onclick: () => dlg.close() }, "取消");
     const confirm = el("button", { class: "primary", type: "button", disabled: "" }, "提交复跑");
-    const label = el("input", { value: `baize_复测_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
+    const label = el("input", { value: `baize_${allCases ? "复跑全部" : "复测"}_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
     const footer = el("div", { class: "toolbar" }, confirm, cancel);
-    dlg.append(el("h2", {}, "复跑选中用例"), body, error, footer);
+    dlg.append(el("h2", {}, allCases ? "复跑全部用例" : "复跑选中用例"), body, error, footer);
     dlg.addEventListener("close", () => dlg.remove());
     document.body.append(dlg);
     dlg.showModal();
@@ -163,7 +163,7 @@ PAGES.runs = async (root, params) => {
         }))));
       updateAvailability();
       body.replaceChildren(
-        el("p", {}, `将复跑 ${fmt(caseIds.length)} 个用例；${requiredArch ? `复跑环境芯片型号必须与原始批跑一致（${archLabel(requiredArch)}）。` : "不能同时选择不同芯片版本的环境。"}`),
+        el("p", {}, `${allCases ? "将复跑本次批跑关联的全部用例" : `将复跑 ${fmt(caseIds.length)} 个用例`}；${requiredArch ? `复跑环境芯片型号必须与原始批跑一致（${archLabel(requiredArch)}）。` : "不能同时选择不同芯片版本的环境。"}`),
         envBox,
         el("label", {}, "复跑名称", label));
       confirm.disabled = false;
@@ -182,10 +182,12 @@ PAGES.runs = async (root, params) => {
       }
       confirm.disabled = true;
       try {
-        const result = await api("/api/testdev/runs/retest", { method: "POST", body: {
-          request_key: rkey(), run_ids: [runId], case_ids: [...caseIds],
+        const payload = {
+          request_key: rkey(), run_ids: [runId],
           environments: selected.map(x => x.client.machine_id), label: label.value.trim(),
-        } });
+        };
+        if (!allCases) payload.case_ids = [...caseIds];
+        const result = await api("/api/testdev/runs/retest", { method: "POST", body: payload });
         dlg.close();
         after?.(result);
       } catch (err) {
@@ -488,6 +490,9 @@ PAGES.runs = async (root, params) => {
       const totalPages = Math.max(1, Math.ceil(totalTasks / 100));
       const activeRun = detail.run.status === "pending" || detail.run.status === "running";
       const resumableRun = detail.run.status === "cancelled";
+      const retestAll = el("button", { class: "primary", type: "button", onclick: () => openCaseRetest(runId, [], detail.run.npu_arches || [], result => {
+        if (result?.run?.run_id) openRunDetail(result.run.run_id);
+      }, true) }, "复跑全部用例");
       const retestSelected = el("button", { class: "primary", type: "button", disabled: "", onclick: () => openCaseRetest(runId, [...selectedCases], detail.run.npu_arches || [], result => {
         if (result?.run?.run_id) openRunDetail(result.run.run_id);
       }) }, "复跑选中");
@@ -539,7 +544,8 @@ PAGES.runs = async (root, params) => {
         el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
         envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
           environmentStatsTable(envStats)) : null,
-        el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"), retestSelected),
+        el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
+          el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "批跑状态", "结果", "失败类型", "失败原因", "执行机器", "操作"].map(t => el("th", {}, t))])),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无任务"))]))),
@@ -601,6 +607,10 @@ PAGES.runs = async (root, params) => {
         ]);
         page = detail.page || nextPage;
         const totalPages = Math.max(1, Math.ceil(detail.task_total / 100));
+        const retestAll = el("button", { class: "primary", type: "button", onclick: () => openCaseRetest(sourceRunId || runId, [], detail.run.npu_arches || [], result => {
+          selectedCases.clear();
+          if (result?.run?.run_id) openRunDetail(result.run.run_id);
+        }, true) }, "复跑全部用例");
         const retestSelected = el("button", { class: "primary", type: "button", disabled: "", onclick: () => openCaseRetest(runId, [...selectedCases], detail.run.npu_arches || [], result => {
           selectedCases.clear();
           if (result?.run?.run_id) openRunDetail(result.run.run_id);
@@ -645,7 +655,8 @@ PAGES.runs = async (root, params) => {
         content.replaceChildren(
           el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
           envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"), environmentStatsTable(envStats)) : null,
-          el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"), retestSelected),
+          el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
+            el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
           el("div", { class: "table-wrap" }, el("table", { class: "grid" },
             el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "批跑状态", "结果", "失败类型", "失败原因", "执行机器", "操作"].map(t => el("th", {}, t))])),
             el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无任务"))]))),
