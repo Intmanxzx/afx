@@ -35,8 +35,8 @@ assert.deepEqual(bs.map(x => x.children[0]), ['启动用例执行','停止问题
 client.daemon_state = 'stopped'; client.daemon_state_at = Date.now();
 client.workload_states.execution.state = 'stopped';
 const labels = texts(clientControls(client, '2'));
-assert(!labels.some(x => String(x).includes('Fuzz：'))); assert(labels.includes('复测：已开启'));
-assert(!labels.some(x => String(x).includes('上次状态')));
+assert(!labels.some(x => String(x).includes('Fuzz：'))); assert(labels.includes('用例执行：已停止')); assert(labels.includes('问题回归：已开启'));
+assert(!labels.some(x => String(x).includes('复测：'))); assert(!labels.some(x => String(x).includes('上次状态')));
 client.online = false;
 assert.deepEqual(buttons(clientControls(client, '2')).map(x => x.children[0]), ['启动用例执行','停止问题回归','升级','删除']);
 assert.deepEqual(controlColumns(clientControls(client, '2')).map(c => c.children.map(b => b.children[0])), [['启动用例执行','停止问题回归'],['升级','删除']]);

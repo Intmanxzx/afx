@@ -222,10 +222,12 @@ function clientControls(client, latestVersion, part = null) {
   let status = el("span", { class: "chip " + (fresh && client.daemon_state === "running" ? "ok" : "gray"),
     "data-tooltip": client.daemon_state_at ? "状态上报时间：" + time(client.daemon_state_at) : "等待客户端上报任务状态" },
     state || "状态未上报");
-  if (client.workload_states?.retest) {
+  if (client.workload_states?.execution || client.workload_states?.retest) {
     const labels = { running: "已开启", stopped: "已停止", stopping: "停止中", error: "异常" };
+    const workloads = [["execution", "用例执行"], ["retest", "问题回归"]]
+      .filter(([name]) => client.workload_states?.[name]);
     status = el("span", {style: {display: "inline-flex", flexDirection: "column", alignItems: "flex-start", gap: "4px"}},
-      ...[["retest", "复测"]].map(([name, label]) => {
+      ...workloads.map(([name, label]) => {
         const value = client.workload_states[name].state;
         const activity = client.workload_states[name].activity;
         const recent = activity && Date.now() / 1000 - activity.at < 120;
@@ -234,7 +236,7 @@ function clientControls(client, latestVersion, part = null) {
           const unavailable = activity.unavailable?.length ? '；不可用：' + activity.unavailable.join(', ') : '';
           return el('span', {class: 'chip ' + (activity.phase === 'unavailable' ? 'gray' : 'ok'),
             'data-tooltip': (activity.phase === 'unavailable' ? '无可用后端' : '最近一次领取：无匹配任务') + unavailable},
-            activity.phase === 'unavailable' ? '复测：无可用后端' : '复测：已开启，空闲');
+            activity.phase === 'unavailable' ? `${label}：无可用后端` : `${label}：已开启，空闲`);
         }
         return el("span", {class: "chip " + (fresh && value === "running" ? "ok" : "gray")},
           `${label}：${name === "retest" && fresh ? ({running: "执行中", waiting_receipt: "等待回执", idle: "已开启，空闲", unknown: "待确认"}[client.retest_activity] || labels[value] || "未知") : labels[value] || "未知"}`);
@@ -281,7 +283,7 @@ function clientControls(client, latestVersion, part = null) {
   const pending = { running: "启动中（等待回执）", stopped: "停止中（等待回执）", restart: "重启中（等待回执）" }[client.target_daemon_state];
   const statuses = el("div", { style: { display: "flex", flexDirection: "column", gap: "4px", alignItems: "flex-start" } },
     status, ...Object.entries(client.workload_controls || {}).map(([name, command]) =>
-      el("span", {class: "chip info"}, `${name === "fuzz" ? "Fuzz" : "复测"}${command.state === "running" ? "启动" : "停止"}中（等待回执）`)), pending ? el("span", { class: "chip info" }, pending) : null,
+      el("span", {class: "chip info"}, `${({ fuzz: "Fuzz", execution: "用例执行", retest: "问题回归" }[name] || name)}${command.state === "running" ? "启动" : "停止"}中（等待回执）`)), pending ? el("span", { class: "chip info" }, pending) : null,
     client.target_afx_version && client.update_status?.phase === "stop_timeout" ? el("span", { class: "chip danger" }, "停止失败") : null,
     client.target_afx_version && client.update_status?.phase === "upgrade_timeout" ? el("span", { class: "chip danger" }, "升级失败") : null);
   return part === "status" ? statuses : part === "actions" ? actions : el("div", {}, statuses, actions);
