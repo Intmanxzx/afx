@@ -91,17 +91,24 @@ PAGES.runs = async (root, params) => {
   };
   const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "执行记录视图" });
   const view = el("div");
+  const resumeSelectedBtn = el("button", { class: "primary hidden", type: "button", onclick: () => resumeSelectedRuns() }, "继续执行批跑");
   const cancelSelectedBtn = el("button", { class: "primary hidden", type: "button", onclick: () => stopSelectedRuns() }, "批量取消批跑");
-  const tabsRow = el("div", { class: "td-tabs-row" }, tabs, cancelSelectedBtn);
+  const tabsRow = el("div", { class: "td-tabs-row" }, tabs, resumeSelectedBtn, cancelSelectedBtn);
   root.append(tabsRow, view);
 
   function updateRetestBtn() {}
 
   function syncCancelButton() {
-    const count = state.selectedRuns.size;
-    cancelSelectedBtn.textContent = count ? `批量取消批跑（${count}）` : "批量取消批跑";
-    cancelSelectedBtn.disabled = count === 0;
-    cancelSelectedBtn.classList.toggle("hidden", state.sub !== "batch" || !!state.detailRun);
+    const selected = [...state.selectedRuns].map(runId => state.runMeta.get(runId)).filter(Boolean);
+    const cancelCount = selected.filter(run => run.status === "pending" || run.status === "running").length;
+    const resumeCount = selected.filter(run => run.status === "cancelled").length;
+    cancelSelectedBtn.textContent = cancelCount ? `批量取消批跑（${cancelCount}）` : "批量取消批跑";
+    cancelSelectedBtn.disabled = cancelCount === 0;
+    resumeSelectedBtn.textContent = resumeCount ? `继续执行批跑（${resumeCount}）` : "继续执行批跑";
+    resumeSelectedBtn.disabled = resumeCount === 0;
+    const hidden = state.sub !== "batch" || !!state.detailRun;
+    cancelSelectedBtn.classList.toggle("hidden", hidden);
+    resumeSelectedBtn.classList.toggle("hidden", hidden);
   }
 
   function renderTabs() {
@@ -316,10 +323,14 @@ PAGES.runs = async (root, params) => {
   }
 
   async function stopSelectedRuns() {
-    if (!state.selectedRuns.size) { alert("请先勾选要取消的批跑记录"); return; }
-    if (!confirm(`确定取消所选 ${state.selectedRuns.size} 条批跑记录并终止未完成任务吗？已完成的结果会保留。`)) return;
+    const runIds = [...state.selectedRuns].filter(runId => {
+      const run = state.runMeta.get(runId);
+      return run && (run.status === "pending" || run.status === "running");
+    });
+    if (!runIds.length) { alert("请先勾选要取消的批跑记录"); return; }
+    if (!confirm(`确定取消所选 ${runIds.length} 条批跑记录并终止未完成任务吗？已完成的结果会保留。`)) return;
     let failed = 0;
-    for (const runId of state.selectedRuns) {
+    for (const runId of runIds) {
       try {
         await api(`/api/testdev/runs/${runId}/stop`, { method: "POST", body: { request_key: rkey() } });
       } catch (err) { failed += 1; }
@@ -331,6 +342,7 @@ PAGES.runs = async (root, params) => {
   }
 
   async function resumeRun(runId, reload = () => loadBatchList()) {
+    if (!confirm("确定继续执行该批跑吗？未完成的任务会重新排队。")) return null;
     try {
       const result = await api(`/api/testdev/runs/${runId}/resume`, { method: "POST", body: { request_key: rkey() } });
       if (state.detailRun === runId) draw();
@@ -340,9 +352,14 @@ PAGES.runs = async (root, params) => {
   }
 
   async function resumeSelectedRuns() {
-    if (!state.selectedRuns.size) { alert("请先勾选要继续复跑的批跑记录"); return; }
+    const runIds = [...state.selectedRuns].filter(runId => {
+      const run = state.runMeta.get(runId);
+      return run && run.status === "cancelled";
+    });
+    if (!runIds.length) { alert("请先勾选已取消的批跑记录"); return; }
+    if (!confirm(`确定继续执行所选 ${runIds.length} 条已取消批跑吗？未完成的任务会重新排队。`)) return;
     let failed = 0;
-    for (const runId of state.selectedRuns) {
+    for (const runId of runIds) {
       try {
         await api(`/api/testdev/runs/${runId}/resume`, { method: "POST", body: { request_key: rkey() } });
       } catch (err) { failed += 1; }
@@ -350,7 +367,7 @@ PAGES.runs = async (root, params) => {
     state.selectedRuns.clear();
     renderToolbar();
     await loadBatchList();
-    if (failed) alert(`有 ${failed} 条批跑无法继续复跑（可能没有已停止的用例）`);
+    if (failed) alert(`有 ${failed} 条批跑无法继续执行（可能没有已取消的用例）`);
   }
 
   async function loadBatchList() {
@@ -372,22 +389,24 @@ PAGES.runs = async (root, params) => {
       }
       state.runMeta = new Map(data.runs.map(run => [run.run_id, run]));
       const cancelable = run => run.status === "pending" || run.status === "running";
-      const activeIds = new Set(data.runs.filter(cancelable).map(run => run.run_id));
+      const resumable = run => run.status === "cancelled";
+      const selectable = run => cancelable(run) || resumable(run);
+      const selectableIds = new Set(data.runs.filter(selectable).map(run => run.run_id));
       for (const runId of [...state.selectedRuns]) {
-        if (!activeIds.has(runId)) state.selectedRuns.delete(runId);
+        if (!selectableIds.has(runId)) state.selectedRuns.delete(runId);
       }
       const rowBoxes = new Map();
-      const selectAllBox = el("input", { type: "checkbox", "aria-label": "全选可取消的批跑" });
+      const selectAllBox = el("input", { type: "checkbox", "aria-label": "全选可操作批跑" });
       const syncSelection = () => {
-        const active = [...activeIds];
-        const selectedActive = active.filter(runId => state.selectedRuns.has(runId)).length;
-        selectAllBox.disabled = active.length === 0;
-        selectAllBox.checked = active.length > 0 && selectedActive === active.length;
-        selectAllBox.indeterminate = selectedActive > 0 && selectedActive < active.length;
+        const selectableList = [...selectableIds];
+        const selectedSelectable = selectableList.filter(runId => state.selectedRuns.has(runId)).length;
+        selectAllBox.disabled = selectableList.length === 0;
+        selectAllBox.checked = selectableList.length > 0 && selectedSelectable === selectableList.length;
+        selectAllBox.indeterminate = selectedSelectable > 0 && selectedSelectable < selectableList.length;
         syncCancelButton();
       };
       selectAllBox.addEventListener("change", () => {
-        for (const runId of activeIds) {
+        for (const runId of selectableIds) {
           if (selectAllBox.checked) state.selectedRuns.add(runId); else state.selectedRuns.delete(runId);
         }
         for (const [runId, box] of rowBoxes) box.checked = state.selectedRuns.has(runId);
@@ -396,14 +415,15 @@ PAGES.runs = async (root, params) => {
       const rows = data.runs.map(run => {
         const envs = Array.isArray(run.environments) ? run.environments : [];
         const canCancel = cancelable(run);
+        const canResume = resumable(run);
         const box = el("input", {
           type: "checkbox",
           "aria-label": "选择批跑 " + (run.label || run.run_id),
-          disabled: canCancel ? null : "",
-          title: canCancel ? "选择后可取消批跑" : "只有排队中或执行中的批跑可取消",
+          disabled: canCancel || canResume ? null : "",
+          title: canCancel ? "选择后可取消批跑" : canResume ? "选择后可继续执行批跑" : "已完成批跑不可操作",
         });
-        box.checked = canCancel && state.selectedRuns.has(run.run_id);
-        if (canCancel) {
+        box.checked = (canCancel || canResume) && state.selectedRuns.has(run.run_id);
+        if (canCancel || canResume) {
           rowBoxes.set(run.run_id, box);
           box.addEventListener("change", () => {
             if (box.checked) state.selectedRuns.add(run.run_id); else state.selectedRuns.delete(run.run_id);
@@ -439,7 +459,11 @@ PAGES.runs = async (root, params) => {
                 el("span", { class: "retest-records-arrow", "aria-hidden": "true" }, "›"));
             })(),
           ),
-          el("td", {}, canCancel ? el("button", { class: "mini-btn danger", type: "button", onclick: () => stopRun(run.run_id) }, "取消批跑") : "—"));
+          el("td", {}, canCancel
+            ? el("button", { class: "mini-btn danger", type: "button", onclick: () => stopRun(run.run_id) }, "取消批跑")
+            : canResume
+              ? el("button", { class: "mini-btn", type: "button", onclick: () => resumeRun(run.run_id) }, "继续执行批跑")
+              : "—"));
       });
       syncSelection();
       view.replaceChildren(el("div", { class: "panel" },
@@ -463,6 +487,7 @@ PAGES.runs = async (root, params) => {
       const totalTasks = detail.task_total;
       const totalPages = Math.max(1, Math.ceil(totalTasks / 100));
       const activeRun = detail.run.status === "pending" || detail.run.status === "running";
+      const resumableRun = detail.run.status === "cancelled";
       const retestSelected = el("button", { class: "primary", type: "button", disabled: "", onclick: () => openCaseRetest(runId, [...selectedCases], detail.run.npu_arches || [], result => {
         if (result?.run?.run_id) openRunDetail(result.run.run_id);
       }) }, "复跑选中");
@@ -509,7 +534,8 @@ PAGES.runs = async (root, params) => {
           state.detailRun = null; state.runPage = 1;
           if (location.hash === "#runs") draw(); else go("runs");
         } }, "← 返回批跑记录"),
-          activeRun ? el("button", { class: "mini-btn danger", type: "button", onclick: () => stopRun(runId) }, "取消批跑") : null),
+          activeRun ? el("button", { class: "mini-btn danger", type: "button", onclick: () => stopRun(runId) }, "取消批跑") : null,
+          resumableRun ? el("button", { class: "mini-btn", type: "button", onclick: () => resumeRun(runId) }, "继续执行批跑") : null),
         el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
         envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
           environmentStatsTable(envStats)) : null,
