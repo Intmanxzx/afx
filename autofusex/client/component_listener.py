@@ -221,6 +221,9 @@ def _run_mainline_command(api: API, home: Path, run_id: int, machine_id: str,
 
 
 def tick_mainline(api: API, home: Path, machine_id: str) -> bool:
+    from autofusex.client.workload_control import retest_enabled
+    if not retest_enabled(Store(home)):
+        return False
     query = urllib.parse.urlencode({"machine_id": machine_id})
     data = api.call("GET", f"/api/client/mainline/pending?{query}", attempts=1)
     runs = data.get("runs") or []
