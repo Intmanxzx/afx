@@ -5,8 +5,28 @@ import { $, el } from "./core.js";
 
 // ---------- drawer & action bar ----------
 let drawerOutsideHandler = null;
+let topbarObserved = false;
+
+function syncTopbarHeight() {
+  const header = document.querySelector && document.querySelector("header.top");
+  if (!header || !document.documentElement || !document.documentElement.style) return;
+  const height = Math.ceil(header.getBoundingClientRect().height);
+  if (height > 0) document.documentElement.style.setProperty("--topbar-height", height + "px");
+}
+
+function observeTopbar() {
+  const header = document.querySelector && document.querySelector("header.top");
+  if (!header || topbarObserved) return;
+  topbarObserved = true;
+  syncTopbarHeight();
+  if (typeof ResizeObserver === "function") new ResizeObserver(syncTopbarHeight).observe(header);
+  window.addEventListener("resize", syncTopbarHeight);
+}
+
 export function openDrawer(...children) {
   const d = $("#drawer");
+  observeTopbar();
+  syncTopbarHeight();
   d.replaceChildren(el("button", { class: "close", onclick: closeDrawer }, "关闭"),
     ...children.flat().filter(child => child !== null && child !== undefined && child !== false));
   d.classList.remove("hidden");

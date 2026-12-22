@@ -35,7 +35,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft
 .small { font-size: 12px; }
 .hidden { display: none !important; }
 
-header.top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 18px; padding: 10px 20px;
+header.top { position: sticky; top: 0; z-index: 60; display: flex; align-items: center; gap: 18px; padding: 10px 20px;
   background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .brand { font-weight: 700; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .brand img { width: 26px; height: 26px; }
@@ -203,7 +203,7 @@ table.grid td.batch { border-left: 4px solid transparent; }
 }
 
 /* drawer */
-.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(720px, 100%); background: var(--panel); border-left: 1px solid var(--line); z-index: 50; overflow-y: auto; padding: 18px 20px; box-shadow: -8px 0 30px rgba(0,0,0,.15); }
+.drawer { position: fixed; top: var(--topbar-height, 0px); right: 0; bottom: 0; width: min(720px, 100%); background: var(--panel); border-left: 1px solid var(--line); z-index: 50; overflow-y: auto; padding: 18px 20px; box-shadow: -8px 0 30px rgba(0,0,0,.15); }
 .drawer .close { float: right; }
 .drawer h3 { margin: 18px 0 8px; font-size: 14px; }
 .kv { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 4px 12px; font-size: 13px; }
