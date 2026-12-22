@@ -5,7 +5,7 @@ mode="${2:-latest}"
 date="${3:-}"
 pr="${4:-}"
 python="${AFX_CLIENT_PYTHON:-/mnt/workspace/env/venv/torch210_daily/bin/python}"
-config="${AFXX_CONFIG:-/home/developer/.local/share/autofusex-local/afxx-config.yaml}"
+config="${AFXX_CONFIG:-/home/developer/.local/share/autofusex/afxx-config.yaml}"
 venv="${AFX_INDUCTOR_VENV:-/mnt/workspace/afxx-workspace/venv}"
 cann_install_script="${AFX_CANN_INSTALL_SCRIPT:-/opt/afxx-client/install_cann_pkg.sh}"
 case "$component" in

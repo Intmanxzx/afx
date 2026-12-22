@@ -9,7 +9,7 @@ Install the Autofuse-Debugger client on an NPU machine and verify/install the
 CANN OPS package matching the detected NPU chip family.
 
 Options:
-  --home DIR              Client data directory (default: $HOME/.local/share/autofusex-local)
+  --home DIR              Client data directory (default: $HOME/.local/share/autofusex)
   --client-python PATH    Python used for the autofusex client environment
   --wheel FILE            Install/upgrade autofusex from a wheel
   --endpoint URL          Platform endpoint (only needed when initializing client.json)
@@ -42,7 +42,7 @@ run() {
   fi
 }
 
-HOME_DIR="${HOME}/.local/share/autofusex-local"
+HOME_DIR="${HOME}/.local/share/autofusex"
 CLIENT_PYTHON=""
 WHEEL=""
 ENDPOINT=""
