@@ -91,7 +91,7 @@ PAGES.runs = async (root, params) => {
   };
   const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "执行记录视图" });
   const view = el("div");
-  const cancelSelectedBtn = el("button", { class: "primary hidden", type: "button", onclick: () => stopSelectedRuns() }, "取消所选批跑");
+  const cancelSelectedBtn = el("button", { class: "primary hidden", type: "button", onclick: () => stopSelectedRuns() }, "批量取消批跑");
   const tabsRow = el("div", { class: "td-tabs-row" }, tabs, cancelSelectedBtn);
   root.append(tabsRow, view);
 
@@ -99,7 +99,7 @@ PAGES.runs = async (root, params) => {
 
   function syncCancelButton() {
     const count = state.selectedRuns.size;
-    cancelSelectedBtn.textContent = count ? `取消所选批跑（${count}）` : "取消所选批跑";
+    cancelSelectedBtn.textContent = count ? `批量取消批跑（${count}）` : "批量取消批跑";
     cancelSelectedBtn.disabled = count === 0;
     cancelSelectedBtn.classList.toggle("hidden", state.sub !== "batch" || !!state.detailRun);
   }
