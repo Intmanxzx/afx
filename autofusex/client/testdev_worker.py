@@ -24,6 +24,16 @@ def _log(message):
     print(f"[testdev] {message}", flush=True)
 
 
+def _claim_run_kinds(store):
+    from autofusex.client.workload_control import execution_enabled, retest_enabled
+    kinds = []
+    if execution_enabled(store):
+        kinds.extend(("batch", "retest"))
+    if retest_enabled(store):
+        kinds.append("mainline")
+    return list(dict.fromkeys(kinds))
+
+
 def _settings(home):
     path = home / "testdev.json"
     value = {}
@@ -469,13 +479,7 @@ def run(home):
                 slots = workers - len(inflight)
                 tasks = []
                 if slots > 0:
-                    from autofusex.client.workload_control import execution_enabled, retest_enabled
-                    kinds = []
-                    if execution_enabled(store):
-                        kinds.extend(("batch", "retest"))
-                    if retest_enabled(store):
-                        kinds.extend(("mainline", "retest"))
-                    kinds = list(dict.fromkeys(kinds))
+                    kinds = _claim_run_kinds(store)
                     available_gb, disk_gb = _host_resources(home, settings)
                     if kinds and available_gb >= float(settings.get("min_host_memory_gb", 2)) and disk_gb >= float(settings.get("min_disk_gb", 2)):
                         try:
