@@ -175,3 +175,18 @@ export async function archOptions() {
   }
   return archesRequest;
 }
+
+export function clientUnavailableReason(client) {
+  const heartbeat = Number(client?.last_heartbeat_at || 0);
+  const online = client?.online === true || (heartbeat > 0 && Date.now() - heartbeat <= 5 * 60 * 1000);
+  if (!online) return "离线";
+  if (client?.target_afx_version) return "客户端需要升级";
+  let update = client?.update_status;
+  if (typeof update === "string") { try { update = JSON.parse(update); } catch { update = {}; } }
+  if (update && (["queued", "running", "activating"].includes(update.state) || ["stopping", "upgrading"].includes(update.phase))) return "客户端正在升级";
+  let states = client?.workload_states;
+  if (typeof states === "string") { try { states = JSON.parse(states); } catch { states = {}; } }
+  if (!states || typeof states !== "object" || !Object.prototype.hasOwnProperty.call(states, "execution")) return "客户端需要升级后才能执行用例";
+  if ((states.execution || {}).state !== "running") return "请先启动用例执行";
+  return "";
+}
