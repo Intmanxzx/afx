@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException
 from starlette.concurrency import run_in_threadpool
 
 from autofusex.server import accounts
+from autofusex.server import feedback
 from autofusex.server import issues
 from autofusex.server import knowledge
 from autofusex.server import ops
@@ -464,17 +465,19 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(search.field_values(store))
 
     @route('/api/issues')
-    def issue_list(dimension: QueryValue = None, backend: QueryValue = None, status: QueryText = None,
+    def issue_list(dimension: QueryText = None, backend: QueryValue = None, status: QueryText = None,
                    q: QueryText = None, after: QueryValue = None, limit: int = 50, page: int | None = None,
                    results: QuerySelection = None, selected_backends: QuerySelection = None, chips: QuerySelection = None,
                    categories: QueryText = None, treatment: QueryText = None, scope: str = 'all',
                    case_q: QueryText = None, comparison_scope: QueryValue = None, issue_type: QueryText = None,
-                   membership_status: QueryValue = None, owner: QueryValue = None, view: str = "full", associations: bool = True, principal=Depends(identity)):
+                   membership_status: QueryValue = None, owner: QueryValue = None, current_case: QueryText = None,
+                   mainline_status: QueryText = None, view: str = "full", associations: bool = True, principal=Depends(identity)):
         from autofusex.server.read_queries import response
         parameters = dict(dimension=dimension, backend=backend, status=status, q=q, after=after,
                           limit=limit, page=page, results=results, selected_backends=selected_backends,
                           chips=chips, categories=categories, treatment=treatment, scope=scope, case_q=case_q,
-                          comparison_scope=comparison_scope, issue_type=issue_type, membership_status=membership_status, view=view, associations=associations, owner=owner)
+                          comparison_scope=comparison_scope, issue_type=issue_type, membership_status=membership_status,
+                          current_case=current_case, mainline_status=mainline_status, view=view, associations=associations, owner=owner)
         return Response(response(store, 'issues', parameters, lambda: issues.list_issues(store, **parameters)),
                         media_type='application/json')
 
@@ -514,6 +517,41 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     @route('/api/issues/claim', 'POST')
     def claim(body: m.Claim, principal=Depends(writer)):
         return _success(issues.claim(store, principal, data(body)))
+
+    @route('/api/issues/mainline/latest')
+    def issues_mainline_latest(principal=Depends(identity)):
+        from autofusex.server import mainline
+        return _success(mainline.latest(store, principal))
+
+    @route('/api/client/mainline/pending')
+    def client_mainline_pending(machine_id: str = Query(min_length=1, max_length=128), principal=Depends(writer)):
+        from autofusex.server import mainline
+        return _success(mainline.pending_runs(store, principal, machine_id=machine_id))
+
+    @route('/api/client/mainline/runs', 'POST')
+    def client_mainline_create(body: m.MainlineCreate, principal=Depends(writer)):
+        from autofusex.server import mainline
+        return _success(mainline.create_run(store, principal, data(body)))
+
+    @route('/api/client/mainline/runs/{run_id}/claim', 'POST')
+    def client_mainline_claim(run_id: int, body: m.MainlineMachine, principal=Depends(writer)):
+        from autofusex.server import mainline
+        return _success(mainline.claim_run(store, principal, run_id, data(body)))
+
+    @route('/api/client/mainline/runs/{run_id}/status', 'POST')
+    def client_mainline_status(run_id: int, body: m.MainlineProgress, principal=Depends(writer)):
+        from autofusex.server import mainline
+        return _success(mainline.update_progress(store, principal, run_id, data(body)))
+
+    @route('/api/client/mainline/runs/{run_id}/dispatch', 'POST')
+    def client_mainline_dispatch(run_id: int, body: m.MainlineMachine, principal=Depends(writer)):
+        from autofusex.server import mainline
+        return _success(mainline.dispatch_run(store, principal, run_id, data(body)))
+
+    @route('/api/client/mainline/runs/{run_id}/fail', 'POST')
+    def client_mainline_fail(run_id: int, body: m.MainlineFail, principal=Depends(writer)):
+        from autofusex.server import mainline
+        return _success(mainline.fail_run(store, principal, run_id, data(body)))
 
     @route('/api/issues/{issue_id}')
     def issue_detail(issue_id: str = PathParam(pattern='^(?:[MH]?[FAP])[0-9]{1,9}$'), view: str = 'full', principal=Depends(identity)):
@@ -682,10 +720,13 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(testdev.status_info(store))
 
     @route('/api/testdev/cases')
-    def testdev_cases(framework: QueryValue = None, q: QueryText = None, page: int = Query(default=1, ge=1),
+    def testdev_cases(framework: QueryText = None, q: QueryText = None, directory: QueryText = None,
+                      repo_consistent: QueryText = None,
+                      page: int = Query(default=1, ge=1),
                       limit: int = Query(default=100, ge=1, le=500), principal=Depends(identity)):
         from autofusex.server import testdev
-        return _success(testdev.list_cases(store, framework=framework, q=q or '', page=page, limit=limit))
+        return _success(testdev.list_cases(store, framework=framework, q=q or '', directory=directory,
+                                           repo_consistent=repo_consistent, page=page, limit=limit))
 
     @route('/api/testdev/cases/{case_id}/framework', 'POST')
     def testdev_set_framework(case_id: int, body: m.TestdevFramework, principal=Depends(writer)):
@@ -823,6 +864,18 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     @route('/api/clients/daemon', 'POST')
     def client_daemon(body: m.ClientControl, principal=Depends(writer)):
         return _success(ops.request_daemon_state(store, principal, data(body)))
+
+    @route('/api/admin/clients/{client_id}/component-update', 'POST')
+    def client_component_update(client_id: int, body: m.ComponentUpdate, principal=Depends(administrator)):
+        return _success(ops.request_component_update(store, principal, client_id, data(body)))
+
+    @route('/api/client/component-updates')
+    def client_component_updates(machine_id: str = Query(min_length=1, max_length=128), principal=Depends(writer)):
+        return _success(ops.list_component_updates(store, principal, machine_id=machine_id))
+
+    @route('/api/client/component-updates/{request_id}/status', 'POST')
+    def client_component_update_status(request_id: str, body: m.ComponentUpdateStatus, principal=Depends(writer)):
+        return _success(ops.update_component_update_status(store, principal, request_id, data(body)))
 
     @route('/api/admin/clients/{client_id}', 'DELETE')
     def delete_client(client_id: int, principal=Depends(administrator)):
@@ -1058,6 +1111,22 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     @route('/api/admin/users/manage', 'POST')
     def manage(body: m.Manage, principal=Depends(administrator)):
         return _success(accounts.manage(store, principal, data(body)))
+
+    @route('/api/feedback')
+    def my_feedback(principal=Depends(writer)):
+        return _success(feedback.mine(store, principal))
+
+    @route('/api/feedback', 'POST')
+    def submit_feedback(body: m.FeedbackSubmit, principal=Depends(writer)):
+        return _success(feedback.submit(store, principal, data(body)))
+
+    @route('/api/admin/feedback')
+    def all_feedback(principal=Depends(administrator)):
+        return _success(feedback.listing(store, principal))
+
+    @route('/api/admin/feedback/{feedback_id}/status', 'POST')
+    def feedback_status(feedback_id: int, body: m.FeedbackStatus, principal=Depends(administrator)):
+        return _success(feedback.set_status(store, principal, feedback_id, data(body)))
 
     @route('/api/overview/totals')
     def totals(principal=Depends(identity)):

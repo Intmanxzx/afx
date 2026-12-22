@@ -159,6 +159,11 @@ class Manager:
         retest_tick(self)
         from autofusex.client.testdev_runner import tick as testdev_tick
         testdev_tick(self)
+        try:
+            from autofusex.client.mainline_scheduler import tick as mainline_tick
+            mainline_tick(self)
+        except Exception:
+            pass
         if self.store.get('shutdown_when_idle') and not self.processes and not self.active:
             self.store.put('shutdown_when_idle',False)
             self.store.put('normal_shutdown',True)

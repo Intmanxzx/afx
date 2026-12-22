@@ -6,7 +6,6 @@ import { PAGES, go } from "./router.js";
 import { sourceFilterQuery, DEFAULT_BACKENDS, TREATMENTS, REPAIR_DEFAULT_RESULTS, REPAIR_DEFAULT_STATUSES } from "./result-filter.js";
 import { isAdmin, me } from "./auth.js";
 import { openDrawer, closeDrawer } from "./ui.js";
-import { knowledgeDrawer } from "./page-knowledge.js";
 import { retestDrawer } from "./page-discovery.js";
 
 import { reportPanel, assignmentEditor, membershipHistory, operationHistory, retryableMutation, eventHistory, mergeEditor } from "./issue-actions.js";
@@ -48,7 +47,7 @@ function subway(issue) {
 }
 const REPAIR_TYPE_LABEL = { function: "功能失败", accuracy: "精度失败", performance: "性能失败" };
 
-function openFullRegressionFlow() {
+function openFullRegressionFlow(selectedIssues = []) {
   const body = el("div");
   const error = el("div", { role: "alert" });
   const status = el("p", { class: "muted small", role: "status" });
@@ -72,6 +71,7 @@ function openFullRegressionFlow() {
       showConfirm(selected);
     });
     body.replaceChildren(
+      el("p", { class: "muted small" }, selectedIssues.length ? `已选择 ${selectedIssues.length} 个问题，将复测所选问题关联的用例。` : "未勾选问题，将复测全部未关闭问题关联的用例。"),
       el("p", { class: "muted small" }, "选择用于全量回归的执行环境（可多选）。"),
       envBox,
       el("div", { class: "toolbar", style: { marginTop: "12px" } }, next));
@@ -79,23 +79,36 @@ function openFullRegressionFlow() {
 
   function showConfirm(selected) {
     error.replaceChildren();
+    const existing = el("input", { type: "radio", name: "full-regression-package-mode", value: "existing", checked: "" });
+    const latest = el("input", { type: "radio", name: "full-regression-package-mode", value: "latest" });
+    const mode = () => latest.checked ? "latest" : "existing";
     const back = el("button", { type: "button" }, "返回");
-    const confirm = el("button", { class: "primary", type: "button" }, "确认替换并回归");
-    back.addEventListener("click", () => openFullRegressionFlow());
+    const confirm = el("button", { class: "primary", type: "button" }, "确认回归");
+    back.addEventListener("click", () => openFullRegressionFlow(selectedIssues));
     confirm.addEventListener("click", async () => {
       confirm.disabled = true; back.disabled = true; error.replaceChildren();
       const ids = selected.map(c => c.client_id);
       const names = selected.map(c => c.display_name || c.machine_id || ("环境 " + c.client_id)).join("、");
+      const issue_ids = selectedIssues.length ? selectedIssues : null;
       try {
-        status.textContent = "正在将环境替换为最新版本的包…";
-        const update = await api("/api/admin/clients/update", { method: "POST", body: { request_key: rkey(), client_ids: ids } });
-        const version = update.version;
-        await waitForUpdate(ids, version);
-        status.textContent = "环境替换完成，正在提交用例复测…";
-        const result = await api("/api/regression/full", { method: "POST", body: { request_key: rkey(), client_ids: ids } });
+        if (mode() === "latest") {
+          status.textContent = "正在提交主线回归任务…";
+          const result = await api("/api/regression/full", { method: "POST", body: {
+            request_key: rkey(), client_ids: ids, issue_ids, update_packages: true } });
+          status.textContent = "";
+          body.replaceChildren(
+            el("p", {}, `已提交主线回归任务（${(result.mainline_runs || []).length} 个环境）。`),
+            el("p", { class: "muted small" }, "环境将安装最新 ops、toolkit、torch_npu 包，完成后自动执行问题关联用例并更新最新主线验证情况。"),
+            el("p", { class: "muted small" }, "环境：" + names),
+            el("div", { class: "toolbar" }, el("button", { class: "primary", type: "button", onclick: () => { closeDrawer(); go("repair", { scope: "all" }); } }, "查看问题处理")));
+          return;
+        }
+        status.textContent = "正在提交用例复测…";
+        const result = await api("/api/regression/full", { method: "POST", body: {
+          request_key: rkey(), client_ids: ids, issue_ids, update_packages: false } });
         status.textContent = "";
         body.replaceChildren(
-          el("p", {}, `已将 ${names} 替换为最新版本的包${version ? `（${version}）` : ""}，并提交用例复测。`),
+          el("p", {}, `已使用环境现有包提交全量回归（${names}）。`),
           el("p", { class: "muted small" }, `回归用例 ${fmt(result.cases)} 个，首批复测任务 ${fmt(result.tasks)} 个。`),
           el("div", { class: "toolbar" },
             result.testdev_run_id ? el("button", { class: "primary", type: "button", onclick: () => { closeDrawer(); go("runs", { run: result.testdev_run_id }); } }, "查看批跑记录") : null,
@@ -107,25 +120,12 @@ function openFullRegressionFlow() {
       }
     });
     body.replaceChildren(
-      el("p", {}, "所选环境将被替换成最新版本的包，替换完成后进行用例复测。"),
+      el("p", {}, "选择回归使用的包版本："),
+      el("label", { class: "login-field" }, existing, " 使用当前环境现有包"),
+      el("label", { class: "login-field" }, latest, " 安装最新包（ops、toolkit、torch_npu）"),
       el("p", { class: "muted small" }, "环境：" + selected.map(c => c.display_name || c.machine_id || ("环境 " + c.client_id)).join("、")),
+      el("p", { class: "muted small" }, selectedIssues.length ? `回归范围：所选 ${selectedIssues.length} 个问题关联的用例` : "回归范围：全部未关闭问题关联的用例"),
       el("div", { class: "toolbar", style: { marginTop: "12px" } }, confirm, back));
-  }
-
-  async function waitForUpdate(ids, version) {
-    const deadline = Date.now() + 300000;
-    while (Date.now() < deadline) {
-      const data = await api("/api/ops/summary?scope=all");
-      const selected = (data.clients || []).filter(c => ids.includes(c.client_id));
-      if (selected.length === ids.length) {
-        const failed = selected.find(c => c.update_status?.state === "failed" || c.update_status?.phase === "stop_timeout" || c.update_status?.phase === "upgrade_timeout");
-        if (failed) throw new Error(`环境 ${failed.display_name || failed.machine_id || failed.client_id} 替换失败`);
-        const done = selected.every(c => !c.target_afx_version && c.update_status?.state !== "running" && c.update_status?.phase !== "upgrading" && (!version || c.afx_version === version));
-        if (done) return;
-      }
-      await new Promise(resolve => setTimeout(resolve, 2000));
-    }
-    throw new Error("环境替换超时，请稍后在环境管理页面查看升级状态");
   }
 }
 
@@ -153,19 +153,190 @@ function openLatestRetestDetail(issue) {
   );
 }
 
+function renderMainlineSummary(container, data) {
+  const run = data && data.run;
+  if (!run) { container.replaceChildren(); return; }
+  const statusText = { pending_update: "等待更新环境", updating: "正在更新环境", dispatching: "正在下发用例",
+    running: "回归中", done: "已完成", failed: "执行失败" }[run.status] || run.status;
+  const cls = run.status === "failed" ? "bad" : run.status === "done" ? (run.failed_issues ? "warn" : "ok") : "info";
+  const head = el("div", { class: "mainline-summary-head" },
+    el("span", { class: "chip " + cls }, "最近主线回归：" + statusText),
+    run.label ? el("span", { class: "small muted" }, run.label) : null,
+    run.started_at ? el("span", { class: "small muted" }, time(run.started_at)) : null);
+  if (run.status === "done") {
+    head.append(
+      el("span", { class: "small" }, `问题通过 ${fmt(run.passed_issues)} / 未通过 ${fmt(run.failed_issues)} / 共 ${fmt(run.total_issues)}`),
+      el("span", { class: "small" }, `用例通过 ${fmt(run.passed_cases)} / 未通过 ${fmt(run.failed_cases)} / 共 ${fmt(run.total_cases)}`));
+  } else if (run.error || run.message) {
+    head.append(el("span", { class: "small muted" }, run.error || run.message));
+  }
+  const failures = (data.failures || []);
+  const detail = failures.length ? el("div", { class: "mainline-summary-failures small" },
+    failures.slice(0, 10).map(item => el("div", {},
+      el("a", { href: "#", onclick: e => { e.preventDefault(); issueDrawer(item.issue_id); } }, `${item.issue_id} ${item.title || ""}`),
+      `：通过 ${fmt(item.mainline_passed_cases)} / 未通过 ${fmt(item.mainline_failed_cases)}`,
+      item.mainline_failure_reason ? ` · ${item.mainline_failure_reason}` : ""))) : null;
+  container.replaceChildren(el("div", { class: "panel mainline-summary" }, head, detail));
+}
+
 PAGES.repair = async (root, params) => {
+  const tokens = value => (value || "").split(",").map(v => v.trim()).filter(Boolean);
   const state = {
     scope: params.get("scope") === "all" ? "all" : "mine",
     page: Math.max(1, Number(params.get("page") || 1)),
     limit: [20, 50, 100, 200].includes(Number(params.get("limit"))) ? Number(params.get("limit")) : 20,
+    filters: {
+      issue_id: params.get("q") || "",
+      case: params.get("current_case") || "",
+      status: tokens(params.get("status")),
+      mainline: tokens(params.get("mainline_status")),
+      type: tokens(params.get("dimension")),
+    },
     selectedIssues: new Set(),
   };
+  const FILTER_FIELDS = [
+    { key: "issue_id", label: "问题编号", type: "text", placeholder: "输入问题编号，如 F24", maxlength: 128 },
+    { key: "case", label: "当前失败用例", type: "text", placeholder: "输入用例名或 case key", maxlength: 256 },
+    { key: "status", label: "问题状态", type: "enum", options: [
+      { value: ["open"], label: "待认领" }, { value: ["claimed"], label: "处理中" },
+      { value: ["verifying"], label: "验证中" }, { value: ["regressing"], label: "回归中" },
+      { value: ["summarizing"], label: "总结中" }, { value: ["resolved", "closed"], label: "已关闭" },
+    ] },
+    { key: "mainline", label: "最新主线验证情况", type: "enum", options: [
+      { value: ["unverified"], label: "未验证" }, { value: ["pass"], label: "通过" }, { value: ["fail"], label: "未通过" },
+    ] },
+    { key: "type", label: "问题类型", type: "enum", options: [
+      { value: ["function"], label: "功能失败" }, { value: ["accuracy"], label: "精度失败" }, { value: ["performance"], label: "性能失败" },
+    ] },
+  ];
   const syncUrl = () => {
-    const query = new URLSearchParams({ scope: state.scope, page: String(state.page), limit: String(state.limit) }).toString();
-    history.replaceState(null, "", "#repair?" + query);
+    const query = new URLSearchParams({ scope: state.scope, page: String(state.page), limit: String(state.limit) });
+    const f = state.filters;
+    if (f.issue_id) query.set("q", f.issue_id);
+    if (f.case) query.set("current_case", f.case);
+    if (f.status.length) query.set("status", f.status.join(","));
+    if (f.mainline.length) query.set("mainline_status", f.mainline.join(","));
+    if (f.type.length) query.set("dimension", f.type.join(","));
+    history.replaceState(null, "", "#repair?" + query.toString());
   };
   const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "问题处理视图" });
   const status = el("div", { class: "muted small", role: "status" });
+  const filterSearch = el("input", { type: "search", readonly: true, placeholder: "点击选择筛选条件（可多选）", "aria-label": "筛选问题", autocomplete: "off", "aria-expanded": "false" });
+  const filterPanel = el("div", { class: "issue-filter-panel hidden", role: "listbox" });
+  const filterChips = el("div", { class: "issue-filter-chips" });
+  const filterBackdrop = el("div", { class: "issue-filter-backdrop hidden", onclick: closeFilterPanel });
+  const filterBox = el("div", { class: "issue-filter-box" }, filterSearch, filterBackdrop, filterPanel);
+  const clearAllBtn = el("button", { type: "button", class: "mini-btn hidden", onclick: () => clearFilters() }, "清空全部");
+  const filterBar = el("div", { class: "toolbar td-filter" }, filterBox, filterChips, clearAllBtn);
+  let openField = null;
+  function renderFilterChips() {
+    const chips = [];
+    const chip = (text, remove) => el("span", { class: "issue-filter-chip" }, text,
+      el("button", { type: "button", class: "issue-filter-chip-x", "aria-label": "移除 " + text,
+        onclick: event => { event.stopPropagation(); remove(); } }, "×"));
+    const change = () => { state.page = 1; syncUrl(); load(); renderFilterChips(); };
+    const removeTokens = (key, values) => { state.filters[key] = state.filters[key].filter(v => !values.includes(v)); change(); };
+    if (state.filters.issue_id) chips.push(chip("问题编号：" + state.filters.issue_id, () => { state.filters.issue_id = ""; change(); }));
+    if (state.filters.case) chips.push(chip("当前失败用例：" + state.filters.case, () => { state.filters.case = ""; change(); }));
+    for (const field of FILTER_FIELDS) {
+      if (field.type !== "enum") continue;
+      const covered = new Set();
+      for (const option of field.options) {
+        if (option.value.every(v => state.filters[field.key].includes(v))) {
+          option.value.forEach(v => covered.add(v));
+          chips.push(chip(field.label + "：" + option.label, () => removeTokens(field.key, option.value)));
+        }
+      }
+      for (const value of state.filters[field.key]) {
+        if (!covered.has(value)) chips.push(chip(field.label + "：" + value, () => removeTokens(field.key, [value])));
+      }
+    }
+    filterChips.replaceChildren(...chips);
+    clearAllBtn.classList.toggle("hidden", !chips.length);
+  }
+  function clearFilters() {
+    state.filters = { issue_id: "", case: "", status: [], mainline: [], type: [] };
+    state.page = 1; syncUrl(); load(); renderFilterChips(); closeFilterPanel();
+  }
+  function fieldCount(field) {
+    if (field.type === "text") return state.filters[field.key] ? 1 : 0;
+    return FILTER_FIELDS.find(f => f.key === field.key).options.filter(option =>
+      option.value.every(v => state.filters[field.key].includes(v))).length;
+  }
+  function renderFilterPanel() {
+    filterPanel.replaceChildren();
+    if (openField === null) {
+      filterPanel.append(el("div", { class: "issue-filter-title" }, "选择筛选条件", el("span", { class: "issue-filter-title-spacer" }),
+        el("button", { type: "button", class: "issue-filter-close", "aria-label": "关闭筛选",
+          onclick: event => { event.stopPropagation(); closeFilterPanel(); } }, "×")));
+      for (const field of FILTER_FIELDS) {
+        const count = fieldCount(field);
+        filterPanel.append(el("button", { type: "button", class: "issue-filter-option", role: "option",
+          onclick: event => { event.stopPropagation(); openField = field.key; renderFilterPanel(); } },
+          el("span", {}, field.label), count ? el("span", { class: "muted small" }, "已选 " + count) : null));
+      }
+      return;
+    }
+    const field = FILTER_FIELDS.find(f => f.key === openField);
+    filterPanel.append(el("div", { class: "issue-filter-title" },
+      el("button", { type: "button", class: "issue-filter-back", "aria-label": "返回筛选条件",
+        onclick: event => { event.stopPropagation(); openField = null; renderFilterPanel(); } }, "‹"),
+      el("span", {}, field.label), el("span", { class: "issue-filter-title-spacer" }),
+      el("button", { type: "button", class: "issue-filter-close", "aria-label": "关闭筛选",
+        onclick: event => { event.stopPropagation(); closeFilterPanel(); } }, "×")));
+    if (field.type === "text") {
+      const input = el("input", { type: "text", value: state.filters[field.key] || "", placeholder: field.placeholder, maxlength: field.maxlength, "aria-label": field.label });
+      const apply = () => {
+        state.filters[field.key] = input.value.trim();
+        state.page = 1; syncUrl(); load(); renderFilterChips(); openField = null; renderFilterPanel();
+      };
+      input.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); apply(); } });
+      filterPanel.append(el("div", { class: "issue-filter-input-row" }, input,
+        el("button", { type: "button", class: "primary", onclick: event => { event.stopPropagation(); apply(); } }, "确定")));
+      setTimeout(() => input.focus(), 0);
+      return;
+    }
+    for (const option of field.options) {
+      const selected = option.value.every(v => state.filters[field.key].includes(v));
+      filterPanel.append(el("button", { type: "button", class: "issue-filter-option" + (selected ? " selected" : ""),
+        role: "option", "aria-selected": String(selected),
+        onclick: event => {
+          event.stopPropagation();
+          if (selected) state.filters[field.key] = state.filters[field.key].filter(v => !option.value.includes(v));
+          else state.filters[field.key] = [...new Set([...state.filters[field.key], ...option.value])];
+          state.page = 1; syncUrl(); load(); renderFilterChips(); openField = null; renderFilterPanel();
+        } }, option.label, selected ? el("span", { class: "issue-filter-check" }, "✓") : null));
+    }
+  }
+  function closeFilterPanel() {
+    filterPanel.classList.add("hidden");
+    filterBackdrop.classList.add("hidden");
+    filterSearch.setAttribute("aria-expanded", "false");
+    openField = null;
+  }
+  function openFilterPanel() {
+    filterPanel.classList.remove("hidden");
+    filterBackdrop.classList.remove("hidden");
+    filterSearch.setAttribute("aria-expanded", "true");
+    openField = null;
+    renderFilterPanel();
+  }
+  filterSearch.addEventListener("click", event => {
+    event.stopPropagation();
+    if (filterPanel.classList.contains("hidden")) openFilterPanel(); else closeFilterPanel();
+  });
+  filterBox.addEventListener("keydown", event => {
+    if (event.key === "Escape") { closeFilterPanel(); filterSearch.blur(); }
+  });
+  if (typeof document !== "undefined") {
+    const closeOnOutsideClick = event => {
+      if (!filterBox.isConnected) { document.removeEventListener("click", closeOnOutsideClick); return; }
+      if (!filterBox.contains(event.target)) closeFilterPanel();
+    };
+    document.addEventListener("click", closeOnOutsideClick);
+  }
+  renderFilterChips();
+  const mainlineSummary = el("div");
   const tableBox = el("div");
   let batchBtn;
   let pageData = { issues: [], total: 0, page: 1 };
@@ -181,24 +352,25 @@ PAGES.repair = async (root, params) => {
     return [...new Set(keys)];
   }
 
+  function showMessageDialog(message) {
+    const dlg = el("dialog", { class: "testdev-dialog message-dialog" });
+    const ok = el("button", { class: "primary", type: "button", onclick: () => dlg.close() }, "知道了");
+    dlg.append(el("h2", {}, "提示"), el("p", {}, message),
+      el("div", { class: "toolbar component-update-actions" }, ok));
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+
   async function batchRetest() {
     if (!state.selectedIssues.size) {
-      status.replaceChildren(el("span", { class: "dialog-error" }, "请先勾选要复测的问题"));
+      showMessageDialog("请先勾选要复测的问题");
       return;
     }
     try {
       const lists = await Promise.all([...state.selectedIssues].map(issueCaseKeys));
       const keys = [...new Set(lists.flat())];
-      if (!keys.length) { status.replaceChildren(el("span", { class: "dialog-error" }, "所选问题暂无关联用例")); return; }
-      status.textContent = "";
-      retestDrawer(keys, []);
-    } catch (err) { status.replaceChildren(errorBox(err)); }
-  }
-
-  async function retestIssue(issue) {
-    try {
-      const keys = await issueCaseKeys(issue.issue_id);
-      if (!keys.length) { status.replaceChildren(el("span", { class: "dialog-error" }, "该问题暂无关联用例")); return; }
+      if (!keys.length) { showMessageDialog("所选问题暂无关联用例"); return; }
       status.textContent = "";
       retestDrawer(keys, []);
     } catch (err) { status.replaceChildren(errorBox(err)); }
@@ -209,6 +381,28 @@ PAGES.repair = async (root, params) => {
       el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "mine"), onclick: () => { if (state.scope === "mine") return; state.scope = "mine"; state.page = 1; syncUrl(); renderTabs(); load(); } }, "我负责的"),
       el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "all"), onclick: () => { if (state.scope === "all") return; state.scope = "all"; state.page = 1; syncUrl(); renderTabs(); load(); } }, "全部问题"),
     );
+    filterBar.classList.toggle("hidden", state.scope !== "all");
+  }
+
+  async function claimIssue(issue, button) {
+    if (button.disabled) return;
+    button.disabled = true;
+    status.replaceChildren();
+    try {
+      await api("/api/issues/claim", { method: "POST", body: {
+        request_key: rkey(), agent_id: "web-" + issue.issue_id.toLowerCase(), issue_id: issue.issue_id,
+      } });
+      await load();
+      status.textContent = `已认领 ${issue.issue_id}`;
+    } catch (err) {
+      status.replaceChildren(errorBox(err));
+      button.disabled = false;
+    }
+  }
+
+  function hasFilters() {
+    const f = state.filters;
+    return Boolean(f.issue_id || f.case || f.status.length || f.mainline.length || f.type.length);
   }
 
   function redraw() {
@@ -219,10 +413,15 @@ PAGES.repair = async (root, params) => {
         const name = ref ? ref.split("/").pop() : item.case_key;
         return { key: item.case_key, label: name || item.case_key, title: ref || item.case_key };
       }).filter(item => item.key);
+      const currentCount = issue.current_case_count ?? data.total ?? 0;
+      const historicalCount = issue.case_count ?? 0;
+      const emptyCases = currentCount === 0 && historicalCount > 0
+        ? el("span", { class: "muted small", title: "最新执行已重新归类，可在问题详情查看历史关联用例" }, `当前无关联用例（历史 ${fmt(historicalCount)} 个）`)
+        : el("span", { class: "muted small" }, currentCount === 0 && historicalCount === 0 ? "无" : `${fmt(currentCount)} / ${fmt(historicalCount)}`);
       const caseCell = el("td", {}, caseItems.length
         ? el("div", {}, caseItems.map(item => el("div", { class: "mono small", title: item.title }, item.label.length > 32 ? item.label.slice(0, 32) + "…" : item.label)),
           (data.total || caseItems.length) > caseItems.length ? el("div", { class: "muted small" }, `等 ${fmt(data.total)} 个用例`) : null)
-        : el("span", { class: "muted small" }, `${fmt(issue.current_case_count ?? 0)} / ${fmt(issue.case_count)}`));
+        : emptyCases);
       const issueBox = el("input", { type: "checkbox", "aria-label": "选择问题 " + issue.issue_id });
       issueBox.checked = state.selectedIssues.has(issue.issue_id);
       issueBox.addEventListener("change", () => {
@@ -231,12 +430,13 @@ PAGES.repair = async (root, params) => {
       });
       return el("tr", {},
         el("td", {}, issueBox),
-        el("td", {}, el("button", { class: "run-link mono", type: "button", onclick: () => issueDrawer(issue.issue_id) }, issue.issue_id),
-          state.scope === "all" || issue.issue_id === "F23" ? null : [" ", el("button", { class: "mini-btn", type: "button", onclick: () => retestIssue(issue) }, "复测")]),
+        el("td", {}, el("button", { class: "run-link mono", type: "button", onclick: () => issueDrawer(issue.issue_id) }, issue.issue_id)),
         el("td", {}, el("span", { class: "chip warn" }, REPAIR_TYPE_LABEL[issue.dimension] || issue.dimension || "—")),
         el("td", {}, el("strong", {}, issue.title || issue.log_summary || "—"), el("div", { class: "muted small" }, issue.primary_category || "")),
         caseCell,
-        state.scope === "all" ? el("td", {}, issue.owner_user || "待认领") : null,
+        state.scope === "all" ? el("td", {}, me && !issue.owner_user && issue.status === "open" && issue.treatment !== "ignore"
+          ? el("button", { class: "primary claim-btn", type: "button", onclick: event => claimIssue(issue, event.currentTarget) }, "认领")
+          : (issue.owner_user || "待认领")) : null,
         el("td", {}, el("span", { class: "chip " + (issue.status === "open" ? "warn" : issue.status === "closed" || issue.status === "resolved" ? "ok" : "info") }, STATUS_LABEL[issue.status] || issue.status)),
         el("td", { class: "small" }, time(issue.resolved_at)),
         issue.latest_retest
@@ -244,7 +444,17 @@ PAGES.repair = async (root, params) => {
             el("div", { class: "muted small" }, time(issue.latest_retest.created_at)),
             el("button", { class: "mini-btn", type: "button", onclick: () => openLatestRetestDetail(issue) }, "查看详情"))
           : el("td", {}, el("span", { class: "chip gray" }, "未复测")),
-        el("td", {}, el("span", { class: "chip warn" }, "未验证"), el("div", { class: "muted small" }, "主线包：—"), el("div", { class: "muted small" }, "验证时间：—")),
+        (() => {
+          if (issue.mainline_status === "pass") return el("td", {}, el("span", { class: "chip ok" }, "通过"), el("div", { class: "muted small" }, "验证时间：" + time(issue.mainline_at)));
+          if (issue.mainline_status === "fail") {
+            const reason = issue.mainline_failure_reason || "";
+            return el("td", {}, el("span", { class: "chip bad" }, "未通过"),
+              el("div", { class: "muted small" }, `通过 ${fmt(issue.mainline_passed_cases)} / 未通过 ${fmt(issue.mainline_failed_cases)}`),
+              reason ? el("div", { class: "muted small", title: reason }, reason.length > 48 ? reason.slice(0, 48) + "…" : reason) : null,
+              el("div", { class: "muted small" }, "验证时间：" + time(issue.mainline_at)));
+          }
+          return el("td", {}, el("span", { class: "chip warn" }, "未验证"), el("div", { class: "muted small" }, "主线包：—"), el("div", { class: "muted small" }, "验证时间：—"));
+        })(),
       );
     });
     const totalPages = Math.max(1, Math.ceil(pageData.total / state.limit));
@@ -267,12 +477,12 @@ PAGES.repair = async (root, params) => {
       el("div", { class: "table-wrap" }, el("table", { class: "grid" },
         el("thead", {}, el("tr", {}, [
           el("th", {}, selectAllBox),
-          ...[ "问题编号", "问题类型", "问题根因", "失败用例", ...(state.scope === "all" ? ["当前处理人"] : []), "问题状态", "完成时间"].map(t => el("th", {}, t)),
+          ...[ "问题编号", "问题类型", "问题根因", "失败用例", ...(state.scope === "all" ? ["当前处理人"] : []), "问题状态", "完成时间"].map(t => el("th", { title: t === "失败用例" ? "显示当前关联用例；当前为空时显示历史累计数量" : null }, t)),
           el("th", {}, "最新复测结果"),
           el("th", { "data-tooltip": "每天会有定时任务拉取最新的主线包，对问题进行回归验证。" },
             "最新主线验证情况", el("span", { class: "th-help", "data-tooltip": "每天会有定时任务拉取最新的主线包，对问题进行回归验证。", "aria-label": "最新主线验证情况说明" }, "?")),
         ])),
-        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: state.scope === "all" ? "10" : "9", class: "empty" }, "暂无问题"))]))),
+        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: state.scope === "all" ? "10" : "9", class: "empty" }, hasFilters() ? "没有匹配的问题" : "暂无问题"))]))),
       el("div", { class: "toolbar td-pager" },
         el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
         el("span", { class: "td-spacer" }),
@@ -288,9 +498,19 @@ PAGES.repair = async (root, params) => {
     try {
       const query = { view: "rows", page: state.page, limit: state.limit, scope: "all" };
       if (state.scope === "mine" && me) query.owner = me.user_id;
-      pageData = await api("/api/issues" + qs(query));
+      if (state.filters.issue_id) query.q = state.filters.issue_id;
+      if (state.filters.case) query.current_case = state.filters.case;
+      if (state.filters.status.length) query.status = state.filters.status.join(",");
+      if (state.filters.mainline.length) query.mainline_status = state.filters.mainline.join(",");
+      if (state.filters.type.length) query.dimension = state.filters.type.join(",");
+      const [issueData, mainlineData] = await Promise.all([
+        api("/api/issues" + qs(query)),
+        api("/api/issues/mainline/latest").catch(() => ({ run: null, failures: [] })),
+      ]);
+      pageData = issueData;
+      renderMainlineSummary(mainlineSummary, mainlineData);
       caseData = await Promise.all(pageData.issues.map(issue =>
-        api(`/api/issues/${issue.issue_id}/cases?role=affected&limit=3`).catch(() => ({ cases: [], total: 0 }))));
+        api(`/api/issues/${issue.issue_id}/cases?role=affected&limit=3&scope=current`).catch(() => ({ cases: [], total: 0 }))));
       redraw();
     } catch (err) { tableBox.replaceChildren(errorBox(err)); }
   }
@@ -299,9 +519,9 @@ PAGES.repair = async (root, params) => {
     el("div", { class: "section-head td-head" },
       el("div", {}, el("h2", {}, "问题处理")),
       el("div", { class: "td-head-actions" },
-        batchBtn = el("button", { class: "primary", type: "button", onclick: batchRetest }, "批量复测"),
-        isAdmin() ? el("button", { class: "primary", type: "button", onclick: openFullRegressionFlow }, "全量回归") : null)),
-    el("div", { class: "panel td-toolbar-panel" }, tabs, status, tableBox),
+        batchBtn = el("button", { class: "primary", type: "button", onclick: batchRetest }, "批量复测"))),
+    mainlineSummary,
+    el("div", { class: "panel td-toolbar-panel" }, tabs, filterBar, status, tableBox),
   );
   renderTabs();
   await load();
@@ -339,7 +559,6 @@ export async function issueDrawer(issueId, options = {}) {
       ["候选版本", issue.fix_version || "—"], ["首次后端", label(issue.backend)],
       ["主算子类别", issue.primary_category || "—"], ["处理标签", treatmentChip(issue)],
       ["代码链接", issue.fix_ref ? el("a", {href:issue.fix_ref, target:"_blank", rel:"noopener noreferrer"}, issue.fix_ref) : "—"],
-      ["知识", issue.knowledge_id ? el("a", {href:"#", onclick:e => {e.preventDefault(); knowledgeDrawer(issue.knowledge_id);}}, issue.knowledge_id) : "—"],
       ["范围", issue.comparison_scope === "mlir" ? "AF-AscIR 精度通过的 AF-MLIR 问题" : "其他失败"],
       ["首次出现", time(issue.first_seen_at)],
     ].flat().map(value => el("div", {}, value))), related);
@@ -348,7 +567,7 @@ export async function issueDrawer(issueId, options = {}) {
       const full = await api("/api/issues/" + issueId + "?view=related");
       if (!related.isConnected) return;
       related.replaceChildren(...[
-        ["当前 / 累计用例", fmt(full.current_case_count) + " / " + fmt(full.case_count)],
+        ["当前 / 历史用例", fmt(full.current_case_count) + " / " + fmt(full.case_count)],
         ["失败分类", issueClassification(full)], ["涉及后端", full.backends.map(label).join(" · ") || "—"],
         ["芯片", full.arches.map(archLabel).join(", ") || "—"],
         ...(full.paired_issue_id ? [["配对问题", el("a", {href:"#", onclick:e => {e.preventDefault(); openRelatedIssue(full.paired_issue_id);}}, full.paired_issue_id)]] : []),
@@ -523,7 +742,7 @@ function lazyCaseSection(issueId, scope, title, immediate = false) {
       currentPage = result.page;
       content.replaceChildren(result.cases.length
         ? el("div", {class:"table-wrap"}, caseList(result.cases, scope === "current" ? "current" : "evidence", issueId))
-        : el("div", {class:"muted"}, "无"));
+        : el("div", {class:"muted"}, scope === "current" ? "当前无关联用例（最新执行可能已重新归类，见下方历史关联用例）" : "无"));
       if (result.total) pager.update(result.page, result.total_pages, result.total);
       loaded = true;
     } catch (err) {

@@ -3,6 +3,11 @@ import json
 from autofusex.client.artifacts import atomic
 
 
+def execution_enabled(store):
+    saved = store.get('execution_control', {})
+    return saved.get('state') == 'running' if saved else False
+
+
 def retest_enabled(store):
     saved = store.get('retest_control', {})
     if saved:
@@ -17,11 +22,13 @@ def retest_enabled(store):
 
 def receive(store, controls):
     for name, command in controls.items():
-        if name not in {'fuzz', 'retest'} or command.get('state') not in {'running', 'stopped'}:
+        if name not in {'fuzz', 'execution', 'retest'} or command.get('state') not in {'running', 'stopped'}:
             continue
         if store.get(name + '_control', {}).get('request_id') == command.get('request_id'):
             continue
         store.put(name + '_control', command)
+        if name == 'execution':
+            continue
         if name == 'retest' and command['state'] == 'stopped':
             from autofusex.client.paths import retest_directory
             from autofusex.workloads.fuzz.scheduling.ledger import TaskLedger
@@ -47,7 +54,10 @@ def states(store):
     if fuzz.get('state') in {'stopping', 'error'}:
         state = fuzz['state']
     retest = store.get('retest_control', {})
+    execution = store.get('execution_control', {})
     result = dict(fuzz=dict(state=state, request_id=fuzz.get('request_id')),
+                execution=dict(state='running' if execution_enabled(store) else 'stopped',
+                               request_id=execution.get('request_id')),
                 retest=dict(state='stopping' if store.get('retest_stopping', False) else 'running' if retest_enabled(store) else 'stopped',
                             request_id=retest.get('request_id')))
 

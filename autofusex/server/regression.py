@@ -294,8 +294,19 @@ def revoke_pin(store, principal, pin_id: int, body: dict):
     return idempotent(store, principal, f"pins-revoke:{pin_id}", body.pop("request_key", None), body, action)
 
 
-def full_cases(store):
+def full_cases(store, issue_ids=None):
     conn = store.reader()
+    if issue_ids:
+        if not isinstance(issue_ids, list) or len(issue_ids) > 10000 or not all(isinstance(i, str) and i for i in issue_ids):
+            raise IssueError('invalid', 'issue_ids must list issue ids')
+        values = list(dict.fromkeys(issue_ids))
+        marks = ','.join('?' for _ in values)
+        return [r[0] for r in read_db.fetch_all(conn, 'regression.full_cases.selected', f"""
+            SELECT DISTINCT c.case_key FROM issues i
+            JOIN issue_cases ic ON ic.issue_id=i.issue_id AND ic.role='affected'
+            JOIN cases c ON c.case_id=ic.case_id
+            WHERE i.issue_id IN ({marks}) AND i.duplicate_of IS NULL
+            ORDER BY c.case_key""", values)]
     return [r[0] for r in read_db.fetch_all(conn, 'regression.full_cases', """
         SELECT DISTINCT c.case_key FROM issues i
         JOIN issue_cases ic ON ic.issue_id=i.issue_id AND ic.role='affected'
@@ -318,7 +329,20 @@ def full_regression(store, principal, body):
         f'SELECT client_id,user_id,npu_arch,machine_id FROM clients WHERE deleted_at IS NULL AND client_id IN ({marks})', client_ids)
     if len({c['client_id'] for c in clients}) != len(set(client_ids)):
         raise IssueError('not_found', 'unknown client in selection', 404)
-    cases = full_cases(store)
+    issue_ids = body.get('issue_ids')
+    update_packages = bool(body.get('update_packages', False))
+    if update_packages:
+        from autofusex.server import mainline
+        created = mainline.create_for_clients(store, principal, client_ids=list(dict.fromkeys(client_ids)),
+                                              issue_ids=issue_ids, label=f'全量回归 {time.strftime("%Y-%m-%d")}')
+        runs = []
+        for run_id in created:
+            row = read_db.fetch_one(store.reader(), 'regression.full.mainline',
+                'SELECT run_id, machine_id, client_id, label, status, update_packages FROM mainline_runs WHERE run_id=?', (run_id,))
+            runs.append(dict(row) if row else {'run_id': run_id})
+        return {'cases': 0, 'tasks': 0, 'mainline_runs': runs, 'update_packages': True,
+                'backends': [], 'user_ids': [], 'npu_arch': None, 'testdev_run_id': None}
+    cases = full_cases(store, issue_ids)
     if not cases:
         raise IssueError('invalid', '当前没有需要回归的问题用例', 400)
     backends = [r[0] for r in read_db.fetch_all(conn, 'regression.full_backends', """

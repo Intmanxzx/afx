@@ -41,10 +41,14 @@ PAGES.testdev = async (root, params) => {
   const state = {
     tab: Number(params.get("tab") || 0),
     sub: params.get("sub") || "batch",
-    framework: params.get("framework") || "",
-    q: params.get("q") || "",
+    filters: {
+      q: params.get("q") || "",
+      directory: params.get("directory") || "",
+      framework: (params.get("framework") || "").split(",").map(v => v.trim()).filter(Boolean),
+      repo: (params.get("repo_consistent") || "").split(",").map(v => v.trim()).filter(Boolean),
+    },
     page: Number(params.get("page") || 1),
-    limit: Number(params.get("limit") || 100),
+    limit: Number(params.get("limit") || 20),
     selected: new Set(),
     choices: new Map(),
     detailRun: params.get("run") ? Number(params.get("run")) : null,
@@ -58,55 +62,160 @@ PAGES.testdev = async (root, params) => {
   async function drawCases() {
     let clients = [];
     try { clients = await api("/api/clients"); } catch { /* ignore */ }
-    const notice = el("div", { class: "muted small", role: "status" });
-    const error = el("div", { class: "muted small", role: "alert" });
+    const toastBody = el("div", { class: "td-toast-body" });
+    const toast = el("div", { class: "td-toast hidden", role: "status", "aria-live": "polite" }, toastBody,
+      el("button", { type: "button", class: "td-toast-close", "aria-label": "关闭提示", onclick: () => hideToast() }, "×"));
+    let toastTimer = null;
+    function hideToast() {
+      clearTimeout(toastTimer); toastTimer = null;
+      toast.classList.add("hidden");
+    }
+    function showToast(content, { error = false, autoHide = true } = {}) {
+      clearTimeout(toastTimer); toastTimer = null;
+      toastBody.replaceChildren(content);
+      toast.classList.toggle("error", error);
+      toast.classList.remove("hidden");
+      if (autoHide) toastTimer = setTimeout(() => { if (toast.isConnected) hideToast(); }, 5000);
+    }
+    const showNotice = (text, options) => showToast(document.createTextNode(text), options);
+    const showError = (value, options) => showToast(
+      value instanceof Node ? value : value instanceof Error ? errorBox(value) : document.createTextNode(String(value)),
+      { error: true, ...options });
     const listBox = el("div");
     const syncBtn = !isAdmin() ? null : el("button", { class: "primary td-sync", type: "button", onclick: async () => {
-      syncBtn.disabled = true; error.replaceChildren(); notice.textContent = "同步中…";
+      syncBtn.disabled = true; showNotice("同步中…", { autoHide: false });
       try {
-        const result = await api("/api/testdev/sync", { method: "POST", body: { ref: "master", suite: "", limit: 0 } });
-        notice.textContent = `已同步 ${result.commit.slice(0, 12)}：枚举 ${fmt(result.total)} 条，入库 ${fmt(result.synced)} 条`;
+        const result = await api("/api/testdev/sync", { method: "POST", body: { ref: "master", suite: "AutoFuse", limit: 0 } });
+        showNotice(`已同步 ${result.commit.slice(0, 12)}：枚举 ${fmt(result.total)} 条，入库 ${fmt(result.synced)} 条`);
         await loadCases();
-      } catch (err) { error.replaceChildren(errorBox(err)); }
+      } catch (err) { showError(err); }
       finally { syncBtn.disabled = false; }
     } }, "同步最新用例");
 
-    const searchInput = el("input", { value: state.q, placeholder: "搜索用例编号或文件名", "aria-label": "搜索用例" });
-    searchInput.addEventListener("keydown", e => { if (e.key === "Enter") { state.q = searchInput.value.trim(); state.page = 1; applyFilter(); loadCases(); } });
-    const frameworkChoices = [["", "全部框架"], ["TF", "TF"], ["PyTorch", "PyTorch"], ["UNKNOWN", "未知"]];
-    const frameworkInputs = frameworkChoices.map(([value, text]) => el("label", {},
-      el("input", { type: "radio", name: "td-framework-filter", value, checked: state.framework === value ? "" : null }), " ", text));
-    const filterValue = el("span", { class: "filter-value" });
-    function filterSummary() {
-      const parts = [];
-      if (state.q) parts.push(`搜索：${state.q}`);
-      if (state.framework) parts.push(`框架：${(frameworkChoices.find(([v]) => v === state.framework) || ["", state.framework])[1]}`);
-      return parts.length ? parts.join("；") : "搜索 / 筛选用例";
+    const FILTER_FIELDS = [
+      { key: "q", label: "用例", type: "text", placeholder: "输入用例编号、文件名或路径", maxlength: 256 },
+      { key: "directory", label: "用例目录", type: "text", placeholder: "输入目录关键字，多个词用空格或 / 分隔", maxlength: 256 },
+      { key: "framework", label: "框架", type: "enum", options: [
+        { value: ["TF"], label: "TF" }, { value: ["PyTorch"], label: "PyTorch" }, { value: ["UNKNOWN"], label: "未知" },
+      ] },
+      { key: "repo", label: "代码仓一致性", type: "enum", options: [
+        { value: ["yes"], label: "是" }, { value: ["no"], label: "否" },
+      ] },
+    ];
+    const frameworkLabel = value => ({ TF: "TF", PyTorch: "PyTorch", UNKNOWN: "未知" }[value] || value);
+    const syncFilterUrl = () => {
+      const raw = location.hash.replace(/^#/, "");
+      const query = new URLSearchParams(raw.includes("?") ? raw.slice(raw.indexOf("?") + 1) : "");
+      if (state.filters.q) query.set("q", state.filters.q); else query.delete("q");
+      if (state.filters.directory) query.set("directory", state.filters.directory); else query.delete("directory");
+      if (state.filters.framework.length) query.set("framework", state.filters.framework.join(",")); else query.delete("framework");
+      if (state.filters.repo.length) query.set("repo_consistent", state.filters.repo.join(",")); else query.delete("repo_consistent");
+      const queryText = query.toString();
+      history.replaceState(null, "", "#testdev" + (queryText ? "?" + queryText : ""));
+    };
+    const filterSearch = el("input", { type: "search", readonly: true, placeholder: "点击选择筛选条件（可多选）", "aria-label": "筛选用例", autocomplete: "off", "aria-expanded": "false" });
+    const filterPanel = el("div", { class: "issue-filter-panel hidden", role: "listbox" });
+    const filterChips = el("div", { class: "issue-filter-chips" });
+    const filterBackdrop = el("div", { class: "issue-filter-backdrop hidden", onclick: closeFilterPanel });
+    const filterBox = el("div", { class: "issue-filter-box" }, filterSearch, filterBackdrop, filterPanel);
+    const filterBar = el("div", { class: "toolbar td-filter" }, filterBox, filterChips);
+    let openField = null;
+    function renderFilterChips() {
+      const chips = [];
+      const chip = (text, remove) => el("span", { class: "issue-filter-chip" }, text,
+        el("button", { type: "button", class: "issue-filter-chip-x", "aria-label": "移除 " + text,
+          onclick: event => { event.stopPropagation(); remove(); } }, "×"));
+      const change = () => { state.page = 1; syncFilterUrl(); loadCases(); renderFilterChips(); };
+      const removeTokens = (key, values) => { state.filters[key] = state.filters[key].filter(v => !values.includes(v)); change(); };
+      if (state.filters.q) chips.push(chip("用例：" + state.filters.q, () => { state.filters.q = ""; change(); }));
+      if (state.filters.directory) chips.push(chip("用例目录：" + state.filters.directory, () => { state.filters.directory = ""; change(); }));
+      for (const field of FILTER_FIELDS) {
+        if (field.type !== "enum") continue;
+        for (const option of field.options) {
+          if (option.value.every(v => state.filters[field.key].includes(v))) {
+            chips.push(chip(field.label + "：" + option.label, () => removeTokens(field.key, option.value)));
+          }
+        }
+      }
+      filterChips.replaceChildren(...chips);
     }
-    function applyFilter() {
-      const checked = filterInputs.querySelector('input[name="td-framework-filter"]:checked');
-      state.framework = checked ? checked.value : "";
-      filterValue.textContent = filterSummary();
-      filterValue.classList.toggle("placeholder", !state.q && !state.framework);
+    function fieldCount(field) {
+      if (field.type === "text") return state.filters[field.key] ? 1 : 0;
+      return field.options.filter(option => option.value.every(v => state.filters[field.key].includes(v))).length;
     }
-    const filterDetails = el("details", { class: "multi-filter td-filter" },
-      el("summary", { "aria-label": "搜索与筛选" }, filterValue),
-      el("div", { class: "filter-menu" },
-        el("div", { class: "filter-groups" },
-          el("fieldset", {}, el("legend", {}, "关键词"), searchInput),
-          el("fieldset", {}, el("legend", {}, "框架"), frameworkInputs)),
-        el("div", { class: "bar" },
-          el("button", { class: "primary", type: "button", onclick: () => {
-            state.q = searchInput.value.trim(); state.page = 1; applyFilter(); filterDetails.open = false; loadCases();
-          } }, "应用"),
-          el("button", { type: "button", onclick: () => {
-            searchInput.value = ""; state.q = ""; state.framework = ""; state.page = 1;
-            frameworkInputs[0].querySelector("input").checked = true;
-            applyFilter(); filterDetails.open = false; loadCases();
-          } }, "清空"))));
-    const filterInputs = filterDetails.querySelector(".filter-groups");
-    filterValue.textContent = filterSummary();
-    filterValue.classList.toggle("placeholder", !state.q && !state.framework);
+    function renderFilterPanel() {
+      filterPanel.replaceChildren();
+      if (openField === null) {
+        filterPanel.append(el("div", { class: "issue-filter-title" }, "选择筛选条件", el("span", { class: "issue-filter-title-spacer" }),
+          el("button", { type: "button", class: "issue-filter-close", "aria-label": "关闭筛选",
+            onclick: event => { event.stopPropagation(); closeFilterPanel(); } }, "×")));
+        for (const field of FILTER_FIELDS) {
+          const count = fieldCount(field);
+          filterPanel.append(el("button", { type: "button", class: "issue-filter-option", role: "option",
+            onclick: event => { event.stopPropagation(); openField = field.key; renderFilterPanel(); } },
+            el("span", {}, field.label), count ? el("span", { class: "muted small" }, "已选 " + count) : null));
+        }
+        return;
+      }
+      const field = FILTER_FIELDS.find(f => f.key === openField);
+      filterPanel.append(el("div", { class: "issue-filter-title" },
+        el("button", { type: "button", class: "issue-filter-back", "aria-label": "返回筛选条件",
+          onclick: event => { event.stopPropagation(); openField = null; renderFilterPanel(); } }, "‹"),
+        el("span", {}, field.label), el("span", { class: "issue-filter-title-spacer" }),
+        el("button", { type: "button", class: "issue-filter-close", "aria-label": "关闭筛选",
+          onclick: event => { event.stopPropagation(); closeFilterPanel(); } }, "×")));
+      if (field.type === "text") {
+        const input = el("input", { type: "text", value: state.filters[field.key] || "", placeholder: field.placeholder, maxlength: field.maxlength, "aria-label": field.label });
+        const apply = () => {
+          state.filters[field.key] = input.value.trim();
+          state.page = 1; syncFilterUrl(); loadCases(); renderFilterChips(); openField = null; renderFilterPanel();
+        };
+        input.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); apply(); } });
+        filterPanel.append(el("div", { class: "issue-filter-input-row" }, input,
+          el("button", { type: "button", class: "primary", onclick: event => { event.stopPropagation(); apply(); } }, "确定")));
+        setTimeout(() => input.focus(), 0);
+        return;
+      }
+      for (const option of field.options) {
+        const selected = option.value.every(v => state.filters[field.key].includes(v));
+        filterPanel.append(el("button", { type: "button", class: "issue-filter-option" + (selected ? " selected" : ""),
+          role: "option", "aria-selected": String(selected),
+          onclick: event => {
+            event.stopPropagation();
+            if (selected) state.filters[field.key] = state.filters[field.key].filter(v => !option.value.includes(v));
+            else state.filters[field.key] = [...new Set([...state.filters[field.key], ...option.value])];
+            state.page = 1; syncFilterUrl(); loadCases(); renderFilterChips(); openField = null; renderFilterPanel();
+          } }, option.label, selected ? el("span", { class: "issue-filter-check" }, "✓") : null));
+      }
+    }
+    function closeFilterPanel() {
+      filterPanel.classList.add("hidden");
+      filterBackdrop.classList.add("hidden");
+      filterSearch.setAttribute("aria-expanded", "false");
+      openField = null;
+    }
+    function openFilterPanel() {
+      filterPanel.classList.remove("hidden");
+      filterBackdrop.classList.remove("hidden");
+      filterSearch.setAttribute("aria-expanded", "true");
+      openField = null;
+      renderFilterPanel();
+    }
+    filterSearch.addEventListener("click", event => {
+      event.stopPropagation();
+      if (filterPanel.classList.contains("hidden")) openFilterPanel(); else closeFilterPanel();
+    });
+    filterBox.addEventListener("keydown", event => {
+      if (event.key === "Escape") { closeFilterPanel(); filterSearch.blur(); }
+    });
+    if (typeof document !== "undefined") {
+      const closeOnOutsideClick = event => {
+        if (!filterBox.isConnected) { document.removeEventListener("click", closeOnOutsideClick); return; }
+        if (!filterBox.contains(event.target)) closeFilterPanel();
+      };
+      document.addEventListener("click", closeOnOutsideClick);
+    }
+    renderFilterChips();
 
     const importBtn = el("button", { class: "mini-btn", type: "button", onclick: openImport }, "导入用例");
     const resetAllBtn = !isAdmin() ? null : el("button", { class: "primary", type: "button", onclick: () => resetCases([], true) }, "重置全部用例");
@@ -138,13 +247,13 @@ PAGES.testdev = async (root, params) => {
           frameworkCell = el("div", {}, frameworkChip("UNKNOWN"), " ", select, " ",
             el("button", { class: "mini-btn", type: "button", onclick: async () => {
               const value = select.value;
-              if (!value) { error.replaceChildren(el("span", { class: "dialog-error" }, "请先选择框架")); return; }
+              if (!value) { showError(el("span", { class: "dialog-error" }, "请先选择框架")); return; }
               try {
                 await api(`/api/testdev/cases/${c.case_id}/framework`, { method: "POST", body: { framework: value } });
                 state.choices.delete(c.case_id);
-                notice.textContent = `已保存 ${c.case_name} 的框架为 ${value}`;
+                showNotice(`已保存 ${c.case_name} 的框架为 ${value}`);
                 await loadCases();
-              } catch (err) { error.replaceChildren(errorBox(err)); }
+              } catch (err) { showError(err); }
             } }, "保存"));
         } else {
           frameworkCell = frameworkChip(c.framework);
@@ -162,7 +271,7 @@ PAGES.testdev = async (root, params) => {
           el("td", {}, checkbox),
           el("td", { title: c.path }, el("strong", { title: c.path }, c.case_name)),
           el("td", {}, frameworkCell),
-          el("td", {}, el("span", { class: "chip " + (c.source_type === "imported" ? "warn" : "") }, sourceLabel), ` v${c.revision} `, baselineChip),
+          el("td", {}, el("span", { class: "chip " + (c.source_type === "imported" ? "warn" : "") }, sourceLabel), " ", baselineChip),
           el("td", {}, actions),
           el("td", {}, el("button", { class: "mini-btn", type: "button", onclick: () => openHistory(c) }, "操作记录")),
         );
@@ -184,7 +293,7 @@ PAGES.testdev = async (root, params) => {
       sizeSelect.addEventListener("change", () => { state.limit = Number(sizeSelect.value); state.page = 1; loadCases(); });
       tableBox.replaceChildren(
         el("div", { class: "table-wrap" }, el("table", { class: "grid td-table" },
-          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例", "框架", "来源 / 版本", "操作", "操作记录"].map(t => el("th", {}, t))])),
+          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例", "框架", "来源 / 代码仓一致性", "操作", "操作记录"].map(t => el("th", {}, t))])),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无用例，请先同步 Baize 或导入用例。"))]))),
         el("div", { class: "toolbar td-pager" },
           el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
@@ -199,8 +308,10 @@ PAGES.testdev = async (root, params) => {
       tableBox.replaceChildren(el("div", { class: "muted" }, "加载中…"));
       try {
         const query = new URLSearchParams({ page: String(state.page), limit: String(state.limit) });
-        if (state.framework) query.set("framework", state.framework);
-        if (state.q) query.set("q", state.q);
+        if (state.filters.framework.length) query.set("framework", state.filters.framework.join(","));
+        if (state.filters.repo.length) query.set("repo_consistent", state.filters.repo.join(","));
+        if (state.filters.q) query.set("q", state.filters.q);
+        if (state.filters.directory) query.set("directory", state.filters.directory);
         pageData = await api("/api/testdev/cases?" + query.toString());
         redrawCases();
       } catch (err) { tableBox.replaceChildren(errorBox(err)); }
@@ -208,7 +319,7 @@ PAGES.testdev = async (root, params) => {
     async function openEdit(c) {
       let source;
       try { source = (await api(`/api/testdev/cases/${c.case_id}`)).source; }
-      catch (err) { error.replaceChildren(errorBox(err)); return; }
+      catch (err) { showError(err); return; }
       const textarea = el("textarea", { id: "td-edit-source", spellcheck: "false", autocomplete: "off", autocapitalize: "off", autocorrect: "off", wrap: "off" });
       textarea.value = source;
       let editor = null;
@@ -220,7 +331,7 @@ PAGES.testdev = async (root, params) => {
           const value = textarea.value;
           if (value === source) throw new Error("用例内容未变化。");
           await api(`/api/testdev/cases/${c.case_id}/edit`, { method: "POST", body: { source: value } });
-          notice.textContent = `已保存 ${c.case_name}，框架按最新源码重新识别。`;
+          showNotice(`已保存 ${c.case_name}，框架按最新源码重新识别。`);
           closeDrawer();
           await loadCases();
         } catch (err) { editError.textContent = err.message || String(err); editError.hidden = false; }
@@ -229,7 +340,7 @@ PAGES.testdev = async (root, params) => {
       const cancel = el("button", { type: "button", onclick: () => closeDrawer() }, "取消");
       openDrawer(
         el("h2", {}, "编辑用例"),
-        el("p", { class: "muted small" }, `${c.case_name} · v${c.revision} · 仅支持修改 Python 源码`),
+        el("p", { class: "muted small" }, `${c.case_name} · 仅支持修改 Python 源码`),
         el("label", { class: "td-edit-field" }, "Python 源码", textarea),
         editError,
         el("div", { class: "toolbar td-edit-actions" }, save, cancel));
@@ -241,7 +352,7 @@ PAGES.testdev = async (root, params) => {
     async function openHistory(c) {
       let data;
       try { data = await api(`/api/testdev/cases/${c.case_id}/history`); }
-      catch (err) { error.replaceChildren(errorBox(err)); return; }
+      catch (err) { showError(err); return; }
       const rows = data.history.map(h => el("tr", {},
         el("td", { class: "small" }, time(h.at)),
         el("td", {}, h.actor),
@@ -250,7 +361,7 @@ PAGES.testdev = async (root, params) => {
           el("strong", {}, "修改前"), el("pre", {}, h.before || "—"), el("strong", {}, "修改后"), el("pre", {}, h.after || "—"))),
       ));
       dialog("用例操作记录", el("div", {},
-        el("p", {}, el("strong", {}, c.case_name), ` · 当前 v${c.revision}`),
+        el("p", {}, el("strong", {}, c.case_name)),
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, ["操作时间", "操作人", "操作类型", "修改内容"].map(t => el("th", {}, t)))),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "4", class: "empty" }, "暂无操作记录"))]))),
@@ -266,15 +377,19 @@ PAGES.testdev = async (root, params) => {
         if (!f.name.toLowerCase().endsWith(".py") || f.size > 524288) throw new Error("请选择不超过 512 KiB 的 Python 文件");
         const source = await f.text();
         await api("/api/testdev/import", { method: "POST", body: { name: f.name, source } });
-        notice.textContent = `已导入 ${f.name}`;
+        showNotice(`已导入 ${f.name}`);
         await loadCases();
       }, "导入");
     }
     function resetCases(caseIds, all) {
       const count = all ? "全部基线用例" : `${caseIds.length} 条用例`;
       dialog("重置用例", el("p", {}, `将重置 ${count}；导入用例会被跳过。历史版本和操作记录保留。`), async () => {
-        const result = await api("/api/testdev/reset", { method: "POST", body: all ? { all: true } : { case_ids: caseIds } });
-        notice.textContent = `已重置 ${result.applied} 条，跳过 ${result.skipped} 条导入用例。`;
+        showNotice("重置中…", { autoHide: false });
+        let result;
+        try {
+          result = await api("/api/testdev/reset", { method: "POST", body: all ? { all: true } : { case_ids: caseIds } });
+        } catch (err) { hideToast(); throw err; }
+        showNotice(`已重置 ${result.applied} 条，跳过 ${result.skipped} 条导入用例。`);
         state.selected.clear();
         await loadCases();
       }, "确认重置");
@@ -317,7 +432,7 @@ PAGES.testdev = async (root, params) => {
     }
     function openRunDialog() {
       const caseIds = [...state.selected];
-      if (!caseIds.length) { error.replaceChildren(el("span", { class: "dialog-error" }, "请先勾选要执行的用例")); return; }
+      if (!caseIds.length) { showError(el("span", { class: "dialog-error" }, "请先勾选要执行的用例")); return; }
       const frameworks = {};
       for (const id of caseIds) if (state.choices.get(id)) frameworks[String(id)] = state.choices.get(id);
       const label = el("input", { value: `baize_批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
@@ -331,13 +446,18 @@ PAGES.testdev = async (root, params) => {
         const environments = selectedEnvironments(dlg);
         const result = await api("/api/testdev/runs", { method: "POST", body: { case_ids: caseIds, frameworks, label: label.value.trim(), environments } });
         state.selected.clear(); state.choices.clear();
-        notice.textContent = `已创建批次 #${result.run.run_id}，共 ${fmt(result.task_count ?? result.tasks.length)} 个任务`;
+        showNotice(`已创建批次 #${result.run.run_id}，共 ${fmt(result.task_count ?? result.tasks.length)} 个任务`);
         go("runs", { run: result.run.run_id });
       }, "提交批次");
     }
 
     function openRunAllDialog() {
-      const scope = [state.q ? `关键词：${state.q}` : "", state.framework ? `框架：${state.framework}` : ""].filter(Boolean).join("，") || "全部 Baize 用例";
+      const scope = [
+        state.filters.q ? `用例：${state.filters.q}` : "",
+        state.filters.directory ? `用例目录：${state.filters.directory}` : "",
+        state.filters.framework.length ? `框架：${state.filters.framework.map(frameworkLabel).join("、")}` : "",
+        state.filters.repo.length ? `代码仓一致性：${state.filters.repo.map(v => v === "yes" ? "是" : "否").join("、")}` : "",
+      ].filter(Boolean).join("，") || "全部 Baize 用例";
       const label = el("input", { value: `baize_全量批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
       let dlg;
       dlg = dialog("全量批跑", el("div", {},
@@ -348,21 +468,23 @@ PAGES.testdev = async (root, params) => {
       ), async () => {
         const environments = selectedEnvironments(dlg);
         const body = { all_cases: true, label: label.value.trim(), environments };
-        if (state.q) body.q = state.q;
-        if (state.framework) body.framework = state.framework;
+        if (state.filters.q) body.q = state.filters.q;
+        if (state.filters.directory) body.directory = state.filters.directory;
+        if (state.filters.framework.length) body.framework = state.filters.framework.join(",");
+        if (state.filters.repo.length) body.repo_consistent = state.filters.repo.join(",");
         const result = await api("/api/testdev/runs", { method: "POST", body });
-        notice.textContent = `已创建全量批次 #${result.run.run_id}：任务 ${fmt(result.task_count)}，跳过未知 ${fmt(result.skipped_unknown)}，待识别 ${fmt(result.skipped_pending)}`;
+        showNotice(`已创建全量批次 #${result.run.run_id}：任务 ${fmt(result.task_count)}，跳过未知 ${fmt(result.skipped_unknown)}，待识别 ${fmt(result.skipped_pending)}`);
         go("runs", { run: result.run.run_id });
       }, "提交全量批跑");
     }
 
     view.append(
-      el("div", { class: "section-head td-head" },
+      el("div", { class: "section-head td-head td-testdev-head" },
         el("div", {}, el("h2", {}, "Baize 用例")),
         el("div", { class: "td-head-actions" }, ...[syncBtn, resetAllBtn, runAllBtn, runBtn].filter(Boolean))),
       el("div", { class: "panel td-toolbar-panel" },
-        el("div", { class: "td-filter-row" }, filterDetails, importBtn),
-        el("div", { class: "td-status" }, notice, error), listBox),
+        el("div", { class: "td-filter-row" }, filterBar, importBtn),
+        listBox, toast),
     );
     await loadCases();
   }

@@ -17,7 +17,8 @@ from autofusex.server.store import get_content, now_ms, put_content
 
 DEFAULT_REPO = "https://gitcode.com/cann/test-dev.git"
 DEFAULT_REF = "master"
-DEFAULT_SUITE = ""
+DEFAULT_SUITE = "AutoFuse"
+CASE_SUITE_PREFIX = "smoke-testing/cann-ge/feature/AutoFuse/"
 CASE_PATH = re.compile(
     r"^smoke-testing/cann-ge/feature/([^/]+)/([^/]+)/([^/]+)/([^/]+)\.py$"
 )
@@ -66,6 +67,12 @@ def _head(store):
 
 
 def classify_source(source, path=""):
+    text = str(path or "")
+    if CASE_PATH.match(text):
+        name = Path(text).name.lower()
+        if "_torch" in name or "_inductor" in name:
+            return "PyTorch", {"rule": "filename", "reason": "filename contains _torch/_inductor"}
+        return "TF", {"rule": "filename", "reason": "filename does not contain _torch/_inductor"}
     try:
         tree = ast.parse(source)
     except SyntaxError as error:
@@ -164,11 +171,27 @@ def sync(store, principal, *, repo=DEFAULT_REPO, ref=DEFAULT_REF, suite=DEFAULT_
     with store.write() as conn:
         existing = {
             row["path"]: row for row in conn.execute(
-                "SELECT path, classified_by, revision FROM testdev_cases"
+                "SELECT path, classified_by, revision, source_commit FROM testdev_cases"
             ).fetchall()
         }
+        old_commits = {row["source_commit"] for row in existing.values()
+                       if row["source_commit"] and row["source_commit"] != commit}
+        if not old_commits:
+            changed_paths = set()
+        else:
+            try:
+                changed_paths = set()
+                for old_commit in old_commits:
+                    changed_paths.update(_git(["diff", "--name-only", old_commit, commit], cwd=repo_path).splitlines())
+            except IssueError:
+                changed_paths = None
+        if old_commits:
+            conn.execute("UPDATE testdev_cases SET source_commit=?, updated_at=? WHERE source_commit<>?",
+                         (commit, stamp, commit))
         for item in paths:
             current = existing.get(item["path"])
+            if current is not None and changed_paths is not None and item["path"] not in changed_paths:
+                continue
             if current and (current["classified_by"] == "manual" or current["revision"] > 1):
                 conn.execute(
                     "UPDATE testdev_cases SET suite=?, iter_name=?, feature_name=?, case_name=?, "
@@ -292,11 +315,12 @@ def status_info(store):
 def start_background(store):
     key = str(store.dir)
     with _WORKER_LOCK:
-        if key in _WORKERS and _WORKERS[key].is_alive():
-            return status_info(store)
-        thread = threading.Thread(target=_worker_loop, args=(store, key), name="testdev-classify", daemon=True)
-        _WORKERS[key] = thread
-        thread.start()
+        existing = _WORKERS.get(key)
+        if existing is None or not existing.is_alive():
+            thread = threading.Thread(target=_worker_loop, args=(store, key), name="testdev-classify", daemon=True)
+            _WORKERS[key] = thread
+            thread.start()
+    # status_info acquires _WORKER_LOCK, so never call it while holding the lock.
     return status_info(store)
 
 
@@ -331,21 +355,64 @@ def _row(row):
     return item
 
 
-def list_cases(store, *, framework=None, q="", page=1, limit=100):
+def _repo_consistency_clause(value):
+    if not value:
+        return None
+    parts = [str(v).strip().lower() for v in str(value).split(",") if str(v).strip()]
+    if not parts:
+        return None
+    if not set(parts) <= {"yes", "no"}:
+        raise IssueError("invalid", "invalid repo_consistent value", 400)
+    if "yes" in parts and "no" in parts:
+        return None
+    same = ("(source_type='testdev' AND classified_by<>'pending' AND content_id IS NOT NULL "
+            "AND base_content_id IS NOT NULL AND content_id=base_content_id)")
+    return same if "yes" in parts else f"NOT {same}"
+
+
+def _directory_filter(directory):
+    tokens = [token for token in re.split(r"[/\s]+", str(directory or "").strip()) if token][:8]
+    clauses, args = [], []
+    for token in tokens:
+        pattern = "%" + token.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        clauses.append("(lower(suite) LIKE ? ESCAPE '\\' OR lower(iter_name) LIKE ? ESCAPE '\\' "
+                       "OR lower(feature_name) LIKE ? ESCAPE '\\' OR lower(path) LIKE ? ESCAPE '\\')")
+        args.extend([pattern] * 4)
+    return clauses, args
+
+
+def list_cases(store, *, framework=None, q="", directory=None, repo_consistent=None, page=1, limit=100):
     if page < 1 or not 1 <= limit <= 500:
         raise IssueError("invalid", "invalid page or limit", 400)
-    clauses, args = [], []
+    clauses, args = ["(source_type='imported' OR path LIKE ?)"], [CASE_SUITE_PREFIX + "%"]
     if framework:
-        if str(framework).strip().upper() == "UNKNOWN":
-            clauses.append("framework='UNKNOWN' AND classified_by<>'pending'")
-        else:
-            wanted = _normalize(framework)
-            if wanted:
-                clauses.append("framework=?")
-                args.append(wanted)
+        parts = [str(value).strip() for value in str(framework).split(",") if str(value).strip()]
+        wants_unknown = any(value.upper() == "UNKNOWN" for value in parts)
+        wanted = []
+        for value in parts:
+            if value.upper() == "UNKNOWN":
+                continue
+            normalized = _normalize(value)
+            if normalized and normalized not in wanted:
+                wanted.append(normalized)
+        framework_clauses, framework_args = [], []
+        if wanted:
+            framework_clauses.append("framework IN (" + ",".join("?" for _ in wanted) + ")")
+            framework_args.extend(wanted)
+        if wants_unknown:
+            framework_clauses.append("(framework='UNKNOWN' AND classified_by<>'pending')")
+        if framework_clauses:
+            clauses.append("(" + " OR ".join(framework_clauses) + ")")
+            args.extend(framework_args)
     if q:
         clauses.append("(path LIKE ? OR case_name LIKE ? OR feature_name LIKE ?)")
         args.extend([f"%{q}%"] * 3)
+    repo_clause = _repo_consistency_clause(repo_consistent)
+    if repo_clause:
+        clauses.append(repo_clause)
+    directory_clauses, directory_args = _directory_filter(directory)
+    clauses.extend(directory_clauses)
+    args.extend(directory_args)
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
     conn = store.reader()
     total = conn.execute("SELECT COUNT(*) FROM testdev_cases" + where, args).fetchone()[0]
@@ -414,7 +481,19 @@ def reset_cases(store, principal, *, case_ids=None, all_cases=False):
     conn = store.write()
     with conn as c:
         if all_cases:
-            rows = c.execute("SELECT * FROM testdev_cases ORDER BY case_id").fetchall()
+            # Only rewrite cases that differ from their repository baseline or were
+            # manually classified; re-writing 100k unchanged rows blocks the writer
+            # and builds an unbounded response.
+            skipped = c.execute(
+                "SELECT COUNT(*) FROM testdev_cases WHERE source_type<>'testdev' OR base_content_id IS NULL"
+            ).fetchone()[0]
+            rows = c.execute(
+                "SELECT * FROM testdev_cases WHERE source_type='testdev' AND base_content_id IS NOT NULL "
+                "AND content_id IS NOT NULL AND classified_by<>'pending' "
+                "AND (content_id<>base_content_id OR classified_by='manual') "
+                "ORDER BY case_id"
+            ).fetchall()
+            items = []
         else:
             if not case_ids:
                 raise IssueError("invalid", "case_ids is required", 400)
@@ -423,11 +502,13 @@ def reset_cases(store, principal, *, case_ids=None, all_cases=False):
                 row = c.execute("SELECT * FROM testdev_cases WHERE case_id=?", (case_id,)).fetchone()
                 if row is not None:
                     rows.append(row)
-        applied, skipped, items = 0, 0, []
+            skipped, items = 0, []
+        applied = 0
         for row in rows:
             if row["source_type"] != "testdev" or row["base_content_id"] is None:
                 skipped += 1
-                items.append({"case_id": row["case_id"], "status": "skipped"})
+                if not all_cases:
+                    items.append({"case_id": row["case_id"], "status": "skipped"})
                 continue
             before = _source(c, row)
             base_id = row["base_content_id"]
@@ -445,7 +526,8 @@ def reset_cases(store, principal, *, case_ids=None, all_cases=False):
             )
             _history(c, row["case_id"], "基线重置", principal.user_id, before, source)
             applied += 1
-            items.append({"case_id": row["case_id"], "status": "applied"})
+            if not all_cases:
+                items.append({"case_id": row["case_id"], "status": "applied"})
     return {"applied": applied, "skipped": skipped, "items": items}
 
 
@@ -507,7 +589,7 @@ def set_framework(store, principal, case_id, framework):
 
 
 def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
-               all_cases=False, framework=None, q=None, environments=None,
+               all_cases=False, framework=None, q=None, directory=None, repo_consistent=None, environments=None,
                run_kind="batch", source_run_ids=None):
     principal.require_write()
     if not all_cases and not case_ids:
@@ -522,17 +604,28 @@ def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
         skipped_unknown = 0
         skipped_pending = 0
         if all_cases:
-            clauses, args = ["source_type='testdev'"], []
+            clauses, args = ["source_type='testdev'", "path LIKE ?"], [CASE_SUITE_PREFIX + "%"]
             if framework:
-                if str(framework).strip().upper() == "UNKNOWN":
+                parts = [str(value).strip() for value in str(framework).split(",") if str(value).strip()]
+                if any(value.upper() == "UNKNOWN" for value in parts):
                     raise IssueError("invalid", "全量批跑只能使用已识别为 TF/PyTorch 的用例", 400)
-                wanted = _normalize(framework)
+                wanted = []
+                for value in parts:
+                    normalized = _normalize(value)
+                    if normalized and normalized not in wanted:
+                        wanted.append(normalized)
                 if wanted:
-                    clauses.append("framework=?")
-                    args.append(wanted)
+                    clauses.append("framework IN (" + ",".join("?" for _ in wanted) + ")")
+                    args.extend(wanted)
             if q:
                 clauses.append("(path LIKE ? OR case_name LIKE ? OR feature_name LIKE ?)")
                 args.extend([f"%{q}%"] * 3)
+            repo_clause = _repo_consistency_clause(repo_consistent)
+            if repo_clause:
+                clauses.append(repo_clause)
+            directory_clauses, directory_args = _directory_filter(directory)
+            clauses.extend(directory_clauses)
+            args.extend(directory_args)
             candidates = conn.execute(
                 "SELECT * FROM testdev_cases WHERE " + " AND ".join(clauses) + " ORDER BY case_id", args
             ).fetchall()
@@ -585,12 +678,17 @@ def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
     return result
 
 
-def retest_runs(store, principal, *, run_ids=None, environments=None, label=None, request_key=None):
+def retest_runs(store, principal, *, run_ids=None, case_ids=None, environments=None, label=None, request_key=None):
     principal.require_write()
     if not isinstance(run_ids, list) or not 1 <= len(run_ids) <= 200 \
             or not all(isinstance(i, int) and not isinstance(i, bool) for i in run_ids):
         raise IssueError("invalid", "run_ids must list 1..200 run ids", 400)
     run_ids = list(dict.fromkeys(run_ids))
+    if case_ids is not None:
+        if not isinstance(case_ids, list) or not 1 <= len(case_ids) <= 500 \
+                or not all(isinstance(i, int) and not isinstance(i, bool) for i in case_ids):
+            raise IssueError("invalid", "case_ids must list 1..500 case ids", 400)
+        case_ids = list(dict.fromkeys(case_ids))
     if not isinstance(environments, list) or not environments or not all(isinstance(x, str) and x for x in environments):
         raise IssueError("invalid", "environments must be a nonempty list", 400)
     conn = store.reader()
@@ -622,9 +720,13 @@ def retest_runs(store, principal, *, run_ids=None, environments=None, label=None
         raise IssueError("invalid", "不能同时选择不同芯片版本的环境", 400)
     if required_arches and env_arches and env_arches != required_arches:
         raise IssueError("invalid", "复测环境芯片型号必须与原始批跑一致", 400)
+    case_clause, case_args = "", []
+    if case_ids is not None:
+        case_clause = f" AND case_id IN ({','.join('?' for _ in case_ids)})"
+        case_args = case_ids
     tasks = conn.execute(
-        f"SELECT DISTINCT case_id, framework FROM testdev_tasks WHERE run_id IN ({marks}) ORDER BY case_id",
-        run_ids,
+        f"SELECT DISTINCT case_id, framework FROM testdev_tasks WHERE run_id IN ({marks}){case_clause} ORDER BY case_id",
+        (*run_ids, *case_args),
     ).fetchall()
     case_ids = []
     frameworks = {}
@@ -650,7 +752,10 @@ def _environment_stats(conn, run_id, environments):
     rows = conn.execute(
         "SELECT claimed_by AS environment, COUNT(DISTINCT case_id) AS case_count, COUNT(*) AS execution_count, "
         "COALESCE(SUM(CASE WHEN status='done' AND result='pass' THEN 1 ELSE 0 END),0) AS success_count, "
-        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' THEN 1 ELSE 0 END),0) AS fail_count "
+        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' THEN 1 ELSE 0 END),0) AS fail_count, "
+        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='function' THEN 1 ELSE 0 END),0) AS function_fail_count, "
+        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='performance' THEN 1 ELSE 0 END),0) AS performance_fail_count, "
+        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='accuracy' THEN 1 ELSE 0 END),0) AS accuracy_fail_count "
         "FROM testdev_tasks WHERE run_id=? AND claimed_by IS NOT NULL AND claimed_by<>'' GROUP BY claimed_by",
         (run_id,),
     ).fetchall()
@@ -689,9 +794,9 @@ def _environment_stats(conn, run_id, environments):
             "execution_count": stats["execution_count"],
             "success_count": stats["success_count"],
             "fail_count": stats["fail_count"],
-            "function_fail_count": stats["fail_count"],
-            "accuracy_fail_count": 0,
-            "performance_fail_count": 0,
+            "function_fail_count": stats.get("function_fail_count", 0),
+            "accuracy_fail_count": stats.get("accuracy_fail_count", 0),
+            "performance_fail_count": stats.get("performance_fail_count", 0),
         })
     return result
 
@@ -722,7 +827,7 @@ def resume_run(store, principal, run_id):
         if principal.role != "admin" and run["created_by"] != principal.user_id:
             raise IssueError("forbidden", "cannot resume another user's run", 403)
         count = conn.execute(
-            "UPDATE testdev_tasks SET status='pending', result=NULL, log=NULL, claimed_by=NULL, "
+            "UPDATE testdev_tasks SET status='pending', result=NULL, log=NULL, failure_type=NULL, failure_reason=NULL, claimed_by=NULL, "
             "lease_expires_at=NULL, finished_at=NULL, env_versions=NULL, env_afx_version=NULL, env_npu_arch=NULL "
             "WHERE run_id=? AND status='cancelled'", (run_id,)).rowcount
         if count == 0:
@@ -755,6 +860,9 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
         "SELECT "
         "COALESCE(SUM(CASE WHEN status='done' AND result='pass' THEN 1 ELSE 0 END), 0) AS passed, "
         "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' THEN 1 ELSE 0 END), 0) AS failed, "
+        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='function' THEN 1 ELSE 0 END), 0) AS function_failed, "
+        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='performance' THEN 1 ELSE 0 END), 0) AS performance_failed, "
+        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='accuracy' THEN 1 ELSE 0 END), 0) AS accuracy_failed, "
         "COALESCE(SUM(CASE WHEN status='cancelled' THEN 1 ELSE 0 END), 0) AS cancelled, "
         "COALESCE(SUM(CASE WHEN status IN ('pending','claimed') THEN 1 ELSE 0 END), 0) AS pending "
         "FROM testdev_tasks WHERE run_id=?", (run_id,)
@@ -780,6 +888,8 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
     run_data["npu_arches"] = _run_npu_arches(conn, run_id, run_data.get("environments"))
     return {"run": run_data, "tasks": [dict(t) for t in tasks], "task_total": total,
             "passed": passed, "failed": failed, "pending": pending, "cancelled": counts["cancelled"],
+            "function_failed": counts["function_failed"], "performance_failed": counts["performance_failed"],
+            "accuracy_failed": counts["accuracy_failed"],
             "completed": passed + failed,
             "page": page, "limit": limit}
 
@@ -797,6 +907,9 @@ def list_runs(store, principal, limit=50, scope="mine", run_kind="batch"):
         "SELECT r.*, COUNT(t.task_id) AS task_total, "
         "COALESCE(SUM(CASE WHEN t.status='done' AND t.result='pass' THEN 1 ELSE 0 END), 0) AS passed, "
         "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' THEN 1 ELSE 0 END), 0) AS failed, "
+        "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='function' THEN 1 ELSE 0 END), 0) AS function_failed, "
+        "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='performance' THEN 1 ELSE 0 END), 0) AS performance_failed, "
+        "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='accuracy' THEN 1 ELSE 0 END), 0) AS accuracy_failed, "
         "COALESCE(SUM(CASE WHEN t.status<>'done' THEN 1 ELSE 0 END), 0) AS pending "
         "FROM testdev_runs r LEFT JOIN testdev_tasks t ON t.run_id=r.run_id" + where +
         " GROUP BY r.run_id ORDER BY r.run_id DESC LIMIT ?", (*args, limit)
@@ -860,7 +973,10 @@ def task_bundle(store, task_id):
         shared = _BUNDLE_CACHE.get(key)
     repo = _repo_dir(store)
     if shared is None:
-        base = ["smoke-testing/cann-ge/libs", "smoke-testing/cann-ge/config", "smoke-testing/cann-ge/xfusion_fmk.py", "smoke-testing/cann-ge/xfusion_fmk.sh"]
+        base = ["smoke-testing/cann-ge/libs", "smoke-testing/cann-ge/config",
+                "smoke-testing/cann-ge/xfusion_fmk.py", "smoke-testing/cann-ge/xfusion_fmk.sh",
+                "smoke-testing/cann-ge/feature/AutoFuse/Schedule/common",
+                "smoke-testing/cann-ge/feature/AutoFuse/TopologyFuseFuzz/common"]
         names = _git(["ls-tree", "-r", "--name-only", commit, "--", *base], cwd=repo).splitlines()
         from concurrent.futures import ThreadPoolExecutor
 
@@ -880,7 +996,7 @@ def task_bundle(store, task_id):
     return {"commit": commit, "suite": suite, "files": files}
 
 
-def claim_tasks(store, principal, *, machine_id, limit=10, versions=None):
+def claim_tasks(store, principal, *, machine_id, limit=10, versions=None, run_kinds=None):
     principal.require_write()
     if not isinstance(machine_id, str) or not machine_id:
         raise IssueError("invalid", "machine_id is required", 400)
@@ -888,15 +1004,27 @@ def claim_tasks(store, principal, *, machine_id, limit=10, versions=None):
             or not all(isinstance(k, str) and len(k) <= 64 and (v is None or isinstance(v, str) and len(v) <= 256)
                        for k, v in versions.items())):
         raise IssueError("invalid", "versions must map component to version string", 400)
+    if run_kinds is not None:
+        if (not isinstance(run_kinds, list) or len(run_kinds) > 3
+                or not all(kind in ('batch', 'retest', 'mainline') for kind in run_kinds)):
+            raise IssueError("invalid", "run_kinds must list batch, retest or mainline", 400)
+        run_kinds = list(dict.fromkeys(run_kinds))
+        if not run_kinds:
+            return {"tasks": []}
     limit = max(1, min(int(limit), 50))
     stamp = now_ms()
     with store.write() as conn:
+        kind_sql = ""
+        kind_args = []
+        if run_kinds is not None:
+            kind_sql = " AND r.run_kind IN (" + ",".join("?" for _ in run_kinds) + ")"
+            kind_args = run_kinds
         rows = conn.execute(
             "SELECT t.*, c.suite, c.iter_name, c.feature_name, c.case_name FROM testdev_tasks t "
             "JOIN testdev_cases c ON c.case_id=t.case_id JOIN testdev_runs r ON r.run_id=t.run_id "
-            "WHERE t.status='pending' AND (r.environments IS NULL OR r.environments='' OR "
+            "WHERE t.status='pending'" + kind_sql + " AND (r.environments IS NULL OR r.environments='' OR "
             "EXISTS (SELECT 1 FROM json_each(r.environments) WHERE value=?)) ORDER BY t.task_id LIMIT ?",
-            (machine_id, limit),
+            (*kind_args, machine_id, limit),
         ).fetchall()
         client = conn.execute(
             "SELECT npu_arch, afx_version, backend_versions FROM clients WHERE machine_id=? ORDER BY client_id DESC LIMIT 1",
@@ -935,6 +1063,113 @@ def _failure_summary(log):
         if text and ("Error" in text or "Exception" in text or "Failed" in text or "fail" in text.lower()):
             return text[:500]
     return "testdev case failed"
+
+
+def _clean_log_line(line):
+    text = line.strip()
+    return re.sub(r"^\[\d{4}-[^\]]+\]\[[A-Z]+\]\s*", "", text)
+
+
+def _root_error_line(log):
+    candidates = []
+    for raw in (log or "").splitlines():
+        line = _clean_log_line(raw)
+        if not line or "warning:" in line or line.startswith("ACL_ERROR"):
+            continue
+        if re.search(r"(?:^|[\s:])(?:[A-Za-z_][\w.]*(?:Error|Exception)):", line) \
+                or "conda python not found" in line or "Slog checked failed" in line \
+                or "check precision failed" in line or "performance deterioration" in line \
+                or "compare with benchmark failed" in line:
+            candidates.append(line)
+    return candidates[-1][:500] if candidates else ""
+
+
+def _task_failure_reason(failure_type, err_percent, err_msg, log):
+    code = (err_percent or "").strip()
+    message = (err_msg or "").strip()
+    lower_code = code.lower()
+    if failure_type == "accuracy":
+        for raw in reversed((log or "").splitlines()):
+            line = _clean_log_line(raw)
+            if re.search(r"check precision failed|precision failed|accuracy.*fail|精度.*失败", line, re.I):
+                return line[:500]
+        return (message or "精度校验未通过")[:500]
+    if failure_type == "performance":
+        if lower_code == "filenotexist":
+            missing = []
+            for raw in (log or "").splitlines():
+                match = re.search(r"Can not find\s+([^\s]+)", raw)
+                if match and match.group(1) not in missing:
+                    missing.append(match.group(1))
+            if missing:
+                return ("缺少性能数据文件：" + "、".join(missing[:4]))[:500]
+            return "性能数据文件不存在（FileNotExist）"
+        labels = {
+            "NoAFOp": "未发现 AutoFuse 融合算子", "UBProfFailed": "UB 性能校验失败",
+            "SingleOpProfFailed": "单算子性能校验失败", "CompareStepTimeFailed": "迭代耗时对比失败",
+            "compare_with_benchmark_failed": "与标杆性能对比失败", "GetMemFailed": "获取 HBM 内存数据失败",
+            "CheckMemFailed": "HBM 内存校验失败", "pgoError": "PGO 性能校验失败",
+        }
+        if code in labels:
+            return (labels[code] + (f"：{message}" if message else ""))[:500]
+        root = _root_error_line(log)
+        if root:
+            return root[:500]
+        return (message or code or "性能校验未通过")[:500]
+    if lower_code == "slogerror":
+        for raw in reversed((log or "").splitlines()):
+            line = _clean_log_line(raw)
+            if "Slog checked failed" in line or "An 'ERROR' that shouldn't exist" in line:
+                return line[:500]
+        return (message or "运行日志检查失败（slogError）")[:500]
+    if lower_code == "exception":
+        for raw in reversed((log or "").splitlines()):
+            line = _clean_log_line(raw)
+            if re.match(r"^[A-Za-z_][\w.]*(?:Error|Exception)\b", line) or re.search(r"(?:Error|Exception):", line):
+                return line[:500]
+        return (message or "用例执行异常（Exception）")[:500]
+    labels = {
+        "cpuError": "CPU 运行失败", "realCpuError": "实机 CPU 运行失败", "npuError": "NPU 运行失败",
+        "npu_inferError": "NPU 推理失败", "afError": "AF 运行失败", "af_inferError": "AF 推理失败",
+        "AllCaseFailed": "全部用例失败", "PartOfCaseFailed": "部分用例失败",
+        "CheckFuseNodeFailed": "融合节点数校验失败",
+    }
+    label = labels.get(code, code or "用例失败")
+    root = _root_error_line(log)
+    if root and root not in label:
+        return f"{label}：{root}"[:500]
+    if message and message not in ("cpu run failed", "npu run failed", "af run failed"):
+        return f"{label}：{message}"[:500]
+    return label[:500]
+
+
+def classify_task_failure(result, log):
+    if result == "pass":
+        return None, None
+    log = log or ""
+    final_percent, final_message = "", ""
+    for line in reversed(log.splitlines()):
+        match = re.search(r"write result\s*:.*?result=\[([^\]]*)\],\s*err_percent=\[([^\]]*)\],\s*max_threshold=\[[^\]]*\],\s*err_msg=\[(.*)\]", line)
+        if match:
+            final_percent, final_message = match.group(2).strip(), match.group(3).strip()
+            break
+    text = f"{final_percent} {final_message}".lower()
+    if any(key in text for key in ("precision", "accuracy", "精度", "误差")):
+        failure_type = "accuracy"
+    elif final_percent in {
+        "NoAFOp", "UBProfFailed", "SingleOpProfFailed", "CompareStepTimeFailed",
+        "compare_with_benchmark_failed", "GetMemFailed", "CheckMemFailed", "pgoError",
+    } or any(key in text for key in (
+        "filenotexist", "noafop", "ubproffailed", "singleopproffailed", "comparestepthread",
+        "getmemfailed", "checkmemfailed", "compare_with_benchmark_failed", "pgoerror",
+        "performance", "deterioration", "step time", "iteration time",
+    )):
+        failure_type = "performance"
+    elif "check precision failed" in log.lower():
+        failure_type = "accuracy"
+    else:
+        failure_type = "function"
+    return failure_type, _task_failure_reason(failure_type, final_percent, final_message, log)
 
 
 def _record_execution(store, principal, task_id):
@@ -986,7 +1221,7 @@ def _record_execution(store, principal, task_id):
             "e2e_ns": 0,
             "compile_ns": 0,
             "kernel_ns": 0,
-            "log_summary": "pass" if passed else _failure_summary(log),
+            "log_summary": "pass" if passed else (task["failure_reason"] or _failure_summary(log)),
             "log": log or None,
             "created_at": now_ms(),
             "capture_version": 1,
@@ -1010,9 +1245,10 @@ def complete_task(store, principal, task_id, *, result="pass", log=""):
         if row["status"] == "cancelled":
             conn.execute("UPDATE testdev_tasks SET log=? WHERE task_id=?", (log, task_id))
             return get_run(store, row["run_id"], page=1, limit=1, principal=principal)
+        failure_type, failure_reason = classify_task_failure(result, log)
         conn.execute(
-            "UPDATE testdev_tasks SET status='done', result=?, log=?, finished_at=? WHERE task_id=?",
-            (result, log, stamp, task_id),
+            "UPDATE testdev_tasks SET status='done', result=?, log=?, failure_type=?, failure_reason=?, finished_at=? WHERE task_id=?",
+            (result, log, failure_type, failure_reason, stamp, task_id),
         )
         remaining = conn.execute(
             "SELECT COUNT(*) FROM testdev_tasks WHERE run_id=? AND status<>'done'", (row["run_id"],)
@@ -1024,6 +1260,11 @@ def complete_task(store, principal, task_id, *, result="pass", log=""):
             )
     try:
         _record_execution(store, principal, task_id)
+    except Exception:
+        pass
+    try:
+        from autofusex.server import mainline
+        mainline.record_task_result(store, task_id, result, failure_type, failure_reason)
     except Exception:
         pass
     return get_run(store, row["run_id"])

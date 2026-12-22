@@ -74,7 +74,10 @@ def test_sync_classify_manual_framework_and_dispatch(tmp_path):
         assert by_name["tc_af_tf_0001"]["framework"] == "TF"
         assert by_name["tc_af_torch_0001"]["framework"] == "PyTorch"
         unknown = by_name["tc_af_unknown_0001"]
-        assert unknown["framework"] == "UNKNOWN"
+        assert unknown["framework"] == "TF"
+        with store.write() as db:
+            db.execute("UPDATE testdev_cases SET framework='UNKNOWN' WHERE case_name='tc_af_unknown_0001'")
+        unknown["framework"] = "UNKNOWN"
 
         # Unknown framework must be selected before creating a run.
         response = client.post("/api/testdev/runs", json={"case_ids": [unknown["case_id"]], "environments": ["npu-1"]}, headers=headers)
@@ -116,7 +119,7 @@ def test_edit_history_reset_and_import(tmp_path):
         assert "tensorflow" in detail["source"]
         # edit changes content + framework, increments revision, records history
         edited = client.post(f"/api/testdev/cases/{tf['case_id']}/edit", json={"source": "import torch\n"}, headers=headers).json()["data"]
-        assert edited["framework"] == "PyTorch" and edited["revision"] == 2 and edited["baseline_status"] == "modified"
+        assert edited["framework"] == "TF" and edited["revision"] == 2 and edited["baseline_status"] == "modified"
         history = client.get(f"/api/testdev/cases/{tf['case_id']}/history", headers=headers).json()["data"]["history"]
         assert history[0]["action"] == "页面修改"
         # reset restores baseline content/framework, keeps history
@@ -151,6 +154,8 @@ def test_filter_unknown_framework(tmp_path):
         wait_classified(client, headers)
         # 先加载第一页完成识别，再筛选未知框架
         assert client.get("/api/testdev/cases?limit=100", headers=headers).status_code == 200
+        with store.write() as db:
+            db.execute("UPDATE testdev_cases SET framework='UNKNOWN' WHERE case_name='tc_af_unknown_0001'")
         response = client.get("/api/testdev/cases?framework=UNKNOWN", headers=headers)
         assert response.status_code == 200, response.text
         data = response.json()["data"]
@@ -186,6 +191,8 @@ def test_full_batch_run_skips_unknown(tmp_path):
     with TestClient(create_app(store)) as client:
         client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
         wait_classified(client, headers)
+        with store.write() as db:
+            db.execute("UPDATE testdev_cases SET framework='UNKNOWN' WHERE case_name='tc_af_unknown_0001'")
         response = client.post("/api/testdev/runs", json={"all_cases": True, "label": "全量批跑", "environments": ["npu-1"]}, headers=headers)
         assert response.status_code == 200, response.text
         data = response.json()["data"]

@@ -24,8 +24,8 @@ def tick(manager):
         return
     import json
     client = json.loads(path.read_text())
-    from autofusex.client.workload_control import retest_enabled
-    enabled = (client.get("mode") == "managed" and retest_enabled(store)
+    from autofusex.client.workload_control import execution_enabled, retest_enabled
+    enabled = (client.get("mode") == "managed" and (execution_enabled(store) or retest_enabled(store))
                and store.get("client_switch", {}).get("state") not in {"draining", "staging", "requested", "activating", "stage_failed"})
     if not enabled:
         stop(manager)

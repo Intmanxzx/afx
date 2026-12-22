@@ -92,6 +92,21 @@ def configured_task_devices(store, inventory) -> list:
     return list(dict.fromkeys(devices))
 
 
+def merge_framework_versions(home, versions):
+    merged = dict(versions)
+    path = Path(home) / "backend-versions.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        cached = data.get("versions") if isinstance(data, dict) else None
+        if isinstance(cached, dict):
+            for key, value in cached.items():
+                if isinstance(key, str) and (value is None or isinstance(value, str)):
+                    merged[key] = value
+    except (OSError, ValueError):
+        pass
+    return merged
+
+
 def synchronize(manager, client):
     store=manager.store
     api=API(client['endpoint'],client['token'],timeout=15)
@@ -163,7 +178,7 @@ def synchronize(manager, client):
         machine_id=identity[:128], client_home=home[:512],
         hostname=socket.gethostname(), npu_arch=env.get('device_model') or inventory['model'],
         afx_version=version, update_ack=update_ack, update_status=progress(store),
-        backend_versions=backend_versions(env),
+        backend_versions=merge_framework_versions(store.home, backend_versions(env)),
         devices=inventory['devices'], counters={}, daemon_state=current_state if current_state in {'running','stopped'} else None,
         daemon_request_id=session.get('request_id') if session.get('status') == 'succeeded' else None,
         # `busy` is reserved for a client that is actively executing a

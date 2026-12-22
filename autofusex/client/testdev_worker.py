@@ -165,8 +165,12 @@ def _detect_versions(settings):
         try:
             code = ("import json; from autofusex.execution.environment import collect_versions, backend_versions; "
                     "print(json.dumps(backend_versions(collect_versions())))")
+            env = os.environ.copy()
+            cann_home = settings.get("cann_home")
+            if cann_home:
+                env["CANN_HOME"] = str(cann_home)
             completed = subprocess.run(
-                [inductor_python, "-c", code],
+                [inductor_python, "-c", code], env=env,
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=60,
             )
             for line in reversed((completed.stdout or "").splitlines()):
@@ -256,12 +260,6 @@ def _prepare_testdev_workspace(cwd, settings):
         if candidate.is_file():
             chip_ini = settings["chip_env_ini"]
     soc_version = settings.get("soc_version")
-    if chip in ("d802", "d803"):
-        config_py = cwd / "libs" / "autofuse_gen" / "test_config.py"
-        if config_py.is_file():
-            text = config_py.read_text(encoding="utf-8", errors="replace")
-            text = re.sub(r'^COMPARE_MODE\s*=.*$', 'COMPARE_MODE = "ub_compare"', text, flags=re.M)
-            config_py.write_text(text, encoding="utf-8")
     xacl = cwd / "libs" / "service" / "offline_infer" / "xaclfk"
     if xacl.is_dir():
         for path in [xacl, *xacl.rglob("*")]:
@@ -270,7 +268,7 @@ def _prepare_testdev_workspace(cwd, settings):
                     os.chmod(path, path.stat().st_mode | 0o111)
             except OSError:
                 pass
-    return chip_ini, soc_version
+    return chip_ini, soc_version, chip
 
 
 def _execute(api, home, task, settings, client_config, device):
@@ -296,7 +294,9 @@ def _execute(api, home, task, settings, client_config, device):
             env["PYTHONPATH"] = plugin_dir + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     if task.get("suite") == "AutoFuse":
         env["AUTOFUSE_FLAGS"] = "--enable_autofuse=true;--autofuse_enable_pass=reduce,concat,slice,transpose,gather,split"
-    chip_ini, soc_version = _prepare_testdev_workspace(cwd, settings)
+    chip_ini, soc_version, chip = _prepare_testdev_workspace(cwd, settings)
+    if chip in ("d802", "d803"):
+        env["AFX_TESTDEV_COMPARE_MODE"] = "ub_compare"
     env["CANN_HOME"] = settings.get("cann_home") or env.get("CANN_HOME") or "/usr/local/Ascend"
     if soc_version:
         env["SOC_VERSION"] = soc_version
@@ -312,8 +312,21 @@ def _execute(api, home, task, settings, client_config, device):
     if soc_version:
         commands.append(f"export SOC_VERSION={shlex.quote(soc_version)}")
     commands.append("mkdir -p log")
+    # Override test_config in memory instead of rewriting test-dev files: the source
+    # repo hardcodes a machine-specific conda interpreter, but ub_compare must use venv.
+    bootstrap = (
+        "import os, runpy, sys; "
+        "sys.path.insert(0, os.getcwd()); "
+        "from libs.autofuse_gen import test_config; "
+        "test_config.TORCH_AF_PYTHON_BIN = sys.executable; "
+        "test_config.TORCH_NPU_PYTHON_BIN = sys.executable; "
+        "mode = os.environ.get('AFX_TESTDEV_COMPARE_MODE'); "
+        "mode and setattr(test_config, 'COMPARE_MODE', mode); "
+        "script = sys.argv[1]; sys.argv = sys.argv[1:]; "
+        "runpy.run_path(script, run_name='__main__')"
+    )
     commands.append("exec " + " ".join(shlex.quote(str(part)) for part in [
-        python, "xfusion_fmk.py", task["iter_name"], task["feature_name"], task["case_name"], device]))
+        python, "-c", bootstrap, "xfusion_fmk.py", task["iter_name"], task["feature_name"], task["case_name"], device]))
     argv = ["bash", "-c", "; ".join(commands)]
     log_path = work / "run.log"
     process = None
@@ -456,11 +469,19 @@ def run(home):
                 slots = workers - len(inflight)
                 tasks = []
                 if slots > 0:
+                    from autofusex.client.workload_control import execution_enabled, retest_enabled
+                    kinds = []
+                    if execution_enabled(store):
+                        kinds.extend(("batch", "retest"))
+                    if retest_enabled(store):
+                        kinds.extend(("mainline", "retest"))
+                    kinds = list(dict.fromkeys(kinds))
                     available_gb, disk_gb = _host_resources(home, settings)
-                    if available_gb >= float(settings.get("min_host_memory_gb", 2)) and disk_gb >= float(settings.get("min_disk_gb", 2)):
+                    if kinds and available_gb >= float(settings.get("min_host_memory_gb", 2)) and disk_gb >= float(settings.get("min_disk_gb", 2)):
                         try:
                             result = api.call("POST", "/api/testdev/tasks/claim", {
-                                "machine_id": machine_id, "limit": min(slots, 10), "versions": versions})
+                                "machine_id": machine_id, "limit": min(slots, 10), "versions": versions,
+                                "run_kinds": kinds})
                             tasks = result.get("tasks") or []
                         except Exception as error:
                             _log(f"claim failed: {type(error).__name__}: {error}")

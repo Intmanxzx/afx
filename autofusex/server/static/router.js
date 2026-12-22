@@ -36,10 +36,9 @@ export async function render() {
   cancelFilterChange();
   $("#top").classList.remove("hidden");
   const { page, params } = route();
+  document.body.dataset.page = page;
   const ticket = ++renderToken;
   for (const a of document.querySelectorAll("#nav a")) a.classList.toggle("active", a.dataset.page === page);
-  $("#search").value = params.get("q") || "";
-  $("#search").placeholder = page === "models" ? "搜索用例名称，或 category:concat dtype:float32 user:alice" : "搜索，如 batch:复跑批次ID user:执行用户";
   closeDrawer();
   hideActionBar();
   overviewRedraw = null;
@@ -57,7 +56,7 @@ export async function render() {
   const main = $("#main");
   const q = params.get("q");
   const content = el("div");
-  if (q) content.append(el("div", { class: "filter-note" }, "已过滤：", el("span", { class: "mono" }, q),
+  if (q && !["testdev", "repair"].includes(page)) content.append(el("div", { class: "filter-note" }, "已过滤：", el("span", { class: "mono" }, q),
     el("button", { onclick: () => go(page, { ...Object.fromEntries(params), q: null }) }, "清除")));
   const visualKeys = new Set(["sources", "results", "backends", "chips", "categories", "treatment", "status", "scope", "page"]);
   const samePage = view && view.page === page && view.content.isConnected;
@@ -172,6 +171,12 @@ export function initAutoRefresh() {
     if (ok) setTimeout(() => { refreshBtn.textContent = "刷新"; }, 1200);
     else if (view && view.ticket === renderToken) render();  // could not refresh in place: fall back to a full render
   });
-  setInterval(() => { if (Date.now() - lastRefresh >= AUTO_REFRESH_MS) softRefresh(); }, 5000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - lastRefresh >= AUTO_REFRESH_MS) softRefresh(); });
+  setInterval(() => {
+    const interval = (view && view.content && view.content.autoRefreshMs) || AUTO_REFRESH_MS;
+    if (Date.now() - lastRefresh >= interval) softRefresh();
+  }, 1000);
+  document.addEventListener("visibilitychange", () => {
+    const interval = (view && view.content && view.content.autoRefreshMs) || AUTO_REFRESH_MS;
+    if (!document.hidden && Date.now() - lastRefresh >= interval) softRefresh();
+  });
 }

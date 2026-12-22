@@ -1,9 +1,8 @@
 "use strict";
 // 能力画像: Kernel performance scatter plot across backends, by feature axes.
-import { el, api, qs, rkey, archLabel, label, fmt, archOptions, DIM_LABEL } from "./core.js";
+import { el, api, qs, archLabel, label, fmt, archOptions, DIM_LABEL } from "./core.js";
 import { select } from "./widgets.js";
 import { PAGES, go, caseDrawer } from "./router.js";
-import { isAdmin } from "./auth.js";
 
 import { loadRegion } from "./async-region.js";
 
@@ -33,9 +32,6 @@ PAGES.profile = async (root, params) => {
     side.replaceChildren(el("div", { class: "panel" }, el("h2", {}, "区分度最高的维度"), pat.importance.length ? pat.importance.map(d => el("div", { class: "hbar" }, el("div", {}, DIM_LABEL[d.dim] || d.dim),
       el("div", { class: "track" }, el("i", { class: "c-pass", style: { width: Math.min(100, d.spread_log2 * 100) + "%" } })), el("div", { class: "muted" }, d.spread_log2.toFixed(2)))) : el("div", { class: "muted" }, "数据不足")),
       opPanel(`${label(x)} 优势算子`, pat.best_ops.filter(o => o.log2 < 0)), opPanel(`${label(x)} 劣势算子`, pat.worst_ops.filter(o => o.log2 > 0)));
-    if (isAdmin()) side.append(el("div", { class: "toolbar" }, el("button", { onclick: async () => {
-        try { const r = await api("/api/admin/profile/drafts", { method: "POST", body: { request_key: rkey(), x, y, npu_arch: arch || null } }); alert(`生成 ${r.created.length} 条知识草稿（候选 ${r.candidates}），请到知识库审核发布`); }
-        catch (err) { alert(err.message); } } }, "生成画像知识草稿")));
   });
 };
 function opPanel(title, ops) {

@@ -137,9 +137,33 @@ export function showChangePassword(initialUser = "") {
     error, el("div", { class: "toolbar" }, submit, el("button", { type: "button", onclick: closeDrawer }, "取消")));
 }
 
+export async function refreshPendingBell() {
+  const bell = $("#pending-bell"), badge = $("#pending-bell-count");
+  if (!bell) return;
+  if (!isAdmin()) {
+    bell.classList.add("hidden");
+    badge?.classList.add("hidden");
+    return;
+  }
+  bell.classList.remove("hidden");
+  try {
+    const data = await api("/api/admin/users", { handleUnauthorized: false, signal: new AbortController().signal });
+    const count = (data.requests || []).length;
+    if (badge) {
+      badge.textContent = count > 99 ? "99+" : String(count);
+      badge.classList.toggle("hidden", count === 0);
+    }
+    bell.title = count ? `${count} 个待审核用户` : "暂无待审核用户";
+    bell.setAttribute("aria-label", bell.title);
+  } catch {
+    badge?.classList.add("hidden");
+  }
+}
+
 export function updateWho() {
   $("#users-nav")?.classList.toggle("hidden", !isAdmin());
   $("#who").textContent = me ? `${me.user_id} · ${me.role === "admin" ? "管理员" : me.role}` : "";
   $("#logout").textContent = me ? "退出" : "登录";
+  void refreshPendingBell();
 }
 export const isAdmin = () => me && me.role === "admin";

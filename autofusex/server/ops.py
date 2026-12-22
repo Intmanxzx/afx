@@ -190,7 +190,7 @@ def heartbeat(store: Store, principal: Principal, body: dict) -> dict:
         workload_states = body.get('workload_states')
         if workload_states is not None:
             if not isinstance(workload_states, dict) or any(
-                    name not in {'fuzz', 'retest'} or not isinstance(value, dict)
+                    name not in {'fuzz', 'execution', 'retest'} or not isinstance(value, dict)
                     or value.get('state') not in {'running', 'stopped', 'stopping', 'error'}
                     for name, value in workload_states.items()):
                 raise IssueError('invalid', 'invalid workload states')
@@ -281,13 +281,137 @@ def request_update(store: Store, principal: Principal, body: dict):
     return idempotent(store, principal, "client-update", body.pop("request_key", None), body, action)
 
 
+COMPONENT_LABELS = {'af': 'AF', 'torch_npu': 'Torch_npu', 'triton': 'Triton', 'cann_toolkit': 'CANN-Toolkit', 'cann_ops': 'CANN-OPS'}
+
+
+def request_component_update(store: Store, principal: Principal, client_id: int, body: dict):
+    """Record a requested package target (latest/date/pr) for one component on one client."""
+    principal.require_admin()
+    component = body.get('component')
+    mode = body.get('mode', 'date')
+    if component not in COMPONENT_LABELS:
+        raise IssueError('invalid', 'invalid component')
+    if mode not in ('latest', 'date', 'pr'):
+        raise IssueError('invalid', 'mode must be latest, date or pr')
+    date, pr = body.get('date'), body.get('pr')
+    if mode == 'pr' and component != 'af':
+        raise IssueError('invalid', 'PR update is only supported for AF')
+    if mode == 'date':
+        if not isinstance(date, str) or len(date) != 8 or not date.isdigit():
+            raise IssueError('invalid', 'date must be YYYYMMDD')
+        try:
+            import datetime
+            datetime.datetime.strptime(date, '%Y%m%d')
+        except ValueError:
+            raise IssueError('invalid', 'invalid calendar date') from None
+        pr = None
+    elif mode == 'pr':
+        if not isinstance(pr, str) or not (1 <= len(pr.strip()) <= 128):
+            raise IssueError('invalid', 'pr is required')
+        pr, date = pr.strip(), None
+    else:
+        date = pr = None
+    target = {'request_id': str(uuid.uuid4()), 'component': component, 'mode': mode,
+              'date': date, 'pr': pr, 'status': 'pending', 'phase': 'pending', 'progress': None,
+              'message': None, 'log_tail': None, 'requested_by': principal.user_id,
+              'requested_at': now_ms(), 'started_at': None, 'updated_at': now_ms(), 'finished_at': None}
+    with store.write() as conn:
+        row = read_db.fetch_one(conn, 'ops.component_update.1',
+            'SELECT component_targets FROM clients WHERE client_id=? AND deleted_at IS NULL', (client_id,))
+        if row is None:
+            raise IssueError('not_found', 'client not found', 404)
+        try:
+            targets = json.loads(row['component_targets'] or '{}')
+        except (TypeError, ValueError):
+            targets = {}
+        if not isinstance(targets, dict):
+            targets = {}
+        targets[component] = target
+        conn.execute('UPDATE clients SET component_targets=? WHERE client_id=?',
+                     (json.dumps(targets, ensure_ascii=False), client_id))
+        label = date if mode == 'date' else (f'PR {pr}' if mode == 'pr' else 'latest')
+        conn.execute("INSERT INTO audit_log(at, actor, action, detail) VALUES(?,?,?,?)",
+                     (now_ms(), principal.user_id, 'client.component_update_requested',
+                      f'client {client_id} {component} -> {label}'))
+    return {'client_id': client_id, 'component_targets': targets}
+
+
+
+def list_component_updates(store: Store, principal: Principal, *, machine_id: str):
+    principal.require_write()
+    if not isinstance(machine_id, str) or not 1 <= len(machine_id) <= 128:
+        raise IssueError('invalid', 'machine_id is required')
+    row = read_db.fetch_one(store.reader(), 'ops.component_update.list',
+        'SELECT component_targets FROM clients WHERE machine_id=? AND deleted_at IS NULL ORDER BY client_id DESC LIMIT 1',
+        (machine_id,))
+    if row is None:
+        return {'component_targets': {}}
+    try:
+        targets = json.loads(row['component_targets'] or '{}')
+    except (TypeError, ValueError):
+        targets = {}
+    return {'component_targets': targets if isinstance(targets, dict) else {}}
+
+
+def update_component_update_status(store: Store, principal: Principal, request_id: str, body: dict):
+    principal.require_write()
+    machine_id = body.get('machine_id')
+    status = body.get('status')
+    if not isinstance(machine_id, str) or not 1 <= len(machine_id) <= 128:
+        raise IssueError('invalid', 'machine_id is required')
+    if status not in {'claimed', 'running', 'verifying', 'success', 'failed', 'cancelled'}:
+        raise IssueError('invalid', 'invalid component update status')
+    now = now_ms()
+    with store.write() as conn:
+        row = read_db.fetch_one(conn, 'ops.component_update.status.1',
+            'SELECT client_id, component_targets FROM clients WHERE machine_id=? AND deleted_at IS NULL ORDER BY client_id DESC LIMIT 1',
+            (machine_id,))
+        if row is None:
+            raise IssueError('not_found', 'client not found', 404)
+        try:
+            targets = json.loads(row['component_targets'] or '{}')
+        except (TypeError, ValueError):
+            targets = {}
+        if not isinstance(targets, dict):
+            targets = {}
+        component = next((name for name, target in targets.items()
+                          if isinstance(target, dict) and target.get('request_id') == request_id), None)
+        if component is None:
+            raise IssueError('conflict', 'component update request is no longer current', 409)
+        target = dict(targets[component])
+        target['status'] = status
+        target['updated_at'] = now
+        if body.get('phase') is not None:
+            target['phase'] = str(body['phase'])[:64]
+        elif status != 'claimed':
+            target['phase'] = status
+        if body.get('message') is not None:
+            target['message'] = str(body['message'])[:2000]
+        if body.get('log_tail') is not None:
+            target['log_tail'] = str(body['log_tail'])[-4000:]
+        if body.get('progress') is not None:
+            target['progress'] = int(body['progress'])
+        if status in {'claimed', 'running', 'verifying'} and not target.get('started_at'):
+            target['started_at'] = now
+        if status in {'success', 'failed', 'cancelled'}:
+            target['finished_at'] = now
+        targets[component] = target
+        conn.execute('UPDATE clients SET component_targets=? WHERE client_id=?',
+                     (json.dumps(targets, ensure_ascii=False), row['client_id']))
+        if status in {'success', 'failed', 'cancelled'}:
+            label = target.get('date') if target.get('mode') == 'date' else (f"PR {target.get('pr')}" if target.get('mode') == 'pr' else 'latest')
+            conn.execute("INSERT INTO audit_log(at, actor, action, detail) VALUES(?,?,?,?)",
+                         (now, principal.user_id, 'client.component_update_' + status,
+                          f"client {row['client_id']} {component} -> {label}"))
+    return {'client_id': row['client_id'], 'component': component, 'component_target': target}
+
 def request_daemon_state(store: Store, principal: Principal, body: dict):
     """Queue an idempotent daemon lifecycle command for an owned client or any client as admin."""
     client_id, state = body.get("client_id"), body.get("state")
     if not isinstance(client_id, int) or isinstance(client_id, bool) or state not in {"running", "stopped", "restart"}:
         raise IssueError("invalid", "client_id and state are required")
     workload = body.get('workload')
-    if workload is not None and (workload not in {'fuzz', 'retest'} or state == 'restart'):
+    if workload is not None and (workload not in {'fuzz', 'execution', 'retest'} or state == 'restart'):
         raise IssueError('invalid', 'invalid workload control')
     def action(conn):
         row = read_db.fetch_one(conn, 'ops.action.1', "SELECT user_id, workload_states, workload_controls, target_afx_version FROM clients WHERE client_id=? AND deleted_at IS NULL", (client_id,))
@@ -368,7 +492,7 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
         uploaded[row["client_id"]] = row["uploads"]
     clients = []
     for row in read_db.fetch_all(conn, 'ops.summary.3', "SELECT client_id, user_id, machine_id, client_home, display_name, hostname, npu_arch, afx_version, backend_versions, "
-            "workload_controls, workload_states, target_afx_version, update_status, target_daemon_state, daemon_request_id, daemon_state, daemon_state_at, last_heartbeat_at, last_seen_at, busy, pending_uploads, runtime, runtime_at, devices, "
+            "workload_controls, workload_states, target_afx_version, update_status, target_daemon_state, daemon_request_id, daemon_state, daemon_state_at, last_heartbeat_at, last_seen_at, busy, pending_uploads, runtime, runtime_at, devices, component_targets, "
             "execution_environment_key, legacy_environment_key "
             "FROM clients WHERE deleted_at IS NULL "
             # Keep dashboard rows in registration order as heartbeats and status change.
@@ -377,6 +501,12 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
         for key in ('workload_controls', 'workload_states'):
             item[key] = json.loads(item[key] or '{}')
         item["update_status"] = json.loads(item["update_status"]) if item["update_status"] else {"state":"idle"}
+        if isinstance(item.get("component_targets"), str):
+            try:
+                item["component_targets"] = json.loads(item["component_targets"])
+            except ValueError:
+                item["component_targets"] = {}
+        item["component_targets"] = item.get("component_targets") or {}
         item["backend_versions"] = json.loads(item["backend_versions"]) if item["backend_versions"] else {}
         mine = see_all or (viewer is not None and item["user_id"] == viewer)
         raw_runtime = json.loads(item["runtime"]) if item["runtime"] else []

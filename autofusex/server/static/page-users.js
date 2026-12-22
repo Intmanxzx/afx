@@ -1,7 +1,7 @@
 "use strict";
 import { el, api, time, errorBox, store } from "./core.js";
 import { PAGES, go } from "./router.js";
-import { isAdmin, showChangePassword } from "./auth.js";
+import { isAdmin, showChangePassword, refreshPendingBell } from "./auth.js";
 
 function copy(text) {
   return el("button", { onclick: async e => {
@@ -64,7 +64,7 @@ PAGES.application = async (root, params) => {
 PAGES.users = async (root, params) => {
   if (!isAdmin()) { root.append(el("p", {}, "仅管理员可管理用户。")); return; }
   const data = await api("/api/admin/users");
-  const tab = params.get("tab") || "requests";
+  const tab = params.get("tab") || "users";
   root.append(el("h1", {}, "用户管理"), el("div", { class: "toolbar" },
     el("button", { onclick: () => go("users", { tab: "requests", q: null }) }, "待审核（" + data.requests.length + "）"),
     el("button", { onclick: () => go("users", { tab: "users", q: null }) }, "已有用户"),
@@ -87,7 +87,7 @@ PAGES.users = async (root, params) => {
     for (const req of data.requests) {
       const role = roles("developer");
       const review = async action => {
-        await api("/api/admin/users/review", { method: "POST", body: { id: req.id, action, role: role.value } }); await reload();
+        await api("/api/admin/users/review", { method: "POST", body: { id: req.id, action, role: role.value } }); await reload(); await refreshPendingBell();
       };
       root.append(el("div", { class: "panel" }, el("h2", {}, req.user_id),
         el("p", {}, time(req.created_at)), role,

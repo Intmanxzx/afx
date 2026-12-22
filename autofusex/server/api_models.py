@@ -170,10 +170,13 @@ class ClientUpdate(RequestKey):
 
 class FullRegression(RequestKey):
     client_ids: list[int] = Field(min_length=1, max_length=200)
+    update_packages: bool = False
+    issue_ids: Optional[list[str]] = Field(default=None, max_length=10000)
 
 
 class TestdevRunRetest(RequestKey):
     run_ids: list[int] = Field(min_length=1, max_length=200)
+    case_ids: Optional[list[int]] = Field(default=None, min_length=1, max_length=500)
     environments: list[str] = Field(min_length=1, max_length=50)
     label: Optional[str] = Field(default=None, max_length=80)
 
@@ -181,7 +184,23 @@ class TestdevRunRetest(RequestKey):
 class ClientControl(RequestKey):
     client_id: int
     state: Literal['running', 'stopped', 'restart']
-    workload: Optional[Literal['fuzz', 'retest']] = None
+    workload: Optional[Literal['fuzz', 'execution', 'retest']] = None
+
+
+class ComponentUpdate(RequestKey):
+    component: Literal['af', 'torch_npu', 'triton', 'cann_toolkit', 'cann_ops']
+    mode: Literal['latest', 'date', 'pr'] = 'date'
+    date: Optional[str] = Field(default=None, pattern=r'^[0-9]{8}$')
+    pr: Optional[str] = Field(default=None, min_length=1, max_length=128)
+
+
+class ComponentUpdateStatus(Payload):
+    machine_id: str = Field(min_length=1, max_length=128)
+    status: Literal['claimed', 'running', 'verifying', 'success', 'failed', 'cancelled']
+    phase: Optional[str] = Field(default=None, max_length=64)
+    message: Optional[str] = Field(default=None, max_length=2000)
+    log_tail: Optional[str] = Field(default=None, max_length=4000)
+    progress: Optional[int] = Field(default=None, ge=0, le=100)
 
 
 class Drafts(RequestKey):
@@ -329,6 +348,16 @@ class PasswordChangePublic(Payload):
     new_password: str = Field(min_length=8, max_length=128)
 
 
+class FeedbackSubmit(Payload):
+    kind: Literal['suggestion', 'issue'] = 'suggestion'
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class FeedbackStatus(Payload):
+    status: Literal['open', 'resolved']
+    note: Optional[str] = Field(default=None, max_length=2000)
+
+
 class Success(BaseModel):
     schema_version: Literal[1] = 1
     ok: Literal[True] = True
@@ -395,6 +424,8 @@ class TestdevRun(Payload):
     all_cases: bool = False
     framework: Optional[str] = Field(default=None, max_length=32)
     q: Optional[str] = Field(default=None, max_length=256)
+    directory: Optional[str] = Field(default=None, max_length=256)
+    repo_consistent: Optional[str] = Field(default=None, max_length=32)
     environments: Optional[list[str]] = None
     run_kind: Literal["batch", "retest"] = "batch"
 
@@ -417,6 +448,28 @@ class TestdevClaim(Payload):
     machine_id: str = Field(min_length=1, max_length=128)
     limit: int = Field(default=10, ge=1, le=50)
     versions: Optional[dict[str, Optional[str]]] = None
+    run_kinds: Optional[list[Literal['batch', 'retest', 'mainline']]] = None
+
+
+class MainlineCreate(Payload):
+    machine_id: str = Field(min_length=1, max_length=128)
+    label: Optional[str] = Field(default=None, max_length=80)
+    update_packages: bool = True
+    issue_ids: Optional[list[str]] = Field(default=None, max_length=10000)
+
+
+class MainlineMachine(Payload):
+    machine_id: str = Field(min_length=1, max_length=128)
+
+
+class MainlineProgress(MainlineMachine):
+    phase: Optional[str] = Field(default=None, max_length=64)
+    message: Optional[str] = Field(default=None, max_length=2000)
+    log_tail: Optional[str] = Field(default=None, max_length=4000)
+
+
+class MainlineFail(MainlineMachine):
+    error: str = Field(min_length=1, max_length=2000)
 
 
 
