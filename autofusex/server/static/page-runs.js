@@ -1,6 +1,6 @@
 "use strict";
 // 执行记录：按 baize-workbench.html 重构批跑记录 / 用例执行记录，默认仅看当前用户。
-import { el, api, time, fmt, errorBox, rkey, archLabel } from "./core.js";
+import { el, api, time, fmt, errorBox, rkey, archLabel, clientUnavailableReason } from "./core.js";
 import { PAGES, go, render } from "./router.js";
 import { openDrawer, closeDrawer } from "./ui.js";
 
@@ -123,19 +123,21 @@ PAGES.runs = async (root, params) => {
       const arch = requiredArch || selected[0]?.client.npu_arch || "";
       for (const item of checks) {
         const mismatch = !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch;
-        item.input.disabled = mismatch || (!item.input.checked && !!selected[0] && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch);
+        item.input.disabled = Boolean(item.blocked || mismatch || (!item.input.checked && !!selected[0] && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch));
       }
     };
     api("/api/clients").then(clients => {
       const envBox = el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-        el("thead", {}, el("tr", {}, ["选择", "环境名称", "芯片", "AFX版本"].map(t => el("th", {}, t)))),
+        el("thead", {}, el("tr", {}, ["选择", "环境名称", "芯片", "AFX版本", "状态"].map(t => el("th", {}, t)))),
         el("tbody", {}, clients.map(c => {
-          const input = el("input", { type: "checkbox", value: c.machine_id, "aria-label": "选择环境 " + (c.display_name || c.machine_id) });
-          checks.push({ client: c, input });
+          const reason = clientUnavailableReason(c);
+          const input = el("input", { type: "checkbox", value: c.machine_id, disabled: reason ? "" : null, "aria-label": "选择环境 " + (c.display_name || c.machine_id) });
+          checks.push({ client: c, input, blocked: Boolean(reason) });
           input.addEventListener("change", updateAvailability);
           return el("tr", {}, el("td", {}, input),
             el("td", {}, el("strong", {}, c.display_name || c.hostname || c.machine_id), el("div", { class: "muted small mono" }, c.machine_id)),
-            el("td", {}, archLabel(c.npu_arch)), el("td", {}, c.afx_version || "—"));
+            el("td", {}, archLabel(c.npu_arch)), el("td", {}, c.afx_version || "—"),
+            el("td", {}, reason ? el("span", { class: "chip gray" }, reason) : el("span", { class: "chip ok" }, "可执行")));
         }))));
       updateAvailability();
       body.replaceChildren(
@@ -148,6 +150,8 @@ PAGES.runs = async (root, params) => {
       error.hidden = true; error.textContent = "";
       const selected = checks.filter(x => x.input.checked);
       if (!selected.length) { error.textContent = "请至少选择一个执行环境"; error.hidden = false; return; }
+      const unavailable = selected.find(x => x.blocked);
+      if (unavailable) { error.textContent = clientUnavailableReason(unavailable.client); error.hidden = false; return; }
       if (new Set(selected.map(x => x.client.npu_arch || "").filter(Boolean)).size > 1) {
         error.textContent = "不能同时选择不同芯片版本的环境"; error.hidden = false; return;
       }
@@ -208,21 +212,23 @@ PAGES.runs = async (root, params) => {
       const arch = requiredArch || selected[0]?.client.npu_arch || "";
       for (const item of checks) {
         const mismatch = !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch;
-        item.input.disabled = mismatch || (!item.input.checked && !!selected[0] && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch);
+        item.input.disabled = Boolean(item.blocked || mismatch || (!item.input.checked && !!selected[0] && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch));
       }
     };
     api("/api/clients").then(clients => {
       const envBox = el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-        el("thead", {}, el("tr", {}, ["选择", "环境名称", "芯片", "AFX版本"].map(t => el("th", {}, t)))),
+        el("thead", {}, el("tr", {}, ["选择", "环境名称", "芯片", "AFX版本", "状态"].map(t => el("th", {}, t)))),
         el("tbody", {}, clients.map(c => {
-          const input = el("input", { type: "checkbox", value: c.machine_id, "aria-label": "选择环境 " + (c.display_name || c.machine_id) });
-          checks.push({ client: c, input });
+          const reason = clientUnavailableReason(c);
+          const input = el("input", { type: "checkbox", value: c.machine_id, disabled: reason ? "" : null, "aria-label": "选择环境 " + (c.display_name || c.machine_id) });
+          checks.push({ client: c, input, blocked: Boolean(reason) });
           input.addEventListener("change", updateAvailability);
           return el("tr", {},
             el("td", {}, input),
             el("td", {}, el("strong", {}, c.display_name || c.hostname || c.machine_id), el("div", { class: "muted small mono" }, c.machine_id)),
             el("td", {}, archLabel(c.npu_arch)),
-            el("td", {}, c.afx_version || "—"));
+            el("td", {}, c.afx_version || "—"),
+            el("td", {}, reason ? el("span", { class: "chip gray" }, reason) : el("span", { class: "chip ok" }, "可执行")));
         }))));
       updateAvailability();
       body.replaceChildren(
@@ -235,6 +241,8 @@ PAGES.runs = async (root, params) => {
       error.hidden = true; error.textContent = "";
       const selected = checks.filter(x => x.input.checked);
       if (!selected.length) { error.textContent = "请至少选择一个执行环境"; error.hidden = false; return; }
+      const unavailable = selected.find(x => x.blocked);
+      if (unavailable) { error.textContent = clientUnavailableReason(unavailable.client); error.hidden = false; return; }
       if (new Set(selected.map(x => x.client.npu_arch || "").filter(Boolean)).size > 1) {
         error.textContent = "不能同时选择不同芯片版本的环境"; error.hidden = false; return;
       }

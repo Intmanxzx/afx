@@ -1,7 +1,7 @@
 "use strict";
 // 用例执行：参考 baize-workbench.html 的用例执行台，支持 Baize 用例同步、按 import 识别框架、
 // 未知框架人工选择、编辑/重置/导入、操作记录以及按框架创建执行任务。
-import { el, api, time, fmt, errorBox } from "./core.js";
+import { el, api, time, fmt, errorBox, clientUnavailableReason } from "./core.js";
 import { PAGES, go } from "./router.js";
 import { isAdmin } from "./auth.js";
 import { openDrawer, closeDrawer } from "./ui.js";
@@ -404,23 +404,31 @@ PAGES.testdev = async (root, params) => {
         const selected = inputs.filter(item => item.input.checked);
         const arch = selected[0]?.arch;
         for (const item of inputs) {
-          item.input.disabled = !item.input.checked && !!arch && !!item.arch && item.arch !== arch;
+          const mismatch = !item.input.checked && !!arch && !!item.arch && item.arch !== arch;
+          item.input.disabled = Boolean(item.blocked || mismatch);
         }
       };
       for (const c of clients) {
-        const input = el("input", { type: "checkbox", name: "td-run-env", value: c.machine_id });
+        const reason = clientUnavailableReason(c);
+        const input = el("input", { type: "checkbox", name: "td-run-env", value: c.machine_id, disabled: reason ? "" : null });
         const arch = c.npu_arch || "";
-        inputs.push({ input, arch });
+        inputs.push({ input, arch, blocked: Boolean(reason) });
         input.addEventListener("change", updateAvailability);
-        box.append(el("label", { class: "td-env-option" },
+        box.append(el("label", { class: "td-env-option" + (reason ? " unavailable" : "") },
           input,
           " ", el("strong", {}, c.display_name || c.hostname || c.machine_id),
-          el("small", { class: "muted" }, ` ${c.machine_id} · ${c.npu_arch || "—"} · AFX ${c.afx_version || "—"}`)));
+          el("small", { class: "muted" }, ` ${c.machine_id} · ${c.npu_arch || "—"} · AFX ${c.afx_version || "—"}`),
+          reason ? el("span", { class: "chip gray", style: { marginLeft: "6px" } }, reason) : null));
+      }
+      if (!clients.some(c => !clientUnavailableReason(c))) {
+        box.append(el("p", { class: "muted small" }, "当前没有可执行用例的环境；请确认客户端在线、已升级并启动用例执行。"));
       }
       return box;
     }
     function selectedEnvironments(dlg) {
       const selected = [...dlg.querySelectorAll('input[name="td-run-env"]:checked')];
+      const unavailable = selected.map(el => clients.find(c => c.machine_id === el.value)).filter(c => c && clientUnavailableReason(c));
+      if (unavailable.length) throw new Error(clientUnavailableReason(unavailable[0]));
       const values = selected.map(el => el.value);
       if (!values.length) throw new Error("请至少选择一个执行环境");
       const arches = new Set(selected.map(el => {

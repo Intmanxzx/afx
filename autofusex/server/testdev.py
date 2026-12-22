@@ -200,14 +200,17 @@ def sync(store, principal, *, repo=DEFAULT_REPO, ref=DEFAULT_REF, suite=DEFAULT_
                      commit, stamp, item["path"]),
                 )
             else:
+                framework, evidence = classify_source("", item["path"])
                 conn.execute(
                     "INSERT INTO testdev_cases(path,suite,iter_name,feature_name,case_name,source_commit,"
                     "content_sha256,framework,evidence,classified_by,updated_at,content_id,base_content_id,revision,source_type) "
-                    "VALUES(?,?,?,?,?,?,'','UNKNOWN','{}','pending',?,NULL,NULL,1,'testdev') "
+                    "VALUES(?,?,?,?,?,?,'',?,?,'auto',?,NULL,NULL,1,'testdev') "
                     "ON CONFLICT(path) DO UPDATE SET suite=excluded.suite, iter_name=excluded.iter_name, "
                     "feature_name=excluded.feature_name, case_name=excluded.case_name, source_commit=excluded.source_commit, "
-                    "framework='UNKNOWN', evidence='{}', classified_by='pending', updated_at=excluded.updated_at",
-                    (item["path"], item["suite"], item["iter_name"], item["feature_name"], item["case_name"], commit, stamp),
+                    "framework=excluded.framework, evidence=excluded.evidence, classified_by='auto', "
+                    "content_id=NULL, base_content_id=NULL, content_sha256='', updated_at=excluded.updated_at",
+                    (item["path"], item["suite"], item["iter_name"], item["feature_name"], item["case_name"], commit,
+                     framework, json.dumps(evidence, ensure_ascii=False), stamp),
                 )
     start_background(store)
     return {"commit": commit, "suite": suite, "total": total, "synced": len(paths), "limit": limit}
@@ -236,7 +239,7 @@ def _batch_sources(repo, rows):
     return values
 
 
-def classify_pending(store, *, limit=None, batch_size=100, workers=32):
+def classify_pending(store, *, limit=None, batch_size=200, workers=32):
     """Classify pending test-dev cases synchronously in parallel batches."""
     repo = _repo_dir(store)
     processed = 0
@@ -249,18 +252,34 @@ def classify_pending(store, *, limit=None, batch_size=100, workers=32):
         if not rows:
             break
 
-        try:
-            sources = _batch_sources(repo, rows)
-        except Exception:
-            def read(row):
-                try:
-                    return _git(["show", f"{row['source_commit']}:{row['path']}"], cwd=repo)
-                except Exception:
-                    return None
-            with ThreadPoolExecutor(max_workers=min(workers, len(rows))) as pool:
-                sources = list(pool.map(read, rows))
+        fast = {row["case_id"] for row in rows
+                if CASE_PATH.match(row["path"] or "") and (row["path"] or "").startswith(CASE_SUITE_PREFIX)}
+        slow_rows = [row for row in rows if row["case_id"] not in fast]
+        sources = {}
+        if slow_rows:
+            try:
+                loaded = _batch_sources(repo, slow_rows)
+            except Exception:
+                def read(row):
+                    try:
+                        return _git(["show", f"{row['source_commit']}:{row['path']}"], cwd=repo)
+                    except Exception:
+                        return None
+                with ThreadPoolExecutor(max_workers=min(workers, len(slow_rows))) as pool:
+                    loaded = list(pool.map(read, slow_rows))
+            sources = {row["case_id"]: source for row, source in zip(slow_rows, loaded)}
         with store.write() as wc:
-            for row, source in zip(rows, sources):
+            for row in rows:
+                if row["case_id"] in fast:
+                    framework, evidence = classify_source("", row["path"])
+                    wc.execute(
+                        "UPDATE testdev_cases SET framework=?, evidence=?, classified_by='auto', updated_at=? "
+                        "WHERE case_id=? AND classified_by='pending'",
+                        (framework, json.dumps(evidence, ensure_ascii=False), now_ms(), row["case_id"]),
+                    )
+                    processed += 1
+                    continue
+                source = sources.get(row["case_id"])
                 if source is None:
                     framework, evidence = "UNKNOWN", {"reason": "source read failed"}
                     content_id = None
@@ -337,6 +356,20 @@ def _ensure_classified(store, rows):
         classify_pending(store, limit=len(pending))
 
 
+def _load_baseline_source(conn, store, row):
+    if row["content_id"] is not None or row["source_type"] != "testdev" or not row["source_commit"] or not row["path"]:
+        return row
+    source = _git(["show", f"{row['source_commit']}:{row['path']}"], cwd=_repo_dir(store))
+    encoded = source.encode("utf-8")
+    content_id = put_content(conn, encoded)
+    digest = hashlib.sha256(encoded).hexdigest()
+    conn.execute(
+        "UPDATE testdev_cases SET content_id=?, base_content_id=?, content_sha256=COALESCE(NULLIF(content_sha256,''), ?), updated_at=? WHERE case_id=?",
+        (content_id, content_id, digest, now_ms(), row["case_id"]),
+    )
+    return conn.execute("SELECT * FROM testdev_cases WHERE case_id=?", (row["case_id"],)).fetchone()
+
+
 def _row(row):
     item = dict(row)
     if "evidence" in item and isinstance(item["evidence"], str):
@@ -346,8 +379,10 @@ def _row(row):
             pass
     if item.get("source_type") == "imported":
         item["baseline_status"] = "imported"
-    elif item.get("classified_by") == "pending" or item.get("content_id") is None:
+    elif item.get("classified_by") == "pending":
         item["baseline_status"] = "pending"
+    elif item.get("content_id") is None:
+        item["baseline_status"] = "same"
     elif item.get("base_content_id") is not None and item.get("content_id") == item.get("base_content_id"):
         item["baseline_status"] = "same"
     else:
@@ -447,6 +482,12 @@ def get_case(store, case_id):
     if row["classified_by"] == "pending":
         _ensure_classified(store, [row])
         row = store.reader().execute("SELECT * FROM testdev_cases WHERE case_id=?", (case_id,)).fetchone()
+    if row["content_id"] is None and row["source_type"] == "testdev":
+        try:
+            with store.write() as conn:
+                row = _load_baseline_source(conn, store, row)
+        except Exception:
+            pass
     item = _row(row)
     item["source"] = _source(store.reader(), row)
     return item
@@ -463,6 +504,7 @@ def edit_case(store, principal, case_id, source):
         if row["classified_by"] == "pending":
             _ensure_classified(store, [row])
             row = conn.execute("SELECT * FROM testdev_cases WHERE case_id=?", (case_id,)).fetchone()
+        row = _load_baseline_source(conn, store, row)
         before = _source(conn, row)
         framework, evidence = classify_source(source, row["path"])
         content_id = put_content(conn, source.encode("utf-8"))
@@ -485,7 +527,7 @@ def reset_cases(store, principal, *, case_ids=None, all_cases=False):
             # manually classified; re-writing 100k unchanged rows blocks the writer
             # and builds an unbounded response.
             skipped = c.execute(
-                "SELECT COUNT(*) FROM testdev_cases WHERE source_type<>'testdev' OR base_content_id IS NULL"
+                "SELECT COUNT(*) FROM testdev_cases WHERE source_type<>'testdev'"
             ).fetchone()[0]
             rows = c.execute(
                 "SELECT * FROM testdev_cases WHERE source_type='testdev' AND base_content_id IS NOT NULL "
@@ -505,7 +547,7 @@ def reset_cases(store, principal, *, case_ids=None, all_cases=False):
             skipped, items = 0, []
         applied = 0
         for row in rows:
-            if row["source_type"] != "testdev" or row["base_content_id"] is None:
+            if row["source_type"] != "testdev":
                 skipped += 1
                 if not all_cases:
                     items.append({"case_id": row["case_id"], "status": "skipped"})
@@ -515,7 +557,13 @@ def reset_cases(store, principal, *, case_ids=None, all_cases=False):
             if base_id is None and row["source_commit"] and row["path"]:
                 source_text = _git(["show", f"{row['source_commit']}:{row['path']}"], cwd=_repo_dir(store))
                 base_id = put_content(c, source_text.encode("utf-8"))
-            base = get_content(c, base_id) if base_id is not None else None
+                c.execute("UPDATE testdev_cases SET base_content_id=? WHERE case_id=?", (base_id, row["case_id"]))
+            if base_id is None:
+                skipped += 1
+                if not all_cases:
+                    items.append({"case_id": row["case_id"], "status": "skipped"})
+                continue
+            base = get_content(c, base_id)
             source = base.decode("utf-8", "replace") if base is not None else before
             framework, evidence = classify_source(source, row["path"])
             digest = hashlib.sha256(source.encode("utf-8")).hexdigest()
@@ -588,6 +636,36 @@ def set_framework(store, principal, case_id, framework):
     return _row(row)
 
 
+def _environment_unavailable(conn, machine_id):
+    row = conn.execute(
+        "SELECT display_name,last_heartbeat_at,target_afx_version,update_status,workload_states "
+        "FROM clients WHERE machine_id=? AND deleted_at IS NULL ORDER BY client_id DESC LIMIT 1",
+        (machine_id,),
+    ).fetchone()
+    if row is None:
+        return "环境不存在"
+    name = row["display_name"] or machine_id
+    if not row["last_heartbeat_at"] or now_ms() - row["last_heartbeat_at"] > 5 * 60_000:
+        return f"执行环境不可用：{name}（离线）"
+    if row["target_afx_version"]:
+        return f"执行环境不可用：{name}（客户端需要升级或正在升级）"
+    try:
+        update = json.loads(row["update_status"] or "{}")
+    except (TypeError, ValueError):
+        update = {}
+    if update.get("state") in {"queued", "running", "activating"} or update.get("phase") in {"stopping", "upgrading"}:
+        return f"执行环境不可用：{name}（客户端正在升级）"
+    try:
+        states = json.loads(row["workload_states"] or "{}")
+    except (TypeError, ValueError):
+        states = {}
+    if not isinstance(states, dict) or "execution" not in states:
+        return f"执行环境不可用：{name}（客户端需要升级后才能执行用例）"
+    if (states.get("execution") or {}).get("state") != "running":
+        return f"执行环境不可用：{name}（请先启动用例执行）"
+    return None
+
+
 def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
                all_cases=False, framework=None, q=None, directory=None, repo_consistent=None, environments=None,
                run_kind="batch", source_run_ids=None):
@@ -599,6 +677,10 @@ def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
     environments = list(dict.fromkeys(environments))[:50]
     overrides = {str(k): v for k, v in (frameworks or {}).items()}
     with store.write() as conn:
+        for machine_id in environments:
+            reason = _environment_unavailable(conn, machine_id)
+            if reason:
+                raise IssueError("environment_unavailable", reason, 409)
         rows = []
         unknown = []
         skipped_unknown = 0

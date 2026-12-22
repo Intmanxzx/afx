@@ -1,6 +1,6 @@
 "use strict";
 // 问题发现: execution records grouped by case (expanded/pivot views) + manual retests.
-import { el, store, BACKEND_LABEL, VIEW_KEY, COLS_KEY, api, qs, rkey, errorBox, label, archLabel, time, ns } from "./core.js";
+import { el, store, BACKEND_LABEL, VIEW_KEY, COLS_KEY, api, qs, rkey, errorBox, label, archLabel, time, ns, clientUnavailableReason } from "./core.js";
 import { resultFilterParams, RESULT_ITEMS } from "./result-filter.js";
 import { select, stackBar, statusChip, pagination, paginatedList, operatorSummary, caseLabel } from "./widgets.js";
 import { PAGES, go, render, caseDrawer, openCase } from "./router.js";
@@ -219,6 +219,8 @@ export async function retestDrawer(keys, groups, options = {}) {
     if (submitted || !usersReady) return;
     const selectedEnvs = envChecks.filter(x => x.input.checked).map(x => x.client);
     if (!selectedEnvs.length) { out.replaceChildren(errorBox("至少选择一个复跑环境")); return; }
+    const blocked = selectedEnvs.find(client => clientUnavailableReason(client));
+    if (blocked) { out.replaceChildren(errorBox(clientUnavailableReason(blocked))); return; }
     if (new Set(selectedEnvs.map(c => c.npu_arch || "").filter(Boolean)).size > 1) {
       out.replaceChildren(errorBox("不能同时选择不同芯片版本的环境")); return;
     }
@@ -309,7 +311,8 @@ export async function retestDrawer(keys, groups, options = {}) {
       const selected = envChecks.filter(x => x.input.checked);
       const arch = selected[0]?.client.npu_arch || "";
       for (const item of envChecks) {
-        item.input.disabled = !item.input.checked && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch;
+        const mismatch = !item.input.checked && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch;
+        item.input.disabled = Boolean(item.blocked || mismatch);
       }
     };
     const rows = clients.map(c => {
@@ -319,8 +322,9 @@ export async function retestDrawer(keys, groups, options = {}) {
       const torchNpuVersion = versions["torch-npu"] || versions.torch_npu || "未上报";
       const defaultChecked = options.clientIds ? options.clientIds.includes(c.client_id)
         : options.userIds ? options.userIds.includes(c.user_id) : c.user_id === me?.user_id;
-      const input = el("input", { type: "checkbox", value: String(c.client_id), checked: defaultChecked, "aria-label": "选择环境 " + (c.display_name || c.machine_id || c.client_id) });
-      envChecks.push({ client: c, input });
+      const reason = clientUnavailableReason(c);
+      const input = el("input", { type: "checkbox", value: String(c.client_id), checked: reason ? null : defaultChecked, disabled: reason ? "" : null, "aria-label": "选择环境 " + (c.display_name || c.machine_id || c.client_id) });
+      envChecks.push({ client: c, input, blocked: Boolean(reason) });
       input.addEventListener("change", updateEnvAvailability);
       return el("tr", {},
         el("td", {}, input),
@@ -330,7 +334,7 @@ export async function retestDrawer(keys, groups, options = {}) {
         el("td", { class: "small" }, tfVersion),
         el("td", { class: "small" }, torchNpuVersion),
         el("td", {}, archLabel(c.npu_arch)),
-        el("td", {}, el("span", { class: "chip " + (c.online ? "ok" : "gray") }, c.online ? "在线" : "离线")));
+        el("td", {}, reason ? el("span", { class: "chip gray" }, reason) : el("span", { class: "chip ok" }, "在线")));
     });
     updateEnvAvailability();
     envPanel.replaceChildren(el("h3", {}, "复跑环境"),

@@ -3,7 +3,7 @@ import time
 
 from fastapi.testclient import TestClient
 
-from autofusex.server import auth, testdev
+from autofusex.server import auth, ops, testdev
 from autofusex.server.server import create_app
 from autofusex.server.store import Store
 
@@ -12,6 +12,11 @@ def _git(cwd, *args):
     subprocess.run(["git", "-C", str(cwd), *args], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+
+def register_runnable(store, machine_id="npu-1"):
+    principal = auth.Principal("alice", "admin", 1)
+    ops.heartbeat(store, principal, {"machine_id": machine_id,
+        "workload_states": {"execution": {"state": "running"}, "retest": {"state": "running"}}})
 
 
 def wait_classified(client, headers):
@@ -63,6 +68,7 @@ def test_sync_classify_manual_framework_and_dispatch(tmp_path):
     store = Store(tmp_path / "data")
     auth.add_user(store, "alice", "admin")
     headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
     with TestClient(create_app(store)) as client:
         response = client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
         wait_classified(client, headers)
@@ -110,6 +116,7 @@ def test_edit_history_reset_and_import(tmp_path):
     store = Store(tmp_path / "data")
     auth.add_user(store, "alice", "admin")
     headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
     with TestClient(create_app(store)) as client:
         client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
         wait_classified(client, headers)
@@ -149,6 +156,7 @@ def test_filter_unknown_framework(tmp_path):
     store = Store(tmp_path / "data")
     auth.add_user(store, "alice", "admin")
     headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
     with TestClient(create_app(store)) as client:
         client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
         wait_classified(client, headers)
@@ -168,6 +176,7 @@ def test_run_requires_environment(tmp_path):
     store = Store(tmp_path / "data")
     auth.add_user(store, "alice", "admin")
     headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
     with TestClient(create_app(store)) as client:
         client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
         wait_classified(client, headers)
@@ -188,6 +197,7 @@ def test_full_batch_run_skips_unknown(tmp_path):
     store = Store(tmp_path / "data")
     auth.add_user(store, "alice", "admin")
     headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
     with TestClient(create_app(store)) as client:
         client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
         wait_classified(client, headers)
@@ -209,6 +219,7 @@ def test_task_bundle_contains_case_and_libs(tmp_path):
     store = Store(tmp_path / "data")
     auth.add_user(store, "alice", "admin")
     headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
     with TestClient(create_app(store)) as client:
         client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
         wait_classified(client, headers)
@@ -226,6 +237,7 @@ def test_completed_testdev_failure_enters_issue_list(tmp_path):
     store = Store(tmp_path / "data")
     auth.add_user(store, "alice", "admin")
     headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
     with TestClient(create_app(store)) as client:
         client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
         wait_classified(client, headers)
