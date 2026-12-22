@@ -1,12 +1,146 @@
 "use strict";
 // 平台运维: client fleet, per-user throughput, hourly chart, platform settings and
 // per-user task configuration.
-import { el, svg, api, rkey, time, fmt, label, archLabel, BACKEND_LABEL } from "./core.js";
-import { PAGES, render, openCase, go } from "./router.js";
+import { el, svg, api, rkey, time, fmt, archLabel } from "./core.js";
+import { PAGES, render } from "./router.js";
 import { me, isAdmin } from "./auth.js";
 import { loadRegion } from "./async-region.js";
 
+const COMPONENT_KEY = { AF: "af", torch_npu: "torch_npu", Triton: "triton", "cann-toolkit": "cann_toolkit", "cann-ops": "cann_ops" };
+
+function componentTargetSummary(target) {
+  const value = target.mode === "pr" ? `PR ${target.pr}` : target.mode === "latest" ? "最新" : target.date || "";
+  const status = target.status || "pending";
+  const phase = target.phase && target.phase !== status ? ` · ${target.phase}` : "";
+  const labels = {
+    pending: `待更新 · ${value}`,
+    claimed: `更新中 · ${value}`,
+    running: `更新中${phase} · ${value}`,
+    verifying: `更新中 · ${value}`,
+    success: `已更新 · ${value}`,
+    failed: `更新失败${phase}`,
+    cancelled: `已取消 · ${value}`,
+  };
+  return { text: labels[status] || `待更新 · ${value}`, status };
+}
+
+function componentTargetDetail(target) {
+  const value = target.mode === "pr" ? `PR ${target.pr}` : target.mode === "latest" ? "最新" : target.date || "";
+  return [
+    target.component ? `组件：${target.component}` : "",
+    `目标版本：${value}`,
+    target.status ? `状态：${target.status}` : "",
+    target.phase ? `阶段：${target.phase}` : "",
+    target.progress != null ? `进度：${target.progress}%` : "",
+    target.requested_at ? `请求时间：${time(target.requested_at)}` : "",
+    target.started_at ? `开始时间：${time(target.started_at)}` : "",
+    target.updated_at ? `更新时间：${time(target.updated_at)}` : "",
+    target.finished_at ? `结束时间：${time(target.finished_at)}` : "",
+    target.message ? `信息：${target.message}` : "",
+    target.log_tail ? `日志：\n${target.log_tail}` : "",
+  ].filter(Boolean).join("\n");
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
+  } catch {}
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.append(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch {}
+  area.remove();
+  return ok;
+}
+
+function openComponentUpdateDetail(target) {
+  const detail = componentTargetDetail(target);
+  const dlg = el("dialog", { class: "testdev-dialog component-update-dialog" });
+  const pre = el("pre", { class: "component-update-detail" }, detail);
+  const status = el("span", { class: "small muted", role: "status" });
+  const copy = el("button", { class: "primary", type: "button", onclick: async () => {
+    copy.disabled = true;
+    try {
+      const ok = await copyText(target.status === "failed" && target.message ? target.message + (target.log_tail ? "\n" + target.log_tail : "") : detail);
+      status.textContent = ok ? "已复制" : "复制失败，请手动选择文本复制";
+    } finally { copy.disabled = false; }
+  } }, target.status === "failed" && target.message ? "复制失败原因" : "复制");
+  const cancel = el("button", { type: "button", onclick: () => dlg.close() }, "关闭");
+  dlg.append(el("h2", {}, "更新详情"), pre, el("div", { class: "toolbar component-update-actions" }, status, copy, cancel));
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  status.textContent = "";
+}
+
+function componentTargetChip(target) {
+  const { text, status } = componentTargetSummary(target);
+  const cls = status === "success" ? "ok" : status === "failed" ? "bad" : status === "cancelled" ? "gray" : status === "pending" ? "info" : "warn";
+  const detail = componentTargetDetail(target);
+  return el("span", { class: "chip component-update-chip " + cls, "data-tooltip": detail || text,
+    role: "button", tabindex: "0", style: { marginLeft: "4px", cursor: "pointer" },
+    onclick: () => openComponentUpdateDetail(target),
+    onkeydown: event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); openComponentUpdateDetail(target); } } }, text);
+}
+
+function openComponentUpdate(client, componentName) {
+  const dlg = el("dialog", { class: "testdev-dialog component-update-dialog" });
+  const today = new Date(), pad = value => String(value).padStart(2, "0");
+  const date = el("input", { type: "date", value: `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`, "aria-label": "更新包日期" });
+  const pr = el("input", { type: "text", placeholder: "输入 PR 号，如 12345", maxlength: 128, "aria-label": "PR 号" });
+  const modeOptions = [["latest", "最新包"], ["date", "按日期选择"]];
+  const modeRadios = modeOptions.map(([value]) => el("input", { type: "radio", name: "component-update-mode", value, checked: value === "latest" ? "" : null }));
+  const mode = { get value() { return modeRadios.find(input => input.checked)?.value || "latest"; } };
+  const dateRow = el("label", { class: "login-field" }, "更新包日期（年-月-日）", date);
+  const prRow = el("label", { class: "login-field" }, "PR 号", pr);
+  prRow.hidden = true;
+  const syncMode = () => {
+    const value = mode.value;
+    dateRow.hidden = value !== "date";
+    prRow.hidden = true;
+  };
+  for (const input of modeRadios) input.addEventListener("change", syncMode);
+  const modeField = el("fieldset", { class: "login-field" }, el("legend", {}, "更新方式"),
+    el("div", { class: "component-update-modes" },
+      modeRadios.map((input, index) => el("label", { class: "component-update-mode" },
+        input, el("span", {}, modeOptions[index][1])))));
+  syncMode();
+  const error = el("p", { class: "dialog-error", role: "alert", hidden: "" });
+  const cancel = el("button", { type: "button", onclick: () => dlg.close() }, "取消");
+  const confirm = el("button", { class: "primary", type: "button" }, "确认更新");
+  confirm.addEventListener("click", async () => {
+    error.hidden = true; error.textContent = "";
+    const value = mode.value;
+    if (value === "date" && !date.value) { error.textContent = "请选择更新日期"; error.hidden = false; return; }
+    if (value === "pr" && !pr.value.trim()) { error.textContent = "请输入 PR 号"; error.hidden = false; return; }
+    const body = { request_key: rkey(), component: COMPONENT_KEY[componentName], mode: value };
+    if (value === "date") body.date = date.value.replaceAll("-", "");
+    if (value === "pr") body.pr = pr.value.trim();
+    confirm.disabled = true;
+    try {
+      await api(`/api/admin/clients/${client.client_id}/component-update`, { method: "POST", body });
+      dlg.close();
+      render();
+    } catch (err) {
+      error.textContent = err.message || String(err); error.hidden = false;
+    } finally { confirm.disabled = false; }
+  });
+  dlg.append(el("h2", {}, `更新 ${componentName} 包`),
+    el("p", { class: "muted" }, `节点：${client.display_name || client.machine_id || client.client_id}`),
+    modeField,
+    dateRow, prRow,
+    error, el("div", { class: "toolbar component-update-actions" }, confirm, cancel));
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
 PAGES.ops = async (root, params) => {
+  root.autoRefreshMs = 5000;
   const data = await api("/api/ops/summary?scope=all");
   const mb = Object.values(data.db_bytes).reduce((a, b) => a + b, 0) / 1048576;
   root.append(el("div", { class: "tiles" }, [["在线客户端", fmt(data.online_clients)], ["近 24 小时执行", fmt(data.executions_24h), "按执行发生时间统计，不含 CPU 基线；含复测"], ["待上传", fmt(data.pending_uploads)],
@@ -22,9 +156,13 @@ PAGES.ops = async (root, params) => {
     el("td", {}, c.afx_version || "—", c.afx_version && data.latest_afx_version && c.afx_version !== data.latest_afx_version ? el("span", { class: "chip warn", style: { marginLeft: "4px" } }, "落后") : null,
       c.target_afx_version && c.update_status ? el("span", { class: "chip info" }, ({queued:"等待升级",running:"升级中",activating:"切换中"})[c.update_status.state] || "升级中") : null,
       c.target_afx_version ? el("span", { class: "chip info", style: { marginLeft: "4px" } }, "→ " + c.target_afx_version) : null),
-    el("td", { class: "small backend-versions", "data-tooltip": "AF = Autofuse（cann + pyautofuse/codegen 复合 sha256 前 3 位 + 较新更新时间）；Torch = TorchNPU；Triton = TritonNPU" },
-      [["AF", "autofuse"], ["Torch", "torch-npu"], ["Triton", "triton-ascend", "triton-npu"]].map(([name, ...keys]) =>
-        el("div", {}, name + ": " + (keys.map(k => c.backend_versions?.[k]).find(Boolean) || "未上报")))),
+    el("td", { class: "small backend-versions", "data-tooltip": "AF = Autofuse（cann + pyautofuse/codegen 复合 sha256 前 3 位 + 较新更新时间）；torch_npu = TorchNPU；Triton = TritonNPU" },
+      [["AF", "autofuse"], ["TF", "tensorflow", "tf"], ["cann-toolkit", "cann-toolkit"], ["cann-ops", "cann-ops"], ["torch_npu", "torch-npu"], ["Triton", "triton-ascend", "triton-npu"]].map(([name, ...keys]) => {
+        const target = COMPONENT_KEY[name] ? c.component_targets?.[COMPONENT_KEY[name]] : null;
+        return el("div", { class: "backend-version-line" }, name + ": " + (keys.map(k => c.backend_versions?.[k]).find(Boolean) || "未上报"),
+          isAdmin() && c.online && COMPONENT_KEY[name] ? el("button", { class: "mini-btn component-update-btn", type: "button", onclick: () => openComponentUpdate(c, name) }, "更新") : null,
+          target ? componentTargetChip(target) : null);
+      })),
     el("td", {}, clientControls(c, data.latest_afx_version, "status")),
     el("td", {}, clientControls(c, data.latest_afx_version, "actions")),
     el("td", { class: "small", "data-tooltip": "客户端主动上报的心跳时间；在线状态按此字段判断" }, c.last_heartbeat_at ? time(c.last_heartbeat_at) : "未收到心跳")
@@ -76,87 +214,18 @@ PAGES.ops = async (root, params) => {
   efficiencyRegion.replaceChildren(overviewPanel);
   });
   root.append(el("section", { class: "panel" }, el("h2", {}, "近 48 小时吞吐（用例/小时）"), hourly(data.hourly)));
-  if (!me) return;
-  const tabs = [["tasks","任务配置"], ...(isAdmin() ? [["platform","平台配置"],["environment","环境配置"],["rules","分类规则"],["jobs","刷新记录"]] : [])];
-  const area = el("section"); area.dataset.custom = "1";
-  const body = el("div", {role:"tabpanel"});
-  const cache = new Map(); let ticket = 0;
-  const nav = el("nav", {class:"toolbar", role:"tablist"});
-  const select = async (id, job=null, updateUrl=true) => {
-    if (!tabs.some(t => t[0] === id)) id = "tasks";
-    const current = ++ticket;
-    if (updateUrl) {
-      const query = new URLSearchParams({tab:id}); if (job) query.set("job",job);
-      history.replaceState(null,"", "#ops?" + query);
-    }
-    for (const button of nav.children) {
-      button.classList.toggle("primary",button.dataset.tab===id);
-      button.setAttribute("aria-selected",String(button.dataset.tab===id));
-    }
-    const key = id === "jobs" ? id + ":" + (job || "") : id;
-    if (cache.has(key)) { const panel = cache.get(key); body.replaceChildren(panel); if (panel.refreshJob) panel.refreshJob(); return; }
-    body.replaceChildren(el("p", {role:"status"}, "加载配置中……"));
-    try {
-      const panel = id === "tasks" ? await taskConfigurationPanel() : id === "jobs" ? await classificationJobsPanel(job,select) : id === "environment" ? await environmentConfigurationPanel() : await settingsPanel(id,select);
-      cache.set(key,panel);
-      if (current === ticket) body.replaceChildren(panel);
-    } catch (err) {
-      if (current === ticket) body.replaceChildren(el("div",{class:"error-box"},err.message),el("button",{onclick:() => select(id,job)},"重试"));
-    }
-  };
-  for (const [id,title] of tabs) nav.append(el("button", {role:"tab", "data-tab":id, onclick:() => select(id)},title));
-  area.append(nav,body); root.append(area);
-  await select(params.get("tab") || "tasks",params.get("job"),false);
 };
 
-async function environmentConfigurationPanel() {
-  const data = await api('/api/environment-config');
-  const fields = [
-    ['environment.cann_toolkit', 'CANN Toolkit 日构建版本'],
-    ['environment.cann_ops', 'CANN OPS 日构建版本'],
-    ['environment.python', 'Python 稳定版本'],
-    ['environment.torch', 'Torch 稳定版本'],
-    ['environment.torch_npu', 'Torch-NPU 日构建版本'],
-    ['environment.triton', 'Triton 稳定版本'],
-    ['environment.triton_ascend', 'Triton Ascend 日构建版本'],
-  ];
-  const inputs = {};
-  const grid = el('div', {class:'config-grid'});
-  for (const [key, title] of fields) {
-    inputs[key] = el('input', {type:'text', value:data[key]?.value || '', autocomplete:'off'});
-    grid.append(el('label', {}, el('span', {}, title), inputs[key]));
-  }
-  const graph = data['environment.graph_autofusion']?.value || {source:'cann_toolkit', version:data['environment.cann_toolkit']?.value || ''};
-  const graphVersion = el('input', {type:'text', value:graph.version || '', autocomplete:'off'});
-  const graphSource = el('select', {}, el('option', {value:'cann_toolkit'}, '日构建版本：复用 CANN Toolkit'), el('option', {value:'pipeline'}, '流水线版本（PR 号）'));
-  graphSource.value = graph.source;
-  const syncGraphVersion = () => { graphVersion.disabled = graphSource.value === 'cann_toolkit'; if (graphVersion.disabled) graphVersion.value = inputs['environment.cann_toolkit'].value.trim(); };
-  graphSource.addEventListener('change', syncGraphVersion);
-  inputs['environment.cann_toolkit'].addEventListener('input', syncGraphVersion);
-  syncGraphVersion();
-  grid.append(el('fieldset', {}, el('legend', {}, 'Graph-AutoFusion'), el('label', {}, el('span', {}, '版本来源'), graphSource), el('label', {}, el('span', {}, '版本或 PR 号'), graphVersion)));
-  const notice = el('span', {class:'small', role:'status'});
-  const save = async () => {
-    const changes = {}; const base = {};
-    for (const [key] of fields) { const value = inputs[key].value.trim(); if (value !== data[key]?.value) { changes[key] = value; base[key] = data[key].revision; } }
-    const graphValue = {source:graphSource.value, version:graphVersion.value.trim()};
-    if (JSON.stringify(graphValue) !== JSON.stringify(graph)) { changes['environment.graph_autofusion'] = graphValue; base['environment.graph_autofusion'] = data['environment.graph_autofusion']?.revision; }
-    if (!Object.keys(changes).length) { notice.textContent = '没有需要保存的修改'; return; }
-    try { await api('/api/admin/environment-config', {method:'PUT', body:{changes, base_revisions:base}}); notice.textContent = '已保存'; }
-    catch (err) { notice.textContent = err.message; }
-  };
-  return el('section', {class:'panel config-panel'}, el('h2', {}, '环境配置'), el('p', {class:'config-intro'}, '统一管理客户端准备环境时使用的组件版本。版本值支持手写日构建日期、稳定版本或流水线 PR 号。'), el('div', {class:'config-actions config-actions-top'}, el('button', {class:'primary', onclick:save}, '保存配置'), notice), grid);
-}
 function clientControls(client, latestVersion, part = null) {
   const fresh = client.online && client.daemon_state_at && Date.now() - client.daemon_state_at < 300000;
   const state = { running: "运行中", stopped: "已停止" }[client.daemon_state];
   let status = el("span", { class: "chip " + (fresh && client.daemon_state === "running" ? "ok" : "gray"),
     "data-tooltip": client.daemon_state_at ? "状态上报时间：" + time(client.daemon_state_at) : "等待客户端上报任务状态" },
     state || "状态未上报");
-  if (client.workload_states?.fuzz && client.workload_states?.retest) {
+  if (client.workload_states?.retest) {
     const labels = { running: "已开启", stopped: "已停止", stopping: "停止中", error: "异常" };
     status = el("span", {style: {display: "inline-flex", flexDirection: "column", alignItems: "flex-start", gap: "4px"}},
-      ...[["fuzz", "Fuzz"], ["retest", "复测"]].map(([name, label]) => {
+      ...[["retest", "复测"]].map(([name, label]) => {
         const value = client.workload_states[name].state;
         const activity = client.workload_states[name].activity;
         const recent = activity && Date.now() / 1000 - activity.at < 120;
@@ -175,21 +244,23 @@ function clientControls(client, latestVersion, part = null) {
   const column = () => el("div", { style: { display: "flex", flexDirection: "column", gap: "4px", alignItems: "stretch" } });
   const toggles = column(), maintenance = column();
   const actions = el("div", { class: "fleet-actions", style: { display: "flex", gap: "4px" } }, toggles, maintenance);
-  const supported = !!client.workload_states?.fuzz && !!client.workload_states?.retest;
-  for (const [workload, label] of [["fuzz", "fuzz"], ["retest", "复测"]]) {
+  const supported = !!client.workload_states?.execution && !!client.workload_states?.retest;
+  const workloadLabels = { execution: ["启动用例执行", "停止用例执行"], retest: ["启动问题回归", "停止问题回归"] };
+  for (const workload of ["execution", "retest"]) {
     const pending = client.workload_controls?.[workload];
     const actual = client.workload_states?.[workload]?.state;
     const running = (pending?.state || actual || client.daemon_state) === "running";
     const state = running ? "stopped" : "running";
+    const actionLabel = workloadLabels[workload][running ? 1 : 0];
     toggles.append(el("button", { class: "mini-btn fleet-btn", disabled: !supported || !!client.target_afx_version || actual === "stopping",
-      "data-tooltip": !supported ? "客户端需升级后才能独立控制 Fuzz 和复测" : pending ? "指令已下发，等待客户端确认" : "", onclick: async event => {
+      "data-tooltip": !supported ? "客户端需升级后才能独立控制用例执行和问题回归" : pending ? "指令已下发，等待客户端确认" : "", onclick: async event => {
       const button = event.currentTarget;
       button.disabled = true;
       try {
         await api("/api/clients/daemon", { method: "POST", body: { request_key: rkey(), client_id: client.client_id, workload, state } });
         render();
       } catch (err) { button.disabled = false; alert(err.message); }
-    } }, (running ? "停" : "启") + label));
+    } }, actionLabel));
   }
   const canUpgrade = isAdmin() && latestVersion && client.afx_version !== latestVersion && !client.target_afx_version;
   maintenance.append(el("button", { class: "mini-btn fleet-btn", disabled: !canUpgrade,
@@ -236,237 +307,4 @@ function hourly(series) {
   for (const k of [0, 12, 24, 36, 47]) root.append(svg("text", { x: pad + k * bw + bw / 2, y: H - 6, "text-anchor": k === 0 ? "start" : k === 47 ? "end" : "middle", class: "muted small" }, hourText(last - (47 - k))));
   root.append(svg("text", { x: pad, y: 14 }, `峰值 ${max} 个用例/小时`));
   return root;
-}
-async function settingsPanel(mode = "platform", selectTab = (tab,job) => go("ops", {tab,job})) {
-  const [settings, pins, ruleData] = await Promise.all([api("/api/settings"), api("/api/regression/pins"), api("/api/admin/classification/rules")]);
-  const fields = [["perf.tie_threshold", "Kernel 持平阈值", "number", "0.01", "判定性能差异接近持平的比例阈值。"], ["regression.budget", "回归默认预算", "number", "1", "每个问题默认抽取的回归用例总数。"], ["regression.max_budget", "单问题回归上限", "number", "1", "单个问题允许的最大回归用例数。"],
-    ["issue.perf_anchor", "性能对比基准后端", "select", null, "自定义性能对比的基准后端，不是测试任务的执行后端。", ["cpu", "af-legacy", "af-mlir", "triton-npu", "eager-npu"]], ["issue.perf_slowdown", "性能问题阈值（倍）", "number", "0.1", "被测后端慢于基准达到该倍数时生成性能问题。"], ["issue.lease_days", "问题租约（天）", "number", "1", "Agent 领取问题后的最长占用时间。"]];
-  for (const [kind, label] of [['verify', '验证'], ['regress', '回归'], ['retest', '复测'], ['fuzz', '普通 Fuzz']]) {
-    fields.push(['scheduling.priority.' + kind, label + '优先级', 'number', '1', '0–1000，数值越大越优先；不强行抢占正在执行的阶段。']);
-  }
-  const inputs = {};
-  const grid = el("div", { class: "config-grid" });
-  for (const [key, text, type, step, desc, options] of fields) {
-    inputs[key] = type === "select" ? el("select", {}, options.map(v => el("option", {value:v}, BACKEND_LABEL[v] || v))) : el("input", { type, step, value: settings[key].value });
-    inputs[key].value = settings[key].value;
-    grid.append(el("label", {class:"config-field"}, el("span", {class:"config-label"}, text), el("span", {class:"config-help"}, desc), inputs[key]));
-  }
-  const shares = settings["regression.shares"].value;
-  const shareInputs = {};
-  grid.append(el("label", {class:"config-field config-share-field"}, el("span", {class:"config-label"}, "回归四层占比"), el("span", {class:"config-help"}, "控制邻域、哨兵、历史和随机用例在回归任务中的比例。"), el("span", {class:"toolbar"}, Object.entries({ neighbor: "邻域", sentinel: "哨兵", history: "历史", random: "随机" }).map(([k, t]) => {
-    shareInputs[k] = el("input", { type: "number", min: 0, max: 100, value: shares[k], style: { width: "70px" } }); return el("label", {}, t, " ", shareInputs[k]); }))));
-  const out = el("div");
-  const rulesText = el("textarea", { rows: 8, style: { width: "100%", fontFamily: "monospace" }, value: JSON.stringify(ruleData.rules || [], null, 2) });
-  rulesText.value = JSON.stringify(ruleData.rules || [], null, 2);
-  const ruleOut = el("div", {role: "status", "aria-live": "polite", class: "panel"}, "预览结果将在这里显示。预览不会修改数据。");
-  let ruleBusy = false;
-  const ruleButtons = [];
-  let remoteBusy = Boolean(ruleData.busy);
-  const setRuleBusy = () => ruleButtons.forEach(button => { button.disabled = ruleBusy || remoteBusy; });
-  const ruleButton = (props, text) => { const button = el("button", props, text); ruleButtons.push(button); setRuleBusy(); return button; };
-  const pollBusy = async () => {
-    if (!rulesText.isConnected) return;
-    try { remoteBusy = Boolean((await api("/api/admin/classification/rules")).busy); setRuleBusy(); }
-    catch (_) { /* Retry on the next poll. */ }
-    finally { if (rulesText.isConnected) setTimeout(pollBusy, 3000); }
-  };
-  setTimeout(pollBusy, 3000);
-  let ruleRevision = ruleData.revision;
-  let preview = null;
-  const backups = el("select", {}, el("option", {value:""}, "选择历史备份"), (ruleData.history || []).map(h => el("option", {value:String(h.id)}, "版本 " + h.revision + " · " + time(h.at))));
-  const restoreBackup = () => {
-    const h = (ruleData.history || []).find(h => String(h.id) === backups.value);
-    if (h) { rulesText.value = JSON.stringify(h.rules, null, 2); ruleOut.textContent = "已载入备份，保存后恢复生效"; }
-  };
-  const saveRules = async apply => {
-    if (ruleBusy) return;
-    ruleBusy = true;
-    setRuleBusy();
-    ruleOut.textContent = !apply ? "正在预览，请稍候……只读取日志摘要，不会修改数据。" : "正在保存规则，请稍候……";
-    try {
-      const rules = JSON.parse(rulesText.value);
-      if (apply === true && (!preview || preview.text !== rulesText.value)) throw new Error('请先预览当前规则，再提交已确认的记录');
-      if (!apply) {
-        const r = await api("/api/admin/classification/refresh", { method: "POST", body: { rules, apply: false } });
-        preview = {id:r.preview_id, text:rulesText.value};
-        const counts = new Map();
-        for (const c of r.changes || []) counts.set(c.rule_id, (counts.get(c.rule_id) || 0) + 1);
-        ruleOut.replaceChildren(el("h4", {}, `预览完成：待更新 ${r.count} 条`),
-          el("p", {}, r.count ? "预览未修改数据。以下展示前 50 条记录。" : "没有需要更新的记录：规则未命中，或命中记录已是目标分类。"),
-          el("div", {class:"toolbar"}, [...counts].map(([id,n]) => el("span", {class:"chip info"}, `${id}：${n}`))),
-          el("div", {class:"table-wrap"}, el("table", {class:"grid"},
-            el("thead", {}, el("tr", {}, ["用例","规则","原分类","新分类","日志摘要"].map(x => el("th", {}, x)))),
-            el("tbody", {}, (r.changes || []).slice(0,50).map(c => el("tr", {},
-              el("td", {}, el("a", {href:"#case?key=" + encodeURIComponent(c.case_key) + "&exec=" + encodeURIComponent(c.exec_uuid)}, c.case_key || c.exec_uuid)),
-              el("td", {}, c.rule_id), el("td", {}, c.before.slice(0,3).join(" / ")), el("td", {}, c.after.slice(0,3).join(" / ")), el("td", {}, c.log_summary)))))));
-        return;
-      }
-      const saved = await api("/api/admin/classification/rules", { method: "PUT", body: { rules, base_revision: ruleRevision } });
-      ruleRevision = saved["classification.rules"].revision;
-      rulesText.value = JSON.stringify(saved["classification.rules"].value, null, 2);
-      const latest = await api("/api/admin/classification/rules");
-      ruleData.history = latest.history;
-      backups.replaceChildren(el("option", {value:""}, "选择历史备份"), latest.history.map(h => el("option", {value:String(h.id)}, "版本 " + h.revision + " · " + time(h.at))));
-      if (apply === "save") { ruleOut.textContent = "已保存并自动备份上一版本，新上报数据立即生效"; return; }
-      const job = await api("/api/admin/classification/jobs", {method:"POST", body:{request_key:rkey(), rules:saved["classification.rules"].value, preview_id:preview.id}});
-      await selectTab("jobs",job.job_id);
-    } catch (err) { ruleOut.replaceChildren(el("div", {class:"error-box",role:"alert"}, String(err.message || err))); }
-    finally { ruleBusy = false; setRuleBusy(); }
-  };
-  const save = async () => {
-    const changes = {}, base = {};
-    for (const [key, , type] of fields) { const v = type === "number" ? Number(inputs[key].value) : inputs[key].value.trim(); if (JSON.stringify(v) !== JSON.stringify(settings[key].value)) { changes[key] = v; base[key] = settings[key].revision; } }
-    const newShares = Object.fromEntries(Object.entries(shareInputs).map(([k, i]) => [k, Number(i.value)]));
-    if (JSON.stringify(newShares) !== JSON.stringify(shares)) { changes["regression.shares"] = newShares; base["regression.shares"] = settings["regression.shares"].revision; }
-    if (!Object.keys(changes).length) { out.replaceChildren(el("span", { class: "muted" }, "没有改动")); return; }
-    try { await api("/api/admin/settings", { method: "PUT", body: { changes, base_revisions: base } }); out.replaceChildren(el("span", { class: "chip ok" }, "已保存")); }
-    catch (err) { out.replaceChildren(el("div", { class: "error-box" }, String(err.message || err))); }
-  };
-  const loadBuiltin = () => {
-    try {
-      const current = JSON.parse(rulesText.value), ids = new Set(current.map(r => r.id));
-      rulesText.value = JSON.stringify([...current, ...(ruleData.builtin_rules || []).filter(r => !ids.has(r.id))], null, 2);
-      ruleOut.textContent = "已补全内置规则，现有编辑已保留";
-    } catch (err) { ruleOut.textContent = err.message; }
-  };
-  const platform = el("section", { class: "panel config-panel" }, el("h2", {}, "平台配置"), el("div", { class: "config-actions config-actions-top" }, el("button", { class: "primary", onclick: save }, "保存配置"), out), grid);
-  if (mode === "rules") return el("section", {class:"panel config-panel"}, el("h3", {}, "日志分类规则"), el("p", { class: "config-intro" }, "规则会同时用于新上报数据和存量刷新；匹配字段是页面显示的日志摘要。"), el("div", { class: "config-actions" }, el("button", { onclick: loadBuiltin }, "补全内置规则"), backups, el("button", {onclick:restoreBackup}, "载入备份")), rulesText, el("div", { class: "config-actions" }, ruleButton({ onclick: () => saveRules(false) }, "预览命中"), ruleButton({onclick:() => saveRules("save")}, "保存规则"), ruleButton({ class: "primary", onclick: () => saveRules(true) }, "保存并刷新"), ruleOut));
-  return el("div", {}, platform,
-    el("h3", {}, `全局与特征必选回归用例（${pins.length}）`),
-    pins.length ? el("table", { class: "grid" }, el("tbody", {}, pins.map(p => el("tr", {}, el("td", {}, p.scope === "global" ? "全局" : p.scope_value), el("td", {}, el("a", { href: "#", class: "mono small", onclick: e => { e.preventDefault(); openCase(p.case_key); } }, p.case_key)),
-      el("td", { class: "small" }, p.reason || ""), el("td", { class: "small" }, p.added_by), el("td", {}, el("button", { class: "danger", onclick: async () => {
-        try { await api("/api/regression/pins/" + p.pin_id, { method: "DELETE", body: { request_key: rkey() } }); render(); } catch (err) { alert(err.message); } } }, "移除")))))) : el("div", { class: "muted" }, "在问题发现页选中用例后可加入回归集"));
-}
-
-async function taskConfigurationPanel() {
-  const actions = el("div", {class:"config-actions config-actions-top"});
-  const body = el("div", {}), notice = el("div", {role:"status"});
-  const panel = el("section", {class:"panel config-panel"},
-    el("h2", {}, "Fuzz Profile 配置"),
-    actions,
-    el("p", {class:"config-intro"}, "所有新 Fuzz 任务统一使用管理员选择的 profile。profile 内容由客户端内置并通过 digest 固定；页面只允许选择版本和查看信息，不允许编辑采样规则。"));
-  try {
-    const [current, catalog] = await Promise.all([api("/api/config/profile"), api("/api/config/profiles")]);
-    const profiles = catalog.profiles || [];
-    const admin = isAdmin();
-    let selected = current.profile_code, saving = false;
-    if (!selected || !profiles.some(profile => profile.profile_code === selected)) {
-      throw new Error("服务端未返回有效的当前 Fuzz Profile");
-    }
-    const select = el("select", {}, ...profiles.map(profile => el("option", {value: profile.profile_code}, profile.profile_code + " · " + profile.profile_id + " v" + profile.profile_version + (profile.production_enabled ? "" : " · 仅预览"))));
-    select.value = selected;
-    const active = el("strong", {});
-    const summary = el("div", {class:"config-grid"});
-    const distribution = el("div", {class:"profile-distribution"});
-    const table = (headers, rows) => el("div", {class:"table-wrap"}, el("table", {class:"grid"},
-      el("thead", {}, el("tr", {}, headers.map(label => el("th", {scope:"col"}, label)))),
-      el("tbody", {}, rows)));
-    const percent = value => value === 0 ? "0%" : value < 0.000001 ? "<0.0001%" :
-      (value * 100).toFixed(value < 0.01 ? 4 : 2).replace(/0+$/, "").replace(/\.$/, "") + "%";
-    const showDistribution = profile => {
-      const sampling = profile.category_sampling;
-      const children = [el("h3", {}, "类别抽样概率")];
-      if (sampling) {
-        const rows = sampling.categories.map(({category, weight, probability, display_name_count, target_count}) =>
-          el("tr", {}, el("th", {scope:"row"}, category), el("td", {}, String(weight)),
-            el("td", {}, String(display_name_count)), el("td", {}, String(target_count)),
-            el("td", {class:"profile-probability"},
-              el("progress", {value:probability, max:1, "aria-label":category + "抽样概率"}),
-              el("span", {}, percent(probability)))));
-        children.push(el("p", {class:"config-intro"}, "单次默认算子抽样的理论概率，不是每张图出现的概率。有效权重合计：" + sampling.total_weight),
-          table(["类别", "权重", "有效逻辑名", "有效 ATen 入口", "类别概率"], rows));
-        children.push(...sampling.categories.filter(row => row.display_name_count).map(category => {
-          const details = el("details", {}, el("summary", {}, category.category + " · " + category.display_name_count + " 个逻辑名"));
-          details.addEventListener("toggle", () => {
-            if (!details.open || details.dataset.loaded) return;
-            details.dataset.loaded = "true";
-            const probability = category.probability / category.display_name_count;
-            details.append(table(["逻辑算子名", "逻辑名概率", "ATen 入口", "每个入口概率"], category.operators.map(op =>
-              el("tr", {}, el("th", {scope:"row"}, op.display_name), el("td", {}, percent(probability)),
-                el("td", {}, el("ul", {class:"profile-targets mono"}, op.targets.map(target => el("li", {}, target)))),
-                el("td", {}, percent(probability / op.targets.length))))));
-          });
-          return details;
-        }));
-      } else {
-        children.push(el("p", {class:"config-intro"}, "此版本不使用加权 A/B 抽样，不显示类别概率。"));
-      }
-      children.push(el("details", {}, el("summary", {}, "Dtype 权重"),
-        el("p", {class:"config-intro"}, "实际概率按各算子的合法 dtype 候选重新归一化。"),
-        table(["Dtype", "权重"], Object.entries(profile.dtype_weights || {}).map(([dtype, weight]) =>
-          el("tr", {}, el("th", {scope:"row"}, dtype), el("td", {}, String(weight)))))),
-        el("details", {}, el("summary", {}, "排除算子（" + (profile.excluded_targets || []).length + "）"),
-          (profile.excluded_targets || []).length ? el("ul", {class:"profile-targets mono"}, profile.excluded_targets.map(target => el("li", {}, target))) : el("p", {}, "无")));
-      if (profile.configuration) children.push(el("details", {}, el("summary", {}, "查看 " + profile.profile_code + ".json（只读）"),
-        el("pre", {class:"profile-config-source"}, JSON.stringify(profile.configuration, null, 2))));
-      distribution.replaceChildren(...children);
-    };
-    const preview = () => profiles.find(item => item.profile_code === select.value);
-    const save = el("button", {class:"primary", onclick: async () => {
-      const profile = preview();
-      if (!admin || saving || !profile?.production_enabled || profile.profile_code === selected) return;
-      const code = profile.profile_code;
-      saving = true; render();
-      try {
-        await api("/api/config/profile", {method:"POST", body:{profile_code: code}});
-        selected = code;
-        notice.textContent = "已保存：新启动的 Fuzz 任务将使用 profile " + code;
-      } catch (err) { notice.textContent = err.message; }
-      finally { saving = false; render(); }
-    }}, "设为当前 Profile");
-    const render = () => {
-      const profile = preview();
-      active.textContent = selected;
-      save.disabled = !admin || saving || !profile?.production_enabled || profile.profile_code === selected;
-      if (!profile) { summary.replaceChildren(el("div", {class:"muted"}, "没有可用 profile")); distribution.replaceChildren(); return; }
-      const digest = String(profile.profile_digest || "");
-      summary.replaceChildren(
-        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Profile"), el("span", {}, profile.profile_id + " · code " + profile.profile_code + " · version " + profile.profile_version)),
-        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "生产状态"), el("span", {}, profile.production_enabled ? "可用于生产 Fuzz" : "仅供查看，暂不可用于生产 Fuzz")),
-        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Catalog"), el("span", {}, profile.catalog_version + " · " + profile.target_count + " targets")),
-        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "最小客户端版本"), el("span", {}, profile.min_client_version || "—")),
-        el("div", {class:"config-field"}, el("span", {class:"config-label"}, "Digest"), el("span", {class:"mono"}, digest.slice(0, 20) + (digest.length > 20 ? "…" : "")))
-      );
-      showDistribution(profile);
-    };
-    select.addEventListener("change", () => { notice.textContent = ""; render(); }); render();
-    body.append(el("div", {class:"config-field"}, el("span", {class:"config-label"}, "当前统一 Profile"), active),
-      el("label", {class:"config-field"}, el("span", {class:"config-label"}, "查看 Profile 版本"), el("span", {class:"config-help"}, "切换预览不会修改当前配置；保存只影响新启动的 Fuzz 任务。"), select), summary, distribution);
-    if (admin) actions.append(save);
-  } catch (err) { notice.textContent = err.message; }
-  actions.append(notice);
-  panel.append(body);
-  return panel;
-}
-
-async function classificationJobsPanel(jobId, selectTab) {
-  const panel = el("section", {class:"panel"}, el("h2", {}, "分类刷新任务"));
-  const content = el("div", {role:"status", "aria-live":"polite"}); panel.append(content);
-  const phases = {queued:"等待执行",scanning:"扫描日志摘要",applying:"更新分类",issues:"更新关联问题",statistics:"重建统计",completed:"已完成",failed:"失败"};
-  let timer, loading = false;
-  const load = async () => {
-    if (loading) return;
-    loading = true; clearTimeout(timer);
-    try {
-      const jobs = await api("/api/admin/classification/jobs");
-      const job = jobId ? await api("/api/admin/classification/jobs/" + encodeURIComponent(jobId)) : null;
-      content.replaceChildren(el("div", {class:"toolbar"}, el("button", {onclick:load}, "刷新状态"), el("a", {href:"#ops?tab=rules", onclick:e => { if (selectTab) { e.preventDefault(); selectTab("rules"); } }}, "返回分类规则")),
-        el("table", {class:"grid"}, el("thead", {}, el("tr", {}, ["任务","阶段","已扫描","待更新","提交时间"].map(x => el("th", {}, x)))),
-          el("tbody", {}, jobs.map(j => el("tr", {}, el("td", {}, el("a", {href:"#ops?tab=jobs&job="+j.job_id, onclick:e => { if (selectTab) { e.preventDefault(); selectTab("jobs",j.job_id); } }},j.job_id)), el("td", {}, phases[j.phase] || j.phase), el("td", {},fmt(j.scanned)), el("td", {},fmt(j.matched)), el("td", {},time(j.created_at)))))));
-      if (job) {
-        content.append(el("h3", {}, "任务 " + job.job_id), el("p", {}, phases[job.phase] || job.phase), el("p", {}, "离开或刷新页面不会取消任务。服务重启后会继续处理未完成任务。"));
-        if (job.error) content.append(el("div", {class:"error-box"},job.error));
-        if (job.result) {
-          content.append(el("p", {}, "已完成：更新 " + job.result.count + " 条；审计批次 " + job.result.batch_id),
-            el("div", {class:"toolbar"},Object.entries(job.result.rules).map(([id,n]) => el("span", {class:"chip info"},id+"："+n))),
-            el("h4", {}, "结果样本（最多 50 条）"),
-            el("table", {class:"grid"}, el("tbody", {},job.result.samples.map(c => el("tr", {},el("td", {},el("a", {href:"#case?key="+encodeURIComponent(c.case_key)+"&exec="+c.exec_uuid},c.case_key)),el("td", {},c.rule_id),el("td", {},c.before.slice(0,3).join(" / ")),el("td", {},c.after.slice(0,3).join(" / ")))))));
-        }
-      }
-      if (jobs.some(j => ["queued","running"].includes(j.status))) timer = setTimeout(() => { if (panel.isConnected) load(); },3000);
-    } catch (err) { content.replaceChildren(el("div", {class:"error-box"},err.message),el("button",{onclick:load},"重试")); }
-    finally { loading = false; }
-  };
-  panel.refreshJob = load;
-  await load(); return panel;
 }

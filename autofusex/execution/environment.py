@@ -5,6 +5,7 @@ import importlib.util
 import os
 from pathlib import Path
 import platform
+import re
 import sys
 import time
 from functools import lru_cache
@@ -126,6 +127,114 @@ def _loaded_codegen_library():
         return None
 
 
+def _info_fields(path):
+    try:
+        lines = Path(path).read_text(errors="replace").splitlines()
+    except OSError:
+        return {}
+    fields = {}
+    for line in lines:
+        key, separator, value = line.partition("=")
+        if separator and value.strip():
+            fields[key.strip().lower()] = value.strip()
+    return fields
+
+
+def _format_info_date(value):
+    match = re.match(r"^(\d{4})(\d{2})(\d{2})", value or "")
+    if not match:
+        return None
+    return f"{match.group(1)}-{match.group(2)}-{match.group(3)}"
+
+
+def _cann_roots(explicit_only=False):
+    roots = []
+
+    def add(value):
+        if not value:
+            return
+        base = Path(value).expanduser()
+        candidates = [base]
+        cann = base / "cann"
+        if cann.exists():
+            candidates.insert(0, cann)
+        for candidate in candidates:
+            if candidate not in roots:
+                roots.append(candidate)
+
+    for key in (("ASCEND_HOME_PATH", "CANN_HOME") if explicit_only else
+                ("ASCEND_HOME_PATH", "ASCEND_TOOLKIT_HOME", "CANN_HOME")):
+        add(os.environ.get(key))
+    if not explicit_only:
+        add(str(Path.home() / "Ascend"))
+        add("/usr/local/Ascend/ascend-toolkit/latest")
+        add("/usr/local/Ascend/cann")
+        add("/usr/local/Ascend")
+    return roots
+
+
+def _discover_autofuse_runtime(roots):
+    package = binary = codegen = None
+    for root in roots:
+        if package is None:
+            candidate = root / "python" / "site-packages" / "autofuse"
+            if candidate.is_dir():
+                package = candidate
+        if binary is None:
+            candidate = root / "python" / "site-packages" / "autofuse" / "pyautofuse.so"
+            if candidate.is_file():
+                binary = candidate
+        if codegen is None:
+            for candidate in (
+                root / f"{platform.machine()}-linux" / "lib64" / "libaihac_codegen.so",
+                root / "lib64" / "libaihac_codegen.so",
+                root / "lib" / "libaihac_codegen.so",
+            ):
+                if candidate.is_file():
+                    codegen = candidate
+                    break
+        if binary is not None and codegen is not None:
+            break
+    return package, binary, codegen
+
+
+def _discover_cann_versions():
+    roots = _cann_roots()
+    machine = platform.machine()
+    toolkit = ops = toolkit_date = ops_date = None
+    for root in roots:
+        if toolkit is None:
+            for candidate in (
+                root / "compiler" / "version.info",
+                root / "share" / "info" / "asc-devkit" / "version.info",
+                root / "opp" / "version.info",
+                root / "version.info",
+            ):
+                fields = _info_fields(candidate)
+                toolkit = fields.get("version")
+                if toolkit:
+                    toolkit_date = _format_info_date(fields.get("timestamp"))
+                    break
+        if ops is None:
+            candidates = [
+                root / "ascend_ops_install.info",
+                root / f"{machine}-linux" / "ascend_ops_install.info",
+                root / "opp" / "ascend_ops_install.info",
+            ]
+            candidates.extend(sorted(root.glob("*-linux/ascend_ops_install.info")))
+            for candidate in candidates:
+                fields = _info_fields(candidate)
+                ops = fields.get("version")
+                if ops:
+                    ops_date = _format_info_date(fields.get("timestamp"))
+                    if not ops_date:
+                        ops_date = _format_info_date(_info_fields(root / "opp" / "version.info").get("timestamp"))
+                    break
+        if toolkit is not None and ops is not None:
+            break
+    return toolkit, ops, toolkit_date, ops_date
+
+
 def collect_versions(home=None):
     """Collect versions and Autofuse identities without scanning Torch/Triton.
 
@@ -147,7 +256,8 @@ def collect_versions(home=None):
               'machine': platform.machine(), 'device_name': identity.get('display_name'),
               'user_id': identity.get('user_id'), 'installation_id': config.get('source_id')}
     for package, key in [('torch','torch'),('torch-npu','torch_npu'),
-                         ('triton-ascend','triton'),('autofusex','package_version')]:
+                         ('triton-ascend','triton'),('tensorflow','tensorflow'),
+                         ('autofusex','package_version')]:
         try: result[key] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError: result[key] = None
     # Prefer the graph-autofusion run package's version.info, derived from the
@@ -164,11 +274,10 @@ def collect_versions(home=None):
                                  for parent in package_root.parents)
     except (ImportError, ValueError, OSError):
         pass
-    root = os.environ.get('ASCEND_HOME_PATH')
-    if root:
-        root = Path(root)
-        version_files.extend((root/'share/info/graph_autofusion/version.info',
-                              root/'compiler/version.info'))
+    roots = _cann_roots(explicit_only=True)
+    for root in roots:
+        version_files.append(root / 'share/info/graph_autofusion/version.info')
+        version_files.append(root / 'compiler/version.info')
     for version_file in version_files:
         try:
             lines = version_file.read_text().splitlines()
@@ -202,7 +311,19 @@ def collect_versions(home=None):
                     result['autofuse_commit'] = metadata.get('commit')
     except (ImportError, ValueError, OSError):
         pass
+    package, fallback_binary, fallback_codegen = _discover_autofuse_runtime(roots)
+    if 'autofuse_binary' not in result and fallback_binary is not None:
+        try:
+            result['autofuse_binary'] = _sha256_file(fallback_binary)
+        except OSError:
+            pass
+        try:
+            result['autofuse_binary_mtime'] = fallback_binary.stat().st_mtime_ns // 1_000_000_000
+        except OSError:
+            pass
     codegen = _loaded_codegen_library()
+    if codegen is None:
+        codegen = fallback_codegen
     if codegen:
         try:
             result['codegen_binary'] = _sha256_file(codegen)
@@ -212,6 +333,7 @@ def collect_versions(home=None):
             pass
     result['compiler_flags'] = {k: os.environ.get(k, '') for k in
         ('AUTOFUSE_FLAGS', 'AUTOFUSE_DFX_FLAGS', 'TORCHINDUCTOR_ASCENDC_DEBUG', 'TORCHINDUCTOR_NPU_BACKEND')}
+    result['cann_toolkit'], result['cann_ops'], result['cann_toolkit_date'], result['cann_ops_date'] = _discover_cann_versions()
     return result
 
 
@@ -269,6 +391,14 @@ def backend_versions(environment):
             # Always Beijing time: the fleet page must not depend on the
             # client host's timezone setting.
             version += '+' + time.strftime('%Y%m%d%H%M', time.gmtime(mtime + 8 * 3600))
-    return {'autofuse': version,
-            'torch-npu': environment.get('torch_npu'),
-            'triton-ascend': environment.get('triton')}
+    versions = {'autofuse': version,
+                'tensorflow': environment.get('tensorflow'),
+                'torch-npu': environment.get('torch_npu'),
+                'triton-ascend': environment.get('triton')}
+    def with_date(version, date):
+        return f"{version} ({date})" if version and date else version
+    if environment.get('cann_toolkit') is not None:
+        versions['cann-toolkit'] = with_date(environment.get('cann_toolkit'), environment.get('cann_toolkit_date'))
+    if environment.get('cann_ops') is not None:
+        versions['cann-ops'] = with_date(environment.get('cann_ops'), environment.get('cann_ops_date'))
+    return versions

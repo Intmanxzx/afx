@@ -23,23 +23,23 @@ const controlColumns = root => root.children.filter(x => x.tag === 'div').flatMa
 const texts = root => root.children.flatMap(x => typeof x === 'object' ? texts(x) : [x]);
 ''' + source + r'''
 (async () => {
-const client = {client_id:1, online:true, mine:true, afx_version:'1', workload_states:{fuzz:{state:'running'}, retest:{state:'running'}}};
+const client = {client_id:1, online:true, mine:true, afx_version:'1', workload_states:{execution:{state:'running'}, retest:{state:'running'}}};
 let bs = buttons(clientControls(client, '2'));
-assert.deepEqual(bs.map(x => x.children[0]), ['停fuzz','停复测','升级']);
-assert.deepEqual(controlColumns(clientControls(client, '2')).map(c => c.children.map(b => b.children[0])), [['停fuzz','停复测'],['升级']]);
+assert.deepEqual(bs.map(x => x.children[0]), ['停止用例执行','停止问题回归','升级']);
+assert.deepEqual(controlColumns(clientControls(client, '2')).map(c => c.children.map(b => b.children[0])), [['停止用例执行','停止问题回归'],['升级']]);
 await bs[0].attrs.onclick({currentTarget:{}});
-assert.equal(calls[0].workload, 'fuzz'); assert.equal(calls[0].state, 'stopped');
-client.workload_controls = {fuzz:{state:'stopped'}};
+assert.equal(calls[0].workload, 'execution'); assert.equal(calls[0].state, 'stopped');
+client.workload_controls = {execution:{state:'stopped'}};
 bs = buttons(clientControls(client, '2'));
-assert.deepEqual(bs.map(x => x.children[0]), ['启fuzz','停复测','升级']);
+assert.deepEqual(bs.map(x => x.children[0]), ['启动用例执行','停止问题回归','升级']);
 client.daemon_state = 'stopped'; client.daemon_state_at = Date.now();
-client.workload_states.fuzz.state = 'stopped';
+client.workload_states.execution.state = 'stopped';
 const labels = texts(clientControls(client, '2'));
-assert(labels.includes('Fuzz：已停止')); assert(labels.includes('复测：已开启'));
+assert(!labels.some(x => String(x).includes('Fuzz：'))); assert(labels.includes('复测：已开启'));
 assert(!labels.some(x => String(x).includes('上次状态')));
 client.online = false;
-assert.deepEqual(buttons(clientControls(client, '2')).map(x => x.children[0]), ['启fuzz','停复测','升级','删除']);
-assert.deepEqual(controlColumns(clientControls(client, '2')).map(c => c.children.map(b => b.children[0])), [['启fuzz','停复测'],['升级','删除']]);
+assert.deepEqual(buttons(clientControls(client, '2')).map(x => x.children[0]), ['启动用例执行','停止问题回归','升级','删除']);
+assert.deepEqual(controlColumns(clientControls(client, '2')).map(c => c.children.map(b => b.children[0])), [['启动用例执行','停止问题回归'],['升级','删除']]);
 admin = false;
 assert(!buttons(clientControls(client, '2')).some(x => x.children[0] === '删除'));
 })();

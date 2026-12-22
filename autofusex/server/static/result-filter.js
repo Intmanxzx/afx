@@ -7,8 +7,8 @@ export const RESULT_GROUPS = [
   ]],
   ["编译失败", [
     ["schedule", "c-compile", "Schedule", "Schedule 失败"],
-    ["legacy_codegen", "c-compile", "Legacy Codegen", "Legacy Codegen 失败"],
-    ["mlir", "c-compile", "MLIR Codegen", "MLIR Codegen 失败"],
+    ["legacy_codegen", "c-compile", "AF-AscIR Codegen", "AF-AscIR Codegen 失败"],
+    ["mlir", "c-compile", "AF-MLIR Codegen", "AF-MLIR Codegen 失败"],
     ["triton_ascend", "c-compile", "TritonNPU", "TritonNPU 编译失败"],
     ["af_common", "c-compile", "AF其他", "AF其他失败"],
     ["compile_unknown", "c-compile", "未知", "编译失败 · 未知"]
@@ -37,7 +37,7 @@ export const RESULT_ITEMS = RESULT_GROUPS.flatMap(([, items]) => items);
 export const COMPARISON_GROUPS = ['F', 'A', 'P'].map((prefix, i) => [
   ['功能', '精度', '性能'][i],
   ['LegacyPassMlirFail', 'LegacyFailMlirPass', 'BothFail', 'BothPass'].map((suffix, j) =>
-    [prefix + suffix, ['L通过/M不过', 'L不过/M通过', '双方未通过', '双方通过'][j]])
+    [prefix + suffix, ['AF-AscIR通过/AF-MLIR未通过', 'AF-AscIR未通过/AF-MLIR通过', '双方未通过', '双方通过'][j]])
 ]);
 export const COMPARISON_TAGS = [...COMPARISON_GROUPS.flatMap(([, entries]) => entries.map(([tag]) => tag)), 'Unknown'];
 function selectedComparisonTags(params) {

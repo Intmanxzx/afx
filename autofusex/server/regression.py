@@ -14,6 +14,7 @@ from autofusex.server import db as read_db
 
 import hashlib
 import random
+import time
 
 from autofusex.server.issues import _setting
 
@@ -291,3 +292,96 @@ def revoke_pin(store, principal, pin_id: int, body: dict):
             raise IssueError("not_found", "pin not found", 404)
         return {"pin_id": pin_id, "revoked": True}
     return idempotent(store, principal, f"pins-revoke:{pin_id}", body.pop("request_key", None), body, action)
+
+
+def full_cases(store, issue_ids=None):
+    conn = store.reader()
+    if issue_ids:
+        if not isinstance(issue_ids, list) or len(issue_ids) > 10000 or not all(isinstance(i, str) and i for i in issue_ids):
+            raise IssueError('invalid', 'issue_ids must list issue ids')
+        values = list(dict.fromkeys(issue_ids))
+        marks = ','.join('?' for _ in values)
+        return [r[0] for r in read_db.fetch_all(conn, 'regression.full_cases.selected', f"""
+            SELECT DISTINCT c.case_key FROM issues i
+            JOIN issue_cases ic ON ic.issue_id=i.issue_id AND ic.role='affected'
+            JOIN cases c ON c.case_id=ic.case_id
+            WHERE i.issue_id IN ({marks}) AND i.duplicate_of IS NULL
+            ORDER BY c.case_key""", values)]
+    return [r[0] for r in read_db.fetch_all(conn, 'regression.full_cases', """
+        SELECT DISTINCT c.case_key FROM issues i
+        JOIN issue_cases ic ON ic.issue_id=i.issue_id AND ic.role='affected'
+        JOIN cases c ON c.case_id=ic.case_id
+        WHERE i.status NOT IN ('resolved','closed') AND i.duplicate_of IS NULL
+        ORDER BY c.case_key""")]
+
+
+def full_regression(store, principal, body):
+    """Queue a retest batch for all affected cases of active issues on the selected clients."""
+    principal.require_write()
+    client_ids = body.get('client_ids')
+    if not isinstance(client_ids, list) or not 1 <= len(client_ids) <= 200 \
+            or not all(isinstance(i, int) and not isinstance(i, bool) for i in client_ids):
+        raise IssueError('invalid', 'client_ids must list 1..200 client ids')
+    from autofusex.server import retest_plans, retests
+    conn = store.reader()
+    marks = ','.join('?' for _ in client_ids)
+    clients = read_db.fetch_all(conn, 'regression.full_clients',
+        f'SELECT client_id,user_id,npu_arch,machine_id FROM clients WHERE deleted_at IS NULL AND client_id IN ({marks})', client_ids)
+    if len({c['client_id'] for c in clients}) != len(set(client_ids)):
+        raise IssueError('not_found', 'unknown client in selection', 404)
+    issue_ids = body.get('issue_ids')
+    update_packages = bool(body.get('update_packages', False))
+    if update_packages:
+        from autofusex.server import mainline
+        created = mainline.create_for_clients(store, principal, client_ids=list(dict.fromkeys(client_ids)),
+                                              issue_ids=issue_ids, label=f'全量回归 {time.strftime("%Y-%m-%d")}')
+        runs = []
+        for run_id in created:
+            row = read_db.fetch_one(store.reader(), 'regression.full.mainline',
+                'SELECT run_id, machine_id, client_id, label, status, update_packages FROM mainline_runs WHERE run_id=?', (run_id,))
+            runs.append(dict(row) if row else {'run_id': run_id})
+        return {'cases': 0, 'tasks': 0, 'mainline_runs': runs, 'update_packages': True,
+                'backends': [], 'user_ids': [], 'npu_arch': None, 'testdev_run_id': None}
+    cases = full_cases(store, issue_ids)
+    if not cases:
+        raise IssueError('invalid', '当前没有需要回归的问题用例', 400)
+    backends = [r[0] for r in read_db.fetch_all(conn, 'regression.full_backends', """
+        SELECT DISTINCT ic.backend FROM issues i
+        JOIN issue_cases ic ON ic.issue_id=i.issue_id AND ic.role='affected'
+        WHERE i.status NOT IN ('resolved','closed') AND i.duplicate_of IS NULL
+          AND ic.backend IS NOT NULL AND ic.backend<>'cpu'
+        ORDER BY ic.backend LIMIT 4""")]
+    if not backends:
+        backends = ['af-legacy']
+    users = sorted({c['user_id'] for c in clients})
+    active_users = [r[0] for r in read_db.fetch_all(conn, 'regression.full_users',
+        "SELECT user_id FROM users WHERE status='active' AND role IN ('admin','developer') AND user_id IN (" + ','.join('?' for _ in users) + ')', users)] if users else []
+    if not active_users:
+        active_users = [principal.user_id]
+    arches = {c['npu_arch'] for c in clients if c['npu_arch']}
+    arch = next(iter(arches)) if len(arches) == 1 else None
+    import re
+    model_ids, other_cases = [], []
+    for key in cases:
+        match = re.fullmatch(r'M:testdev:(\d+)', key or '')
+        if match:
+            model_ids.append(int(match.group(1)))
+        else:
+            other_cases.append(key)
+    request_key = body.get('request_key') or 'full-regression'
+    testdev_result = None
+    if model_ids:
+        from autofusex.server import testdev
+        testdev_result = testdev.create_run(store, principal, case_ids=list(dict.fromkeys(model_ids)),
+            environments=[c['machine_id'] for c in clients],
+            label=f'baize_全量回归_{time.strftime("%Y-%m-%d")}', run_kind="retest")
+    if other_cases:
+        plan = retest_plans.prepare(store, principal, {'cases': other_cases})
+        result = retests.create_manual(store, principal, {
+            'request_key': request_key, 'plan_id': plan['plan_id'], 'backends': backends,
+            'user_ids': active_users, 'npu_arch': arch, 'update_latest_result': False})
+    else:
+        result = {'batch': None, 'cases': 0, 'tasks': 0, 'skipped_without_arch': 0, 'skipped_no_coverage': 0}
+    return dict(result, cases=len(cases), tasks=(result.get('tasks') or 0) + ((testdev_result or {}).get('task_count') or 0),
+                testdev_run_id=(testdev_result or {}).get('run', {}).get('run_id'),
+                backends=backends, user_ids=active_users, npu_arch=arch)

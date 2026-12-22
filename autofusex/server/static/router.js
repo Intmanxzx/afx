@@ -8,7 +8,7 @@ import { closeDrawer, hideActionBar, isMenuOpen } from "./ui.js";
 
 // ---------- routing ----------
 export function route() {
-  const raw = location.hash.replace(/^#/, "") || "overview";
+  const raw = location.hash.replace(/^#/, "") || "testdev";
   const [page, query] = raw.split("?");
   return { page, params: new URLSearchParams(query || "") };
 }
@@ -36,15 +36,14 @@ export async function render() {
   cancelFilterChange();
   $("#top").classList.remove("hidden");
   const { page, params } = route();
+  document.body.dataset.page = page;
   const ticket = ++renderToken;
   for (const a of document.querySelectorAll("#nav a")) a.classList.toggle("active", a.dataset.page === page);
-  $("#search").value = params.get("q") || "";
-  $("#search").placeholder = page === "models" ? "搜索用例名称，或 category:concat dtype:float32 user:alice" : "搜索，如 batch:复跑批次ID user:执行用户";
   closeDrawer();
   hideActionBar();
   overviewRedraw = null;
   const currentFilter = document.querySelector(".result-filter");
-  const filterable = ["overview", "discovery", "repair"].includes(page) && params.get("sub") !== "retests";
+  const filterable = ["discovery"].includes(page) && params.get("sub") !== "retests";
   document.body.classList.toggle("has-result-filter", filterable || page === "models");
   if (!filterable || currentFilter?.filterPage !== page || !currentFilter?.matchesFilter(params, page === "repair")) {
     currentFilter?.remove();
@@ -57,7 +56,7 @@ export async function render() {
   const main = $("#main");
   const q = params.get("q");
   const content = el("div");
-  if (q) content.append(el("div", { class: "filter-note" }, "已过滤：", el("span", { class: "mono" }, q),
+  if (q && !["testdev", "repair"].includes(page)) content.append(el("div", { class: "filter-note" }, "已过滤：", el("span", { class: "mono" }, q),
     el("button", { onclick: () => go(page, { ...Object.fromEntries(params), q: null }) }, "清除")));
   const visualKeys = new Set(["sources", "results", "backends", "chips", "categories", "treatment", "status", "scope", "page"]);
   const samePage = view && view.page === page && view.content.isConnected;
@@ -79,7 +78,7 @@ export async function render() {
     document.body.append(loadingToast);
   }, 200);
   try {
-    await (PAGES[page] || PAGES.overview)(content, params);
+    await (PAGES[page] || PAGES.testdev)(content, params);
     if (visualChange && content.settled) await content.settled;
   } catch (err) {
     if (ticket === renderToken && err.name !== "AbortError" && !(err instanceof ApiError && err.status === 401))
@@ -96,7 +95,7 @@ export async function render() {
   if (ticket === renderToken) {
     if (visualChange) { content.style.cssText = ""; main.replaceChildren(content); }
     overviewRedraw = content.redraw || null;
-    view = { ticket, page: PAGES[page] ? page : "overview", params, content };
+    view = { ticket, page: PAGES[page] ? page : "testdev", params, content };
     lastRefresh = Date.now();
   } else content.remove();
 }
@@ -118,7 +117,7 @@ window.addEventListener("resize", () => {
 // so there is no loading flash and the scroll position is untouched. It backs off whenever the
 // user is busy (tab hidden, drawer open, typing, picking) and keeps the old content on any error.
 const AUTO_REFRESH_MS = 60000;
-const AUTO_REFRESH_PAGES = new Set(["overview", "discovery", "repair", "ops"]);
+const AUTO_REFRESH_PAGES = new Set(["discovery", "repair", "ops"]);
 let view = null, lastRefresh = 0, refreshing = false;
 // manual = the user pressed 刷新: any page, and sections they customised are refreshed too.
 export async function softRefresh(manual = false) {
@@ -172,6 +171,12 @@ export function initAutoRefresh() {
     if (ok) setTimeout(() => { refreshBtn.textContent = "刷新"; }, 1200);
     else if (view && view.ticket === renderToken) render();  // could not refresh in place: fall back to a full render
   });
-  setInterval(() => { if (Date.now() - lastRefresh >= AUTO_REFRESH_MS) softRefresh(); }, 5000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - lastRefresh >= AUTO_REFRESH_MS) softRefresh(); });
+  setInterval(() => {
+    const interval = (view && view.content && view.content.autoRefreshMs) || AUTO_REFRESH_MS;
+    if (Date.now() - lastRefresh >= interval) softRefresh();
+  }, 1000);
+  document.addEventListener("visibilitychange", () => {
+    const interval = (view && view.content && view.content.autoRefreshMs) || AUTO_REFRESH_MS;
+    if (!document.hidden && Date.now() - lastRefresh >= interval) softRefresh();
+  });
 }

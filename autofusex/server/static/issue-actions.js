@@ -54,11 +54,11 @@ export function reportPanel(issueId) {
         body.append(history);
       }
       if (me) body.append(el('button', {onclick:() => {
-        const input = el('textarea', {rows:14, 'aria-label':'问题分析报告'});
+        const input = el('textarea', {rows:24, 'aria-label':'问题分析报告'});
         input.value = report?.content || '';
         const error = el('div');
         const mutate = retryableMutation();
-        const save = el('button', {onclick:async () => {
+        const save = el('button', {class:'primary', onclick:async () => {
           save.disabled = true;
           try {
             await mutate('/api/issues/' + issueId + '/report', 'PUT', {
@@ -66,8 +66,10 @@ export function reportPanel(issueId) {
             await load();
           } catch (err) { error.replaceChildren(errorBox(err)); }
           finally { save.disabled = false; }
-        }}, '保存新版本');
-        body.replaceChildren(input, save, el('button', {onclick:load}, '取消'), error);
+        }}, '保存');
+        const actions = el('div', {class:'report-editor-actions'},
+          save, el('button', {onclick:load}, '取消'));
+        body.replaceChildren(el('div', {class:'report-editor'}, input, actions, error));
       }}, '编辑报告'));
     } catch (err) {
       if (panel.isConnected) body.replaceChildren(errorBox(err), el('button', {onclick:load}, '重试'));
@@ -81,7 +83,7 @@ export function assignmentEditor(caseId, done, {npu_arch, task_id, issue_id, rea
   const type = el('select', {'aria-label':'问题类型'}, [
     ['HF', '疑难功能问题'], ['HA', '疑难精度问题'], ['HP', '疑难性能问题'],
     ['F', '功能问题'], ['A', '精度问题'], ['P', '性能问题'],
-    ['MF', '纯MLIR功能问题'], ['MA', '纯MLIR精度问题'], ['MP', '纯MLIR性能问题'],
+    ['MF', '纯AF-MLIR功能问题'], ['MA', '纯AF-MLIR精度问题'], ['MP', '纯AF-MLIR性能问题'],
   ].map(([value, description]) => el('option', {value}, value + ' - ' + description)));
   const title = el('input', {placeholder:'新 issue 标题', maxlength:300});
   const picker = assignmentTarget(type, title), target = picker.input;

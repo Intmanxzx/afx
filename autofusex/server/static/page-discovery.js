@@ -191,64 +191,155 @@ function pivotTable(groups, selected, updateBar) {
 export async function retestDrawer(keys, groups, options = {}) {
   let plan = options.plan;
   const known = new Set(groups.flatMap(g => g.executions.map(e => e.backend)).filter(b => b !== "cpu"));
-  const backends = options.backends || Object.keys(BACKEND_LABEL).filter(b => b !== "cpu");
-  const checks = backends.map(b => el("label", {}, el("input", { type: "checkbox", value: b, checked: options.selectedBackends ? options.selectedBackends.includes(b) : options.backends ? true : known.size ? known.has(b) : b === "af-mlir" }), " ", label(b)));
-  const force = el("input", { type: "checkbox", checked: !!options.force });
-  const updateLatest = el("input", { type: "radio", name: "retest-update-latest", value: "yes", checked: !!options.updateLatestResult });
-  const keepLatest = el("input", { type: "radio", name: "retest-update-latest", value: "no", checked: !options.updateLatestResult });
+  const chosenBackends = options.selectedBackends
+    ? [...new Set(options.selectedBackends)]
+    : options.backends ? [...options.backends] : (known.size ? [...known] : ["af-legacy"]);
   const reps = el("input", { type: "number", min: 1, max: 5, value: 1, style: { width: "80px" } });
+  const choice = (name, text) => {
+    const no = el("input", { type: "radio", name, value: "no", checked: "" });
+    const yes = el("input", { type: "radio", name, value: "yes" });
+    return {
+      yes, no,
+      get value() { return yes.checked ? "yes" : "no"; },
+      element: el("div", { class: "toolbar", style: { gap: "12px" } },
+        el("span", {}, text),
+        el("label", {}, no, " 否"),
+        el("label", {}, yes, " 是")),
+    };
+  };
+  const updateCann = choice("retest-update-cann", "是否安装最新 CANN 包（toolkit + ops）");
+  const updateTorch = choice("retest-update-torch-npu", "是否安装最新 torch_npu 包");
   const out = el("div");
-  const userPanel = el("div");
-  const userChecks = [];
+  const envPanel = el("div");
+  const envChecks = [];
   let usersReady = false;
   let submitted = false;
   const requestKey = rkey();
   const submit = async () => {
     if (submitted || !usersReady) return;
-    const chosen = checks.map(c => c.querySelector("input")).filter(i => i.checked).map(i => i.value);
-    if (!chosen.length) { out.replaceChildren(errorBox("至少选择一个后端")); return; }
-    const users = userChecks.filter(i => i.checked).map(i => i.value);
-    if (!users.length) { out.replaceChildren(errorBox("至少选择一个复跑用户")); return; }
+    const selectedEnvs = envChecks.filter(x => x.input.checked).map(x => x.client);
+    if (!selectedEnvs.length) { out.replaceChildren(errorBox("至少选择一个复跑环境")); return; }
+    if (new Set(selectedEnvs.map(c => c.npu_arch || "").filter(Boolean)).size > 1) {
+      out.replaceChildren(errorBox("不能同时选择不同芯片版本的环境")); return;
+    }
+    const users = [...new Set(selectedEnvs.map(c => c.user_id))];
+    const clientIds = selectedEnvs.map(c => c.client_id);
     submitted = true; submitButton.disabled = true;
     try {
-      if (!plan) {
-        const source = options.previousBatch ? {previous_batch:options.previousBatch} : {cases:keys};
-        plan = (await api('/api/retest-plans', {method:'POST', body:source})).plan_id;
+      const components = [];
+      if (updateCann.value === "yes") components.push("cann_toolkit", "cann_ops");
+      if (updateTorch.value === "yes") components.push("torch_npu");
+      if (components.length) {
+        for (const client of selectedEnvs) {
+          for (const component of components) {
+            await api(`/api/admin/clients/${client.client_id}/component-update`, { method: "POST", body: {
+              request_key: rkey(), component, mode: "latest" } });
+          }
+        }
+        out.replaceChildren(el("div", { class: "muted small" }, "正在更新所选环境包，完成后再提交复测…"));
+        const deadline = Date.now() + 30 * 60 * 1000;
+        while (Date.now() < deadline) {
+          const summary = await api("/api/ops/summary?scope=all");
+          const byId = new Map((summary.clients || []).map(c => [c.client_id, c]));
+          let allDone = true;
+          for (const client of selectedEnvs) {
+            const current = byId.get(client.client_id);
+            if (!current) throw new Error("所选环境不存在");
+            for (const component of components) {
+              const target = current.component_targets?.[component];
+              if (!target) { allDone = false; continue; }
+              if (target.status === "failed") {
+                throw new Error(`${current.display_name || current.machine_id || current.client_id} 更新 ${component} 失败：${target.message || "未知原因"}`);
+              }
+              if (target.status !== "success" && target.status !== "cancelled") allDone = false;
+            }
+          }
+          if (allDone) break;
+          await new Promise(resolve => setTimeout(resolve, 2000));
+        }
+        if (Date.now() >= deadline) throw new Error("环境更新超时，请稍后在环境管理页面查看");
+        out.replaceChildren(el("div", { class: "muted small" }, "环境更新完成，正在提交复测…"));
       }
-      const res = await api('/api/retests', {method:'POST', body:{request_key:requestKey, plan_id:plan,
-        ...(options.plan && keys.length ? {exclude:keys} : {}), user_ids:users, backends:chosen,
-        force:force.checked, update_latest_result:updateLatest.checked, repetitions:Number(reps.value) || 1}});
-      out.replaceChildren(el('div', {class:'chip ok'}, '已提交复测批次，首批已生成 ' + res.tasks + ' 个任务'),
-        el('button', {onclick:()=>go('discovery', {sub:'retests'})}, '查看复测记录'));
+      const modelIds = [];
+      const otherKeys = [];
+      for (const key of keys) {
+        const match = /^M:testdev:(\d+)$/.exec(key || "");
+        if (match) modelIds.push(Number(match[1])); else otherKeys.push(key);
+      }
+      const results = [];
+      let modelRunId = null;
+      if (modelIds.length) {
+        const run = await api('/api/testdev/runs', {method:'POST', body:{
+          case_ids: [...new Set(modelIds)],
+          environments: selectedEnvs.map(c => c.machine_id),
+          label: `baize_复测_${new Date().toISOString().slice(0, 10)}`,
+          run_kind: "retest",
+        }});
+        modelRunId = run.run?.run_id ?? null;
+        results.push(el('div', {class:'chip ok'}, `已创建 Baize 复测批次 #${modelRunId ?? ""}，共 ${run.task_total ?? modelIds.length} 个任务`));
+      }
+      if (otherKeys.length) {
+        if (!plan) {
+          const source = options.previousBatch ? {previous_batch:options.previousBatch} : {cases:otherKeys};
+          plan = (await api('/api/retest-plans', {method:'POST', body:source})).plan_id;
+        }
+        const res = await api('/api/retests', {method:'POST', body:{request_key:requestKey, plan_id:plan,
+          ...(options.plan && otherKeys.length ? {exclude:otherKeys} : {}), user_ids:users, client_ids:clientIds, backends:chosenBackends,
+          force:false, update_latest_result:false, repetitions:Number(reps.value) || 1}});
+        results.push(el('div', {class:'chip ok'}, '已提交复测批次，首批已生成 ' + res.tasks + ' 个任务'));
+      }
+      out.replaceChildren(...results,
+        el('div', {class:'toolbar'},
+          modelRunId ? el('button', {onclick:()=>go('runs', {run: modelRunId})}, '查看复测详情') : null,
+          otherKeys.length ? el('button', {onclick:()=>go('discovery', {sub:'retests'})}, '查看复测记录') : null));
     } catch (err) { submitted = false; submitButton.disabled = false; out.replaceChildren(errorBox(err)); }
   };
   const submitButton = el("button", { class: "primary", onclick: submit, disabled: !usersReady }, "提交复测");
   openDrawer(el("h2", {}, options.previousBatch ? "重新设置复测批次" : options.plan ? "复测选中的 " + options.count + " 个用例" : `复测 ${keys.length} 个用例`),
     el("div", { class: "muted small" }, options.plan ? "任务派发给对应芯片上在线的客户端，服务端将按当前筛选条件读取全部用例。复测结果会作为新批次出现在原用例下。" : "任务派发给对应芯片上在线的客户端，复测结果会作为新批次出现在原用例下。可选择是否更新相关用例最新结果。"),
-    el("div", { class: "form-grid", style: { marginTop: "12px" } }, el("div", {}, "后端"), el("div", { class: "toolbar" }, checks), el("div", {}, "重复次数"), reps),
-    el("label", {}, force, " 强制复测已标记无 Autofuse 覆盖的目标"),
-    el("div", {}, "是否更新相关用例最新结果"),
-    el("div", { class: "toolbar" },
-      el("label", {}, updateLatest, " 更新"),
-      el("label", {}, keepLatest, " 不更新")),
-    userPanel, el("div", { class: "toolbar", style: { marginTop: "12px" } }, submitButton), out);
-  userPanel.textContent = "正在加载复跑用户…";
+    el("div", { class: "form-grid", style: { marginTop: "12px" } }, el("div", {}, "重复次数"), reps),
+    el("div", { class: "muted small" }, "重复次数：同一用例在同一后端重复执行多次，用于确认失败是否稳定复现；普通复测保持 1 次即可。"),
+    el("div", { class: "config-grid", style: { marginTop: "12px" } }, updateCann.element, updateTorch.element),
+    envPanel, el("div", { class: "toolbar", style: { marginTop: "12px" } }, submitButton), out);
+  envPanel.textContent = "正在加载复跑环境…";
   try {
-    const data = await api("/api/retest-users");
-    const users = data.users.filter(u => u.status === "active" && ["admin", "developer"].includes(u.role));
-    const labels = users.map(u => {
-      const input = el("input", { type: "checkbox", value: u.user_id, checked: options.userIds ? options.userIds.includes(u.user_id) : u.user_id === me?.user_id });
-      userChecks.push(input);
-      return el("label", {}, input, " ", u.display_name && u.display_name !== u.user_id ? `${u.display_name} (${u.user_id})` : u.user_id);
+    const data = await api("/api/ops/summary?scope=all");
+    const clients = data.clients || [];
+    const updateEnvAvailability = () => {
+      const selected = envChecks.filter(x => x.input.checked);
+      const arch = selected[0]?.client.npu_arch || "";
+      for (const item of envChecks) {
+        item.input.disabled = !item.input.checked && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch;
+      }
+    };
+    const rows = clients.map(c => {
+      const versions = c.backend_versions || {};
+      const afVersion = versions.autofuse || versions.af || "未上报";
+      const tfVersion = versions.tensorflow || versions.tf || "未上报";
+      const torchNpuVersion = versions["torch-npu"] || versions.torch_npu || "未上报";
+      const defaultChecked = options.clientIds ? options.clientIds.includes(c.client_id)
+        : options.userIds ? options.userIds.includes(c.user_id) : c.user_id === me?.user_id;
+      const input = el("input", { type: "checkbox", value: String(c.client_id), checked: defaultChecked, "aria-label": "选择环境 " + (c.display_name || c.machine_id || c.client_id) });
+      envChecks.push({ client: c, input });
+      input.addEventListener("change", updateEnvAvailability);
+      return el("tr", {},
+        el("td", {}, input),
+        el("td", {}, el("strong", {}, c.display_name || c.hostname || c.machine_id || `环境 ${c.client_id}`),
+          el("div", { class: "muted small mono" }, c.machine_id || "—")),
+        el("td", { class: "small" }, afVersion),
+        el("td", { class: "small" }, tfVersion),
+        el("td", { class: "small" }, torchNpuVersion),
+        el("td", {}, archLabel(c.npu_arch)),
+        el("td", {}, el("span", { class: "chip " + (c.online ? "ok" : "gray") }, c.online ? "在线" : "离线")));
     });
-    userPanel.replaceChildren(el("h3", {}, "复跑用户"),
-      el("div", { class: "muted small" }, "所选用户是允许领取的范围，不提前均分任务。范围内客户端按后端能力、芯片和优先级领取；回收任务仍只在该范围内重新分配。"),
-      el("div", { class: "toolbar" },
-        el("button", { onclick: () => userChecks.forEach(i => { i.checked = true; }) }, "全选"),
-        el("button", { onclick: () => userChecks.forEach(i => { i.checked = false; }) }, "清空选择")),
-      el("div", { class: "toolbar" }, labels));
+    updateEnvAvailability();
+    envPanel.replaceChildren(el("h3", {}, "复跑环境"),
+      el("div", { class: "muted small" }, "所选环境是允许领取的范围，不提前均分任务；不能同时选择不同芯片版本的环境。"),
+      el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+        el("thead", {}, el("tr", {}, ["选择", "环境名称", "AF版本", "TF版本", "Torch_npu版本", "架构", "状态"].map(t => el("th", {}, t)))),
+        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "7", class: "empty" }, "暂无可用环境"))]))));
     usersReady = true; submitButton.disabled = false;
-  } catch (err) { userPanel.replaceChildren(errorBox(err)); }
+  } catch (err) { envPanel.replaceChildren(errorBox(err)); }
 }
 export async function pinGlobal(keys, plan, count = keys.length) {
   const reason = prompt(`把 ${count} 个用例加入全局必选回归集，原因：`);

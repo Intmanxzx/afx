@@ -1,0 +1,239 @@
+import subprocess
+import time
+
+from fastapi.testclient import TestClient
+
+from autofusex.server import auth, testdev
+from autofusex.server.server import create_app
+from autofusex.server.store import Store
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", "-C", str(cwd), *args], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+
+
+def wait_classified(client, headers):
+    for _ in range(200):
+        status = client.get("/api/testdev/classify/status", headers=headers).json()["data"]
+        if status["pending"] == 0:
+            return status
+        time.sleep(0.05)
+    raise AssertionError("classification did not finish")
+
+
+def make_repo(tmp_path):
+    repo = tmp_path / "test-dev"
+    base = repo / "smoke-testing" / "cann-ge"
+    (base / "config").mkdir(parents=True)
+    (base / "libs").mkdir(parents=True)
+    (base / "config" / "xman.ini").write_text("[COMMON]\nservice_under_test = AutoFuse\n", encoding="utf-8")
+    (base / "libs" / "__init__.py").write_text("", encoding="utf-8")
+    (base / "xfusion_fmk.py").write_text("print('fake')\n", encoding="utf-8")
+    cases = {
+        "feat_tf/tc_af_tf_0001.py": "import tensorflow as tf\n",
+        "feat_torch/tc_af_torch_0001.py": "import torch\n",
+        "feat_unknown/tc_af_unknown_0001.py": "print('unknown')\n",
+    }
+    for relative, source in cases.items():
+        path = base / "feature" / "AutoFuse" / "iter1" / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(source, encoding="utf-8")
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "test")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "init")
+    _git(repo, "branch", "-M", "main")
+    return repo
+
+
+def test_classify_source():
+    assert testdev.classify_source("import tensorflow as tf\n")[0] == "TF"
+    assert testdev.classify_source("from tensorflow import ops\n")[0] == "TF"
+    assert testdev.classify_source("import torch\n")[0] == "PyTorch"
+    assert testdev.classify_source("import torch_npu\n")[0] == "PyTorch"
+    assert testdev.classify_source("import tensorflow\nimport torch\n")[0] == "UNKNOWN"
+    assert testdev.classify_source("print(1)\n")[0] == "UNKNOWN"
+
+
+def test_sync_classify_manual_framework_and_dispatch(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    with TestClient(create_app(store)) as client:
+        response = client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert data["synced"] == 3 and data["total"] == 3
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        by_name = {c["case_name"]: c for c in cases}
+        assert by_name["tc_af_tf_0001"]["framework"] == "TF"
+        assert by_name["tc_af_torch_0001"]["framework"] == "PyTorch"
+        unknown = by_name["tc_af_unknown_0001"]
+        assert unknown["framework"] == "TF"
+        with store.write() as db:
+            db.execute("UPDATE testdev_cases SET framework='UNKNOWN' WHERE case_name='tc_af_unknown_0001'")
+        unknown["framework"] = "UNKNOWN"
+
+        # Unknown framework must be selected before creating a run.
+        response = client.post("/api/testdev/runs", json={"case_ids": [unknown["case_id"]], "environments": ["npu-1"]}, headers=headers)
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "framework_required"
+        # Manual selection persists and allows dispatch.
+        response = client.post(f"/api/testdev/cases/{unknown['case_id']}/framework", json={"framework": "tf"}, headers=headers)
+        assert response.status_code == 200
+        assert response.json()["data"]["framework"] == "TF"
+        response = client.post("/api/testdev/runs", json={"case_ids": [unknown["case_id"], by_name["tc_af_torch_0001"]["case_id"]], "environments": ["npu-1"]}, headers=headers)
+        assert response.status_code == 200, response.text
+        run = response.json()["data"]
+        assert run["run"]["run_id"] == 1 and len(run["tasks"]) == 2
+        assert {t["framework"] for t in run["tasks"]} == {"TF", "PyTorch"}
+
+        # Execution side claims the framework and reports completion.
+        claimed = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"]
+        assert len(claimed) == 2
+        assert {t["framework"] for t in claimed} == {"TF", "PyTorch"}
+        for task in claimed:
+            done = client.post(f"/api/testdev/tasks/{task['task_id']}/complete", json={"result": "pass", "log": "ok"}, headers=headers)
+            assert done.status_code == 200
+        final = client.get("/api/testdev/runs/1", headers=headers).json()["data"]
+        assert final["run"]["status"] == "done"
+        assert all(t["status"] == "done" for t in final["tasks"])
+
+
+def test_edit_history_reset_and_import(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        tf = next(c for c in cases if c["case_name"] == "tc_af_tf_0001")
+        detail = client.get(f"/api/testdev/cases/{tf['case_id']}", headers=headers).json()["data"]
+        assert "tensorflow" in detail["source"]
+        # edit changes content + framework, increments revision, records history
+        edited = client.post(f"/api/testdev/cases/{tf['case_id']}/edit", json={"source": "import torch\n"}, headers=headers).json()["data"]
+        assert edited["framework"] == "TF" and edited["revision"] == 2 and edited["baseline_status"] == "modified"
+        history = client.get(f"/api/testdev/cases/{tf['case_id']}/history", headers=headers).json()["data"]["history"]
+        assert history[0]["action"] == "页面修改"
+        # reset restores baseline content/framework, keeps history
+        reset = client.post("/api/testdev/reset", json={"case_ids": [tf["case_id"]]}, headers=headers).json()["data"]
+        assert reset["applied"] == 1
+        detail = client.get(f"/api/testdev/cases/{tf['case_id']}", headers=headers).json()["data"]
+        assert detail["framework"] == "TF" and detail["revision"] == 3 and detail["baseline_status"] == "same"
+        # import creates a fixed imported case and is excluded from reset all
+        imported = client.post("/api/testdev/import", json={"name": "local_case.py", "source": "import tensorflow as tf\n"}, headers=headers).json()["data"]
+        assert imported["source_type"] == "imported" and imported["framework"] == "TF"
+        reset_all = client.post("/api/testdev/reset", json={"all": True}, headers=headers).json()["data"]
+        assert reset_all["skipped"] == 1
+        still = client.get(f"/api/testdev/cases/{imported['case_id']}", headers=headers).json()["data"]
+        assert still["revision"] == 1
+        run = client.post("/api/testdev/runs", json={"case_ids": [tf["case_id"]], "label": "回归批跑", "environments": ["npu-1"]}, headers=headers).json()["data"]
+        assert run["run"]["label"] == "回归批跑"
+
+
+def test_classify_ignores_unused_import():
+    source = "import tensorflow as tf\nimport torch\nprint(tf.add)\n"
+    framework, evidence = testdev.classify_source(source, "tc_af_tf1_tmpbuf_reuse_0001.py")
+    assert framework == "TF" and evidence["reason"] == "torch imported but unused"
+
+
+def test_filter_unknown_framework(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        # 先加载第一页完成识别，再筛选未知框架
+        assert client.get("/api/testdev/cases?limit=100", headers=headers).status_code == 200
+        with store.write() as db:
+            db.execute("UPDATE testdev_cases SET framework='UNKNOWN' WHERE case_name='tc_af_unknown_0001'")
+        response = client.get("/api/testdev/cases?framework=UNKNOWN", headers=headers)
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert data["total"] == 1 and len(data["cases"]) == 1
+        assert data["cases"][0]["framework"] == "UNKNOWN"
+
+
+def test_run_requires_environment(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        case_id = next(c["case_id"] for c in cases if c["framework"] == "TF")
+        response = client.post("/api/testdev/runs", json={"case_ids": [case_id]}, headers=headers)
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "environment_required"
+        # A task for npu-1 is not claimable by npu-2
+        ok = client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers)
+        assert ok.status_code == 200
+        assert client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-2"}, headers=headers).json()["data"]["tasks"] == []
+        assert len(client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"]) == 1
+
+
+def test_full_batch_run_skips_unknown(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        with store.write() as db:
+            db.execute("UPDATE testdev_cases SET framework='UNKNOWN' WHERE case_name='tc_af_unknown_0001'")
+        response = client.post("/api/testdev/runs", json={"all_cases": True, "label": "全量批跑", "environments": ["npu-1"]}, headers=headers)
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert data["task_count"] == 2 and data["skipped_unknown"] == 1 and data["skipped_pending"] == 0
+        assert {t["framework"] for t in data["tasks"]} == {"TF", "PyTorch"}
+        runs = client.get("/api/testdev/runs", headers=headers).json()["data"]["runs"]
+        assert runs[0]["task_total"] == 2 and runs[0]["pending"] == 2
+        page = client.get("/api/testdev/runs/1?page=1&limit=1", headers=headers).json()["data"]
+        assert page["task_total"] == 2 and len(page["tasks"]) == 1
+
+
+def test_task_bundle_contains_case_and_libs(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        case_id = next(c["case_id"] for c in cases if c["framework"] == "TF")
+        run = client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers).json()["data"]
+        task_id = run["tasks"][0]["task_id"]
+        bundle = client.get(f"/api/testdev/tasks/{task_id}/bundle", headers=headers).json()["data"]
+        assert bundle["files"]["smoke-testing/cann-ge/xfusion_fmk.py"]
+        assert any(path.endswith("tc_af_tf_0001.py") for path in bundle["files"])
+
+
+def test_completed_testdev_failure_enters_issue_list(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        case_id = next(c["case_id"] for c in cases if c["framework"] == "TF")
+        run = client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers).json()["data"]
+        task = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"][0]
+        client.post(f"/api/testdev/tasks/{task['task_id']}/complete",
+                    json={"result": "fail", "log": "RuntimeError: testdev compile failed"}, headers=headers)
+        issues = client.get("/api/issues?view=rows&limit=20", headers=headers).json()["data"]["issues"]
+        assert any(i["dimension"] == "function" for i in issues)

@@ -1,0 +1,662 @@
+"use strict";
+// 执行记录：按 baize-workbench.html 重构批跑记录 / 用例执行记录，默认仅看当前用户。
+import { el, api, time, fmt, errorBox, rkey, archLabel } from "./core.js";
+import { PAGES, go, render } from "./router.js";
+import { openDrawer, closeDrawer } from "./ui.js";
+
+const FRAMEWORK_LABEL = { TF: "TF", PyTorch: "PyTorch" };
+
+function shortTime(ms) {
+  if (!ms) return "—";
+  const date = new Date(ms), pad = value => String(value).padStart(2, "0");
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+const FAILURE_TYPE_LABEL = { function: "功能失败", performance: "性能失败", accuracy: "精度失败" };
+const FAILURE_TYPE_CHIP = { function: "bad", performance: "warn", accuracy: "info" };
+
+function failureTypeChip(type) {
+  if (!type) return "—";
+  return el("span", { class: "chip " + (FAILURE_TYPE_CHIP[type] || "gray") }, FAILURE_TYPE_LABEL[type] || type);
+}
+
+function failureReasonCell(reason) {
+  return reason ? el("div", { class: "failure-reason", title: reason }, reason) : "—";
+}
+
+function failureBreakdown(run) {
+  const parts = [
+    ["function", run.function_failed || 0], ["performance", run.performance_failed || 0],
+    ["accuracy", run.accuracy_failed || 0],
+  ].filter(([, count]) => count > 0);
+  if (!parts.length) return "—";
+  return el("div", { class: "failure-types" }, parts.map(([type, count]) =>
+    el("span", { class: "chip " + FAILURE_TYPE_CHIP[type] }, `${FAILURE_TYPE_LABEL[type]} ${fmt(count)}`)));
+}
+
+function frameworkChip(value) {
+  const cls = value === "TF" ? "ok" : value === "PyTorch" ? "info" : "warn";
+  return el("span", { class: "chip " + cls }, FRAMEWORK_LABEL[value] || value || "—");
+}
+
+function downloadText(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  const a = el("a", { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function environmentStatsTable(stats) {
+  const rows = (stats || []).map(item => {
+    const versions = item.backend_versions || {};
+    const af = versions.autofuse || versions.af || "未上报";
+    const tf = versions.tensorflow || versions.tf || "未上报";
+    const torchNpu = versions["torch-npu"] || versions.torch_npu || "未上报";
+    return el("tr", {},
+      el("td", {}, el("strong", {}, item.display_name || item.environment),
+        el("div", { class: "muted small mono" }, item.environment),
+        el("div", { class: "muted small" }, `AFX ${item.afx_version || "未上报"}`)),
+      el("td", {}, archLabel(item.npu_arch)),
+      el("td", { class: "small" }, af),
+      el("td", { class: "small" }, tf),
+      el("td", { class: "small" }, torchNpu),
+      el("td", {}, fmt(item.case_count || 0)),
+      el("td", {}, fmt(item.execution_count || 0)),
+      el("td", {}, fmt(item.success_count || 0)),
+      el("td", {}, fmt(item.function_fail_count || 0)),
+      el("td", {}, fmt(item.performance_fail_count || 0)),
+      el("td", {}, fmt(item.accuracy_fail_count || 0)));
+  });
+  return el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+    el("thead", {}, el("tr", {}, ["执行环境", "架构", "AF版本", "TF版本", "Torch_npu版本", "执行用例数", "执行数量", "成功", "功能失败", "性能失败", "精度失败"].map(t => el("th", {}, t)))),
+    el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "11", class: "empty" }, "暂无环境执行记录"))])));
+}
+
+PAGES.runs = async (root, params) => {
+  const state = {
+    sub: params.get("sub") === "cases" ? "cases" : "batch",
+    scope: "mine",
+    detailRun: params.get("run") ? Number(params.get("run")) : null,
+    runPage: 1,
+    casePage: Number(params.get("page") || 1),
+    selectedRuns: new Set(),
+    runMeta: new Map(),
+  };
+  const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "执行记录视图" });
+  const view = el("div");
+  const tabsRow = el("div", { class: "td-tabs-row" }, tabs);
+  root.append(tabsRow, view);
+
+  function updateRetestBtn() {}
+
+  function renderTabs() {
+    tabs.replaceChildren(
+      el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "batch"), onclick: () => { state.sub = "batch"; state.detailRun = null; renderTabs(); updateRetestBtn(); draw(); } }, "批跑记录"),
+      el("span", { class: "th-help", "data-tooltip": "只显示当前用户的执行记录", "aria-label": "批跑记录说明" }, "?"),
+      el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "cases"), onclick: () => { state.sub = "cases"; state.detailRun = null; renderTabs(); updateRetestBtn(); draw(); } }, "用例执行记录"),
+    );
+  }
+  function renderToolbar() {
+    updateRetestBtn();
+  }
+
+  let detailSelectionRun = null;
+  let detailSelection = new Set();
+
+  function openCaseRetest(runId, caseIds, arches, after) {
+    if (!caseIds.length) { alert("请先勾选要复跑的用例"); return; }
+    const requiredArch = Array.isArray(arches) && arches.length === 1 ? arches[0] : "";
+    const dlg = el("dialog", { class: "testdev-dialog" });
+    const body = el("div", {}, el("p", { class: "muted" }, "加载执行环境…"));
+    const error = el("p", { class: "dialog-error", role: "alert", hidden: "" });
+    const cancel = el("button", { type: "button", onclick: () => dlg.close() }, "取消");
+    const confirm = el("button", { class: "primary", type: "button", disabled: "" }, "提交复跑");
+    const label = el("input", { value: `baize_复测_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
+    const footer = el("div", { class: "toolbar" }, confirm, cancel);
+    dlg.append(el("h2", {}, "复跑选中用例"), body, error, footer);
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    let checks = [];
+    const updateAvailability = () => {
+      const selected = checks.filter(x => x.input.checked);
+      const arch = requiredArch || selected[0]?.client.npu_arch || "";
+      for (const item of checks) {
+        const mismatch = !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch;
+        item.input.disabled = mismatch || (!item.input.checked && !!selected[0] && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch);
+      }
+    };
+    api("/api/clients").then(clients => {
+      const envBox = el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+        el("thead", {}, el("tr", {}, ["选择", "环境名称", "芯片", "AFX版本"].map(t => el("th", {}, t)))),
+        el("tbody", {}, clients.map(c => {
+          const input = el("input", { type: "checkbox", value: c.machine_id, "aria-label": "选择环境 " + (c.display_name || c.machine_id) });
+          checks.push({ client: c, input });
+          input.addEventListener("change", updateAvailability);
+          return el("tr", {}, el("td", {}, input),
+            el("td", {}, el("strong", {}, c.display_name || c.hostname || c.machine_id), el("div", { class: "muted small mono" }, c.machine_id)),
+            el("td", {}, archLabel(c.npu_arch)), el("td", {}, c.afx_version || "—"));
+        }))));
+      updateAvailability();
+      body.replaceChildren(
+        el("p", {}, `将复跑 ${fmt(caseIds.length)} 个用例；${requiredArch ? `复跑环境芯片型号必须与原始批跑一致（${archLabel(requiredArch)}）。` : "不能同时选择不同芯片版本的环境。"}`),
+        envBox,
+        el("label", {}, "复跑名称", label));
+      confirm.disabled = false;
+    }).catch(err => body.replaceChildren(errorBox(err)));
+    confirm.addEventListener("click", async () => {
+      error.hidden = true; error.textContent = "";
+      const selected = checks.filter(x => x.input.checked);
+      if (!selected.length) { error.textContent = "请至少选择一个执行环境"; error.hidden = false; return; }
+      if (new Set(selected.map(x => x.client.npu_arch || "").filter(Boolean)).size > 1) {
+        error.textContent = "不能同时选择不同芯片版本的环境"; error.hidden = false; return;
+      }
+      if (requiredArch && selected.some(x => x.client.npu_arch && x.client.npu_arch !== requiredArch)) {
+        error.textContent = "复跑环境芯片型号必须与原始批跑一致"; error.hidden = false; return;
+      }
+      confirm.disabled = true;
+      try {
+        const result = await api("/api/testdev/runs/retest", { method: "POST", body: {
+          request_key: rkey(), run_ids: [runId], case_ids: [...caseIds],
+          environments: selected.map(x => x.client.machine_id), label: label.value.trim(),
+        } });
+        dlg.close();
+        after?.(result);
+      } catch (err) {
+        error.replaceChildren(errorBox(err)); error.hidden = false;
+        confirm.disabled = false;
+      }
+    });
+  }
+
+  function openRunDetail(runId) {
+    const target = "runs?run=" + runId;
+    if (location.hash.replace(/^#/, "") === target) {
+      closeDrawer();
+      void render();
+    } else {
+      go("runs", { run: runId });
+    }
+  }
+
+  function openBatchRetest() {
+    if (!state.selectedRuns.size) { alert("请先勾选要复测的批跑记录"); return; }
+    const dlg = el("dialog", { class: "testdev-dialog" });
+    const body = el("div", {}, el("p", { class: "muted" }, "加载执行环境…"));
+    const error = el("p", { class: "dialog-error", role: "alert", hidden: "" });
+    const cancel = el("button", { type: "button", onclick: () => dlg.close() }, "取消");
+    const confirm = el("button", { class: "primary", type: "button", disabled: "" }, "提交复测");
+    const label = el("input", { value: `baize_复测_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
+    const footer = el("div", { class: "toolbar" }, confirm, cancel);
+    dlg.append(el("h2", {}, "批量复测"), body, error, footer);
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    const sourceArches = new Set();
+    for (const runId of state.selectedRuns) {
+      for (const arch of state.runMeta.get(runId)?.npu_arches || []) sourceArches.add(arch);
+    }
+    const requiredArch = sourceArches.size === 1 ? [...sourceArches][0] : "";
+    if (sourceArches.size > 1) {
+      error.textContent = "所选批跑记录的执行芯片型号不一致，无法一起复测";
+      error.hidden = false;
+      confirm.disabled = true;
+    }
+    let checks = [];
+    const updateAvailability = () => {
+      const selected = checks.filter(x => x.input.checked);
+      const arch = requiredArch || selected[0]?.client.npu_arch || "";
+      for (const item of checks) {
+        const mismatch = !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch;
+        item.input.disabled = mismatch || (!item.input.checked && !!selected[0] && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch);
+      }
+    };
+    api("/api/clients").then(clients => {
+      const envBox = el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+        el("thead", {}, el("tr", {}, ["选择", "环境名称", "芯片", "AFX版本"].map(t => el("th", {}, t)))),
+        el("tbody", {}, clients.map(c => {
+          const input = el("input", { type: "checkbox", value: c.machine_id, "aria-label": "选择环境 " + (c.display_name || c.machine_id) });
+          checks.push({ client: c, input });
+          input.addEventListener("change", updateAvailability);
+          return el("tr", {},
+            el("td", {}, input),
+            el("td", {}, el("strong", {}, c.display_name || c.hostname || c.machine_id), el("div", { class: "muted small mono" }, c.machine_id)),
+            el("td", {}, archLabel(c.npu_arch)),
+            el("td", {}, c.afx_version || "—"));
+        }))));
+      updateAvailability();
+      body.replaceChildren(
+        el("p", {}, `将复测所选 ${state.selectedRuns.size} 条批跑记录中的用例；${requiredArch ? `复测环境芯片型号必须与原始批跑一致（${archLabel(requiredArch)}）。` : "不能同时选择不同芯片版本的环境。"}`),
+        envBox,
+        el("label", {}, "复测名称", label));
+      confirm.disabled = sourceArches.size > 1;
+    }).catch(err => body.replaceChildren(errorBox(err)));
+    confirm.addEventListener("click", async () => {
+      error.hidden = true; error.textContent = "";
+      const selected = checks.filter(x => x.input.checked);
+      if (!selected.length) { error.textContent = "请至少选择一个执行环境"; error.hidden = false; return; }
+      if (new Set(selected.map(x => x.client.npu_arch || "").filter(Boolean)).size > 1) {
+        error.textContent = "不能同时选择不同芯片版本的环境"; error.hidden = false; return;
+      }
+      if (requiredArch && selected.some(x => x.client.npu_arch && x.client.npu_arch !== requiredArch)) {
+        error.textContent = "复测环境芯片型号必须与原始批跑一致"; error.hidden = false; return;
+      }
+      confirm.disabled = true;
+      try {
+        const result = await api("/api/testdev/runs/retest", { method: "POST", body: {
+          request_key: rkey(), run_ids: [...state.selectedRuns], environments: selected.map(x => x.client.machine_id), label: label.value.trim(),
+        } });
+        dlg.close();
+        state.selectedRuns.clear();
+        state.sub = "batch";
+        state.detailRun = result.run?.run_id ?? null;
+        state.runPage = 1;
+        renderToolbar();
+        draw();
+      } catch (err) {
+        error.replaceChildren(errorBox(err)); error.hidden = false;
+        confirm.disabled = false;
+      }
+    });
+  }
+  function draw() {
+    view.replaceChildren();
+    if (state.sub === "batch") {
+      if (state.detailRun) drawRunDetail(state.detailRun);
+      else loadBatchList();
+    } else {
+      loadCaseExecutionList();
+    }
+  }
+
+  function envLabel(machineId, clients) {
+    const client = clients.find(c => c.machine_id === machineId);
+    return client?.display_name || client?.hostname || machineId;
+  }
+
+  function openEnvDetail(run) {
+    openDrawer(
+      el("h2", {}, "执行环境详情"),
+      el("p", { class: "muted" }, `批次：${run.label || `批次 ${run.run_id}`}`),
+      environmentStatsTable(run.environment_stats),
+    );
+  }
+
+  async function stopRun(runId, reload = () => loadBatchList()) {
+    if (!confirm("确定停止该批跑并终止未完成任务吗？")) return;
+    try {
+      await api(`/api/testdev/runs/${runId}/stop`, { method: "POST", body: { request_key: rkey() } });
+      if (state.detailRun === runId) draw();
+      else reload();
+    } catch (err) { alert(err.message); }
+  }
+
+  async function stopSelectedRuns() {
+    if (!state.selectedRuns.size) { alert("请先勾选要停止的批跑记录"); return; }
+    if (!confirm(`确定停止所选 ${state.selectedRuns.size} 条批跑记录吗？`)) return;
+    let failed = 0;
+    for (const runId of state.selectedRuns) {
+      try {
+        await api(`/api/testdev/runs/${runId}/stop`, { method: "POST", body: { request_key: rkey() } });
+      } catch (err) { failed += 1; }
+    }
+    state.selectedRuns.clear();
+    renderToolbar();
+    await loadBatchList();
+    if (failed) alert(`有 ${failed} 条批跑停止失败`);
+  }
+
+  async function resumeRun(runId, reload = () => loadBatchList()) {
+    try {
+      const result = await api(`/api/testdev/runs/${runId}/resume`, { method: "POST", body: { request_key: rkey() } });
+      if (state.detailRun === runId) draw();
+      else reload();
+      return result;
+    } catch (err) { alert(err.message); return null; }
+  }
+
+  async function resumeSelectedRuns() {
+    if (!state.selectedRuns.size) { alert("请先勾选要继续复跑的批跑记录"); return; }
+    let failed = 0;
+    for (const runId of state.selectedRuns) {
+      try {
+        await api(`/api/testdev/runs/${runId}/resume`, { method: "POST", body: { request_key: rkey() } });
+      } catch (err) { failed += 1; }
+    }
+    state.selectedRuns.clear();
+    renderToolbar();
+    await loadBatchList();
+    if (failed) alert(`有 ${failed} 条批跑无法继续复跑（可能没有已停止的用例）`);
+  }
+
+  async function loadBatchList() {
+    view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
+    try {
+      const [data, clients, retestRuns] = await Promise.all([
+        api(`/api/testdev/runs?limit=200&scope=${state.scope}`),
+        api("/api/clients").catch(() => []),
+        api(`/api/testdev/runs?limit=200&scope=${state.scope}&run_kind=retest`).catch(() => ({ runs: [] })),
+      ]);
+      state.retestRunsBySource = new Map();
+      for (const retestRun of retestRuns.runs || []) {
+        let sources = retestRun.source_run_ids || [];
+        if (typeof sources === "string") { try { sources = JSON.parse(sources); } catch { sources = []; } }
+        for (const sourceId of sources) {
+          if (!state.retestRunsBySource.has(sourceId)) state.retestRunsBySource.set(sourceId, []);
+          state.retestRunsBySource.get(sourceId).push(retestRun);
+        }
+      }
+      state.runMeta = new Map(data.runs.map(run => [run.run_id, run]));
+      const rows = data.runs.map(run => {
+        const envs = Array.isArray(run.environments) ? run.environments : [];
+        return el("tr", {},
+          el("td", {},
+            el("button", { class: "run-link", type: "button", onclick: () => openRunDetail(run.run_id) }, run.label || `批次 ${run.run_id}`)),
+          el("td", {},
+            envs.length ? el("button", { class: "mini-btn", type: "button", onclick: () => openEnvDetail(run) }, "查看详情") : "—"),
+          el("td", {}, (run.npu_arches || []).length ? run.npu_arches.map(archLabel).join("、") : "—"),
+          el("td", {}, fmt(run.task_total)),
+          el("td", {}, fmt((run.passed || 0) + (run.failed || 0))),
+          el("td", {}, fmt(run.passed)),
+          el("td", {}, fmt(run.failed)),
+          el("td", {}, failureBreakdown(run)),
+          el("td", {}, fmt(run.pending)),
+          el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : run.status === "running" ? "info" : "gray") }, `${({ done: "已完成", running: "执行中", pending: "排队中", cancelled: "已停止" }[run.status] || run.status)} ${(run.passed || 0) + (run.failed || 0)}/${run.task_total}`)),
+          el("td", { class: "small" }, time(run.created_at)),
+          el("td", {},
+            (() => {
+              const linked = state.retestRunsBySource.get(run.run_id) || [];
+              if (!linked.length) return "—";
+              const latest = Math.max(...linked.map(r => r.created_at || 0));
+              return el("button", { class: "retest-records-link", type: "button",
+                title: `查看复跑记录：共 ${fmt(linked.length)} 条，最近 ${time(latest)}`,
+                onclick: () => openRetestRecords(run.run_id) },
+                el("span", { class: "retest-records-action" }, "查看"),
+                el("span", { class: "retest-records-count" }, `${fmt(linked.length)} 条`),
+                el("span", { class: "retest-records-time" }, shortTime(latest)),
+                el("span", { class: "retest-records-arrow", "aria-hidden": "true" }, "›"));
+            })(),
+        ));
+      });
+      view.replaceChildren(el("div", { class: "panel" },
+        el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+          el("thead", {}, el("tr", {}, ["批次", "执行环境", "执行NPU型号", "执行数量", "已完成", "成功数量", "失败数量", "失败类型", "待执行", "状态", "批跑时间", "复跑记录"].map(t => el("th", {}, t)))),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "12", class: "empty" }, "暂无批跑记录"))])))));
+      updateRetestBtn();
+    } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
+  }
+
+  async function drawRunDetail(runId) {
+    view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
+    try {
+      const [detail, clients] = await Promise.all([
+        api(`/api/testdev/runs/${runId}?page=${state.runPage}&limit=100`),
+        api("/api/clients").catch(() => []),
+      ]);
+      if (detailSelectionRun !== runId) { detailSelectionRun = runId; detailSelection = new Set(); }
+      const selectedCases = detailSelection;
+      const tasks = detail.tasks;
+      const totalTasks = detail.task_total;
+      const totalPages = Math.max(1, Math.ceil(totalTasks / 100));
+      const retestSelected = el("button", { class: "primary", type: "button", disabled: "", onclick: () => openCaseRetest(runId, [...selectedCases], detail.run.npu_arches || [], result => {
+        if (result?.run?.run_id) openRunDetail(result.run.run_id);
+      }) }, "复跑选中");
+      const updateSelection = () => {
+        retestSelected.disabled = selectedCases.size === 0;
+        retestSelected.textContent = selectedCases.size ? `复跑选中（${selectedCases.size}）` : "复跑选中";
+      };
+      const pageCaseIds = tasks.map(task => task.case_id);
+      const selectAllBox = el("input", { type: "checkbox", "aria-label": "全选当前页用例" });
+      const syncSelectAll = () => {
+        const selected = pageCaseIds.filter(id => selectedCases.has(id)).length;
+        selectAllBox.checked = pageCaseIds.length > 0 && selected === pageCaseIds.length;
+        selectAllBox.indeterminate = selected > 0 && selected < pageCaseIds.length;
+      };
+      selectAllBox.addEventListener("change", () => {
+        for (const id of pageCaseIds) {
+          if (selectAllBox.checked) selectedCases.add(id); else selectedCases.delete(id);
+        }
+        draw();
+      });
+      const rows = tasks.map(task => {
+        const box = el("input", { type: "checkbox", "aria-label": "选择用例 " + task.case_path.split("/").pop() });
+        box.checked = selectedCases.has(task.case_id);
+        box.addEventListener("change", () => {
+          if (box.checked) selectedCases.add(task.case_id); else selectedCases.delete(task.case_id);
+          updateSelection(); syncSelectAll();
+        });
+        return el("tr", {},
+          el("td", {}, box),
+          el("td", { title: task.case_path }, el("strong", { class: "mono small" }, task.case_path.split("/").pop()), el("div", { class: "muted small" }, task.source_commit.slice(0, 12))),
+          el("td", {}, frameworkChip(task.framework)),
+          el("td", {}, el("span", { class: "chip " + (task.status === "done" ? (task.result === "pass" ? "ok" : "warn") : task.status === "claimed" ? "info" : "gray") },
+            task.status === "done" ? (task.result === "pass" ? "成功" : "失败") : task.status === "claimed" ? "执行中" : "待执行")),
+          el("td", {}, task.result || "—"),
+          el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
+          el("td", {}, task.result === "pass" ? "—" : failureReasonCell(task.failure_reason)),
+          el("td", {}, task.claimed_by ? envLabel(task.claimed_by, clients) : "—"),
+          el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"));
+      });
+      updateSelection(); syncSelectAll();
+      const envs = Array.isArray(detail.run.environments) ? detail.run.environments : [];
+      const envStats = detail.run.environment_stats || [];
+      view.replaceChildren(el("div", { class: "panel" },
+        el("div", { class: "bar" }, el("button", { type: "button", onclick: () => {
+          state.detailRun = null; state.runPage = 1;
+          if (location.hash === "#runs") draw(); else go("runs");
+        } }, "← 返回批跑记录")),
+        el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
+        envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
+          environmentStatsTable(envStats)) : null,
+        el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"), retestSelected),
+        el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "批跑状态", "结果", "失败类型", "失败原因", "执行机器", "操作"].map(t => el("th", {}, t))])),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无任务"))]))),
+        el("div", { class: "toolbar td-pager" },
+          el("span", { class: "muted small" }, `共 ${fmt(totalTasks)} 个任务，第 ${detail.page} / ${totalPages} 页`),
+          el("span", { class: "td-spacer" }),
+          el("button", { class: "mini-btn", type: "button", disabled: detail.page <= 1 ? "" : null, onclick: () => { state.runPage = Math.max(1, state.runPage - 1); draw(); } }, "上一页"),
+          el("button", { class: "mini-btn", type: "button", disabled: detail.page >= totalPages ? "" : null, onclick: () => { state.runPage += 1; draw(); } }, "下一页")),
+      ));
+    } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
+  }
+
+  function openRetestRecords(sourceRunId) {
+    const content = el("div", { class: "muted" }, "加载中…");
+    openDrawer(el("h2", {}, "复跑记录"), el("p", { class: "muted small" }, "该批跑记录产生的复跑批次"), content);
+    api(`/api/testdev/runs?limit=200&scope=${state.scope}&run_kind=retest`).then(data => {
+      const linked = (data.runs || []).filter(r => {
+        let sources = r.source_run_ids || [];
+        if (typeof sources === "string") { try { sources = JSON.parse(sources); } catch { sources = []; } }
+        return sources.includes(sourceRunId);
+      });
+      const rows = linked.map(r => {
+        const pending = r.pending || 0;
+        return el("tr", {},
+          el("td", { class: "small" }, time(r.created_at)),
+          el("td", {}, el("strong", { class: "mono small" }, r.label || `复测批次 ${r.run_id}`)),
+          el("td", {}, "批跑复测"),
+          el("td", {}, fmt(r.task_total || 0)),
+          el("td", {}, fmt(r.passed || 0)),
+          el("td", {}, fmt(r.failed || 0)),
+          el("td", {}, failureBreakdown(r)),
+          el("td", {}, fmt(pending)),
+          el("td", {}, el("span", { class: "chip " + (r.status === "done" ? "ok" : r.status === "cancelled" ? "gray" : "info") }, r.status === "done" ? "已完成" : r.status === "cancelled" ? "已停止" : "执行中")),
+          el("td", { class: "small" }, r.created_by || "—"),
+          el("td", {}, el("button", { class: "mini-btn", type: "button", onclick: () => openRetestRunDetail(r.run_id, sourceRunId) }, "查看详情"),
+            pending > 0 ? el("button", { class: "mini-btn", type: "button", style: { marginLeft: "4px" }, onclick: () => stopRun(r.run_id, () => openRetestRecords(sourceRunId)) }, "停止复测") : null),
+        );
+      });
+      content.replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+        el("thead", {}, el("tr", {}, ["复测时间", "复测批次", "类型", "用例数", "成功", "失败", "失败类型", "待执行", "状态", "创建人", "操作"].map(t => el("th", {}, t)))),
+        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "11", class: "empty" }, "暂无复跑记录"))]))));
+    }).catch(err => content.replaceChildren(errorBox(err)));
+  }
+
+  function openRetestRunDetail(runId, sourceRunId) {
+    const content = el("div", { class: "muted" }, "加载中…");
+    openDrawer(
+      el("div", { class: "bar" }, el("button", { type: "button", onclick: () => openRetestRecords(sourceRunId) }, "← 返回复跑记录")),
+      el("h2", {}, "复跑详情"),
+      content);
+    let page = 1;
+    const selectedCases = new Set();
+    const load = async (nextPage = page) => {
+      content.replaceChildren(el("div", { class: "muted" }, "加载中…"));
+      try {
+        const [detail, clients] = await Promise.all([
+          api(`/api/testdev/runs/${runId}?page=${nextPage}&limit=100`),
+          api("/api/clients").catch(() => []),
+        ]);
+        page = detail.page || nextPage;
+        const totalPages = Math.max(1, Math.ceil(detail.task_total / 100));
+        const retestSelected = el("button", { class: "primary", type: "button", disabled: "", onclick: () => openCaseRetest(runId, [...selectedCases], detail.run.npu_arches || [], result => {
+          selectedCases.clear();
+          if (result?.run?.run_id) openRunDetail(result.run.run_id);
+        }) }, "复跑选中");
+        const updateSelection = () => {
+          retestSelected.disabled = selectedCases.size === 0;
+          retestSelected.textContent = selectedCases.size ? `复跑选中（${selectedCases.size}）` : "复跑选中";
+        };
+        const pageCaseIds = detail.tasks.map(task => task.case_id);
+        const selectAllBox = el("input", { type: "checkbox", "aria-label": "全选当前页用例" });
+        const syncSelectAll = () => {
+          const selected = pageCaseIds.filter(id => selectedCases.has(id)).length;
+          selectAllBox.checked = pageCaseIds.length > 0 && selected === pageCaseIds.length;
+          selectAllBox.indeterminate = selected > 0 && selected < pageCaseIds.length;
+        };
+        selectAllBox.addEventListener("change", () => {
+          for (const id of pageCaseIds) {
+            if (selectAllBox.checked) selectedCases.add(id); else selectedCases.delete(id);
+          }
+          load(page);
+        });
+        const rows = detail.tasks.map(task => {
+          const box = el("input", { type: "checkbox", "aria-label": "选择用例 " + task.case_path.split("/").pop() });
+          box.checked = selectedCases.has(task.case_id);
+          box.addEventListener("change", () => {
+            if (box.checked) selectedCases.add(task.case_id); else selectedCases.delete(task.case_id);
+            updateSelection(); syncSelectAll();
+          });
+          return el("tr", {},
+            el("td", {}, box),
+            el("td", { title: task.case_path }, el("strong", { class: "mono small" }, task.case_path.split("/").pop()), el("div", { class: "muted small" }, task.source_commit.slice(0, 12))),
+            el("td", {}, frameworkChip(task.framework)),
+            el("td", {}, el("span", { class: "chip " + (task.status === "done" ? (task.result === "pass" ? "ok" : "warn") : task.status === "claimed" ? "info" : "gray") },
+              task.status === "done" ? (task.result === "pass" ? "成功" : "失败") : task.status === "claimed" ? "执行中" : "待执行")),
+            el("td", {}, task.result || "—"),
+            el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
+            el("td", {}, task.result === "pass" ? "—" : failureReasonCell(task.failure_reason)),
+            el("td", {}, task.claimed_by ? envLabel(task.claimed_by, clients) : "—"),
+            el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"));
+        });
+        updateSelection(); syncSelectAll();
+        const envStats = detail.run.environment_stats || [];
+        content.replaceChildren(
+          el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
+          envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"), environmentStatsTable(envStats)) : null,
+          el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"), retestSelected),
+          el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+            el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "批跑状态", "结果", "失败类型", "失败原因", "执行机器", "操作"].map(t => el("th", {}, t))])),
+            el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无任务"))]))),
+          el("div", { class: "toolbar td-pager" },
+            el("span", { class: "muted small" }, `共 ${fmt(detail.task_total)} 个任务，第 ${page} / ${totalPages} 页`),
+            el("span", { class: "td-spacer" }),
+            el("button", { class: "mini-btn", type: "button", disabled: page <= 1 ? "" : null, onclick: () => load(page - 1) }, "上一页"),
+            el("button", { class: "mini-btn", type: "button", disabled: page >= totalPages ? "" : null, onclick: () => load(page + 1) }, "下一页")));
+      } catch (err) { content.replaceChildren(errorBox(err)); }
+    };
+    void load(1);
+  }
+
+  function retestTaskResult(task) {
+    if (task.status === "pending") return ["待执行", "gray"];
+    if (task.status === "leased") return ["执行中", "info"];
+    if (task.status === "cancelled") return ["已取消", "gray"];
+    if (task.result === "pass") return ["成功", "ok"];
+    if (task.result === "fail") return ["失败", "warn"];
+    if (task.result === "skip") return ["跳过", "gray"];
+    if (task.result === "invalid" || task.status === "invalid") return ["无效", "warn"];
+    return [task.result || task.status || "—", "gray"];
+  }
+
+  function openRetestRecordDetail(record, back) {
+    const isRound = record.kind === "issue";
+    const content = el("div");
+    let page = 1;
+    const title = isRound ? `${record.issue_id} · 第 ${record.round_no} 轮` : `复测批次 ${record.batch}`;
+    openDrawer(
+      el("div", { class: "bar" }, el("button", { type: "button", onclick: back }, "← 返回复测记录")),
+      el("h2", {}, "复测详情"),
+      el("p", { class: "muted small" }, `${title} · ${time(record.created_at)}`),
+      content);
+    const load = async (nextPage = 1) => {
+      content.replaceChildren(el("div", { class: "muted" }, "加载中…"));
+      try {
+        const data = isRound
+          ? await api(`/api/issues/${encodeURIComponent(record.issue_id)}/rounds/${record.round_no}/tasks?page=${nextPage}&limit=100`)
+          : await api(`/api/retests/batch/${encodeURIComponent(record.batch)}?page=${nextPage}&limit=100&requested_by=${encodeURIComponent(record.requested_by || "")}`);
+        page = data.page || nextPage;
+        const tasks = isRound ? data.tasks : data.items;
+        const total = isRound ? data.total : data.tasks;
+        const pages = isRound ? data.total_pages : data.pages;
+        const rows = (tasks || []).map(task => {
+          const [text, cls] = retestTaskResult(task);
+          return el("tr", {},
+            el("td", { class: "mono small", title: task.case_key }, task.case_key || task.external_ref || "—"),
+            el("td", {}, task.backend || "—"),
+            el("td", {}, task.npu_arch || "—"),
+            el("td", {}, el("span", { class: "chip " + cls }, text)),
+            el("td", { class: "small" }, task.detail || "—"),
+            el("td", { class: "small" }, task.assigned_user || "—"));
+        });
+        content.replaceChildren(
+          el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+            el("thead", {}, el("tr", {}, ["用例", "后端", "芯片", "结果", "详情", "执行用户"].map(t => el("th", {}, t)))),
+            el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无任务"))]))),
+          el("div", { class: "toolbar td-pager" },
+            el("span", { class: "muted small" }, `共 ${fmt(total || 0)} 个任务，第 ${page} / ${Math.max(1, pages || 1)} 页`),
+            el("span", { class: "td-spacer" }),
+            el("button", { class: "mini-btn", type: "button", disabled: page <= 1 ? "" : null, onclick: () => load(page - 1) }, "上一页"),
+            el("button", { class: "mini-btn", type: "button", disabled: page >= (pages || 1) ? "" : null, onclick: () => load(page + 1) }, "下一页")));
+      } catch (err) { content.replaceChildren(errorBox(err)); }
+    };
+    load(1);
+  }
+
+  async function loadCaseExecutionList() {
+    view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
+    try {
+      const data = await api(`/api/testdev/task-records?scope=${state.scope}&page=${state.casePage}&limit=100`);
+      const totalPages = Math.max(1, Math.ceil(data.total / 100));
+      const rows = data.cases.map(task => el("tr", {},
+        el("td", { title: task.case_path }, el("strong", { class: "mono small" }, task.case_path.split("/").pop())),
+        el("td", {},
+          el("button", { class: "run-link", type: "button", onclick: () => openRunDetail(task.run_id) }, task.run_label || `批次 ${task.run_id}`),
+          ),
+        el("td", {}, frameworkChip(task.framework)),
+        el("td", {}, el("span", { class: "chip " + (task.status === "done" ? (task.result === "pass" ? "ok" : "warn") : task.status === "claimed" ? "info" : "gray") },
+          task.status === "done" ? (task.result === "pass" ? "成功" : "失败") : task.status === "claimed" ? "执行中" : "待执行")),
+        el("td", {}, task.result || "—"),
+        el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
+        el("td", {}, task.result === "pass" ? "—" : failureReasonCell(task.failure_reason)),
+        el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${task.run_id}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"),
+        el("td", { class: "small" }, time(task.run_created_at)),
+      ));
+      view.replaceChildren(el("div", { class: "panel" },
+        el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+          el("thead", {}, el("tr", {}, ["用例 / 快照", "批跑执行名称 / 编号", "框架", "批跑状态", "结果", "失败类型", "失败原因", "操作", "批跑时间"].map(t => el("th", {}, t)))),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无用例执行记录"))]))),
+        el("div", { class: "toolbar td-pager" },
+          el("span", { class: "muted small" }, `共 ${fmt(data.total)} 条，第 ${data.page} / ${totalPages} 页`),
+          el("span", { class: "td-spacer" }),
+          el("button", { class: "mini-btn", type: "button", disabled: data.page <= 1 ? "" : null, onclick: () => { state.casePage = Math.max(1, state.casePage - 1); draw(); } }, "上一页"),
+          el("button", { class: "mini-btn", type: "button", disabled: data.page >= totalPages ? "" : null, onclick: () => { state.casePage += 1; draw(); } }, "下一页")),
+      ));
+    } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
+  }
+
+  renderTabs();
+  renderToolbar();
+  draw();
+};

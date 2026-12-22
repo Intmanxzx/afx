@@ -14,7 +14,8 @@ from autofusex.server.issues import IssueError, _display_issue, REPRO_LIMIT
 _ISSUE_COLUMNS = ("issue_id, dimension, backend, category, title, log_summary, status, priority, case_count, "
                   "owner_user, agent_id, lease_expires_at, fix_version, fix_sha256, fix_ref, knowledge_id, caused_by, "
                   "duplicate_of, close_reason, round_no, first_seen_at, last_seen_at, claimed_at, resolved_at, "
-                  "updated_at, treatment, primary_category, cluster_generation, similar_to, frozen_at, comparison_scope, pair_no, issue_type, current_report_id, membership_status")
+                  "updated_at, treatment, primary_category, cluster_generation, similar_to, frozen_at, comparison_scope, pair_no, issue_type, current_report_id, membership_status, "
+                  "mainline_status, mainline_run_id, mainline_at, mainline_passed_cases, mainline_failed_cases, mainline_failure_reason")
 
 
 _ISSUE_RANK = "CASE WHEN status IN ('claimed','verifying','regressing','summarizing') THEN 0 WHEN status='open' THEN 1 ELSE 2 END"
@@ -41,7 +42,8 @@ def issue_classifications(conn, issue_id):
 
 def list_issues(store, *, dimension=None, backend=None, status=None, q=None, after=None,
                 limit=50, page=None, results=None, selected_backends=None, chips=None,
-                categories=None, treatment=None, scope="all", case_q=None, comparison_scope=None, issue_type=None, membership_status=None, view="full", associations=True):
+                categories=None, treatment=None, scope="all", case_q=None, comparison_scope=None, issue_type=None,
+                membership_status=None, current_case=None, mainline_status=None, view="full", associations=True, owner=None):
     from autofusex.server import search
     if view not in {"full", "rows", "count"}:
         raise IssueError("invalid", "invalid list view")
@@ -85,6 +87,9 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
         match = match.replace('ic.', 'e.')
     match_args = [*ha, *ca]
     where, args = [], []
+    if owner:
+        where.append("issues.owner_user=?")
+        args.append(owner)
     if issue_type:
         from autofusex.server.issue_assignment import TYPES
         types = issue_type.split(',')
@@ -116,6 +121,20 @@ def list_issues(store, *, dimension=None, backend=None, status=None, q=None, aft
             raise IssueError("invalid", "q must be at most 128 characters")
         where.append("(issue_id LIKE ? OR title LIKE ? OR log_summary LIKE ?)")
         args.extend(["%" + q + "%"] * 3)
+    if current_case:
+        if len(current_case) > 256:
+            raise IssueError("invalid", "current_case must be at most 256 characters")
+        pattern = "%" + current_case.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        where.append("EXISTS (SELECT 1 FROM issue_current cur JOIN cases cc ON cc.case_id=cur.case_id "
+                     "WHERE cur.issue_id=issues.issue_id AND (cc.case_key LIKE ? ESCAPE '\\' "
+                     "OR cc.external_ref LIKE ? ESCAPE '\\'))")
+        args.extend([pattern, pattern])
+    if mainline_status:
+        values = mainline_status.split(",")
+        if len(values) > 3 or not set(values) <= {"unverified", "pass", "fail"}:
+            raise IssueError("invalid", "invalid mainline status")
+        where.append("COALESCE(NULLIF(issues.mainline_status,''),'unverified') IN (" + ','.join('?' for _ in values) + ")")
+        args.extend(values)
     # A plain current-scope page only needs to test issue_current and count
     # the issues on the selected page. Materializing every current member
     # before pagination makes the default page scan the whole execution set.
@@ -184,7 +203,7 @@ def enrich_issues(conn, items):
     ids = list(by_id)
     placeholders = ','.join('?' for _ in ids)
     for item in items:
-        item.update(backends=[], classifications=[], current_case_count=0)
+        item.update(backends=[], classifications=[], current_case_count=0, latest_retest=None)
     for row in db.fetch_all(conn, 'issues.page_backends',
             f"SELECT DISTINCT issue_id,backend FROM issue_cases WHERE issue_id IN ({placeholders}) "
             "AND role='affected' ORDER BY issue_id,backend", ids):
@@ -200,6 +219,19 @@ def enrich_issues(conn, items):
             f"SELECT issue_id,COUNT(DISTINCT case_id) AS n FROM issue_current "
             f"WHERE issue_id IN ({placeholders}) GROUP BY issue_id", ids):
         by_id[row['issue_id']]['current_case_count'] = row['n']
+    for issue_id in ids:
+        row = db.fetch_one(conn, 'issues.page_latest_retest',
+            "SELECT e.exec_id,e.exec_uuid,e.case_id,c.case_key,e.backend,e.npu_arch,"
+            "e.function_status,e.fail_stage,e.accuracy_status,e.log_summary,e.created_at,e.run_id "
+            "FROM issue_cases ic JOIN cases c ON c.case_id=ic.case_id "
+            "JOIN executions e ON e.case_id=ic.case_id AND e.run_kind='retest' "
+            "WHERE ic.issue_id=? AND ic.role='affected' "
+            "ORDER BY e.created_at DESC,e.exec_id DESC LIMIT 1", (issue_id,))
+        if row:
+            value = dict(row)
+            passed = value['function_status'] == 'pass' and value['accuracy_status'] in (None, 'pass')
+            value['result'] = 'pass' if passed else 'fail'
+            by_id[issue_id]['latest_retest'] = value
 
 
 def detail(conn, issue_id: str, *, repro: bool = False, view="full") -> dict:
@@ -301,7 +333,7 @@ def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='
         next_cursor = offset + limit
         if scope == 'current':
             rows = db.fetch_all(conn, 'issues.current_cases',
-                "SELECT ic.case_id,c.case_key,ic.npu_arch,ic.backend,e.exec_uuid,e.run_kind, "
+                "SELECT ic.case_id,c.case_key,c.external_ref,ic.npu_arch,ic.backend,e.exec_uuid,e.run_kind, "
                 "e.function_status,e.fail_stage,e.accuracy_status,e.accuracy_ref,e.invalid_reason, "
                 "ic.issue_id AS current_issue_id,1 AS is_current,NULL AS result, "
                 "he.function_status AS head_function_status,he.fail_stage AS head_fail_stage, "
@@ -338,7 +370,7 @@ def issue_cases(store, issue_id, role="affected", after=None, limit=100, scope='
         else:
             rows = db.fetch_all(conn, 'issues.history_cases',
                 "SELECT task.task_id,task.detail,tr.target_issue_id, "
-                "ic.case_id,c.case_key,ic.npu_arch,ic.backend,ic.case_revision,ic.pick_reason,ic.stale,ic.round_no,ic.result,ic.added_at, "
+                "ic.case_id,c.case_key,c.external_ref,ic.npu_arch,ic.backend,ic.case_revision,ic.pick_reason,ic.stale,ic.round_no,ic.result,ic.added_at, "
                 "e.function_status,e.fail_stage,e.accuracy_status,e.accuracy_ref,e.invalid_reason,e.exec_uuid,e.run_kind, "
                 "cur.issue_id AS current_issue_id,COALESCE(cur.issue_id=ic.issue_id,0) AS is_current, "
                 "he.function_status AS head_function_status,he.fail_stage AS head_fail_stage, "

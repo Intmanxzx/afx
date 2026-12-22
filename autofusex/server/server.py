@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException
 from starlette.concurrency import run_in_threadpool
 
 from autofusex.server import accounts
+from autofusex.server import feedback
 from autofusex.server import issues
 from autofusex.server import knowledge
 from autofusex.server import ops
@@ -30,7 +31,8 @@ from autofusex.server import regression
 from autofusex.server import retests
 from autofusex.server import search
 from autofusex.server import api_models as m
-from autofusex.server.auth import ANONYMOUS, AuthError, authenticate
+from autofusex.server.auth import (ANONYMOUS, AuthError, authenticate, authenticate_session,
+                                   create_session, revoke_session, set_password, user_has_password, verify_password)
 from autofusex.server.ingest import Ingestor, UploadError, check_stats, update_settings
 from autofusex.server.store import Store
 from autofusex.server.read_cache import ReadCache
@@ -147,12 +149,18 @@ bearer = HTTPBearer(auto_error=False)
 
 def identity(request: Request, credentials=Depends(bearer)):
     header = request.headers.get('Authorization')
-    if header is None:
-        return ANONYMOUS
-    try:
-        return authenticate(request.app.state.store, header)
-    except AuthError as exc:
-        raise HTTPError(401, 'unauthorized', str(exc)) from None
+    if header is not None:
+        try:
+            return authenticate(request.app.state.store, header)
+        except AuthError as exc:
+            raise HTTPError(401, 'unauthorized', str(exc)) from None
+    session = request.cookies.get('afx_session')
+    if session:
+        try:
+            return authenticate_session(request.app.state.store, session)
+        except AuthError:
+            return ANONYMOUS
+    return ANONYMOUS
 
 
 def writer(principal=Depends(identity)):
@@ -180,6 +188,10 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     from autofusex.server.classification_jobs import RefreshJobs
     refresh_jobs = RefreshJobs(store)
     app.add_event_handler('startup', refresh_jobs.start)
+    @app.on_event('startup')
+    def resume_testdev_classification():
+        from autofusex.server import testdev
+        testdev.resume_background(store)
     slots = threading.BoundedSemaphore(MAX_CONCURRENT)
     aggregate_slots = threading.BoundedSemaphore(MAX_AGGREGATE_CONCURRENT)
     overview_cache = ReadCache(max_entries=128, max_bytes=32 * 1024 * 1024, size=len)
@@ -198,7 +210,8 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
                 raise HTTPError(400, 'invalid', 'invalid Content-Length')
             path = request.url.path
             limit = (16 * 1024 * 1024 if path in {'/api/retest-plans', '/api/retests', '/api/regression/pins'} else MAX_UPLOAD_BODY if path in {'/api/client/batch','/api/client/executions','/api/source-cases','/api/baize/imports'} or path.startswith('/api/source-jobs/') else
-                     MAX_HEARTBEAT_BODY if path == '/api/client/heartbeat' else MAX_BODY)
+                     MAX_HEARTBEAT_BODY if path == '/api/client/heartbeat' else
+                     256 * 1024 if path.startswith('/api/testdev/tasks/') and path.endswith('/complete') else MAX_BODY)
             if length is not None and int(length) > limit:
                 raise HTTPError(413, 'too_large', f'body exceeds {limit} bytes')
             raw = bytearray()
@@ -210,7 +223,8 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
             request.state.raw = bytes(raw)
             if path.startswith('/api/'):
                 public_application = request.method == 'POST' and path in (
-                    '/api/registration/apply', '/api/registration/status', '/api/registration/claim')
+                    '/api/registration/apply', '/api/registration/status', '/api/registration/claim',
+                    '/api/auth/login', '/api/auth/logout', '/api/auth/change-password')
                 if public_application:
                     principal = ANONYMOUS
                 else:
@@ -347,6 +361,45 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def me(principal=Depends(writer)):
         return _success({'user_id': principal.user_id, 'role': principal.role})
 
+    @route('/api/auth/login', 'POST')
+    def login(request: Request, body: m.Login):
+        principal = verify_password(store, body.user_id, body.password)
+        if principal is None:
+            raise HTTPError(401, 'unauthorized', '用户名或密码错误')
+        token, expires = create_session(store, principal.user_id, remember=body.remember)
+        max_age = max(1, int((expires - time.time() * 1000) // 1000)) if body.remember else None
+        cookie = f"afx_session={token}; Path=/; HttpOnly; SameSite=Lax"
+        if max_age:
+            cookie += f"; Max-Age={max_age}"
+        if request.url.scheme == 'https':
+            cookie += '; Secure'
+        return Response(json.dumps(_success({'user_id': principal.user_id, 'role': principal.role})),
+                        media_type='application/json', headers={'Set-Cookie': cookie})
+
+    @route('/api/auth/logout', 'POST')
+    def logout(request: Request):
+        revoke_session(store, request.cookies.get('afx_session'))
+        cookie = "afx_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+        if request.url.scheme == 'https':
+            cookie += '; Secure'
+        return Response(json.dumps(_success({'logged_out': True})),
+                        media_type='application/json', headers={'Set-Cookie': cookie})
+
+    @route('/api/auth/password', 'POST')
+    def change_password(body: m.PasswordChange, principal=Depends(writer)):
+        if user_has_password(store, principal.user_id):
+            if not body.old_password or verify_password(store, principal.user_id, body.old_password) is None:
+                raise HTTPError(400, 'invalid_password', '旧密码错误')
+        set_password(store, principal.user_id, body.new_password, actor=principal.user_id)
+        return _success({'user_id': principal.user_id})
+
+    @route('/api/auth/change-password', 'POST')
+    def change_password_public(body: m.PasswordChangePublic):
+        if verify_password(store, body.user_id, body.old_password) is None:
+            raise HTTPError(401, 'invalid_password', '用户名或旧密码错误')
+        set_password(store, body.user_id, body.new_password, actor=body.user_id)
+        return _success({'user_id': body.user_id})
+
     @route('/api/retest-users')
     def retest_users(principal=Depends(writer)):
         """Active users selectable as the execution scope of a retest batch."""
@@ -412,17 +465,19 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(search.field_values(store))
 
     @route('/api/issues')
-    def issue_list(dimension: QueryValue = None, backend: QueryValue = None, status: QueryText = None,
+    def issue_list(dimension: QueryText = None, backend: QueryValue = None, status: QueryText = None,
                    q: QueryText = None, after: QueryValue = None, limit: int = 50, page: int | None = None,
                    results: QuerySelection = None, selected_backends: QuerySelection = None, chips: QuerySelection = None,
                    categories: QueryText = None, treatment: QueryText = None, scope: str = 'all',
                    case_q: QueryText = None, comparison_scope: QueryValue = None, issue_type: QueryText = None,
-                   membership_status: QueryValue = None, view: str = "full", associations: bool = True, principal=Depends(identity)):
+                   membership_status: QueryValue = None, owner: QueryValue = None, current_case: QueryText = None,
+                   mainline_status: QueryText = None, view: str = "full", associations: bool = True, principal=Depends(identity)):
         from autofusex.server.read_queries import response
         parameters = dict(dimension=dimension, backend=backend, status=status, q=q, after=after,
                           limit=limit, page=page, results=results, selected_backends=selected_backends,
                           chips=chips, categories=categories, treatment=treatment, scope=scope, case_q=case_q,
-                          comparison_scope=comparison_scope, issue_type=issue_type, membership_status=membership_status, view=view, associations=associations)
+                          comparison_scope=comparison_scope, issue_type=issue_type, membership_status=membership_status,
+                          current_case=current_case, mainline_status=mainline_status, view=view, associations=associations, owner=owner)
         return Response(response(store, 'issues', parameters, lambda: issues.list_issues(store, **parameters)),
                         media_type='application/json')
 
@@ -462,6 +517,41 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     @route('/api/issues/claim', 'POST')
     def claim(body: m.Claim, principal=Depends(writer)):
         return _success(issues.claim(store, principal, data(body)))
+
+    @route('/api/issues/mainline/latest')
+    def issues_mainline_latest(principal=Depends(identity)):
+        from autofusex.server import mainline
+        return _success(mainline.latest(store, principal))
+
+    @route('/api/client/mainline/pending')
+    def client_mainline_pending(machine_id: str = Query(min_length=1, max_length=128), principal=Depends(writer)):
+        from autofusex.server import mainline
+        return _success(mainline.pending_runs(store, principal, machine_id=machine_id))
+
+    @route('/api/client/mainline/runs', 'POST')
+    def client_mainline_create(body: m.MainlineCreate, principal=Depends(writer)):
+        from autofusex.server import mainline
+        return _success(mainline.create_run(store, principal, data(body)))
+
+    @route('/api/client/mainline/runs/{run_id}/claim', 'POST')
+    def client_mainline_claim(run_id: int, body: m.MainlineMachine, principal=Depends(writer)):
+        from autofusex.server import mainline
+        return _success(mainline.claim_run(store, principal, run_id, data(body)))
+
+    @route('/api/client/mainline/runs/{run_id}/status', 'POST')
+    def client_mainline_status(run_id: int, body: m.MainlineProgress, principal=Depends(writer)):
+        from autofusex.server import mainline
+        return _success(mainline.update_progress(store, principal, run_id, data(body)))
+
+    @route('/api/client/mainline/runs/{run_id}/dispatch', 'POST')
+    def client_mainline_dispatch(run_id: int, body: m.MainlineMachine, principal=Depends(writer)):
+        from autofusex.server import mainline
+        return _success(mainline.dispatch_run(store, principal, run_id, data(body)))
+
+    @route('/api/client/mainline/runs/{run_id}/fail', 'POST')
+    def client_mainline_fail(run_id: int, body: m.MainlineFail, principal=Depends(writer)):
+        from autofusex.server import mainline
+        return _success(mainline.fail_run(store, principal, run_id, data(body)))
 
     @route('/api/issues/{issue_id}')
     def issue_detail(issue_id: str = PathParam(pattern='^(?:[MH]?[FAP])[0-9]{1,9}$'), view: str = 'full', principal=Depends(identity)):
@@ -614,6 +704,122 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         from autofusex.server import baize_imports
         return _success(baize_imports.listing(store, principal, after=after, limit=limit, q=q, state=state, page=page, sort=sort, user=user, op=op, dtype=dtype, category=category))
 
+    @route('/api/testdev/sync', 'POST')
+    def testdev_sync(body: m.TestdevSync, principal=Depends(administrator)):
+        from autofusex.server import testdev
+        return _success(testdev.sync(store, principal, **data(body)))
+
+    @route('/api/testdev/classify/start', 'POST')
+    def testdev_classify_start(principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.start_background(store))
+
+    @route('/api/testdev/classify/status')
+    def testdev_classify_status(principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.status_info(store))
+
+    @route('/api/testdev/cases')
+    def testdev_cases(framework: QueryText = None, q: QueryText = None, directory: QueryText = None,
+                      repo_consistent: QueryText = None,
+                      page: int = Query(default=1, ge=1),
+                      limit: int = Query(default=100, ge=1, le=500), principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.list_cases(store, framework=framework, q=q or '', directory=directory,
+                                           repo_consistent=repo_consistent, page=page, limit=limit))
+
+    @route('/api/testdev/cases/{case_id}/framework', 'POST')
+    def testdev_set_framework(case_id: int, body: m.TestdevFramework, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.set_framework(store, principal, case_id, body.framework))
+
+    @route('/api/testdev/cases/{case_id}')
+    def testdev_get_case(case_id: int, principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.get_case(store, case_id))
+
+    @route('/api/testdev/cases/{case_id}/edit', 'POST')
+    def testdev_edit_case(case_id: int, body: m.TestdevEdit, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.edit_case(store, principal, case_id, body.source))
+
+    @route('/api/testdev/cases/{case_id}/history')
+    def testdev_case_history(case_id: int, principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.case_history(store, case_id))
+
+    @route('/api/testdev/reset', 'POST')
+    def testdev_reset(body: m.TestdevReset, principal=Depends(writer)):
+        from autofusex.server import testdev
+        values = data(body)
+        if "all" in values:
+            values["all_cases"] = values.pop("all")
+        if values.get("all_cases"):
+            principal.require_admin()
+        return _success(testdev.reset_cases(store, principal, **values))
+
+    @route('/api/testdev/import', 'POST')
+    def testdev_import(body: m.TestdevImport, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.import_case(store, principal, **data(body)))
+
+    @route('/api/testdev/runs', 'POST')
+    def testdev_create_run(body: m.TestdevRun, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.create_run(store, principal, **data(body)))
+
+    @route('/api/testdev/runs/retest', 'POST')
+    def testdev_retest_runs(body: m.TestdevRunRetest, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.retest_runs(store, principal, **data(body)))
+
+    @route('/api/testdev/runs')
+    def testdev_list_runs(limit: int = Query(default=50, ge=1, le=200), scope: str = "mine", run_kind: str = "batch", principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.list_runs(store, principal, limit=limit, scope=scope, run_kind=run_kind))
+
+    @route('/api/testdev/task-records')
+    def testdev_task_records(scope: str = "mine", page: int = Query(default=1, ge=1),
+                             limit: int = Query(default=100, ge=1, le=500), principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.list_task_records(store, principal, scope=scope, page=page, limit=limit))
+
+    @route('/api/testdev/runs/{run_id}/stop', 'POST')
+    def testdev_stop_run(run_id: int, body: m.RequestKey, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.stop_run(store, principal, run_id))
+
+    @route('/api/testdev/runs/{run_id}/resume', 'POST')
+    def testdev_resume_run(run_id: int, body: m.RequestKey, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.resume_run(store, principal, run_id))
+
+    @route('/api/testdev/tasks/{task_id}/status')
+    def testdev_task_status(task_id: int, principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.task_status(store, task_id, principal))
+
+    @route('/api/testdev/runs/{run_id}')
+    def testdev_get_run(run_id: int, page: int = Query(default=1, ge=1),
+                        limit: int = Query(default=200, ge=1, le=500), principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.get_run(store, run_id, page=page, limit=limit, principal=principal))
+
+    @route('/api/testdev/tasks/claim', 'POST')
+    def testdev_claim_tasks(body: m.TestdevClaim, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.claim_tasks(store, principal, **data(body)))
+
+    @route('/api/testdev/tasks/{task_id}/bundle')
+    def testdev_task_bundle(task_id: int, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.task_bundle(store, task_id))
+
+    @route('/api/testdev/tasks/{task_id}/complete', 'POST')
+    def testdev_complete_task(task_id: int, body: m.TestdevComplete, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.complete_task(store, principal, task_id, **data(body)))
+
     @route('/api/source-cases', 'POST')
     def source_case(body: m.SourceBundle, principal=Depends(writer)):
         from autofusex.server import source_jobs
@@ -658,6 +864,18 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     @route('/api/clients/daemon', 'POST')
     def client_daemon(body: m.ClientControl, principal=Depends(writer)):
         return _success(ops.request_daemon_state(store, principal, data(body)))
+
+    @route('/api/admin/clients/{client_id}/component-update', 'POST')
+    def client_component_update(client_id: int, body: m.ComponentUpdate, principal=Depends(administrator)):
+        return _success(ops.request_component_update(store, principal, client_id, data(body)))
+
+    @route('/api/client/component-updates')
+    def client_component_updates(machine_id: str = Query(min_length=1, max_length=128), principal=Depends(writer)):
+        return _success(ops.list_component_updates(store, principal, machine_id=machine_id))
+
+    @route('/api/client/component-updates/{request_id}/status', 'POST')
+    def client_component_update_status(request_id: str, body: m.ComponentUpdateStatus, principal=Depends(writer)):
+        return _success(ops.update_component_update_status(store, principal, request_id, data(body)))
 
     @route('/api/admin/clients/{client_id}', 'DELETE')
     def delete_client(client_id: int, principal=Depends(administrator)):
@@ -733,6 +951,14 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     @route('/api/regression/pins/{pin_id}', 'DELETE')
     def revoke_pin(pin_id: int, body: m.RequestKey, principal=Depends(administrator)):
         return _success(regression.revoke_pin(store, principal, pin_id, data(body)))
+
+    @route('/api/regression/full/cases')
+    def full_regression_cases(principal=Depends(identity)):
+        return _success({'cases': regression.full_cases(store)})
+
+    @route('/api/regression/full', 'POST')
+    def full_regression(body: m.FullRegression, principal=Depends(administrator)):
+        return _success(regression.full_regression(store, principal, data(body)))
 
     @route('/api/knowledge/search')
     def knowledge_search(q: QueryText = None, kind: QueryValue = None,
@@ -885,6 +1111,22 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     @route('/api/admin/users/manage', 'POST')
     def manage(body: m.Manage, principal=Depends(administrator)):
         return _success(accounts.manage(store, principal, data(body)))
+
+    @route('/api/feedback')
+    def my_feedback(principal=Depends(writer)):
+        return _success(feedback.mine(store, principal))
+
+    @route('/api/feedback', 'POST')
+    def submit_feedback(body: m.FeedbackSubmit, principal=Depends(writer)):
+        return _success(feedback.submit(store, principal, data(body)))
+
+    @route('/api/admin/feedback')
+    def all_feedback(principal=Depends(administrator)):
+        return _success(feedback.listing(store, principal))
+
+    @route('/api/admin/feedback/{feedback_id}/status', 'POST')
+    def feedback_status(feedback_id: int, body: m.FeedbackStatus, principal=Depends(administrator)):
+        return _success(feedback.set_status(store, principal, feedback_id, data(body)))
 
     @route('/api/overview/totals')
     def totals(principal=Depends(identity)):

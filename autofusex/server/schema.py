@@ -1226,6 +1226,70 @@ CREATE INDEX retest_ready_lane ON retest_tasks(requested_by,batch,npu_arch,requi
  WHERE issue_id='' AND status='pending';
 """))
 
+CORE.append((68, """
+CREATE TABLE testdev_cases(
+  case_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  path TEXT NOT NULL UNIQUE,
+  suite TEXT NOT NULL,
+  iter_name TEXT NOT NULL,
+  feature_name TEXT NOT NULL,
+  case_name TEXT NOT NULL,
+  source_commit TEXT NOT NULL,
+  content_sha256 TEXT NOT NULL,
+  framework TEXT NOT NULL CHECK(framework IN ('TF','PyTorch','UNKNOWN')),
+  evidence TEXT NOT NULL,
+  classified_by TEXT NOT NULL DEFAULT 'auto',
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX testdev_cases_framework ON testdev_cases(framework);
+CREATE TABLE testdev_runs(
+  run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE TABLE testdev_tasks(
+  task_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL REFERENCES testdev_runs(run_id) ON DELETE CASCADE,
+  case_id INTEGER NOT NULL REFERENCES testdev_cases(case_id),
+  case_path TEXT NOT NULL,
+  source_commit TEXT NOT NULL,
+  framework TEXT NOT NULL CHECK(framework IN ('TF','PyTorch')),
+  status TEXT NOT NULL DEFAULT 'pending',
+  claimed_by TEXT,
+  lease_expires_at INTEGER,
+  result TEXT,
+  log TEXT,
+  created_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE INDEX testdev_tasks_pending ON testdev_tasks(status, task_id);
+CREATE INDEX testdev_tasks_run ON testdev_tasks(run_id, task_id);
+"""))
+
+CORE.append((69, """
+ALTER TABLE testdev_cases ADD COLUMN content_id INTEGER;
+ALTER TABLE testdev_cases ADD COLUMN base_content_id INTEGER;
+ALTER TABLE testdev_cases ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE testdev_cases ADD COLUMN source_type TEXT NOT NULL DEFAULT 'testdev';
+ALTER TABLE testdev_runs ADD COLUMN label TEXT;
+CREATE TABLE testdev_history(
+  history_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  case_id INTEGER NOT NULL REFERENCES testdev_cases(case_id) ON DELETE CASCADE,
+  action TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  before TEXT,
+  after TEXT,
+  at INTEGER NOT NULL
+);
+CREATE INDEX testdev_history_case ON testdev_history(case_id, history_id);
+"""))
+
+CORE.append((70, """
+ALTER TABLE testdev_runs ADD COLUMN environments TEXT;
+"""))
+
 CONTENT = [
     (1, """
 CREATE TABLE contents(
@@ -1284,6 +1348,155 @@ INSERT INTO stats_meta(key, value) VALUES('applied_seq', '0');
 ]
 
 
+CORE.append((71, """
+CREATE TABLE retest_batch_clients(
+ requested_by TEXT NOT NULL,
+ batch TEXT NOT NULL,
+ client_id INTEGER NOT NULL,
+ PRIMARY KEY(requested_by,batch,client_id)
+);
+"""))
+
+
+CORE.append((72, """
+ALTER TABLE testdev_tasks ADD COLUMN env_versions TEXT;
+ALTER TABLE testdev_tasks ADD COLUMN env_afx_version TEXT;
+ALTER TABLE testdev_tasks ADD COLUMN env_npu_arch TEXT;
+"""))
+
+
+CORE.append((73, """
+ALTER TABLE testdev_runs ADD COLUMN run_kind TEXT NOT NULL DEFAULT 'batch';
+ALTER TABLE testdev_runs ADD COLUMN source_run_ids TEXT;
+"""))
+
+
+CORE.append((74, """
+UPDATE testdev_runs SET run_kind='retest'
+WHERE run_kind='batch' AND (label LIKE 'baize_复测_%' OR label LIKE 'baize_全量回归_%');
+"""))
+
+
+CORE.append((75, """
+CREATE TABLE testdev_environment_versions(
+ machine_id TEXT PRIMARY KEY,
+ versions TEXT NOT NULL,
+ updated_at INTEGER NOT NULL
+);
+"""))
+
+
+CORE.append((76, """
+DROP TABLE IF EXISTS testdev_environment_versions;
+"""))
+
+
+CORE.append((77, """
+ALTER TABLE users ADD COLUMN password_hash TEXT;
+ALTER TABLE users ADD COLUMN password_updated_at INTEGER;
+CREATE TABLE user_sessions(
+ session_id INTEGER PRIMARY KEY AUTOINCREMENT,
+ user_id TEXT NOT NULL,
+ token_hash BLOB NOT NULL UNIQUE,
+ created_at INTEGER NOT NULL,
+ expires_at INTEGER NOT NULL,
+ last_used_at INTEGER,
+ revoked_at INTEGER
+);
+CREATE INDEX user_sessions_user ON user_sessions(user_id, revoked_at);
+"""))
+
+
+CORE.append((78, """
+CREATE TABLE feedback(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ user_id TEXT NOT NULL,
+ kind TEXT NOT NULL,
+ content TEXT NOT NULL,
+ created_at INTEGER NOT NULL,
+ status TEXT NOT NULL DEFAULT 'open',
+ handled_by TEXT,
+ handled_at INTEGER
+);
+CREATE INDEX feedback_user ON feedback(user_id, created_at DESC);
+"""))
+
+
+CORE.append((79, """
+UPDATE testdev_cases
+SET framework = CASE WHEN instr(lower(path), '_torch') > 0 OR instr(lower(path), '_inductor') > 0
+                     THEN 'PyTorch' ELSE 'TF' END,
+    evidence = '{"rule":"filename"}',
+    classified_by = 'auto'
+WHERE source_type='testdev' AND classified_by<>'manual' AND content_id IS NOT NULL;
+"""))
+
+
+CORE.append((80, None))
+
+
+CORE.append((81, """
+ALTER TABLE clients ADD COLUMN component_targets TEXT;
+"""))
+
+
+CORE.append((82, """
+ALTER TABLE issues ADD COLUMN mainline_status TEXT;
+ALTER TABLE issues ADD COLUMN mainline_run_id INTEGER;
+ALTER TABLE issues ADD COLUMN mainline_at INTEGER;
+ALTER TABLE issues ADD COLUMN mainline_passed_cases INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE issues ADD COLUMN mainline_failed_cases INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE issues ADD COLUMN mainline_failure_reason TEXT;
+CREATE TABLE mainline_runs(
+ run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+ machine_id TEXT NOT NULL,
+ client_id INTEGER,
+ label TEXT,
+ status TEXT NOT NULL DEFAULT 'pending_update',
+ phase TEXT,
+ message TEXT,
+ error TEXT,
+ update_packages INTEGER NOT NULL DEFAULT 1,
+ issue_ids TEXT,
+ testdev_run_id INTEGER,
+ started_at INTEGER NOT NULL,
+ updated_at INTEGER NOT NULL,
+ finished_at INTEGER,
+ total_issues INTEGER NOT NULL DEFAULT 0,
+ passed_issues INTEGER NOT NULL DEFAULT 0,
+ failed_issues INTEGER NOT NULL DEFAULT 0,
+ total_cases INTEGER NOT NULL DEFAULT 0,
+ passed_cases INTEGER NOT NULL DEFAULT 0,
+ failed_cases INTEGER NOT NULL DEFAULT 0,
+ log_tail TEXT
+);
+CREATE INDEX mainline_runs_machine ON mainline_runs(machine_id, status, run_id);
+CREATE TABLE mainline_tasks(
+ mainline_run_id INTEGER NOT NULL,
+ testdev_task_id INTEGER NOT NULL,
+ testdev_case_id INTEGER NOT NULL,
+ case_key TEXT,
+ result TEXT,
+ failure_type TEXT,
+ failure_reason TEXT,
+ finished_at INTEGER,
+ PRIMARY KEY(mainline_run_id, testdev_task_id)
+);
+CREATE INDEX mainline_tasks_task ON mainline_tasks(testdev_task_id);
+CREATE TABLE mainline_issue_cases(
+ mainline_run_id INTEGER NOT NULL,
+ issue_id TEXT NOT NULL,
+ testdev_case_id INTEGER NOT NULL,
+ PRIMARY KEY(mainline_run_id, issue_id, testdev_case_id)
+);
+CREATE INDEX mainline_issue_cases_issue ON mainline_issue_cases(issue_id, mainline_run_id);
+"""))
+
+CORE.append((83, """
+ALTER TABLE feedback ADD COLUMN handle_note TEXT;
+"""))
+
+
 def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
     """Apply pending migrations for one attached schema ('main', 'content', 'stats')."""
     conn.execute(f"CREATE TABLE IF NOT EXISTS {schema}.schema_migrations("
@@ -1325,6 +1538,18 @@ def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
                     backfill(conn)
                 finally:
                     conn.row_factory = previous_factory
+            elif sql is None and schema == "main" and version == 80:
+                columns = {row[1] for row in conn.execute("PRAGMA table_info(testdev_tasks)")}
+                if "failure_type" not in columns:
+                    conn.execute("ALTER TABLE testdev_tasks ADD COLUMN failure_type TEXT")
+                if "failure_reason" not in columns:
+                    conn.execute("ALTER TABLE testdev_tasks ADD COLUMN failure_reason TEXT")
+                from autofusex.server.testdev import classify_task_failure
+                for task_id, result, log in conn.execute(
+                        "SELECT task_id, result, log FROM testdev_tasks WHERE status='done' AND result IS NOT NULL AND result<>'pass'"):
+                    failure_type, failure_reason = classify_task_failure(result, log)
+                    conn.execute("UPDATE testdev_tasks SET failure_type=?, failure_reason=? WHERE task_id=?",
+                                 (failure_type, failure_reason, task_id))
             else:
                 for statement in _statements(sql):
                     conn.execute(_qualify(statement, schema))

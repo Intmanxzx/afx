@@ -14,7 +14,7 @@ def state(conn, case_id, arch=None):
     current = db.fetch_all(conn, 'issue_assignment.members',
         'SELECT c.*, i.dimension FROM issue_current c JOIN issues i USING(issue_id) WHERE c.case_id=?', (case_id,))
     owners = {row['npu_arch']: dict(row) for row in current}
-    candidates = sorted(unassigned_candidates(conn, case_id), key=lambda m: (m['backend'] != 'af-mlir', m['backend']))
+    candidates = sorted(unassigned_candidates(conn, case_id), key=lambda m: (m['backend'] != 'af-legacy', m['backend']))
     for candidate in candidates:
         owners.setdefault(candidate['npu_arch'], candidate)
     members = [owners[chip] for chip in sorted(owners) if arch in (None, chip)]
