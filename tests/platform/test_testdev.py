@@ -249,3 +249,32 @@ def test_completed_testdev_failure_enters_issue_list(tmp_path):
                     json={"result": "fail", "log": "RuntimeError: testdev compile failed"}, headers=headers)
         issues = client.get("/api/issues?view=rows&limit=20", headers=headers).json()["data"]["issues"]
         assert any(i["dimension"] == "function" for i in issues)
+
+
+def test_stop_run_cancels_pending_and_claimed_tasks(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        case_ids = [c["case_id"] for c in cases if c["framework"] in ("TF", "PyTorch")]
+        run = client.post("/api/testdev/runs", json={"case_ids": case_ids, "environments": ["npu-1"]}, headers=headers).json()["data"]
+        run_id = run["run"]["run_id"]
+        claimed = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1", "limit": 1}, headers=headers).json()["data"]["tasks"]
+        assert len(claimed) == 1
+        stopped = client.post(f"/api/testdev/runs/{run_id}/stop", json={"request_key": "stop-run"}, headers=headers)
+        assert stopped.status_code == 200, stopped.text
+        data = stopped.json()["data"]
+        assert data["run"]["status"] == "cancelled"
+        assert data["cancelled"] == len(case_ids)
+        detail = client.get(f"/api/testdev/runs/{run_id}", headers=headers).json()["data"]
+        assert detail["pending"] == 0
+        assert all(t["status"] == "cancelled" for t in detail["tasks"])
+        resumed = client.post(f"/api/testdev/runs/{run_id}/resume", json={"request_key": "resume-run"}, headers=headers)
+        assert resumed.status_code == 200, resumed.text
+        assert resumed.json()["data"]["run"]["status"] == "pending"
+        assert all(t["status"] == "pending" for t in resumed.json()["data"]["tasks"])

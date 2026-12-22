@@ -39,6 +39,13 @@ function frameworkChip(value) {
   return el("span", { class: "chip " + cls }, FRAMEWORK_LABEL[value] || value || "—");
 }
 
+function testdevTaskStatus(task) {
+  if (task.status === "done") return task.result === "pass" ? ["成功", "ok"] : ["失败", "warn"];
+  if (task.status === "claimed") return ["执行中", "info"];
+  if (task.status === "cancelled") return ["已取消", "gray"];
+  return ["待执行", "gray"];
+}
+
 function downloadText(name, text) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
   const a = el("a", { href: url, download: name });
@@ -291,7 +298,7 @@ PAGES.runs = async (root, params) => {
   }
 
   async function stopRun(runId, reload = () => loadBatchList()) {
-    if (!confirm("确定停止该批跑并终止未完成任务吗？")) return;
+    if (!confirm("确定取消该批跑并终止未完成任务吗？已完成的结果会保留。")) return;
     try {
       await api(`/api/testdev/runs/${runId}/stop`, { method: "POST", body: { request_key: rkey() } });
       if (state.detailRun === runId) draw();
@@ -300,8 +307,8 @@ PAGES.runs = async (root, params) => {
   }
 
   async function stopSelectedRuns() {
-    if (!state.selectedRuns.size) { alert("请先勾选要停止的批跑记录"); return; }
-    if (!confirm(`确定停止所选 ${state.selectedRuns.size} 条批跑记录吗？`)) return;
+    if (!state.selectedRuns.size) { alert("请先勾选要取消的批跑记录"); return; }
+    if (!confirm(`确定取消所选 ${state.selectedRuns.size} 条批跑记录并终止未完成任务吗？已完成的结果会保留。`)) return;
     let failed = 0;
     for (const runId of state.selectedRuns) {
       try {
@@ -311,7 +318,7 @@ PAGES.runs = async (root, params) => {
     state.selectedRuns.clear();
     renderToolbar();
     await loadBatchList();
-    if (failed) alert(`有 ${failed} 条批跑停止失败`);
+    if (failed) alert(`有 ${failed} 条批跑取消失败`);
   }
 
   async function resumeRun(runId, reload = () => loadBatchList()) {
@@ -355,9 +362,51 @@ PAGES.runs = async (root, params) => {
         }
       }
       state.runMeta = new Map(data.runs.map(run => [run.run_id, run]));
+      const cancelable = run => run.status === "pending" || run.status === "running";
+      const activeIds = new Set(data.runs.filter(cancelable).map(run => run.run_id));
+      for (const runId of [...state.selectedRuns]) {
+        if (!activeIds.has(runId)) state.selectedRuns.delete(runId);
+      }
+      const rowBoxes = new Map();
+      const cancelSelectedBtn = el("button", { class: "mini-btn danger", type: "button", onclick: () => stopSelectedRuns() }, "取消所选批跑");
+      const selectAllBox = el("input", { type: "checkbox", "aria-label": "全选可取消的批跑" });
+      const selectionInfo = el("span", { class: "muted small" });
+      const syncSelection = () => {
+        const active = [...activeIds];
+        const selectedActive = active.filter(runId => state.selectedRuns.has(runId)).length;
+        cancelSelectedBtn.disabled = state.selectedRuns.size === 0;
+        cancelSelectedBtn.textContent = state.selectedRuns.size ? `取消所选批跑（${state.selectedRuns.size}）` : "取消所选批跑";
+        selectAllBox.disabled = active.length === 0;
+        selectAllBox.checked = active.length > 0 && selectedActive === active.length;
+        selectAllBox.indeterminate = selectedActive > 0 && selectedActive < active.length;
+        selectionInfo.textContent = active.length ? `可取消 ${fmt(active.length)} 条` : "当前没有排队中或执行中的批跑";
+      };
+      selectAllBox.addEventListener("change", () => {
+        for (const runId of activeIds) {
+          if (selectAllBox.checked) state.selectedRuns.add(runId); else state.selectedRuns.delete(runId);
+        }
+        for (const [runId, box] of rowBoxes) box.checked = state.selectedRuns.has(runId);
+        syncSelection();
+      });
       const rows = data.runs.map(run => {
         const envs = Array.isArray(run.environments) ? run.environments : [];
+        const canCancel = cancelable(run);
+        const box = el("input", {
+          type: "checkbox",
+          "aria-label": "选择批跑 " + (run.label || run.run_id),
+          disabled: canCancel ? null : "",
+          title: canCancel ? "选择后可取消批跑" : "只有排队中或执行中的批跑可取消",
+        });
+        box.checked = canCancel && state.selectedRuns.has(run.run_id);
+        if (canCancel) {
+          rowBoxes.set(run.run_id, box);
+          box.addEventListener("change", () => {
+            if (box.checked) state.selectedRuns.add(run.run_id); else state.selectedRuns.delete(run.run_id);
+            syncSelection();
+          });
+        }
         return el("tr", {},
+          el("td", {}, box),
           el("td", {},
             el("button", { class: "run-link", type: "button", onclick: () => openRunDetail(run.run_id) }, run.label || `批次 ${run.run_id}`)),
           el("td", {},
@@ -369,7 +418,7 @@ PAGES.runs = async (root, params) => {
           el("td", {}, fmt(run.failed)),
           el("td", {}, failureBreakdown(run)),
           el("td", {}, fmt(run.pending)),
-          el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : run.status === "running" ? "info" : "gray") }, `${({ done: "已完成", running: "执行中", pending: "排队中", cancelled: "已停止" }[run.status] || run.status)} ${(run.passed || 0) + (run.failed || 0)}/${run.task_total}`)),
+          el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : run.status === "running" ? "info" : "gray") }, `${({ done: "已完成", running: "执行中", pending: "排队中", cancelled: "已取消" }[run.status] || run.status)} ${(run.passed || 0) + (run.failed || 0)}/${run.task_total}`)),
           el("td", { class: "small" }, time(run.created_at)),
           el("td", {},
             (() => {
@@ -384,12 +433,15 @@ PAGES.runs = async (root, params) => {
                 el("span", { class: "retest-records-time" }, shortTime(latest)),
                 el("span", { class: "retest-records-arrow", "aria-hidden": "true" }, "›"));
             })(),
-        ));
+          ),
+          el("td", {}, canCancel ? el("button", { class: "mini-btn danger", type: "button", onclick: () => stopRun(run.run_id) }, "取消批跑") : "—"));
       });
+      syncSelection();
       view.replaceChildren(el("div", { class: "panel" },
+        el("div", { class: "toolbar td-runs-toolbar" }, cancelSelectedBtn, selectionInfo),
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, ["批次", "执行环境", "执行NPU型号", "执行数量", "已完成", "成功数量", "失败数量", "失败类型", "待执行", "状态", "批跑时间", "复跑记录"].map(t => el("th", {}, t)))),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "12", class: "empty" }, "暂无批跑记录"))])))));
+          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["批次", "执行环境", "执行NPU型号", "执行数量", "已完成", "成功数量", "失败数量", "失败类型", "待执行", "状态", "批跑时间", "复跑记录", "操作"].map(t => el("th", {}, t))])),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "14", class: "empty" }, "暂无批跑记录"))])))));
       updateRetestBtn();
     } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
   }
@@ -406,6 +458,7 @@ PAGES.runs = async (root, params) => {
       const tasks = detail.tasks;
       const totalTasks = detail.task_total;
       const totalPages = Math.max(1, Math.ceil(totalTasks / 100));
+      const activeRun = detail.run.status === "pending" || detail.run.status === "running";
       const retestSelected = el("button", { class: "primary", type: "button", disabled: "", onclick: () => openCaseRetest(runId, [...selectedCases], detail.run.npu_arches || [], result => {
         if (result?.run?.run_id) openRunDetail(result.run.run_id);
       }) }, "复跑选中");
@@ -437,8 +490,7 @@ PAGES.runs = async (root, params) => {
           el("td", {}, box),
           el("td", { title: task.case_path }, el("strong", { class: "mono small" }, task.case_path.split("/").pop()), el("div", { class: "muted small" }, task.source_commit.slice(0, 12))),
           el("td", {}, frameworkChip(task.framework)),
-          el("td", {}, el("span", { class: "chip " + (task.status === "done" ? (task.result === "pass" ? "ok" : "warn") : task.status === "claimed" ? "info" : "gray") },
-            task.status === "done" ? (task.result === "pass" ? "成功" : "失败") : task.status === "claimed" ? "执行中" : "待执行")),
+          el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
           el("td", {}, task.result || "—"),
           el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
           el("td", {}, task.result === "pass" ? "—" : failureReasonCell(task.failure_reason)),
@@ -452,7 +504,8 @@ PAGES.runs = async (root, params) => {
         el("div", { class: "bar" }, el("button", { type: "button", onclick: () => {
           state.detailRun = null; state.runPage = 1;
           if (location.hash === "#runs") draw(); else go("runs");
-        } }, "← 返回批跑记录")),
+        } }, "← 返回批跑记录"),
+          activeRun ? el("button", { class: "mini-btn danger", type: "button", onclick: () => stopRun(runId) }, "取消批跑") : null),
         el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
         envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
           environmentStatsTable(envStats)) : null,
@@ -550,8 +603,7 @@ PAGES.runs = async (root, params) => {
             el("td", {}, box),
             el("td", { title: task.case_path }, el("strong", { class: "mono small" }, task.case_path.split("/").pop()), el("div", { class: "muted small" }, task.source_commit.slice(0, 12))),
             el("td", {}, frameworkChip(task.framework)),
-            el("td", {}, el("span", { class: "chip " + (task.status === "done" ? (task.result === "pass" ? "ok" : "warn") : task.status === "claimed" ? "info" : "gray") },
-              task.status === "done" ? (task.result === "pass" ? "成功" : "失败") : task.status === "claimed" ? "执行中" : "待执行")),
+            el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
             el("td", {}, task.result || "—"),
             el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
             el("td", {}, task.result === "pass" ? "—" : failureReasonCell(task.failure_reason)),
@@ -643,8 +695,7 @@ PAGES.runs = async (root, params) => {
           el("button", { class: "run-link", type: "button", onclick: () => openRunDetail(task.run_id) }, task.run_label || `批次 ${task.run_id}`),
           ),
         el("td", {}, frameworkChip(task.framework)),
-        el("td", {}, el("span", { class: "chip " + (task.status === "done" ? (task.result === "pass" ? "ok" : "warn") : task.status === "claimed" ? "info" : "gray") },
-          task.status === "done" ? (task.result === "pass" ? "成功" : "失败") : task.status === "claimed" ? "执行中" : "待执行")),
+        el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
         el("td", {}, task.result || "—"),
         el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
         el("td", {}, task.result === "pass" ? "—" : failureReasonCell(task.failure_reason)),
