@@ -278,3 +278,28 @@ def test_stop_run_cancels_pending_and_claimed_tasks(tmp_path):
         assert resumed.status_code == 200, resumed.text
         assert resumed.json()["data"]["run"]["status"] == "pending"
         assert all(t["status"] == "pending" for t in resumed.json()["data"]["tasks"])
+
+
+def test_retest_run_without_case_ids_replays_all_batch_cases(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        case_ids = [c["case_id"] for c in cases if c["framework"] in ("TF", "PyTorch")]
+        run = client.post("/api/testdev/runs", json={"case_ids": case_ids, "environments": ["npu-1"]}, headers=headers).json()["data"]
+        source_run_id = run["run"]["run_id"]
+        response = client.post("/api/testdev/runs/retest", json={
+            "request_key": "retest-all-cases", "run_ids": [source_run_id],
+            "environments": ["npu-1"], "label": "复跑全部用例",
+        }, headers=headers)
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert data["run"]["run_kind"] == "retest"
+        assert data["run"]["source_run_ids"] == [source_run_id]
+        assert data["task_count"] == len(case_ids)
+        assert {task["case_id"] for task in data["tasks"]} == set(case_ids)
