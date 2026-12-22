@@ -91,10 +91,18 @@ PAGES.runs = async (root, params) => {
   };
   const tabs = el("nav", { class: "subtabs", role: "tablist", "aria-label": "执行记录视图" });
   const view = el("div");
-  const tabsRow = el("div", { class: "td-tabs-row" }, tabs);
+  const cancelSelectedBtn = el("button", { class: "primary hidden", type: "button", onclick: () => stopSelectedRuns() }, "取消所选批跑");
+  const tabsRow = el("div", { class: "td-tabs-row" }, tabs, cancelSelectedBtn);
   root.append(tabsRow, view);
 
   function updateRetestBtn() {}
+
+  function syncCancelButton() {
+    const count = state.selectedRuns.size;
+    cancelSelectedBtn.textContent = count ? `取消所选批跑（${count}）` : "取消所选批跑";
+    cancelSelectedBtn.disabled = count === 0;
+    cancelSelectedBtn.classList.toggle("hidden", state.sub !== "batch" || !!state.detailRun);
+  }
 
   function renderTabs() {
     tabs.replaceChildren(
@@ -275,6 +283,7 @@ PAGES.runs = async (root, params) => {
     });
   }
   function draw() {
+    syncCancelButton();
     view.replaceChildren();
     if (state.sub === "batch") {
       if (state.detailRun) drawRunDetail(state.detailRun);
@@ -368,18 +377,14 @@ PAGES.runs = async (root, params) => {
         if (!activeIds.has(runId)) state.selectedRuns.delete(runId);
       }
       const rowBoxes = new Map();
-      const cancelSelectedBtn = el("button", { class: "mini-btn danger", type: "button", onclick: () => stopSelectedRuns() }, "取消所选批跑");
       const selectAllBox = el("input", { type: "checkbox", "aria-label": "全选可取消的批跑" });
-      const selectionInfo = el("span", { class: "muted small" });
       const syncSelection = () => {
         const active = [...activeIds];
         const selectedActive = active.filter(runId => state.selectedRuns.has(runId)).length;
-        cancelSelectedBtn.disabled = state.selectedRuns.size === 0;
-        cancelSelectedBtn.textContent = state.selectedRuns.size ? `取消所选批跑（${state.selectedRuns.size}）` : "取消所选批跑";
         selectAllBox.disabled = active.length === 0;
         selectAllBox.checked = active.length > 0 && selectedActive === active.length;
         selectAllBox.indeterminate = selectedActive > 0 && selectedActive < active.length;
-        selectionInfo.textContent = active.length ? `可取消 ${fmt(active.length)} 条` : "当前没有排队中或执行中的批跑";
+        syncCancelButton();
       };
       selectAllBox.addEventListener("change", () => {
         for (const runId of activeIds) {
@@ -438,7 +443,6 @@ PAGES.runs = async (root, params) => {
       });
       syncSelection();
       view.replaceChildren(el("div", { class: "panel" },
-        el("div", { class: "toolbar td-runs-toolbar" }, cancelSelectedBtn, selectionInfo),
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["批次", "执行环境", "执行NPU型号", "执行数量", "已完成", "成功数量", "失败数量", "失败类型", "待执行", "状态", "批跑时间", "复跑记录", "操作"].map(t => el("th", {}, t))])),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "14", class: "empty" }, "暂无批跑记录"))])))));
