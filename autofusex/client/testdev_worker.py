@@ -295,6 +295,7 @@ def _execute(api, home, task, settings, client_config, device):
     _materialize(bundle, work)
     cwd = work / "smoke-testing" / "cann-ge"
     env = dict(os.environ)
+    env.setdefault("AUTOFUSE_DFX_FLAGS", "")
     env["ASCEND_PROCESS_LOG_PATH"] = str(cwd / "feature" / task["suite"] / task["iter_name"] / task["feature_name"] / task["case_name"] / "log")
     Path(env["ASCEND_PROCESS_LOG_PATH"]).mkdir(parents=True, exist_ok=True)
     if framework == "TF":
