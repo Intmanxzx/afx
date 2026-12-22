@@ -312,7 +312,7 @@ def run(home: Path, *, once: bool = False, poll_interval: float = 3.0) -> None:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Poll and execute Autofuse-Debugger component updates")
-    parser.add_argument("--home", default=os.environ.get("AUTOFUSEX_HOME") or str(Path.home() / ".local" / "share" / "autofusex-local"))
+    parser.add_argument("--home", default=os.environ.get("AUTOFUSEX_HOME") or str(Path.home() / ".local" / "share" / "autofusex"))
     parser.add_argument("--poll-interval", type=float, default=3.0)
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args(argv)
