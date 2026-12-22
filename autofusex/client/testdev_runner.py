@@ -41,5 +41,5 @@ def tick(manager):
         manager._testdev_process = subprocess.Popen(
             [os.sys.executable, "-c",
              "import runpy,sys; path=sys.argv.pop(1); sys.path.pop(0); runpy.run_path(path,run_name='__main__')",
-             str(Path(__file__).resolve()), str(store.home)],
+             str(Path(__file__).resolve().with_name("testdev_worker.py")), str(store.home)],
             env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
