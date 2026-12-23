@@ -789,8 +789,9 @@ def retest_runs(store, principal, *, run_ids=None, case_ids=None, environments=N
             except ValueError:
                 envs = []
         required_arches.update(_run_npu_arches(conn, run["run_id"], envs))
-    if len(required_arches) > 1:
-        raise IssueError("invalid", "所选批跑记录的执行芯片型号不一致，无法一起复测", 400)
+    required_families = {_arch_family(value) for value in required_arches}
+    if len(required_families) > 1:
+        raise IssueError("invalid", "所选批跑记录的执行芯片系列不一致，无法一起复测", 400)
     env_marks = ','.join('?' for _ in environments)
     selected_clients = conn.execute(
         f"SELECT machine_id, npu_arch FROM clients WHERE deleted_at IS NULL AND machine_id IN ({env_marks})", environments
@@ -798,10 +799,11 @@ def retest_runs(store, principal, *, run_ids=None, case_ids=None, environments=N
     if len(selected_clients) != len(set(environments)):
         raise IssueError("not_found", "unknown environment in selection", 404)
     env_arches = {row["npu_arch"] for row in selected_clients if row["npu_arch"]}
-    if len(env_arches) > 1:
-        raise IssueError("invalid", "不能同时选择不同芯片版本的环境", 400)
-    if required_arches and env_arches and env_arches != required_arches:
-        raise IssueError("invalid", "复测环境芯片型号必须与原始批跑一致", 400)
+    env_families = {_arch_family(row["npu_arch"]) for row in selected_clients if row["npu_arch"]}
+    if len(env_families) > 1:
+        raise IssueError("invalid", "不能同时选择不同芯片系列的环境", 400)
+    if required_families and env_families and env_families != required_families:
+        raise IssueError("invalid", "复跑环境芯片系列必须与原始批跑一致（A2/A3 系列可混用）", 400)
     case_clause, case_args = "", []
     if case_ids is not None:
         case_clause = f" AND case_id IN ({','.join('?' for _ in case_ids)})"
@@ -820,6 +822,17 @@ def retest_runs(store, principal, *, run_ids=None, case_ids=None, environments=N
         raise IssueError("invalid", "所选批跑记录没有可复测的用例", 400)
     return create_run(store, principal, case_ids=case_ids, frameworks=frameworks,
                       label=label, environments=environments, run_kind="retest", source_run_ids=run_ids)
+
+
+def _arch_family(value):
+    text = str(value or "").lower()
+    if not text:
+        return ""
+    if "910" in text:
+        return "A2/A3"
+    if "950" in text:
+        return "A5"
+    return str(value)
 
 
 def _run_npu_arches(conn, run_id, environments):
