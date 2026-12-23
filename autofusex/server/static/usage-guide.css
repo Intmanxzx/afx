@@ -18,7 +18,7 @@
 .usage-guide pre { background: #0f1c2b; color: #e6eef7; border-radius: 8px; padding: 10px 12px; overflow-x: auto; font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .usage-guide code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 .usage-guide .usage-diagram { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; padding: 8px; background: var(--panel-2); }
-.usage-guide .usage-diagram svg { display: block; min-width: 960px; width: 100%; height: auto; }
+.usage-guide .usage-diagram svg { display: block; min-width: 0; width: 100%; height: auto; }
 .usage-guide .usage-diagram .h { font: 800 17px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
 .usage-guide .usage-diagram .s { font: 12px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #526b69; }
 .usage-guide .usage-diagram .e { font: 700 11px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #526b69; }

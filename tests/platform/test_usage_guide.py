@@ -21,6 +21,10 @@ def test_usage_guide_is_linked_and_served(tmp_path):
         css = client.get("/static/usage-guide.css")
         assert css.status_code == 200
         assert css.headers["Content-Type"].startswith("text/css")
+        app_css = client.get("/static/app.css")
+        assert ".drawer:has(.usage-guide)" in app_css.text
+        assert "width: min(1200px, calc(100vw - 24px))" in app_css.text
+        assert ".usage-guide .usage-diagram svg" in css.text
         app = client.get("/static/app.js")
         assert 'import { setupUsageGuide } from "./usage-guide.js"' in app.text
         assert "setupUsageGuide();" in app.text
