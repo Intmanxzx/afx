@@ -303,3 +303,34 @@ def test_retest_run_without_case_ids_replays_all_batch_cases(tmp_path):
         assert data["run"]["source_run_ids"] == [source_run_id]
         assert data["task_count"] == len(case_ids)
         assert {task["case_id"] for task in data["tasks"]} == set(case_ids)
+
+
+def test_retest_allows_a2_a3_family_and_rejects_a5(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store, "npu-a")
+    register_runnable(store, "npu-b")
+    with store.write() as db:
+        db.execute("UPDATE clients SET npu_arch='Ascend910_9362' WHERE machine_id='npu-a'")
+        db.execute("UPDATE clients SET npu_arch='Ascend910B3' WHERE machine_id='npu-b'")
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        case_id = next(c["case_id"] for c in cases if c["framework"] == "TF")
+        run = client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-a"]}, headers=headers).json()["data"]
+        run_id = run["run"]["run_id"]
+        result = client.post("/api/testdev/runs/retest", json={
+            "request_key": "a2-a3-family", "run_ids": [run_id], "environments": ["npu-b"],
+        }, headers=headers)
+        assert result.status_code == 200, result.text
+        assert result.json()["data"]["task_count"] == 1
+        with store.write() as db:
+            db.execute("UPDATE clients SET npu_arch='Ascend950PR_9589' WHERE machine_id='npu-b'")
+        rejected = client.post("/api/testdev/runs/retest", json={
+            "request_key": "a5-family", "run_ids": [run_id], "environments": ["npu-b"],
+        }, headers=headers)
+        assert rejected.status_code == 400
+        assert rejected.json()["error"]["code"] == "invalid"

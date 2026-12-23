@@ -1,6 +1,6 @@
 "use strict";
 // 执行记录：按 baize-workbench.html 重构批跑记录 / 用例执行记录，默认仅看当前用户。
-import { el, api, time, fmt, errorBox, rkey, archLabel, clientUnavailableReason } from "./core.js";
+import { el, api, time, fmt, errorBox, rkey, archLabel, archFamily, clientUnavailableReason } from "./core.js";
 import { PAGES, go, render } from "./router.js";
 import { openDrawer, closeDrawer } from "./ui.js";
 
@@ -125,6 +125,10 @@ PAGES.runs = async (root, params) => {
   let detailSelectionRun = null;
   let detailSelection = new Set();
 
+  function archMismatchMessage(original, current) {
+    return `芯片不一致：原批跑 ${original || "—"}，当前 ${current || "—"}，请使用与原批跑相同的芯片`;
+  }
+
   function openCaseRetest(runId, caseIds, arches, after, allCases = false) {
     if (!allCases && !caseIds.length) { alert("请先勾选要复跑的用例"); return; }
     const requiredArch = Array.isArray(arches) && arches.length === 1 ? arches[0] : "";
@@ -142,10 +146,15 @@ PAGES.runs = async (root, params) => {
     let checks = [];
     const updateAvailability = () => {
       const selected = checks.filter(x => x.input.checked);
-      const arch = requiredArch || selected[0]?.client.npu_arch || "";
+      const arch = archFamily(requiredArch) || archFamily(selected[0]?.client.npu_arch) || "";
       for (const item of checks) {
-        const mismatch = !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch;
-        item.input.disabled = Boolean(item.blocked || mismatch || (!item.input.checked && !!selected[0] && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch));
+        const mismatch = !!arch && !!item.client.npu_arch && archFamily(item.client.npu_arch) !== arch;
+        const mismatchReason = mismatch ? archMismatchMessage(requiredArch || selected[0]?.client.npu_arch, item.client.npu_arch) : "";
+        item.input.title = mismatchReason || item.reason || "";
+        item.statusChip.textContent = mismatch ? "芯片与原批跑不一致" : item.reason || "可执行";
+        item.statusChip.className = mismatch || item.reason ? "chip gray" : "chip ok";
+        item.statusChip.title = mismatchReason;
+        item.input.disabled = Boolean(item.blocked || mismatch || (!item.input.checked && !!selected[0] && !!arch && !!item.client.npu_arch && archFamily(item.client.npu_arch) !== arch));
       }
     };
     api("/api/clients").then(clients => {
@@ -154,16 +163,17 @@ PAGES.runs = async (root, params) => {
         el("tbody", {}, clients.map(c => {
           const reason = clientUnavailableReason(c);
           const input = el("input", { type: "checkbox", value: c.machine_id, disabled: reason ? "" : null, "aria-label": "选择环境 " + (c.display_name || c.machine_id) });
-          checks.push({ client: c, input, blocked: Boolean(reason) });
+          const statusChip = reason ? el("span", { class: "chip gray" }, reason) : el("span", { class: "chip ok" }, "可执行");
+          checks.push({ client: c, input, blocked: Boolean(reason), reason, statusChip });
           input.addEventListener("change", updateAvailability);
           return el("tr", {}, el("td", {}, input),
             el("td", {}, el("strong", {}, c.display_name || c.hostname || c.machine_id), el("div", { class: "muted small mono" }, c.machine_id)),
             el("td", {}, archLabel(c.npu_arch)), el("td", {}, c.afx_version || "—"),
-            el("td", {}, reason ? el("span", { class: "chip gray" }, reason) : el("span", { class: "chip ok" }, "可执行")));
+            el("td", {}, statusChip));
         }))));
       updateAvailability();
       body.replaceChildren(
-        el("p", {}, `${allCases ? "将复跑本次批跑关联的全部用例" : `将复跑 ${fmt(caseIds.length)} 个用例`}；${requiredArch ? `复跑环境芯片型号必须与原始批跑一致（${archLabel(requiredArch)}）。` : "不能同时选择不同芯片版本的环境。"}`),
+        el("p", {}, `${allCases ? "将复跑本次批跑关联的全部用例" : `将复跑 ${fmt(caseIds.length)} 个用例`}；${requiredArch ? `复跑环境芯片系列需与原始批跑一致（A2/A3 系列内可混用）（${archLabel(requiredArch)}）。` : "不能同时选择不同芯片版本的环境。"}`),
         envBox,
         el("label", {}, "复跑名称", label));
       confirm.disabled = false;
@@ -174,11 +184,11 @@ PAGES.runs = async (root, params) => {
       if (!selected.length) { error.textContent = "请至少选择一个执行环境"; error.hidden = false; return; }
       const unavailable = selected.find(x => x.blocked);
       if (unavailable) { error.textContent = clientUnavailableReason(unavailable.client); error.hidden = false; return; }
-      if (new Set(selected.map(x => x.client.npu_arch || "").filter(Boolean)).size > 1) {
+      if (new Set(selected.map(x => archFamily(x.client.npu_arch)).filter(Boolean)).size > 1) {
         error.textContent = "不能同时选择不同芯片版本的环境"; error.hidden = false; return;
       }
-      if (requiredArch && selected.some(x => x.client.npu_arch && x.client.npu_arch !== requiredArch)) {
-        error.textContent = "复跑环境芯片型号必须与原始批跑一致"; error.hidden = false; return;
+      if (requiredArch && selected.some(x => x.client.npu_arch && archFamily(x.client.npu_arch) !== archFamily(requiredArch))) {
+        error.textContent = "复跑环境芯片系列需与原始批跑一致（A2/A3 系列内可混用）"; error.hidden = false; return;
       }
       confirm.disabled = true;
       try {
@@ -233,10 +243,15 @@ PAGES.runs = async (root, params) => {
     let checks = [];
     const updateAvailability = () => {
       const selected = checks.filter(x => x.input.checked);
-      const arch = requiredArch || selected[0]?.client.npu_arch || "";
+      const arch = archFamily(requiredArch) || archFamily(selected[0]?.client.npu_arch) || "";
       for (const item of checks) {
-        const mismatch = !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch;
-        item.input.disabled = Boolean(item.blocked || mismatch || (!item.input.checked && !!selected[0] && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch));
+        const mismatch = !!arch && !!item.client.npu_arch && archFamily(item.client.npu_arch) !== arch;
+        const mismatchReason = mismatch ? archMismatchMessage(requiredArch || selected[0]?.client.npu_arch, item.client.npu_arch) : "";
+        item.input.title = mismatchReason || item.reason || "";
+        item.statusChip.textContent = mismatch ? "芯片与原批跑不一致" : item.reason || "可执行";
+        item.statusChip.className = mismatch || item.reason ? "chip gray" : "chip ok";
+        item.statusChip.title = mismatchReason;
+        item.input.disabled = Boolean(item.blocked || mismatch || (!item.input.checked && !!selected[0] && !!arch && !!item.client.npu_arch && archFamily(item.client.npu_arch) !== arch));
       }
     };
     api("/api/clients").then(clients => {
@@ -245,14 +260,15 @@ PAGES.runs = async (root, params) => {
         el("tbody", {}, clients.map(c => {
           const reason = clientUnavailableReason(c);
           const input = el("input", { type: "checkbox", value: c.machine_id, disabled: reason ? "" : null, "aria-label": "选择环境 " + (c.display_name || c.machine_id) });
-          checks.push({ client: c, input, blocked: Boolean(reason) });
+          const statusChip = reason ? el("span", { class: "chip gray" }, reason) : el("span", { class: "chip ok" }, "可执行");
+          checks.push({ client: c, input, blocked: Boolean(reason), reason, statusChip });
           input.addEventListener("change", updateAvailability);
           return el("tr", {},
             el("td", {}, input),
             el("td", {}, el("strong", {}, c.display_name || c.hostname || c.machine_id), el("div", { class: "muted small mono" }, c.machine_id)),
             el("td", {}, archLabel(c.npu_arch)),
             el("td", {}, c.afx_version || "—"),
-            el("td", {}, reason ? el("span", { class: "chip gray" }, reason) : el("span", { class: "chip ok" }, "可执行")));
+            el("td", {}, statusChip));
         }))));
       updateAvailability();
       body.replaceChildren(
@@ -267,10 +283,10 @@ PAGES.runs = async (root, params) => {
       if (!selected.length) { error.textContent = "请至少选择一个执行环境"; error.hidden = false; return; }
       const unavailable = selected.find(x => x.blocked);
       if (unavailable) { error.textContent = clientUnavailableReason(unavailable.client); error.hidden = false; return; }
-      if (new Set(selected.map(x => x.client.npu_arch || "").filter(Boolean)).size > 1) {
+      if (new Set(selected.map(x => archFamily(x.client.npu_arch)).filter(Boolean)).size > 1) {
         error.textContent = "不能同时选择不同芯片版本的环境"; error.hidden = false; return;
       }
-      if (requiredArch && selected.some(x => x.client.npu_arch && x.client.npu_arch !== requiredArch)) {
+      if (requiredArch && selected.some(x => x.client.npu_arch && archFamily(x.client.npu_arch) !== archFamily(requiredArch))) {
         error.textContent = "复测环境芯片型号必须与原始批跑一致"; error.hidden = false; return;
       }
       confirm.disabled = true;
