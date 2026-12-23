@@ -46,3 +46,32 @@ assert(!buttons(clientControls(client, '2')).some(x => x.children[0] === '删除
 '''
     result = subprocess.run([node, '-e', script], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+def test_agent_capability_has_dedicated_column_between_afx_and_backends():
+    source = Path('autofusex/server/static/page-ops.js').read_text()
+    assert '"afx", "Agent 状态", "后端版本"' in source
+    assert source.index('c.afx_version') < source.index('agentCapabilityChip(c)') < source.index('el("td", { class: "small backend-versions"')
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node unavailable")
+    helper = source[source.index('function agentCapabilityChip('):source.index('function clientControls(')]
+    script = r'''
+const assert = require('assert').strict;
+const el = (tag, attrs, ...children) => ({tag, attrs, children});
+const time = value => String(value);
+''' + helper + r'''
+const base = {online:true, agent_capability:{agent:{provider:'cannbot',installed:true,ready:true,version:'1'},
+  model:{name:'model-a',available:true},skills:[{name:'skill-a',version:'1'},{name:'skill-b',version:'1'}]}};
+const ready = agentCapabilityChip(base);
+assert.equal(ready.children[0], 'Agent：可用 · Skill 2');
+assert(ready.attrs['data-tooltip'].includes('model-a'));
+assert.equal(agentCapabilityChip({...base, online:false}).children[0], 'Agent：离线 · Skill 2');
+assert.equal(agentCapabilityChip({online:true}).children[0], 'Agent：未上报');
+const missing = agentCapabilityChip({...base, agent_capability:{...base.agent_capability, agent:{installed:false}}});
+assert.equal(missing.children[0], 'Agent：未安装 · Skill 2');
+const unavailable = agentCapabilityChip({...base, agent_capability:{...base.agent_capability, model:{available:false}}});
+assert.equal(unavailable.children[0], '模型：不可用 · Skill 2');
+'''
+    result = subprocess.run([node, '-e', script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

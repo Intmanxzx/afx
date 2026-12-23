@@ -126,6 +126,9 @@ def heartbeat(store: Store, principal: Principal, body: dict) -> dict:
         client_id = upsert_client(conn, principal.user_id, {
             "machine_id": machine_id, "client_home": body.get("client_home"), "hostname": body.get("hostname"), "npu_arch": body.get("npu_arch"),
             "afx_version": body.get("afx_version")})
+        if body.get("agent_capability") is not None:
+            from autofusex.server.agent_analysis import record_capability
+            record_capability(conn, client_id, body["agent_capability"])
         existing_versions_row = read_db.fetch_one(conn, 'ops.heartbeat.versions', 'SELECT backend_versions FROM clients WHERE client_id=?', (client_id,))
         merged_versions = {}
         if existing_versions_row and existing_versions_row['backend_versions']:
@@ -493,7 +496,7 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
     clients = []
     for row in read_db.fetch_all(conn, 'ops.summary.3', "SELECT client_id, user_id, machine_id, client_home, display_name, hostname, npu_arch, afx_version, backend_versions, "
             "workload_controls, workload_states, target_afx_version, update_status, target_daemon_state, daemon_request_id, daemon_state, daemon_state_at, last_heartbeat_at, last_seen_at, busy, pending_uploads, runtime, runtime_at, devices, component_targets, "
-            "execution_environment_key, legacy_environment_key "
+            "execution_environment_key, legacy_environment_key, agent_capability, agent_capability_at "
             "FROM clients WHERE deleted_at IS NULL "
             # Keep dashboard rows in registration order as heartbeats and status change.
             "ORDER BY client_id ASC"):
@@ -508,6 +511,7 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
                 item["component_targets"] = {}
         item["component_targets"] = item.get("component_targets") or {}
         item["backend_versions"] = json.loads(item["backend_versions"]) if item["backend_versions"] else {}
+        item["agent_capability"] = json.loads(item["agent_capability"]) if item.get("agent_capability") else None
         mine = see_all or (viewer is not None and item["user_id"] == viewer)
         raw_runtime = json.loads(item["runtime"]) if item["runtime"] else []
         item["runtime"] = raw_runtime if mine else []

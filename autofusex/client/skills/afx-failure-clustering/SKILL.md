@@ -1,0 +1,47 @@
+---
+name: afx-failure-clustering
+version: 1.0.0
+description: 根据单用例 finding 和已有聚类卡片直接生成失败用例聚类操作。
+---
+
+# 失败用例聚类
+
+输入是本批所有有效 finding 和已有聚类摘要。你负责聚类决策，平台只校验并保存结果。
+
+## 判断依据
+
+- 比较失败模块、被破坏的约束、根因机制和触发条件。
+- 报错文本、算子、dtype、shape 或芯片不同，但根因机制相同，可以同组。
+- 仅报错文本、失败阶段或算子相同，但根因不同，不能同组。
+- 功能、精度、性能默认分别聚类；环境版本用于界定适用范围。
+- 每个决定必须有 reason；evidence_refs 只能引用选中 finding 已提供的引用。
+- 本批每个有效 finding 必须且只能归入一个当前聚类；不能遗漏或重复。
+- 证据不足或结论冲突时使用 needs_review，不编造根因。
+
+## 操作
+
+- `create_new`：新建聚类，必须提供 title、summary、analysis_task_ids。
+- `assign_existing`：归入已有聚类，必须提供 cluster_id、analysis_task_ids。
+- `merge`：合并已有聚类，提供 target_cluster_id 和 source_cluster_ids。
+- `split`：拆分已有聚类，提供 cluster_id 和至少两个 groups；每组包含 title、summary、analysis_task_ids。
+- `needs_review`：保存待复核结果；可提供已有 cluster_id，或提供新聚类的 title、summary 和 analysis_task_ids。
+
+## 输出
+
+仅输出一个 JSON 对象，不要 Markdown 代码块。不要直接创建或修改 Issue。
+
+```json
+{
+  "operations": [
+    {
+      "operation": "create_new",
+      "title": "聚类标题",
+      "summary": "共同根因和适用边界",
+      "analysis_task_ids": [1, 2],
+      "reason": "归为一组的证据说明",
+      "confidence": 0.9,
+      "evidence_refs": ["log"]
+    }
+  ]
+}
+```

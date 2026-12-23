@@ -159,6 +159,8 @@ class Manager:
         retest_tick(self)
         from autofusex.client.testdev_runner import tick as testdev_tick
         testdev_tick(self)
+        from autofusex.client.agent_runner import tick as agent_tick
+        agent_tick(self)
         try:
             from autofusex.client.mainline_scheduler import tick as mainline_tick
             mainline_tick(self)
@@ -273,5 +275,7 @@ class Manager:
             finally:
                 from autofusex.client.platform_retests import stop as stop_retests
                 stop_retests(self)
+                from autofusex.client.agent_runner import stop as stop_agent
+                stop_agent(self)
                 server.server_close();sockpath.unlink(missing_ok=True)
                 network.shutdown(wait=True);self.pool.shutdown(wait=True);maintenance.shutdown(wait=True)

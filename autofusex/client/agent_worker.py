@@ -1,0 +1,247 @@
+"""Resident worker that starts short-lived CLI Agents for platform analysis tasks."""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import threading
+import time
+
+from autofusex.client.agent_cli import CliAgent, AgentCliError
+from autofusex.client.platform_transport import API
+from autofusex.client.store import Store
+from autofusex.server.agent_analysis import (
+    ANALYSIS_SKILL, CLUSTER_SKILL, skill_descriptor,
+)
+
+
+def _settings(home: Path) -> dict:
+    path = home / "agent.json"
+    try:
+        value = json.loads(path.read_text()) if path.is_file() else {}
+    except ValueError as exc:
+        raise AgentCliError(f"invalid {path}: {exc}") from exc
+    if not isinstance(value, dict):
+        raise AgentCliError("agent.json must contain an object")
+    provider = str(value.get("provider") or os.environ.get("AUTOFUSEX_AGENT_CLI") or "cannbot").lower()
+    command = value.get("command") or os.environ.get("AUTOFUSEX_AGENT_COMMAND") or provider
+    model = str(value.get("model") or os.environ.get("AUTOFUSEX_AGENT_MODEL") or "default")
+    timeout = float(value.get("timeout_seconds") or os.environ.get("AUTOFUSEX_AGENT_TIMEOUT") or 300)
+    return {"provider": provider, "command": command, "model": model, "timeout": timeout,
+            "probe_model": value.get("probe_model", True) is not False}
+
+
+def bundled_capabilities() -> list[dict]:
+    analysis = skill_descriptor(ANALYSIS_SKILL)
+    cluster = skill_descriptor(CLUSTER_SKILL)
+    analysis["dimensions"] = ["accuracy", "function", "performance"]
+    cluster["dimensions"] = []
+    return [analysis, cluster]
+
+
+class AgentWorker:
+    """Sequential worker; horizontal scaling is provided by additional Workers."""
+
+    def __init__(self, home: Path, api: API, machine_id: str, cli: CliAgent | None = None):
+        self.home = Path(home)
+        self.api = api
+        self.machine_id = machine_id
+        self.settings = _settings(self.home)
+        self.cli = cli or CliAgent(**{key: self.settings[key] for key in ("provider", "command", "model", "timeout")})
+        self.capability = self._probe()
+        self.last_report = 0.0
+
+    def _probe(self) -> dict:
+        installed = self.cli.installed
+        version = self.cli.detect_version() if installed else ""
+        available, reason, checked_at = False, "Agent CLI 未安装", None
+        if installed:
+            checked_at = int(time.time() * 1000)
+            if not self.settings["probe_model"]:
+                reason = "未执行模型可用性探测"
+            else:
+                probe_dir = self.home / "agent-runs" / "probe"
+                try:
+                    self.cli.run("仅输出一个 JSON 对象：{\"ok\":true}", probe_dir)
+                    available, reason = True, ""
+                except Exception as exc:
+                    reason = f"{type(exc).__name__}: {str(exc)[:400]}"
+        return {
+            "agent": {"provider": self.cli.provider, "installed": installed,
+                      "ready": installed, "version": version,
+                      "reason": "" if installed else "Agent CLI 未安装"},
+            "model": {"name": self.cli.model, "available": available,
+                      "checked_at": checked_at, "reason": reason},
+            "skills": bundled_capabilities(), "max_inflight": 1,
+        }
+
+    def ready(self) -> bool:
+        return (self.capability["agent"]["ready"] and self.capability["model"]["available"])
+
+    def report(self, *, force: bool = False) -> None:
+        now = time.monotonic()
+        if not force and now - self.last_report < 30:
+            return
+        self.api.call("POST", "/api/client/heartbeat", {
+            "machine_id": self.machine_id, "agent_capability": self.capability,
+        }, attempts=2)
+        self.last_report = now
+
+    def _complete(self, kind: str, task: dict, status: str, **extra) -> None:
+        request = {"machine_id": self.machine_id, "lease_id": task["lease_id"],
+                   "attempt": task["attempt"], "request_key": f"{kind}:{task['task_id']}:{task['attempt']}",
+                   "status": status, **extra}
+        if kind == "analysis":
+            path = f"/api/client/agent-analysis/tasks/{task['task_id']}/complete"
+        else:
+            path = f"/api/client/agent-cluster/tasks/{task['task_id']}/complete"
+        self.api.call("POST", path, request)
+
+    def _failure(self, kind: str, task: dict, error: Exception) -> None:
+        retryable = bool(getattr(error, "retryable", False))
+        self._complete(kind, task, "timeout" if "timed out" in str(error).lower() else "failed",
+                       retryable=retryable, error=f"{type(error).__name__}: {str(error)[:1500]}")
+
+    def _monitor(self, kind: str, task: dict, stopping: threading.Event) -> None:
+        path = (f"/api/client/agent-analysis/tasks/{task['task_id']}/events" if kind == "analysis"
+                else f"/api/client/agent-cluster/tasks/{task['task_id']}/events")
+        while not stopping.wait(30):
+            try:
+                self.api.call("POST", path, {"machine_id": self.machine_id, "lease_id": task["lease_id"],
+                              "phase": "running", "message": "CLI Agent 运行中"}, attempts=1)
+            except Exception as exc:
+                print(f"[agent-worker] monitor {type(exc).__name__}: {str(exc)[:300]}", flush=True)
+
+    def _with_monitor(self, kind: str, task: dict, action):
+        stopping = threading.Event()
+        monitor = threading.Thread(target=self._monitor, args=(kind, task, stopping),
+                                   name=f"agent-{kind}-monitor", daemon=True)
+        monitor.start()
+        try:
+            return action()
+        finally:
+            stopping.set()
+            monitor.join(timeout=1)
+
+    def _run_analysis(self, task: dict) -> None:
+        workdir = self.home / "agent-runs" / f"analysis-{task['task_id']}" / f"attempt-{task['attempt']}"
+        self.api.call("POST", f"/api/client/agent-analysis/tasks/{task['task_id']}/events", {
+            "machine_id": self.machine_id, "lease_id": task["lease_id"],
+            "phase": "running", "message": "CLI Agent 已启动",
+        }, attempts=2)
+        prompt_task = {key: value for key, value in task.items() if key != "lease_id"}
+        prompt = (
+            f"使用 {ANALYSIS_SKILL} Skill 分析以下单个失败用例。严格遵守 Skill 的输出 JSON 协议。\n"
+            "不要执行命令、修改文件或创建 Issue。\n" + json.dumps(prompt_task, ensure_ascii=False)
+        )
+        try:
+            result = self._with_monitor("analysis", task,
+                lambda: self.cli.run(prompt, workdir, skill_name=ANALYSIS_SKILL, artifact_name="finding.json"))
+        except Exception as exc:
+            self._failure("analysis", task, exc)
+            return
+        finding = result.get("finding") if isinstance(result.get("finding"), dict) else result
+        finding = dict(finding)
+        finding.setdefault("case_key", task["case"]["case_key"])
+        finding.setdefault("exec_uuid", task["exec_uuid"])
+        finding.setdefault("dimension", task["dimension"])
+        if finding.get("insufficient_evidence") is True:
+            self._complete("analysis", task, "insufficient_evidence",
+                           error=str(finding.get("summary") or "证据不足")[:2000])
+        else:
+            self._complete("analysis", task, "success", finding=finding,
+                           agent={"provider": self.cli.provider, "model": self.cli.model})
+
+    def _run_cluster(self, task: dict) -> None:
+        workdir = self.home / "agent-runs" / f"cluster-{task['task_id']}" / f"attempt-{task['attempt']}"
+        prompt_task = {key: value for key, value in task.items() if key != "lease_id"}
+        prompt = (
+            f"使用 {CLUSTER_SKILL} Skill 对本批有效 finding 直接完成聚类。"
+            "本批每个 finding 必须且只能归入一个当前聚类。仅输出聚类操作 JSON，不直接创建 Issue。\n"
+            + json.dumps(prompt_task, ensure_ascii=False)
+        )
+        try:
+            result = self._with_monitor("cluster", task,
+                lambda: self.cli.run(prompt, workdir, skill_name=CLUSTER_SKILL, artifact_name="cluster.json"))
+        except Exception as exc:
+            self._failure("cluster", task, exc)
+            return
+        operations = result.get("operations") if isinstance(result, dict) else None
+        self._complete("cluster", task, "success", operations=operations,
+                       base_cluster_revision=task["base_cluster_revision"])
+
+    def run_once(self) -> bool:
+        self.report()
+        if not self.ready():
+            return False
+        claimed = self.api.call("POST", "/api/client/agent-analysis/tasks/claim", {
+            "machine_id": self.machine_id, "capability": self.capability, "limit": 1,
+        })
+        tasks = claimed.get("tasks") or []
+        if tasks:
+            self._run_analysis(tasks[0])
+            return True
+        clustered = self.api.call("POST", "/api/client/agent-cluster/tasks/claim", {
+            "machine_id": self.machine_id, "capability": self.capability,
+        })
+        tasks = clustered.get("tasks") or []
+        if tasks:
+            self._run_cluster(tasks[0])
+            return True
+        return False
+
+
+def run(home: Path, *, once: bool = False, poll_interval: float = 2.0) -> int:
+    home = Path(home).resolve()
+    client_path = home / "client.json"
+    if not client_path.is_file():
+        return 0
+    client = json.loads(client_path.read_text())
+    if client.get("mode") != "managed":
+        return 0
+    lock_path = home / "agent-worker.lock"
+    with lock_path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        store = Store(home)
+        machine_id = store.get("machine_id") or socket.gethostname()
+        api = API(client["endpoint"], client["token"], timeout=60)
+        worker = AgentWorker(home, api, machine_id)
+        worker.report(force=True)
+        stopping = False
+
+        def stop_handler(signum, frame):
+            nonlocal stopping
+            stopping = True
+
+        signal.signal(signal.SIGTERM, stop_handler)
+        signal.signal(signal.SIGINT, stop_handler)
+        while not stopping:
+            try:
+                processed = worker.run_once()
+            except Exception as exc:
+                print(f"[agent-worker] {type(exc).__name__}: {str(exc)[:500]}", flush=True)
+                processed = False
+            if once:
+                break
+            time.sleep(0.5 if processed else max(0.5, poll_interval))
+    return 0
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Run CLI Agents for automatic failed-case analysis and clustering")
+    parser.add_argument("--home", default=os.environ.get("AUTOFUSEX_HOME") or str(Path.home() / ".local" / "share" / "autofusex"))
+    parser.add_argument("--once", action="store_true")
+    parser.add_argument("--poll-interval", type=float, default=2.0)
+    args = parser.parse_args(argv)
+    return run(Path(args.home), once=args.once, poll_interval=args.poll_interval)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

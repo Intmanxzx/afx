@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import sys
+
+import pytest
+
+from autofusex.client.agent_cli import AgentCliError, CliAgent
+from autofusex.client.agent_worker import AgentWorker
+from autofusex.client import agent_runner
+from autofusex.client.store import Store as ClientStore
+
+
+def _fake_cli_script(path: Path, body: str) -> Path:
+    path.write_text("#!/usr/bin/env python3\n" + body, encoding="utf-8")
+    path.chmod(0o700)
+    return path
+
+
+def test_cli_agent_stops_process_group_and_collects_json(tmp_path):
+    script = _fake_cli_script(tmp_path / "fake_agent.py", """
+import json, pathlib, sys
+prompt = sys.argv[-1]
+pathlib.Path('received.txt').write_text(prompt)
+result = {'case_key': 'M:testdev:1', 'exec_uuid': 'testdev-1', 'dimension': 'function',
+          'failure_stage': 'runtime', 'cause_code': 'compile_defect', 'summary': '真实错误机制',
+          'confidence': 0.9, 'evidence_refs': ['log']}
+print(json.dumps({'type':'text','part':{'text':json.dumps(result)}}))
+""")
+    cli = CliAgent(provider="cannbot", command=(sys.executable, str(script)), model="test", timeout=20)
+    result = cli.run("分析这个用例", tmp_path / "run", skill_name="afx-failure-analysis")
+    assert result["cause_code"] == "compile_defect"
+    assert (tmp_path / "run" / "received.txt").read_text() == "分析这个用例"
+    assert json.loads((tmp_path / "run" / "result.json").read_text()) == result
+    run = json.loads((tmp_path / "run" / "run.json").read_text())
+    assert run["returncode"] == 0 and run["timed_out"] is False
+    assert "compile_defect" in (tmp_path / "run" / "agent.log").read_text()
+
+
+def test_cli_agent_timeout_terminates_process_group(tmp_path):
+    script = _fake_cli_script(tmp_path / "slow_agent.py", "import time\ntime.sleep(30)\n")
+    cli = CliAgent(provider="cannbot", command=(sys.executable, str(script)), model="test", timeout=1)
+    with pytest.raises(AgentCliError, match="timed out") as error:
+        cli.run("slow", tmp_path / "slow")
+    assert error.value.retryable is True
+    assert json.loads((tmp_path / "slow" / "run.json").read_text())["timed_out"] is True
+
+
+class _FakeApi:
+    def __init__(self, task):
+        self.task = task
+        self.calls = []
+
+    def call(self, method, path, body=None, **kwargs):
+        self.calls.append((method, path, body))
+        if path == "/api/client/heartbeat":
+            return {}
+        if path == "/api/client/agent-analysis/tasks/claim":
+            return {"tasks": [self.task]}
+        if path.endswith("/events"):
+            return {"accepted": True}
+        if path.endswith("/complete"):
+            return {"status": body["status"], "finding_id": "FND-test"}
+        raise AssertionError(path)
+
+
+class _FakeCli:
+    installed = True
+    provider = "cannbot"
+    model = "test-model"
+
+    def detect_version(self):
+        return "fake-cli-1"
+
+    def run(self, prompt, workdir, **kwargs):
+        if "ok" in prompt:
+            return {"ok": True}
+        return {"failure_stage": "runtime", "cause_code": "shared_root", "summary": "根因说明",
+                "confidence": 0.9, "evidence_refs": ["log"]}
+
+
+def test_worker_claims_and_completes_analysis_with_cli_identity(tmp_path):
+    task = {"task_id": 7, "run_id": 3, "lease_id": "lease", "attempt": 1,
+            "case": {"case_id": 1, "case_key": "M:testdev:1"}, "exec_uuid": "testdev-7",
+            "dimension": "function"}
+    api = _FakeApi(task)
+    worker = AgentWorker(tmp_path, api, "npu-1", cli=_FakeCli())
+    assert worker.ready() is True
+    assert worker.run_once() is True
+    complete = next(call for call in api.calls if call[1].endswith("/complete"))
+    body = complete[2]
+    assert body["request_key"] == "analysis:7:1"
+    assert body["finding"]["case_key"] == "M:testdev:1"
+    assert body["finding"]["exec_uuid"] == "testdev-7"
+    assert body["finding"]["dimension"] == "function"
+    assert body["agent"] == {"provider": "cannbot", "model": "test-model"}
+    heartbeat = next(call for call in api.calls if call[1] == "/api/client/heartbeat")
+    skills = heartbeat[2]["agent_capability"]["skills"]
+    assert {skill["name"] for skill in skills} == {"afx-failure-analysis", "afx-failure-clustering"}
+
+
+def test_daemon_runner_starts_only_one_agent_worker(tmp_path, monkeypatch):
+    home = tmp_path / "client"
+    ClientStore(home)
+    (home / "client.json").write_text(json.dumps({"mode": "managed"}), encoding="utf-8")
+
+    class Process:
+        def __init__(self):
+            self.running = True
+            self.terminated = False
+
+        def poll(self):
+            return None if self.running else 0
+
+        def terminate(self):
+            self.terminated = True
+            self.running = False
+
+        def wait(self, timeout=None):
+            self.running = False
+
+        def kill(self):
+            self.running = False
+
+    process = Process()
+    launches = []
+    monkeypatch.setattr(agent_runner.subprocess, "Popen", lambda command, **kwargs: launches.append((command, kwargs)) or process)
+    manager = type("Manager", (), {})()
+    manager.store = ClientStore(home)
+    agent_runner.tick(manager)
+    agent_runner.tick(manager)
+    assert len(launches) == 1
+    assert launches[0][0][1:3] == ["-m", "autofusex.client.agent_worker"]
+    agent_runner.stop(manager)
+    assert process.terminated is True

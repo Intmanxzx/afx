@@ -981,6 +981,8 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
     passed, failed, pending = counts["passed"], counts["failed"], counts["pending"]
     run_data["environment_stats"] = _environment_stats(conn, run_id, run_data.get("environments"))
     run_data["npu_arches"] = _run_npu_arches(conn, run_id, run_data.get("environments"))
+    from autofusex.server import agent_analysis
+    run_data["agent_analysis"] = agent_analysis.run_summary(conn, run_id)
     return {"run": run_data, "tasks": [dict(t) for t in tasks], "task_total": total,
             "passed": passed, "failed": failed, "pending": pending, "cancelled": counts["cancelled"],
             "function_failed": counts["function_failed"], "performance_failed": counts["performance_failed"],
@@ -1025,6 +1027,8 @@ def list_runs(store, principal, limit=50, scope="mine", run_kind="batch"):
                 item["source_run_ids"] = []
         item["environment_stats"] = _environment_stats(conn, item["run_id"], item.get("environments"))
         item["npu_arches"] = _run_npu_arches(conn, item["run_id"], item.get("environments"))
+        from autofusex.server import agent_analysis
+        item["agent_analysis"] = agent_analysis.run_summary(conn, item["run_id"])
         runs.append(item)
     return {"runs": runs}
 
@@ -1323,7 +1327,9 @@ def _record_execution(store, principal, task_id):
         }],
     }
     from autofusex.server.ingest import Ingestor
-    Ingestor(store).upload(principal, body, json.dumps(body, ensure_ascii=False).encode("utf-8"))
+    # The execution fact is retained immediately, but issue creation waits for
+    # the automatic CLI Agent analysis and batch clustering result.
+    Ingestor(store, defer_issue=True).upload(principal, body, json.dumps(body, ensure_ascii=False).encode("utf-8"))
 
 
 def complete_task(store, principal, task_id, *, result="pass", log=""):
@@ -1345,6 +1351,8 @@ def complete_task(store, principal, task_id, *, result="pass", log=""):
             "UPDATE testdev_tasks SET status='done', result=?, log=?, failure_type=?, failure_reason=?, finished_at=? WHERE task_id=?",
             (result, log, failure_type, failure_reason, stamp, task_id),
         )
+        from autofusex.server import agent_analysis
+        agent_analysis.enqueue_failure(conn, task_id)
         remaining = conn.execute(
             "SELECT COUNT(*) FROM testdev_tasks WHERE run_id=? AND status<>'done'", (row["run_id"],)
         ).fetchone()[0]
@@ -1353,6 +1361,7 @@ def complete_task(store, principal, task_id, *, result="pass", log=""):
                 "UPDATE testdev_runs SET status='done', finished_at=? WHERE run_id=?",
                 (stamp, row["run_id"]),
             )
+            agent_analysis.maybe_create_cluster(conn, row["run_id"])
     try:
         _record_execution(store, principal, task_id)
     except Exception:

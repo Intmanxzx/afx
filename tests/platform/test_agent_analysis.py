@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import hashlib
+import json
+
+from fastapi.testclient import TestClient
+
+from autofusex.server import auth, ops, testdev
+from autofusex.server.agent_analysis import ANALYSIS_SKILL, CLUSTER_SKILL, skill_descriptor
+from autofusex.server.server import create_app
+from autofusex.server.store import Store
+
+
+def _capability():
+    analysis = skill_descriptor(ANALYSIS_SKILL)
+    analysis["dimensions"] = ["function", "accuracy", "performance"]
+    cluster = skill_descriptor(CLUSTER_SKILL)
+    cluster["dimensions"] = []
+    return {"agent": {"provider": "cannbot", "installed": True, "ready": True, "version": "test"},
+            "model": {"name": "test-model", "available": True, "checked_at": 1},
+            "skills": [analysis, cluster], "max_inflight": 1}
+
+
+def _world(tmp_path, cases=2):
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    ops.heartbeat(store, auth.Principal("alice", "admin", 1), {
+        "machine_id": "npu-1", "workload_states": {"execution": {"state": "running"}},
+        "agent_capability": _capability(),
+    })
+    with store.write() as conn:
+        for index in range(cases):
+            path = f"smoke-testing/cann-ge/feature/AutoFuse/iter/feat/case_{index}.py"
+            conn.execute("INSERT INTO testdev_cases(path,suite,iter_name,feature_name,case_name,source_commit,"
+                         "content_sha256,framework,evidence,classified_by,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                         (path, "AutoFuse", "iter", "feat", f"case_{index}", "a" * 40,
+                          hashlib.sha256(path.encode()).hexdigest(), "TF", "{}", "auto", 1))
+    return store, headers
+
+
+def _claim_analysis(client, headers):
+    response = client.post("/api/client/agent-analysis/tasks/claim",
+                           json={"machine_id": "npu-1", "capability": _capability(), "limit": 1}, headers=headers)
+    assert response.status_code == 200, response.text
+    tasks = response.json()["data"]["tasks"]
+    assert len(tasks) == 1
+    return tasks[0]
+
+
+def _succeed_analysis(client, headers, task, cause="same_root"):
+    body = {"machine_id": "npu-1", "lease_id": task["lease_id"], "attempt": task["attempt"],
+            "request_key": f"analysis-{task['task_id']}-{task['attempt']}", "status": "success",
+            "agent": {"provider": "cannbot", "model": "test-model"},
+            "finding": {"case_key": task["case"]["case_key"], "exec_uuid": task["exec_uuid"],
+                        "dimension": task["dimension"], "failure_stage": "runtime", "cause_code": cause,
+                        "summary": "相同模块的相同错误机制", "confidence": 0.9,
+                        "evidence_refs": ["execution", "log"]}}
+    response = client.post(f"/api/client/agent-analysis/tasks/{task['task_id']}/complete", json=body, headers=headers)
+    assert response.status_code == 200, response.text
+    return body, response.json()["data"]
+
+
+def test_failed_batch_agent_analysis_cluster_and_issue_generation(tmp_path):
+    store, headers = _world(tmp_path, cases=2)
+    with TestClient(create_app(store)) as client:
+        case_ids = [row[0] for row in store.reader().execute("SELECT case_id FROM testdev_cases ORDER BY case_id")]
+        run = client.post("/api/testdev/runs", json={"case_ids": case_ids, "environments": ["npu-1"]}, headers=headers).json()["data"]
+        execution_tasks = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"]
+        assert len(execution_tasks) == 2
+        for task in execution_tasks:
+            response = client.post(f"/api/testdev/tasks/{task['task_id']}/complete",
+                                   json={"result": "fail", "log": "RuntimeError: same compiler defect"}, headers=headers)
+            assert response.status_code == 200, response.text
+        # Execution facts are saved, but no legacy issue is created before Agent clustering.
+        assert store.reader().execute("SELECT COUNT(*) FROM issues").fetchone()[0] == 0
+        assert store.reader().execute("SELECT COUNT(*) FROM agent_analysis_tasks").fetchone()[0] == 2
+
+        first = _claim_analysis(client, headers)
+        first_body, first_result = _succeed_analysis(client, headers, first)
+        assert first_result["status"] == "success"
+        assert store.reader().execute("SELECT COUNT(*) FROM agent_cluster_tasks").fetchone()[0] == 0
+        # Replaying the identical complete response does not create another finding.
+        replay = client.post(f"/api/client/agent-analysis/tasks/{first['task_id']}/complete", json=first_body, headers=headers)
+        assert replay.status_code == 200 and replay.json()["data"] == first_result
+
+        second = _claim_analysis(client, headers)
+        _succeed_analysis(client, headers, second)
+        assert store.reader().execute("SELECT COUNT(*) FROM agent_cluster_tasks").fetchone()[0] == 1
+        detail = client.get(f"/api/agent-analysis/runs/{run['run']['run_id']}", headers=headers).json()["data"]
+        assert detail["summary"]["state"] == "clustering"
+        assert len(detail["findings"]) == 2
+
+        claimed = client.post("/api/client/agent-cluster/tasks/claim",
+                              json={"machine_id": "npu-1", "capability": _capability()}, headers=headers)
+        assert claimed.status_code == 200, claimed.text
+        cluster_task = claimed.json()["data"]["tasks"][0]
+        assert len(cluster_task["findings"]) == 2 and cluster_task["base_cluster_revision"] == 0
+        operations = [{"operation": "create_new", "title": "相同编译根因", "summary": "两个用例共享同一错误机制",
+                       "analysis_task_ids": sorted([first["task_id"], second["task_id"]]),
+                       "reason": "日志和失败阶段证明根因一致", "confidence": 0.95, "evidence_refs": ["log"]}]
+        complete_body = {"machine_id": "npu-1", "lease_id": cluster_task["lease_id"], "attempt": cluster_task["attempt"],
+                         "request_key": "cluster-1", "status": "success", "base_cluster_revision": 0,
+                         "operations": operations}
+        completed = client.post(f"/api/client/agent-cluster/tasks/{cluster_task['task_id']}/complete",
+                                json=complete_body, headers=headers)
+        assert completed.status_code == 200, completed.text
+        result = completed.json()["data"]
+        assert len(result["cluster_ids"]) == 1 and len(result["issue_ids"]) == 1
+        issue_id = result["issue_ids"][0]
+        assert store.reader().execute("SELECT COUNT(*) FROM issue_cases WHERE issue_id=?", (issue_id,)).fetchone()[0] == 2
+        assert store.reader().execute("SELECT COUNT(*) FROM agent_clusters WHERE status='active'").fetchone()[0] == 1
+        # Cluster completion is idempotent too.
+        replay = client.post(f"/api/client/agent-cluster/tasks/{cluster_task['task_id']}/complete",
+                             json=complete_body, headers=headers)
+        assert replay.status_code == 200 and replay.json()["data"] == result
+        assert store.reader().execute("SELECT COUNT(*) FROM issues").fetchone()[0] == 1
+
+        final = client.get(f"/api/agent-analysis/runs/{run['run']['run_id']}", headers=headers).json()["data"]
+        assert final["summary"]["state"] == "clustered"
+        assert final["summary"]["issue_ids"] == [issue_id]
+        assert len(final["clusters"][0]["members"]) == 2
+        issues = client.get("/api/issues?view=rows", headers=headers).json()["data"]["issues"]
+        assert [issue["issue_id"] for issue in issues] == [issue_id]
+
+
+def test_analysis_failure_retries_with_new_attempt(tmp_path):
+    store, headers = _world(tmp_path, cases=1)
+    with TestClient(create_app(store)) as client:
+        case_id = store.reader().execute("SELECT case_id FROM testdev_cases").fetchone()[0]
+        client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers)
+        execution = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"][0]
+        client.post(f"/api/testdev/tasks/{execution['task_id']}/complete",
+                    json={"result": "fail", "log": "RuntimeError: transient test"}, headers=headers)
+        task = _claim_analysis(client, headers)
+        failed = client.post(f"/api/client/agent-analysis/tasks/{task['task_id']}/complete", json={
+            "machine_id": "npu-1", "lease_id": task["lease_id"], "attempt": task["attempt"],
+            "request_key": "transient-failure", "status": "failed", "retryable": True, "error": "network timeout",
+        }, headers=headers)
+        assert failed.json()["data"]["retry"] is True
+        retry = _claim_analysis(client, headers)
+        assert retry["task_id"] == task["task_id"] and retry["attempt"] == 2
+        assert retry["lease_id"] != task["lease_id"]
+        # The old lease cannot write a result after the retry is claimed.
+        stale = client.post(f"/api/client/agent-analysis/tasks/{task['task_id']}/complete", json={
+            "machine_id": "npu-1", "lease_id": task["lease_id"], "attempt": task["attempt"],
+            "request_key": "stale-write", "status": "failed",
+        }, headers=headers)
+        assert stale.status_code == 409
+        _succeed_analysis(client, headers, retry)
+        assert store.reader().execute("SELECT status FROM agent_cluster_tasks").fetchone()[0] == "pending"
+
+
+def test_agent_claim_requires_model_and_skill(tmp_path):
+    store, headers = _world(tmp_path, cases=1)
+    with TestClient(create_app(store)) as client:
+        capability = _capability()
+        capability["model"]["available"] = False
+        claimed = client.post("/api/client/agent-analysis/tasks/claim",
+                              json={"machine_id": "npu-1", "capability": capability}, headers=headers)
+        assert claimed.status_code == 200
+        assert claimed.json()["data"] == {"tasks": [], "reason": "agent_or_model_unavailable"}
+        capability = _capability()
+        capability["skills"] = [skill for skill in capability["skills"] if skill["name"] != ANALYSIS_SKILL]
+        claimed = client.post("/api/client/agent-analysis/tasks/claim",
+                              json={"machine_id": "npu-1", "capability": capability}, headers=headers)
+        assert claimed.json()["data"]["reason"] == "required_skill_unavailable"

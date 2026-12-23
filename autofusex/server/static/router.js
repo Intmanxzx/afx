@@ -112,6 +112,39 @@ window.addEventListener("resize", () => {
   }, 300);
 });
 
+// Preserve the ops panel DOM during frequent heartbeat refreshes. Replacing the
+// whole client panel resets focus and scroll containers and makes the page jump.
+// Other pages keep the simpler section swap behaviour.
+export function syncVisibleNode(current, fresh) {
+  if (current.nodeType !== fresh.nodeType) { current.replaceWith(fresh); return; }
+  if (current.nodeType === 1 && fresh.getAttribute("aria-busy") === "true"
+      && fresh.childNodes.length === 0 && current.childNodes.length > 0) return;
+  if (current.nodeType !== 1) {
+    if (current.nodeValue !== fresh.nodeValue) current.nodeValue = fresh.nodeValue;
+    return;
+  }
+  if (current.tagName !== fresh.tagName) { current.replaceWith(fresh); return; }
+  const attributes = new Set([...current.getAttributeNames(), ...fresh.getAttributeNames()]);
+  for (const name of attributes) {
+    const value = fresh.getAttribute(name);
+    if (value === null) current.removeAttribute(name);
+    else if (current.getAttribute(name) !== value) current.setAttribute(name, value);
+  }
+  // This UI intentionally uses property handlers. Preserve focused elements but
+  // point them at the latest client snapshot captured by the freshly built page.
+  for (const name of ["onclick", "onkeydown", "onchange", "oninput"]) current[name] = fresh[name];
+  if ("value" in fresh && current.value !== fresh.value) current.value = fresh.value;
+  if ("checked" in fresh && current.checked !== fresh.checked) current.checked = fresh.checked;
+  if (current.innerHTML === fresh.innerHTML) return;
+  if (current.childNodes.length !== fresh.childNodes.length) {
+    current.replaceChildren(...fresh.childNodes);
+    return;
+  }
+  for (let index = 0; index < current.childNodes.length; index++) {
+    syncVisibleNode(current.childNodes[index], fresh.childNodes[index]);
+  }
+}
+
 // ---------- silent auto refresh ----------
 // Re-renders the current page off-screen, then swaps in only the sections whose markup changed,
 // so there is no loading flash and the scroll position is untouched. It backs off whenever the
@@ -139,8 +172,11 @@ export async function softRefresh(manual = false) {
     staging.forceRefresh = manual;
     await PAGES[view.page](staging, params);
     if (staging.settled) await staging.settled;
-    // Pages that fill sections lazily: give them a moment to leave their loading placeholder.
-    for (let i = 0; i < 40 && staging.textContent.includes("加载中…"); i++) await new Promise(r => setTimeout(r, 250));
+    // Pages that fill sections lazily: wait for both explicit placeholders and
+    // async regions. An empty busy region must never erase the visible overview.
+    for (let i = 0; i < 40 && (staging.textContent.includes("加载中…") || staging.querySelector('[aria-busy="true"]')); i++) {
+      await new Promise(r => setTimeout(r, 250));
+    }
     const fresh = [...staging.children], old = [...content.children];
     if (ticket !== renderToken || isFilterChangePending() || fresh.length !== old.length || staging.querySelector(".error-box")) return false;
     let heroSwapped = false;
@@ -148,7 +184,8 @@ export async function softRefresh(manual = false) {
       const o = old[i];
       if ((o.dataset.custom && !manual) || n.innerHTML === o.innerHTML) return;
       const sx = o.querySelector(".cap-scroll")?.scrollLeft || 0;
-      o.replaceWith(n);
+      if (view.page === "ops") syncVisibleNode(o, n);
+      else o.replaceWith(n);
       const box = n.querySelector(".cap-scroll");
       if (box) box.scrollLeft = sx;
       if (n.classList.contains("hero")) heroSwapped = true;
