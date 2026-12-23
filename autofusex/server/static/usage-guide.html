@@ -1,83 +1,29 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AutofuseX 平台与 NPU 使用速览</title>
-<style>
-  :root { --bg:#f5f8fb; --panel:#fff; --ink:#172b2c; --muted:#647a76; --line:#dbe5e3; --platform:#16756a; --platform-soft:#e8f4f1; --client:#4c63d2; --client-soft:#eef1fd; --npu:#a45b12; --npu-soft:#fff5e6; }
-  * { box-sizing:border-box; }
-  body { margin:0; background:radial-gradient(circle at 5% 0%,#e4f0ff 0,transparent 35%),var(--bg); color:var(--ink); font:14px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
-  .page { max-width:1120px; margin:0 auto; padding:34px 22px 60px; }
-  h1 { margin:6px 0 8px; font-size:30px; line-height:1.25; }
-  h2 { font-size:19px; margin:0 0 12px; display:flex; align-items:center; gap:8px; }
-  h2 .num { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; border-radius:8px; background:var(--platform-soft); color:var(--platform); font-size:13px; font-weight:800; }
-  p { margin:5px 0; }
-  .eyebrow { color:var(--platform); font-size:12px; font-weight:800; letter-spacing:.08em; }
-  .muted { color:var(--muted); }
-  .panel { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:20px 22px; margin:16px 0; box-shadow:0 10px 30px rgba(23,43,58,.07); }
-  .grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
-  .card { border:1px solid var(--line); border-radius:12px; padding:14px; background:#fff; }
-  .card h3 { margin:0 0 6px; font-size:14px; }
-  .card p { color:var(--muted); font-size:12.5px; }
-  .tag { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; margin-bottom:6px; }
-  .tag.platform { color:var(--platform); background:var(--platform-soft); }
-  .tag.client { color:var(--client); background:var(--client-soft); }
-  .tag.npu { color:var(--npu); background:var(--npu-soft); }
-  .diagram { border:1px solid var(--line); border-radius:12px; background:#fbfdfd; padding:10px; overflow-x:auto; }
-  .diagram svg { display:block; min-width:960px; width:100%; height:auto; }
-  .step { border:1px solid var(--line); border-radius:12px; padding:14px 16px; margin:10px 0; background:#fff; }
-  .step h3 { margin:0 0 4px; font-size:14px; }
-  .step ol, .step ul { margin:6px 0 0; padding-left:20px; }
-  .step li { margin:3px 0; }
-  code { background:#eef4f4; border:1px solid #dce7e5; border-radius:5px; padding:1px 5px; color:#214a47; font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; word-break:break-word; }
-  pre { margin:10px 0; padding:13px 15px; border-radius:10px; background:#0f1c2b; color:#e6eef7; overflow-x:auto; font:12.5px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
-  .note { margin-top:10px; padding:10px 12px; border-radius:9px; border-left:4px solid var(--platform); background:var(--platform-soft); color:#19564e; font-size:13px; }
-  .note.orange { border-left-color:var(--npu); background:var(--npu-soft); color:#6f4a17; }
-  .role-row { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-top:10px; }
-  .role { border:1px solid var(--line); border-radius:12px; padding:12px; background:#fff; }
-  .role strong { display:block; margin-bottom:4px; }
-  .role.platform { border-left:4px solid var(--platform); }
-  .role.client { border-left:4px solid var(--client); }
-  .role.npu { border-left:4px solid var(--npu); }
-  .role.afxx { border-left:4px solid #7a3f9d; }
-  @media(max-width:820px){ .grid,.role-row{grid-template-columns:1fr 1fr;} }
-  @media(max-width:560px){ .grid,.role-row{grid-template-columns:1fr;} .page{padding:22px 14px 50px;} h1{font-size:24px;} }
-  @media print { body{background:#fff;} .panel{box-shadow:none;} }
-</style>
-</head>
-<body>
-<div class="page">
-  <header>
-    <div class="eyebrow">AUTOFUSEX · 速览</div>
-    <h1>AutofuseX 平台与 NPU 使用指南</h1>
-    <p class="muted">一句话：<strong>平台管用例、任务、结果和问题；NPU 客户端负责执行；NPU 机器负责真正跑 kernel。</strong></p>
+<div class="usage-guide">
+  <header class="usage-hero">
+    <div class="eyebrow">AUTOFUSEX · 使用指导</div>
+    <h2>AutofuseX 平台与 NPU 使用指南</h2>
+    <p>一句话：<strong>平台管用例、任务、结果和问题；NPU 客户端负责执行；NPU 机器负责真正跑 kernel。</strong></p>
   </header>
 
-  <section class="panel">
-    <h2><span class="num">1</span>平台的价值</h2>
-    <div class="grid">
-      <div class="card"><span class="tag platform">资源共享</span><h3>多台 NPU 共享一个平台</h3><p>统一注册不同芯片和环境，任务按节点状态/芯片版本派发。</p></div>
-      <div class="card"><span class="tag client">执行效率</span><h3>批跑、复测自动化</h3><p>页面勾选即可批跑/复测，失败结果和日志自动回收，无需逐台手工跑。</p></div>
-      <div class="card"><span class="tag platform">根因聚类</span><h3>失败用例统一归类</h3><p>按功能/精度/性能和失败签名聚类，同一根因的用例聚合展示。</p></div>
-      <div class="card"><span class="tag npu">问题闭环</span><h3>发现 → 处理 → 回归</h3><p>问题可认领、修复、验证、回归、归档；主线回归自动安装最新包并验证问题用例。</p></div>
+  <section class="usage-section">
+    <h3>1. 平台的价值</h3>
+    <div class="usage-values">
+      <div class="usage-value"><h3>资源共享</h3><p>多台 NPU 统一注册不同芯片和环境，任务按节点状态/芯片版本派发。</p></div>
+      <div class="usage-value"><h3>执行效率</h3><p>页面勾选即可批跑/复测，失败结果和日志自动回收，无需逐台手工跑。</p></div>
+      <div class="usage-value"><h3>根因聚类</h3><p>按功能/精度/性能和失败签名聚类，同一根因的用例聚合展示。</p></div>
+      <div class="usage-value"><h3>问题闭环</h3><p>问题可认领、修复、验证、回归、归档；主线回归自动安装最新包并验证问题用例。</p></div>
     </div>
   </section>
 
-  <section class="panel">
-    <h2><span class="num">2</span>平台、客户端、NPU 的关系</h2>
-    <div class="diagram">
+  <section class="usage-section">
+    <h3>2. 平台、客户端、NPU 的关系</h3>
+    <div class="usage-diagram">
       <svg viewBox="0 0 1080 340" role="img" aria-label="平台、客户端、NPU 机器关系图">
         <defs>
           <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#607875"/></marker>
           <marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#16756a"/></marker>
           <marker id="ac" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#4c63d2"/></marker>
           <marker id="apu" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7a3f9d"/></marker>
-          <style>
-            .h{font:800 17px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
-            .s{font:12px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;fill:#526b69}
-            .e{font:700 11px "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;fill:#526b69}
-          </style>
         </defs>
         <rect x="24" y="34" width="280" height="180" rx="16" fill="#f1faf8" stroke="#b8dfd8" stroke-width="1.5"/>
         <text x="164" y="68" text-anchor="middle" class="h" fill="#16756a">AutofuseX 平台</text>
@@ -114,31 +60,30 @@
         <text x="728" y="184" text-anchor="middle" class="e">结果 / 证据</text>
       </svg>
     </div>
-
-    <div class="note orange">客户端装在 NPU 机器上，但它只是“接单执行”的代理；afxx 则是本地/运维机上的独立工具包，通过 SSH 操作远端 NPU，不替代平台和 NPU 客户端。</div>
+    <div class="usage-note orange">客户端装在 NPU 机器上，但它只是“接单执行”的代理；afxx 则是本地/运维机上的独立工具包，通过 SSH 操作远端 NPU，不替代平台和 NPU 客户端。</div>
   </section>
 
-  <section class="panel">
-    <h2><span class="num">3</span>安装 NPU 客户端并开始使用</h2>
-    <div class="step">
-      <h3>① 获取平台账号 / Token</h3>
+  <section class="usage-section">
+    <h3>3. 安装 NPU 客户端并开始使用</h3>
+    <div class="usage-step">
+      <h4>① 获取平台账号 / Token</h4>
       <p>在 <a href="https://autofuse.online" target="_blank" rel="noopener">autofuse.online</a> 申请账号；管理员审批后可看到初始密码或领取 Token。</p>
-      <p class="muted small">Token 是密码，每台 NPU 用独立 Token，不要公开。</p>
+      <p class="muted">Token 是密码，每台 NPU 用独立 Token，不要公开。</p>
     </div>
-    <div class="step">
-      <h3>② 在本地机器安装 afxx</h3>
+    <div class="usage-step">
+      <h4>② 在本地机器安装 afxx</h4>
       <p>afxx 安装在用户本地机器上，用于通过 npussh/npursync 操作远端 NPU、准备环境和复跑问题。</p>
       <pre>npm install -g npussh@0.2.4             # 安装 npussh / npursync（需要 Node.js 20+）
 python3 -m pip install --upgrade afxx   # 安装/升级本地 afxx 工具
 afxx --version                       # 检查 afxx 版本
 afxx doctor                          # 检查本地配置、依赖和 npussh 登录状态</pre>
-      <p class="muted small">本地需要 Python 3.11+、Git、Node.js 20+、OpenSSH、rsync，以及已登录的 npussh/npursync。</p>
+      <p class="muted">本地需要 Python 3.11+、Git、Node.js 20+、OpenSSH、rsync，以及已登录的 npussh/npursync。</p>
       <p>首次初始化远端环境：</p>
       <pre>afxx config init   # 配置源码目录、NPU 环境和平台 Token
 afxx env init      # 本机提交任务，通过 npussh/npursync 在目标 NPU 上安装 CANN、Inductor 和独立 TF 环境</pre>
     </div>
-    <div class="step">
-      <h3>③ 在 NPU 机器安装客户端</h3>
+    <div class="usage-step">
+      <h4>③ 在 NPU 机器安装客户端</h4>
       <p>先通过 npussh 连接 NPU（<code>npussh list</code> 查看可用环境名）：</p>
       <pre>npussh login                 # 首次使用先登录 npussh
 npussh &lt;NPU环境名或ID&gt;        # 连接并进入 NPU 机器</pre>
@@ -147,17 +92,17 @@ source /mnt/workspace/afxx-workspace/Ascend/cann/set_env.sh
 source /mnt/workspace/afxx-workspace/venv/bin/activate
 python -m pip install --upgrade 'autofusex[execution]'   # 在 NPU 机器上安装客户端
 afx --version                                           # 确认客户端版本</pre>
-      <div class="note orange">安装客户端只需 CANN + Inductor/PyTorch 环境；TF 环境仅供执行 TF 用例，不需要在 TF 环境里安装客户端。客户端仍可接收 TF 用例，testdev_worker 会按 testdev.json 中的 TF 路径启动独立 TF 子进程执行。</div>
+      <div class="usage-note orange">安装客户端只需 CANN + Inductor/PyTorch 环境；TF 环境仅供执行 TF 用例，不需要在 TF 环境里安装客户端。客户端仍可接收 TF 用例，testdev_worker 会按 testdev.json 中的 TF 路径启动独立 TF 子进程执行。</div>
     </div>
-    <div class="step">
-      <h3>④ 初始化并启动客户端</h3>
+    <div class="usage-step">
+      <h4>④ 初始化并启动客户端</h4>
       <pre>afx init --token &lt;TOKEN&gt; --endpoint https://autofuse.online   # 用 Token 初始化并注册到平台
 afx start                                                        # 启动后台 daemon
 afx status                                                       # 查看客户端运行状态</pre>
       <p>默认数据目录：<code>~/.local/share/autofusex/</code>。daemon 每隔一段时间向平台发心跳。</p>
     </div>
-    <div class="step">
-      <h3>⑤ 平台确认并开始批跑</h3>
+    <div class="usage-step">
+      <h4>⑤ 平台确认并开始批跑</h4>
       <ol>
         <li>平台 → <strong>环境管理</strong>：看到该 NPU 状态为“在线”。</li>
         <li>点击 <strong>启动用例执行</strong>；需要夜间问题回归时再点 <strong>启动问题回归</strong>。</li>
@@ -165,8 +110,6 @@ afx status                                                       # 查看客户�
         <li>在 <strong>执行记录</strong> 查看结果；失败用例进入 <strong>问题处理</strong> 自动聚类、修复、回归。</li>
       </ol>
     </div>
-    <div class="note">如果任务一直待处理：先确认节点在线、已启动用例执行、testdev.json 配置正确；必要时在 NPU 执行 <code>afx restart</code>。</div>
+    <div class="usage-note">如果任务一直待处理：先确认节点在线、已启动用例执行、testdev.json 配置正确；必要时在 NPU 执行 <code>afx restart</code>。</div>
   </section>
 </div>
-</body>
-</html>

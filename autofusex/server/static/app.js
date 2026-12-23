@@ -7,6 +7,7 @@ import { $, setToken, migrateToken, TOKEN_KEY } from "./core.js";
 import { go, render, initAutoRefresh } from "./router.js";
 import { me, loadMe, updateWho, showLogin, clearSession, refreshPendingBell } from "./auth.js";
 import "./ui.js";
+import { setupUsageGuide } from "./usage-guide.js";
 
 // Side-effect imports: each page module registers itself into router.js's PAGES.
 import "./page-discovery.js";
@@ -49,4 +50,5 @@ window.addEventListener("storage", event => {
 });
 migrateToken();
 updateWho();
+setupUsageGuide();
 void syncSession();
