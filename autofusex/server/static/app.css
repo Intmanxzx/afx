@@ -659,6 +659,7 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .td-tabs-row { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
 .td-tabs-row .subtabs { flex: 1; margin: 0; }
 .drawer:has(.table-wrap) { width: min(1280px, 100vw); }
+.drawer:has(.usage-guide) { width: min(1200px, calc(100vw - 24px)); }
 .drawer .table-wrap table.grid { width: max-content; min-width: 100%; }
 .drawer .table-wrap table.grid td { white-space: nowrap; }
 .issue-current-cases .paginated-list > .list-pagination:first-child { display: none; }
