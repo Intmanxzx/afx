@@ -317,8 +317,11 @@ def validate_request(body) -> dict:
 
 # -- ingest ------------------------------------------------------------------
 class Ingestor:
-    def __init__(self, store: Store):
+    def __init__(self, store: Store, *, defer_issue: bool = False):
         self.store = store
+        # test-dev failures are grouped only after their CLI Agent findings and
+        # batch clustering complete. Other workloads retain their existing hook.
+        self.defer_issue = defer_issue
         self._feature_ids: dict = {}
         self._value_ids: dict = {}
         self._env_ids: dict = {}
@@ -614,9 +617,10 @@ class Ingestor:
         # replace the current result only when the submitter opted in.
         updates_head = run_kind in HEAD_RUN_KINDS and (run_kind != "retest" or self._retest_updates_head(conn, run_id))
         if current and updates_head and self._advance_head(conn, case_id, exec_id, item, tie):
-            issues.on_head(conn, case_id, exec_id, self._issue_cfg)
+            if not self.defer_issue:
+                issues.on_head(conn, case_id, exec_id, self._issue_cfg)
             return "accepted", True
-        if issues.failure_dimension(item) is not None:
+        if not self.defer_issue and issues.failure_dimension(item) is not None:
             if item["backend"] in self._issue_cfg["backends"]:
                 row = read_db.fetch_one(conn, 'ingest._item.2', "SELECT * FROM executions WHERE exec_id=?", (exec_id,))
                 conn.execute("UPDATE executions SET issue_signature=? WHERE exec_id=?",

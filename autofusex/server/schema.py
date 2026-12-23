@@ -1500,6 +1500,115 @@ CORE.append((84, """
 ALTER TABLE registration_requests ADD COLUMN initial_password TEXT;
 """))
 
+CORE.append((85, """
+ALTER TABLE clients ADD COLUMN agent_capability TEXT;
+ALTER TABLE clients ADD COLUMN agent_capability_at INTEGER;
+CREATE TABLE agent_analysis_tasks(
+  task_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL REFERENCES testdev_runs(run_id) ON DELETE CASCADE,
+  testdev_task_id INTEGER NOT NULL UNIQUE REFERENCES testdev_tasks(task_id) ON DELETE CASCADE,
+  case_id INTEGER NOT NULL REFERENCES testdev_cases(case_id),
+  exec_uuid TEXT NOT NULL,
+  dimension TEXT NOT NULL CHECK(dimension IN ('function','accuracy','performance')),
+  status TEXT NOT NULL CHECK(status IN ('pending','claimed','succeeded','failed','timeout','insufficient_evidence')),
+  claimed_by TEXT,
+  lease_id TEXT,
+  lease_expires_at INTEGER,
+  attempt INTEGER NOT NULL DEFAULT 0,
+  skill_name TEXT NOT NULL,
+  skill_version TEXT NOT NULL,
+  skill_sha256 TEXT NOT NULL,
+  finding_id TEXT,
+  error TEXT,
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  finished_at INTEGER,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX agent_analysis_pending ON agent_analysis_tasks(status,task_id);
+CREATE INDEX agent_analysis_run ON agent_analysis_tasks(run_id,task_id);
+CREATE TABLE agent_findings(
+  finding_id TEXT PRIMARY KEY,
+  task_id INTEGER NOT NULL UNIQUE REFERENCES agent_analysis_tasks(task_id) ON DELETE CASCADE,
+  run_id INTEGER NOT NULL REFERENCES testdev_runs(run_id) ON DELETE CASCADE,
+  case_id INTEGER NOT NULL,
+  exec_uuid TEXT NOT NULL,
+  provider TEXT,
+  model TEXT,
+  skill_name TEXT NOT NULL,
+  skill_version TEXT NOT NULL,
+  skill_sha256 TEXT NOT NULL,
+  finding_json TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX agent_findings_run ON agent_findings(run_id,task_id);
+CREATE TABLE agent_cluster_tasks(
+  task_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER NOT NULL REFERENCES testdev_runs(run_id) ON DELETE CASCADE,
+  analysis_revision INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL CHECK(status IN ('pending','claimed','succeeded','failed')),
+  claimed_by TEXT,
+  lease_id TEXT,
+  lease_expires_at INTEGER,
+  attempt INTEGER NOT NULL DEFAULT 0,
+  skill_name TEXT NOT NULL,
+  skill_version TEXT NOT NULL,
+  skill_sha256 TEXT NOT NULL,
+  base_cluster_revision INTEGER,
+  operations_json TEXT,
+  error TEXT,
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  finished_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  UNIQUE(run_id,analysis_revision)
+);
+CREATE INDEX agent_cluster_pending ON agent_cluster_tasks(status,task_id);
+CREATE TABLE agent_cluster_state(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL);
+INSERT INTO agent_cluster_state VALUES(1,0);
+CREATE TABLE agent_clusters(
+  cluster_id TEXT PRIMARY KEY,
+  dimension TEXT NOT NULL CHECK(dimension IN ('function','accuracy','performance')),
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('active','needs_review','merged','split')),
+  confidence REAL NOT NULL DEFAULT 0,
+  issue_id TEXT,
+  merged_into TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX agent_clusters_status ON agent_clusters(status,updated_at);
+CREATE TABLE agent_cluster_cases(
+  cluster_id TEXT NOT NULL REFERENCES agent_clusters(cluster_id) ON DELETE CASCADE,
+  analysis_task_id INTEGER NOT NULL REFERENCES agent_analysis_tasks(task_id) ON DELETE CASCADE,
+  case_key TEXT NOT NULL,
+  reason TEXT,
+  confidence REAL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(cluster_id,analysis_task_id)
+);
+CREATE UNIQUE INDEX agent_cluster_case_owner ON agent_cluster_cases(analysis_task_id);
+CREATE INDEX agent_cluster_cases_key ON agent_cluster_cases(case_key,cluster_id);
+CREATE TABLE agent_analysis_requests(
+  machine_id TEXT NOT NULL,
+  request_key TEXT NOT NULL,
+  body_hash BLOB NOT NULL,
+  response TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(machine_id,request_key)
+);
+CREATE TABLE agent_task_events(
+  event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_kind TEXT NOT NULL CHECK(task_kind IN ('analysis','cluster')),
+  task_id INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  phase TEXT NOT NULL,
+  message TEXT
+);
+CREATE INDEX agent_task_events_task ON agent_task_events(task_kind,task_id,event_id);
+"""))
+
 
 def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
     """Apply pending migrations for one attached schema ('main', 'content', 'stats')."""

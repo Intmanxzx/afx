@@ -820,6 +820,41 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         from autofusex.server import testdev
         return _success(testdev.complete_task(store, principal, task_id, **data(body)))
 
+    @route('/api/client/agent-analysis/tasks/claim', 'POST')
+    def agent_analysis_claim(body: m.AgentAnalysisClaim, principal=Depends(writer)):
+        from autofusex.server import agent_analysis
+        return _success(agent_analysis.claim_analysis(store, principal, data(body)))
+
+    @route('/api/client/agent-analysis/tasks/{task_id}/events', 'POST')
+    def agent_analysis_progress(task_id: int, body: m.AgentAnalysisProgress, principal=Depends(writer)):
+        from autofusex.server import agent_analysis
+        return _success(agent_analysis.progress_analysis(store, principal, task_id, data(body)))
+
+    @route('/api/client/agent-analysis/tasks/{task_id}/complete', 'POST')
+    def agent_analysis_complete(task_id: int, body: m.AgentAnalysisComplete, principal=Depends(writer)):
+        from autofusex.server import agent_analysis
+        return _success(agent_analysis.complete_analysis(store, principal, task_id, data(body)))
+
+    @route('/api/client/agent-cluster/tasks/claim', 'POST')
+    def agent_cluster_claim(body: m.AgentClusterClaim, principal=Depends(writer)):
+        from autofusex.server import agent_analysis
+        return _success(agent_analysis.claim_cluster(store, principal, data(body)))
+
+    @route('/api/client/agent-cluster/tasks/{task_id}/events', 'POST')
+    def agent_cluster_progress(task_id: int, body: m.AgentAnalysisProgress, principal=Depends(writer)):
+        from autofusex.server import agent_analysis
+        return _success(agent_analysis.progress_cluster(store, principal, task_id, data(body)))
+
+    @route('/api/client/agent-cluster/tasks/{task_id}/complete', 'POST')
+    def agent_cluster_complete(task_id: int, body: m.AgentClusterComplete, principal=Depends(writer)):
+        from autofusex.server import agent_analysis
+        return _success(agent_analysis.complete_cluster(store, principal, task_id, data(body)))
+
+    @route('/api/agent-analysis/runs/{run_id}')
+    def agent_analysis_run(run_id: int, principal=Depends(identity)):
+        from autofusex.server import agent_analysis
+        return _success(agent_analysis.run_detail(store, principal, run_id))
+
     @route('/api/source-cases', 'POST')
     def source_case(body: m.SourceBundle, principal=Depends(writer)):
         from autofusex.server import source_jobs

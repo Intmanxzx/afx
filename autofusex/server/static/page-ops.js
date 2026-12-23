@@ -156,6 +156,7 @@ PAGES.ops = async (root, params) => {
     el("td", {}, c.afx_version || "—", c.afx_version && data.latest_afx_version && c.afx_version !== data.latest_afx_version ? el("span", { class: "chip warn", style: { marginLeft: "4px" } }, "落后") : null,
       c.target_afx_version && c.update_status ? el("span", { class: "chip info" }, ({queued:"等待升级",running:"升级中",activating:"切换中"})[c.update_status.state] || "升级中") : null,
       c.target_afx_version ? el("span", { class: "chip info", style: { marginLeft: "4px" } }, "→ " + c.target_afx_version) : null),
+    el("td", {}, agentCapabilityChip(c)),
     el("td", { class: "small backend-versions", "data-tooltip": "AF = Autofuse（cann + pyautofuse/codegen 复合 sha256 前 3 位 + 较新更新时间）；torch_npu = TorchNPU；Triton = TritonNPU" },
       [["AF", "autofuse"], ["TF", "tensorflow", "tf"], ["cann-toolkit", "cann-toolkit"], ["cann-ops", "cann-ops"], ["torch_npu", "torch-npu"], ["Triton", "triton-ascend", "triton-npu"]].map(([name, ...keys]) => {
         const target = COMPONENT_KEY[name] ? c.component_targets?.[COMPONENT_KEY[name]] : null;
@@ -168,7 +169,7 @@ PAGES.ops = async (root, params) => {
     el("td", { class: "small", "data-tooltip": "客户端主动上报的心跳时间；在线状态按此字段判断" }, c.last_heartbeat_at ? time(c.last_heartbeat_at) : "未收到心跳")
   ));
   const clientsTable = el("table", { class: "grid client-fleet" },
-    el("thead", {}, el("tr", {}, ["状态", "节点", "客户端目录", "芯片", "NPU数", "afx", "后端版本", "执行状态", "操作", "最后心跳"].map(t => el("th", {}, t)))),
+    el("thead", {}, el("tr", {}, ["状态", "节点", "客户端目录", "芯片", "NPU数", "afx", "Agent 状态", "后端版本", "执行状态", "操作", "最后心跳"].map(t => el("th", {}, t)))),
     el("tbody", {}, makeClientRows())
   );
   const latestVersion = el("span", { class: "small", "aria-live": "polite" }, "最新版本 " + (data.latest_afx_version || "暂未获取"));
@@ -215,6 +216,21 @@ PAGES.ops = async (root, params) => {
   });
   root.append(el("section", { class: "panel" }, el("h2", {}, "近 48 小时吞吐（用例/小时）"), hourly(data.hourly)));
 };
+
+function agentCapabilityChip(client) {
+  const capability = client.agent_capability;
+  if (!capability) return el("span", { class: "chip gray" }, "Agent：未上报");
+  const agent = capability.agent || {}, model = capability.model || {};
+  const skills = capability.skills || [];
+  const ready = client.online && agent.ready && model.available;
+  const label = !agent.installed ? "Agent：未安装" : !model.available ? "模型：不可用" : ready ? "Agent：可用" : "Agent：离线";
+  const detail = [
+    `Provider：${agent.provider || "—"}`, `Agent 版本：${agent.version || "—"}`,
+    `模型：${model.name || "—"}`, `Skill：${skills.map(skill => `${skill.name}@${skill.version}`).join(", ") || "无"}`,
+    agent.reason || model.reason || "", client.agent_capability_at ? `上报时间：${time(client.agent_capability_at)}` : "",
+  ].filter(Boolean).join("\n");
+  return el("span", { class: "chip " + (ready ? "ok" : model.available === false ? "warn" : "gray"), "data-tooltip": detail }, label + ` · Skill ${skills.length}`);
+}
 
 function clientControls(client, latestVersion, part = null) {
   const fresh = client.online && client.daemon_state_at && Date.now() - client.daemon_state_at < 300000;

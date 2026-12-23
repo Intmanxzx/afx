@@ -53,6 +53,41 @@ function downloadText(name, text) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+const AGENT_ANALYSIS_STATE = {
+  not_needed: ["无需分析", "gray"], waiting_execution: ["等待批跑结束", "gray"],
+  analyzing: ["Agent 分析中", "info"], no_clusterable_findings: ["无有效分析结果", "warn"],
+  waiting_cluster: ["等待聚类", "info"], clustering: ["Agent 聚类中", "info"],
+  clustered: ["聚类完成", "ok"], cluster_failed: ["聚类失败", "bad"],
+};
+
+function agentAnalysisChip(summary) {
+  const [label, cls] = AGENT_ANALYSIS_STATE[summary?.state] || ["未开始分析", "gray"];
+  return el("span", { class: "chip " + cls }, label);
+}
+
+function openAgentAnalysis(runId) {
+  const content = el("div", { class: "muted" }, "加载中…");
+  openDrawer(el("h2", {}, "Agent 分析与聚类"), el("p", { class: "muted small" }, "逐用例 finding、聚类成员和自动生成的 Issue"), content);
+  api(`/api/agent-analysis/runs/${runId}`).then(data => {
+    const clusters = (data.clusters || []).map(cluster => el("section", { class: "panel" },
+      el("h3", {}, `${cluster.title}（${cluster.cluster_id}）`),
+      el("p", {}, cluster.summary),
+      el("p", { class: "small muted" }, `状态：${cluster.status}　Issue：${cluster.issue_id || "未生成"}　置信度：${Number(cluster.confidence || 0).toFixed(2)}`),
+      el("ul", {}, (cluster.members || []).map(member => el("li", {}, `${member.case_key} / analysis task ${member.analysis_task_id}`)))));
+    const findings = (data.findings || []).map(finding => el("tr", {},
+      el("td", {}, finding.case_key), el("td", {}, finding.cause_code || "—"),
+      el("td", {}, finding.failure_stage || "—"), el("td", {}, Number(finding.confidence || 0).toFixed(2)),
+      el("td", {}, finding.summary || "—")));
+    content.replaceChildren(
+      el("p", {}, agentAnalysisChip(data.summary)),
+      el("h3", {}, "聚类结果"), ...(clusters.length ? clusters : [el("p", { class: "muted" }, "暂无聚类结果")]),
+      el("h3", {}, "逐用例 finding"),
+      findings.length ? el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+        el("thead", {}, el("tr", {}, ["用例", "根因编码", "失败阶段", "置信度", "分析说明"].map(text => el("th", {}, text)))),
+        el("tbody", {}, findings))) : el("p", { class: "muted" }, "暂无有效 finding"));
+  }).catch(err => content.replaceChildren(errorBox(err)));
+}
+
 function environmentStatsTable(stats) {
   const rows = (stats || []).map(item => {
     const versions = item.backend_versions || {};
@@ -558,6 +593,10 @@ PAGES.runs = async (root, params) => {
           activeRun ? el("button", { class: "mini-btn danger", type: "button", onclick: () => stopRun(runId) }, "取消批跑") : null,
           resumableRun ? el("button", { class: "mini-btn", type: "button", onclick: () => resumeRun(runId) }, "继续执行批跑") : null),
         el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
+        el("div", { class: "toolbar" }, agentAnalysisChip(detail.run.agent_analysis),
+          el("span", { class: "small muted" }, `失败 ${fmt(detail.run.agent_analysis?.failed_cases)} · 有效 finding ${fmt(detail.run.agent_analysis?.analysis_succeeded)} · 待分析 ${fmt(detail.run.agent_analysis?.analysis_pending)} · 聚类 ${fmt(detail.run.agent_analysis?.cluster_count)}`),
+          (detail.run.agent_analysis?.issue_ids || []).length ? el("span", { class: "small" }, "Issue：" + detail.run.agent_analysis.issue_ids.join(", ")) : null,
+          el("button", { class: "mini-btn", type: "button", onclick: () => openAgentAnalysis(runId) }, "查看 Agent 分析")),
         envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
           environmentStatsTable(envStats)) : null,
         el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),

@@ -223,6 +223,7 @@ class Heartbeat(Payload):
     pending_uploads: Optional[int] = Field(default=None, ge=0)
     busy: bool = False
     daemon_state: Optional[Literal['running', 'stopped']] = None
+    agent_capability: Optional[dict[str, Any]] = None
 
 
 class Client(Payload):
@@ -356,6 +357,46 @@ class FeedbackSubmit(Payload):
 class FeedbackStatus(Payload):
     status: Literal['open', 'resolved']
     note: Optional[str] = Field(default=None, max_length=2000)
+
+
+class AgentAnalysisClaim(Payload):
+    machine_id: str = Field(min_length=1, max_length=128)
+    capability: dict[str, Any]
+    limit: int = Field(default=1, ge=1, le=16)
+
+
+class AgentAnalysisProgress(Payload):
+    machine_id: str = Field(min_length=1, max_length=128)
+    lease_id: str = Field(min_length=1, max_length=64)
+    phase: str = Field(default="running", min_length=1, max_length=64)
+    message: Optional[str] = Field(default=None, max_length=2000)
+
+
+class AgentAnalysisComplete(RequestKey):
+    machine_id: str = Field(min_length=1, max_length=128)
+    lease_id: str = Field(min_length=1, max_length=64)
+    attempt: int = Field(ge=1, le=3)
+    status: Literal["success", "insufficient_evidence", "failed", "timeout"]
+    finding: Optional[dict[str, Any]] = None
+    agent: Optional[dict[str, Any]] = None
+    retryable: bool = False
+    error: Optional[str] = Field(default=None, max_length=2000)
+
+
+class AgentClusterClaim(Payload):
+    machine_id: str = Field(min_length=1, max_length=128)
+    capability: dict[str, Any]
+
+
+class AgentClusterComplete(RequestKey):
+    machine_id: str = Field(min_length=1, max_length=128)
+    lease_id: str = Field(min_length=1, max_length=64)
+    attempt: int = Field(ge=1, le=3)
+    status: Literal["success", "failed", "timeout"]
+    base_cluster_revision: Optional[int] = Field(default=None, ge=0)
+    operations: Optional[list[dict[str, Any]]] = Field(default=None, max_length=1000)
+    retryable: bool = False
+    error: Optional[str] = Field(default=None, max_length=2000)
 
 
 class Success(BaseModel):

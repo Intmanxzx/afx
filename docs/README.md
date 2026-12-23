@@ -39,3 +39,4 @@
 | [精度映射](accuracy_mapping.md) | CPU、NPU eager 与融合输出的对应规则 |
 | [Manifest](manifest_schema.md) | 采集字段与状态 |
 | [Inductor / AscendC](inductor_ascendc_pipeline.md) | 编译和执行链路 |
+| [Agent 自动分析与聚类](agent_analysis.md) | test-dev 失败用例的 CLI Agent、Skill、聚类和 Issue 生成链路 |

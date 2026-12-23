@@ -232,7 +232,7 @@ def test_task_bundle_contains_case_and_libs(tmp_path):
         assert any(path.endswith("tc_af_tf_0001.py") for path in bundle["files"])
 
 
-def test_completed_testdev_failure_enters_issue_list(tmp_path):
+def test_completed_testdev_failure_waits_for_agent_clustering(tmp_path):
     repo = make_repo(tmp_path)
     store = Store(tmp_path / "data")
     auth.add_user(store, "alice", "admin")
@@ -247,8 +247,11 @@ def test_completed_testdev_failure_enters_issue_list(tmp_path):
         task = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"][0]
         client.post(f"/api/testdev/tasks/{task['task_id']}/complete",
                     json={"result": "fail", "log": "RuntimeError: testdev compile failed"}, headers=headers)
+        detail = client.get(f"/api/testdev/runs/{run['run']['run_id']}", headers=headers).json()["data"]
+        assert detail["run"]["agent_analysis"]["state"] == "analyzing"
+        assert detail["run"]["agent_analysis"]["analysis_pending"] == 1
         issues = client.get("/api/issues?view=rows&limit=20", headers=headers).json()["data"]["issues"]
-        assert any(i["dimension"] == "function" for i in issues)
+        assert issues == []
 
 
 def test_stop_run_cancels_pending_and_claimed_tasks(tmp_path):
