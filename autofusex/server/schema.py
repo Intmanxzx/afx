@@ -1496,6 +1496,10 @@ CORE.append((83, """
 ALTER TABLE feedback ADD COLUMN handle_note TEXT;
 """))
 
+CORE.append((84, """
+ALTER TABLE registration_requests ADD COLUMN initial_password TEXT;
+"""))
+
 
 def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
     """Apply pending migrations for one attached schema ('main', 'content', 'stats')."""

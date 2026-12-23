@@ -37,6 +37,25 @@ def test_existing_token_and_one_time_claim(world):
     assert token.encode() not in store.core_path.read_bytes()
 
 
+def test_approval_sets_initial_password_and_allows_login(world):
+    store, admin, _ = world
+    receipt = accounts.apply(store, dict(user_id='alice'))
+    req = accounts.listing(store, admin)['requests'][0]
+    result = accounts.review(store, admin, dict(id=req['id'], action='approve'))
+    password = result['initial_password']
+    assert result['user_id'] == 'alice' and len(password) == 12
+    status = accounts.status(store, receipt)
+    assert status['status'] == 'approved' and status['initial_password'] == password
+    assert auth.verify_password(store, 'alice', password).user_id == 'alice'
+    token = accounts.claim(store, receipt)['token']
+    assert auth.authenticate(store, 'Bearer ' + token).user_id == 'alice'
+    assert auth.verify_password(store, 'alice', password).user_id == 'alice'
+    accounts.manage(store, admin, dict(user_id='alice', action='set-password', password='NewPass1234'))
+    assert 'initial_password' not in accounts.status(store, receipt)
+    assert auth.verify_password(store, 'alice', 'NewPass1234').user_id == 'alice'
+    assert auth.verify_password(store, 'alice', password) is None
+
+
 def test_controls_and_reset(world):
     store, admin, old = world
     receipt = application(store, admin)
@@ -123,7 +142,7 @@ def test_upgrade_preserves_existing_credentials(tmp_path):
     token = auth.issue_token(store, 'existing')
     with store.write() as db:
         db.execute('DROP TABLE registration_requests')
-        db.execute('DELETE FROM schema_migrations WHERE version=13')
+        db.execute('DELETE FROM schema_migrations WHERE version IN (13, 84)')
     upgraded = Store(tmp_path)
     assert auth.authenticate(upgraded, 'Bearer ' + token).user_id == 'existing'
     assert upgraded.reader().execute('SELECT count(*) FROM user_tokens').fetchone()[0] == 1

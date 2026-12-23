@@ -6,6 +6,11 @@ from autofusex.server.auth import _hash, _audit, _USER_RE, ROLES, AuthError, has
 from autofusex.server.store import now_ms
 
 TTL = 7 * 86400 * 1000
+_PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+
+def _initial_password():
+    return ''.join(secrets.choice(_PASSWORD_ALPHABET) for _ in range(12))
+
 
 class AccountError(Exception):
     def __init__(self, message, status=400):
@@ -54,7 +59,10 @@ def status(store, body):
     state = row['status']
     if state in ('pending', 'approved') and row['expires_at'] <= now_ms():
         state = 'expired'
-    return dict(user_id=row['user_id'], status=state, expires_at=row['expires_at'])
+    result = dict(user_id=row['user_id'], status=state, expires_at=row['expires_at'])
+    if state in ('approved', 'claimed') and row['initial_password']:
+        result['initial_password'] = row['initial_password']
+    return result
 
 
 def _issue(db, store, user, actor):
@@ -111,16 +119,28 @@ def review(store, principal, body):
         row = read_db.fetch_one(db, 'accounts.review.1', 'SELECT * FROM registration_requests WHERE id=?', (body['id'],))
         target = 'approved' if action == 'approve' else 'rejected'
         if row and row['status'] == target:
-            return dict(status=target)
+            result = dict(status=target)
+            if row['initial_password']:
+                result.update(user_id=row['user_id'], initial_password=row['initial_password'])
+            return result
         if not row or row['status'] != 'pending' or row['expires_at'] <= now_ms():
             raise AccountError('申请已处理或已过期', 409)
+        password = None
         if action == 'approve':
             if read_db.fetch_one(db, 'accounts.review.2', 'SELECT 1 FROM users WHERE user_id=?', (row['user_id'],)):
                 raise AccountError('用户名已存在', 409)
-            db.execute('INSERT INTO users(user_id,role,created_at) VALUES(?,?,?)', (row['user_id'], role, now_ms()))
-        db.execute('UPDATE registration_requests SET status=?,reviewed_by=? WHERE id=?', (target, principal.user_id, row['id']))
+            password = _initial_password()
+            now = now_ms()
+            db.execute('INSERT INTO users(user_id,role,created_at) VALUES(?,?,?)', (row['user_id'], role, now))
+            db.execute('UPDATE users SET password_hash=?, password_updated_at=? WHERE user_id=?',
+                       (hash_password(password), now, row['user_id']))
+        db.execute('UPDATE registration_requests SET status=?,reviewed_by=?,initial_password=? WHERE id=?',
+                   (target, principal.user_id, password, row['id']))
         _audit(db, principal.user_id, 'application.' + action, row['user_id'])
-    return dict(status=target)
+    result = dict(status=target)
+    if password:
+        result.update(user_id=row['user_id'], initial_password=password)
+    return result
 
 
 def manage(store, principal, body):
@@ -149,6 +169,7 @@ def manage(store, principal, body):
                 raise AccountError('密码长度需为 8-128 位')
             encoded = hash_password(password)
             db.execute('UPDATE users SET password_hash=?, password_updated_at=? WHERE user_id=?', (encoded, now_ms(), user))
+            db.execute('UPDATE registration_requests SET initial_password=NULL WHERE user_id=?', (user,))
             db.execute('UPDATE user_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL', (now_ms(), user))
             _audit(db, principal.user_id, 'user.password', user)
             return dict(user_id=user)

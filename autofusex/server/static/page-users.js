@@ -9,6 +9,12 @@ function copy(text) {
     catch { e.target.textContent = "请选中文字手动复制"; }
   } }, "复制");
 }
+function initialPasswordCard(userId, password) {
+  return el("div", { class: "login-token" }, el("div", { class: "login-token-body" },
+    el("h3", {}, "初始密码"), el("p", {}, "用户名：" + userId), el("pre", {}, password),
+    copy(password),
+    el("p", { class: "muted small" }, "可使用用户名和初始密码登录页面，登录后建议及时修改密码。")));
+}
 function secret(root, token) {
   const command = "afx init --token " + token + String.fromCharCode(10) + "afx start";
   root.replaceChildren(el("h2", {}, "token 已生成"),
@@ -45,11 +51,12 @@ PAGES.application = async (root, params) => {
   if (!receipt) { panel.append(el("p", {}, "请使用提交申请后保存的进度链接。")); return; }
   const link = location.origin + location.pathname + "#application?receipt=" + encodeURIComponent(receipt);
   const data = await api("/api/registration/status", { method: "POST", body: { receipt } });
-  const labels = { pending: "等待审核", approved: "已批准，可以领取 token", rejected: "申请未通过", expired: "申请已过期，请重新申请；已有账号请联系管理员", claimed: "token 已领取；如已遗失，请联系管理员重置" };
+  const labels = { pending: "等待审核", approved: "已批准，可使用初始密码登录，也可以领取 token", rejected: "申请未通过", expired: "申请已过期，请重新申请；已有账号请联系管理员", claimed: "token 已领取；如已遗失，请联系管理员重置" };
   const notice = el("div");
   panel.append(el("h2", {}, data.user_id + " · 申请进度"), el("p", {}, labels[data.status]),
     el("p", {}, "进度链接有效至 " + time(data.expires_at) + "。此链接可用于领取 token，请私下保存，不要分享。"),
     el("textarea", { readonly: true, "aria-label": "申请进度链接" }, link), notice);
+  if (data.initial_password) panel.append(initialPasswordCard(data.user_id, data.initial_password));
   const actions = el("div", { class: "toolbar app-actions" }, copy(link));
   if (data.status === "pending") actions.append(button("刷新状态", async () => { root.replaceChildren(); await PAGES.application(root, params); }, notice));
   panel.append(actions);
@@ -87,7 +94,14 @@ PAGES.users = async (root, params) => {
     for (const req of data.requests) {
       const role = roles("developer");
       const review = async action => {
-        await api("/api/admin/users/review", { method: "POST", body: { id: req.id, action, role: role.value } }); await reload(); await refreshPendingBell();
+        const result = await api("/api/admin/users/review", { method: "POST", body: { id: req.id, action, role: role.value } });
+        await reload();
+        if (action === "approve" && result.initial_password) {
+          root.append(el("div", { class: "panel login" },
+            el("h2", {}, "已批准用户 " + req.user_id),
+            initialPasswordCard(req.user_id, result.initial_password)));
+        }
+        await refreshPendingBell();
       };
       root.append(el("div", { class: "panel" }, el("h2", {}, req.user_id),
         el("p", {}, time(req.created_at)), role,
