@@ -145,6 +145,7 @@ def set_password(store: Store, user_id: str, password: str, *, actor: str = "cli
         if row is None:
             raise ValueError(f"no user {user_id}")
         conn.execute("UPDATE users SET password_hash=?, password_updated_at=? WHERE user_id=?", (encoded, now, user_id))
+        conn.execute("UPDATE registration_requests SET initial_password=NULL WHERE user_id=?", (user_id,))
         _audit(conn, actor, "user.password", user_id)
 
 
