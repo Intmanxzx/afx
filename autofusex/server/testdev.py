@@ -22,6 +22,8 @@ CASE_SUITE_PREFIX = "smoke-testing/cann-ge/feature/AutoFuse/"
 CASE_PATH = re.compile(
     r"^smoke-testing/cann-ge/feature/([^/]+)/(.+)\.py$"
 )
+TASK_LEASE_MS = 5 * 60_000
+
 FRAMEWORK_ALIASES = {
     "tf": "TF",
     "tf1": "TF",
@@ -956,7 +958,13 @@ def resume_run(store, principal, run_id):
     return dict(get_run(store, run_id, page=1, limit=1, principal=principal), resumed=count)
 
 
-def task_status(store, task_id, principal=None):
+def task_status(store, task_id, principal=None, machine_id=None):
+    if machine_id:
+        with store.write() as conn:
+            conn.execute(
+                "UPDATE testdev_tasks SET lease_expires_at=? WHERE task_id=? AND status='claimed' AND claimed_by=?",
+                (now_ms() + TASK_LEASE_MS, task_id, machine_id),
+            )
     conn = store.reader()
     row = conn.execute(
         "SELECT t.task_id,t.status,t.result,t.run_id,r.status AS run_status "
@@ -1148,6 +1156,14 @@ def claim_tasks(store, principal, *, machine_id, limit=10, versions=None, run_ki
     limit = max(1, min(int(limit), 50))
     stamp = now_ms()
     with store.write() as conn:
+        conn.execute(
+            "UPDATE testdev_tasks SET status='pending',claimed_by=NULL,lease_expires_at=NULL "
+            "WHERE status='claimed' AND ("
+            "(lease_expires_at IS NOT NULL AND lease_expires_at<?) OR "
+            "NOT EXISTS (SELECT 1 FROM clients c WHERE c.machine_id=testdev_tasks.claimed_by "
+            "AND c.deleted_at IS NULL AND c.last_heartbeat_at>=?))",
+            (stamp, stamp - 120_000),
+        )
         kind_sql = ""
         kind_args = []
         if run_kinds is not None:
@@ -1177,7 +1193,7 @@ def claim_tasks(store, principal, *, machine_id, limit=10, versions=None, run_ki
             conn.execute(
                 "UPDATE testdev_tasks SET status='claimed', claimed_by=?, lease_expires_at=?, "
                 "env_versions=?, env_afx_version=?, env_npu_arch=? WHERE task_id=?",
-                (machine_id, stamp + 3600_000,
+                (machine_id, stamp + TASK_LEASE_MS,
                  json.dumps(merged_versions) if merged_versions else None,
                  client["afx_version"] if client else None,
                  client["npu_arch"] if client else None,

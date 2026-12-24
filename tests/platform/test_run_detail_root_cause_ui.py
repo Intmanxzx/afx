@@ -11,7 +11,7 @@ def test_run_detail_agent_root_cause_copy():
         pytest.skip("node unavailable")
     source = Path("autofusex/server/static/page-runs.js").read_text()
     assert "失败原因" not in source
-    for text in ("Agent 分析根因", "关联问题", "issuesByCaseMap", "analysesByCase", "排队中", "分析中",
+    for text in ("Agent 分析根因", "关联问题", "issuesByCaseMap", "analysesByCase", "runEnvironmentIssue", "环境异常", "排队中", "分析中",
                  "/api/agent-analysis/runs/${runId}",
                  "M:testdev:${task.case_id}", '"框架", "执行结果"', 'colspan: "9"', 'colspan: "8"'):
         assert text in source

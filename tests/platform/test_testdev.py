@@ -456,3 +456,29 @@ def test_testdev_runs_and_task_records_paginate_with_total(tmp_path):
                            (case_id, 2000 + index))
         records = client.get("/api/testdev/task-records?page=1&limit=2", headers=headers).json()["data"]
         assert records["total"] == 3 and records["page"] == 1 and records["limit"] == 2 and len(records["cases"]) == 2
+
+
+def test_testdev_task_lease_renews_and_expired_claimed_task_is_requeued(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store, "npu-1")
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        case_id = next(c["case_id"] for c in cases if c["framework"] == "TF")
+        client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers)
+        claimed = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1", "limit": 1}, headers=headers).json()["data"]["tasks"]
+        task_id = claimed[0]["task_id"]
+        with store.write() as db:
+            db.execute("UPDATE testdev_tasks SET lease_expires_at=1 WHERE task_id=?", (task_id,))
+        status = client.get(f"/api/testdev/tasks/{task_id}/status?machine_id=npu-1", headers=headers).json()["data"]
+        assert status["status"] == "claimed"
+        lease = store.reader().execute("SELECT lease_expires_at FROM testdev_tasks WHERE task_id=?", (task_id,)).fetchone()[0]
+        assert lease > 1
+        with store.write() as db:
+            db.execute("UPDATE testdev_tasks SET lease_expires_at=1 WHERE task_id=?", (task_id,))
+        reclaimed = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1", "limit": 1}, headers=headers).json()["data"]["tasks"]
+        assert [task["task_id"] for task in reclaimed] == [task_id]
