@@ -10,10 +10,11 @@ def test_run_detail_agent_root_cause_copy():
     if not node:
         pytest.skip("node unavailable")
     source = Path("autofusex/server/static/page-runs.js").read_text()
+    assert "失败原因" not in source
     for text in ("Agent 分析根因", "/api/agent-analysis/runs/${runId}", "M:testdev:${task.case_id}",
-                 'colspan: "10"'):
+                 'colspan: "9"', 'colspan: "8"'):
         assert text in source
-    helpers = source[source.index("function failureReasonCell("):source.index("function failureBreakdown(")]
+    helpers = source[source.index("async function copyText("):source.index("function failureBreakdown(")]
     harness = r'''
 const assert = require('assert');
 const el = (tag, attrs, ...children) => {

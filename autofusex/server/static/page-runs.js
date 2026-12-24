@@ -20,10 +20,6 @@ function failureTypeChip(type) {
   return el("span", { class: "chip " + (FAILURE_TYPE_CHIP[type] || "gray") }, FAILURE_TYPE_LABEL[type] || type);
 }
 
-function failureReasonCell(reason) {
-  return reason ? el("div", { class: "failure-reason", title: reason }, reason) : "—";
-}
-
 async function copyText(text) {
   try {
     if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
@@ -678,7 +674,6 @@ PAGES.runs = async (root, params) => {
           el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
           el("td", {}, task.result || "—"),
           el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
-          el("td", {}, task.result === "pass" ? "—" : failureReasonCell(task.failure_reason)),
           el("td", {}, agentRootCauseCell(task, findingsByCase.get(`M:testdev:${task.case_id}`))),
           el("td", {}, task.claimed_by ? envLabel(task.claimed_by, clients) : "—"),
           el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"));
@@ -704,8 +699,8 @@ PAGES.runs = async (root, params) => {
         el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
           el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "批跑状态", "结果", "失败类型", "失败原因", "Agent 分析根因", "执行机器", "操作"].map(t => el("th", {}, t))])),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "10", class: "empty" }, "暂无任务"))]))),
+          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "批跑状态", "结果", "失败类型", "Agent 分析根因", "执行机器", "操作"].map(t => el("th", {}, t))])),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无任务"))]))),
         el("div", { class: "toolbar td-pager" },
           el("span", { class: "muted small" }, `共 ${fmt(totalTasks)} 个任务，第 ${detail.page} / ${totalPages} 页`),
           el("span", { class: "td-spacer" }),
@@ -803,7 +798,6 @@ PAGES.runs = async (root, params) => {
             el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
             el("td", {}, task.result || "—"),
             el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
-            el("td", {}, task.result === "pass" ? "—" : failureReasonCell(task.failure_reason)),
             el("td", {}, task.claimed_by ? envLabel(task.claimed_by, clients) : "—"),
             el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"));
         });
@@ -815,8 +809,8 @@ PAGES.runs = async (root, params) => {
           el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
             el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
           el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-            el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "批跑状态", "结果", "失败类型", "失败原因", "执行机器", "操作"].map(t => el("th", {}, t))])),
-            el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无任务"))]))),
+            el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "批跑状态", "结果", "失败类型", "执行机器", "操作"].map(t => el("th", {}, t))])),
+            el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "8", class: "empty" }, "暂无任务"))]))),
           el("div", { class: "toolbar td-pager" },
             el("span", { class: "muted small" }, `共 ${fmt(detail.task_total)} 个任务，第 ${page} / ${totalPages} 页`),
             el("span", { class: "td-spacer" }),
@@ -896,14 +890,13 @@ PAGES.runs = async (root, params) => {
         el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
         el("td", {}, task.result || "—"),
         el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
-        el("td", {}, task.result === "pass" ? "—" : failureReasonCell(task.failure_reason)),
         el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${task.run_id}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"),
         el("td", { class: "small" }, time(task.run_created_at)),
       ));
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, ["用例 / 快照", "批跑执行名称 / 编号", "框架", "批跑状态", "结果", "失败类型", "失败原因", "操作", "批跑时间"].map(t => el("th", {}, t)))),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无用例执行记录"))]))),
+          el("thead", {}, el("tr", {}, ["用例 / 快照", "批跑执行名称 / 编号", "框架", "批跑状态", "结果", "失败类型", "操作", "批跑时间"].map(t => el("th", {}, t)))),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "8", class: "empty" }, "暂无用例执行记录"))]))),
         el("div", { class: "toolbar td-pager" },
           el("span", { class: "muted small" }, `共 ${fmt(data.total)} 条，第 ${data.page} / ${totalPages} 页`),
           el("span", { class: "td-spacer" }),
