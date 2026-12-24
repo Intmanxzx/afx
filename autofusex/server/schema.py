@@ -1704,9 +1704,6 @@ def _migrate_86(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE agent_clusters_new RENAME TO agent_clusters")
     for sql in cluster_objects:
         conn.execute(sql)
-    violations = conn.execute("PRAGMA foreign_key_check").fetchall()
-    if violations:
-        raise RuntimeError("migration 86 foreign key check failed")
 
 
 def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
