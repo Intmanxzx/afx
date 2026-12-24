@@ -40,23 +40,78 @@ async function copyText(text) {
   return ok;
 }
 
+let agentRootCausePopover = null;
+let agentRootCauseHideTimer = null;
+let agentRootCauseTrigger = null;
+
+function hideAgentRootCausePopover() {
+  clearTimeout(agentRootCauseHideTimer);
+  agentRootCauseHideTimer = null;
+  if (agentRootCauseTrigger) agentRootCauseTrigger.removeAttribute("aria-describedby");
+  agentRootCauseTrigger = null;
+  if (agentRootCausePopover) agentRootCausePopover.hidden = true;
+}
+
+function scheduleHideAgentRootCausePopover() {
+  clearTimeout(agentRootCauseHideTimer);
+  agentRootCauseHideTimer = setTimeout(hideAgentRootCausePopover, 120);
+}
+
+function showAgentRootCausePopover(trigger, causeCode, rootCause) {
+  clearTimeout(agentRootCauseHideTimer);
+  agentRootCauseHideTimer = null;
+  if (!agentRootCausePopover) {
+    agentRootCausePopover = el("div", { class: "agent-root-cause-popover", id: "agent-root-cause-tooltip", role: "tooltip" });
+    agentRootCausePopover.addEventListener("pointerenter", () => {
+      clearTimeout(agentRootCauseHideTimer);
+      agentRootCauseHideTimer = null;
+    });
+    agentRootCausePopover.addEventListener("pointerleave", scheduleHideAgentRootCausePopover);
+    window.addEventListener("scroll", event => {
+      if (!agentRootCausePopover || agentRootCausePopover.hidden) return;
+      if (event.target && agentRootCausePopover.contains?.(event.target)) return;
+      hideAgentRootCausePopover();
+    }, true);
+    document.body.append(agentRootCausePopover);
+  }
+  const copy = el("button", { class: "mini-btn agent-root-cause-copy", type: "button",
+    "aria-label": "复制 Agent 分析根因",
+    onclick: async event => {
+      event?.stopPropagation?.();
+      const ok = await copyText(rootCause);
+      copy.textContent = ok ? "已复制" : "复制失败";
+      setTimeout(() => { copy.textContent = "复制"; }, 1200);
+    } }, "复制");
+  agentRootCausePopover.replaceChildren(
+    causeCode ? el("div", { class: "small muted mono" }, causeCode) : null,
+    el("div", { class: "agent-root-cause-popover-text" }, rootCause),
+    el("div", { class: "agent-root-cause-popover-actions" }, copy));
+  agentRootCausePopover.hidden = false;
+  agentRootCauseTrigger = trigger;
+  trigger.setAttribute("aria-describedby", "agent-root-cause-tooltip");
+  const bounds = trigger.getBoundingClientRect();
+  const tip = agentRootCausePopover.getBoundingClientRect();
+  const left = Math.max(8, Math.min(bounds.left, innerWidth - tip.width - 8));
+  let top = bounds.bottom + 8;
+  if (top + tip.height > innerHeight - 8) top = Math.max(8, bounds.top - tip.height - 8);
+  agentRootCausePopover.style.left = left + "px";
+  agentRootCausePopover.style.top = top + "px";
+}
+
 function agentRootCauseCell(task, finding) {
   if (task.result === "pass" || !finding) return "—";
   const causeCode = String(finding.cause_code || "").trim();
   const summary = String(finding.summary || "").trim();
   const rootCause = summary || causeCode;
   if (!rootCause) return "—";
-  const copy = el("button", { class: "mini-btn", type: "button", title: "复制根因", "aria-label": "复制 Agent 分析根因",
-    onclick: async () => {
-      const ok = await copyText(rootCause);
-      copy.textContent = ok ? "已复制" : "复制失败";
-      setTimeout(() => { copy.textContent = "复制"; }, 1200);
-    } }, "复制");
-  return el("div", { class: "agent-root-cause" },
-    el("div", { class: "agent-root-cause-head" },
-      causeCode ? el("span", { class: "small muted mono" }, causeCode) : el("span"),
-      copy),
-    summary && summary !== causeCode ? el("div", { class: "failure-reason", title: summary }, summary) : null);
+  const trigger = el("div", { class: "agent-root-cause", tabindex: "0", "aria-label": `Agent 分析根因：${rootCause}` },
+    causeCode ? el("div", { class: "small muted mono" }, causeCode) : null,
+    el("div", { class: "failure-reason agent-root-cause-preview" }, rootCause));
+  trigger.addEventListener("pointerenter", () => showAgentRootCausePopover(trigger, causeCode, rootCause));
+  trigger.addEventListener("pointerleave", scheduleHideAgentRootCausePopover);
+  trigger.addEventListener("focus", () => showAgentRootCausePopover(trigger, causeCode, rootCause));
+  trigger.addEventListener("blur", scheduleHideAgentRootCausePopover);
+  return trigger;
 }
 
 function failureBreakdown(run) {

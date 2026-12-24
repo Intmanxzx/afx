@@ -17,39 +17,56 @@ def test_run_detail_agent_root_cause_copy():
     harness = r'''
 const assert = require('assert');
 const el = (tag, attrs, ...children) => {
-  const node = {tag, attrs: attrs || {}, children: children.flat(Infinity), listeners: {},
-    append(...items) { this.children.push(...items.flat(Infinity)); }};
-  for (const [key, value] of Object.entries(attrs || {})) {
-    if (key.startsWith('on')) node.listeners[key.slice(2)] = value;
-  }
+  const node = {tag, attrs: attrs || {}, children: children.flat(Infinity), style: {}, hidden: false, listeners: {},
+    append(...items) { this.children.push(...items.flat(Infinity)); },
+    replaceChildren(...items) { this.children = items.flat(Infinity).filter(Boolean); },
+    setAttribute(key, value) { this.attrs[key] = value; },
+    removeAttribute(key) { delete this.attrs[key]; },
+    addEventListener(key, fn) { (this.listeners[key] ||= []).push(fn); },
+    getBoundingClientRect() { return {left: 20, top: 30, bottom: 50, right: 220, width: 200, height: 20}; },
+    contains(value) { return value === this || this.children.some(child => child && child.contains && child.contains(value)); }};
   return node;
 };
 const text = value => value && typeof value === 'object'
   ? (value.textContent !== undefined ? value.textContent : value.children.map(text).join(' '))
   : String(value ?? '');
+const find = (node, predicate) => node && typeof node === 'object'
+  ? [...(predicate(node) ? [node] : []), ...(node.children || []).flatMap(child => find(child, predicate))] : [];
 let copied = null;
 const navigator = {clipboard: {writeText: async value => { copied = value; }}};
-const document = {};
+const document = {body: {appended: [], append(node) { this.appended.push(node); }}, createElement() { return el('textarea'); }};
+const window = {addEventListener() {}};
+const innerWidth = 1000;
+const innerHeight = 700;
 const timers = [];
 const setTimeout = (fn, ms) => timers.push([fn, ms]);
 '''
     assertions = r'''
 assert.strictEqual(agentRootCauseCell({result: 'pass'}, {cause_code: 'x', summary: 'y'}), '—');
 assert.strictEqual(agentRootCauseCell({result: 'fail'}, null), '—');
-const cell = agentRootCauseCell({result: 'fail'},
-  {cause_code: 'compile_root', summary: '错误片段、错误机制和触发条件'});
-assert.strictEqual(text(cell), 'compile_root 复制 错误片段、错误机制和触发条件');
-const button = cell.children[0].children[1];
-assert.strictEqual(button.attrs['aria-label'], '复制 Agent 分析根因');
+const summary = '错误片段、错误机制和触发条件';
+const cell = agentRootCauseCell({result: 'fail'}, {cause_code: 'compile_root', summary});
+assert.strictEqual(text(cell), 'compile_root ' + summary);
+assert(!text(cell).includes('复制'));
+assert.strictEqual(cell.attrs.tabindex, '0');
+cell.listeners.pointerenter[0]();
+const popover = document.body.appended[0];
+assert(popover && !popover.hidden);
+assert(text(popover).includes('compile_root'));
+assert(text(popover).includes(summary));
+const button = find(popover, node => node.tag === 'button')[0];
+assert.strictEqual(text(button), '复制');
 (async () => {
-  await button.listeners.click();
-  assert.strictEqual(copied, '错误片段、错误机制和触发条件');
+  await button.attrs.onclick({stopPropagation() {}});
+  assert.strictEqual(copied, summary);
   assert.strictEqual(button.textContent, '已复制');
   assert.strictEqual(timers[0][1], 1200);
   timers[0][0]();
   assert.strictEqual(button.textContent, '复制');
   const codeOnly = agentRootCauseCell({result: 'fail'}, {cause_code: 'runtime_timeout'});
-  await codeOnly.children[0].children[1].listeners.click();
+  codeOnly.listeners.focus[0]();
+  const codeButton = find(popover, node => node.tag === 'button')[0];
+  await codeButton.attrs.onclick({stopPropagation() {}});
   assert.strictEqual(copied, 'runtime_timeout');
 })().catch(error => { console.error(error); process.exit(1); });
 '''
