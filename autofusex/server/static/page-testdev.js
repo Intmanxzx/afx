@@ -295,7 +295,7 @@ PAGES.testdev = async (root, params) => {
       const jumpPage = () => { state.page = Math.min(totalPages, Math.max(1, parseInt(jumpInput.value, 10) || 1)); loadCases(); };
       jumpInput.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); jumpPage(); } });
       tableBox.replaceChildren(
-        el("div", { class: "table-wrap" }, el("table", { class: "grid td-table" },
+        el("div", { class: "table-wrap" }, el("table", { class: "grid td-table td-case-table" },
           el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例", "框架", "来源 / 代码仓一致性", "操作", "操作记录"].map(t => el("th", {}, t))])),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无用例，请先同步 Baize 或导入用例。"))]))),
         el("div", { class: "toolbar td-pager" },
