@@ -4,7 +4,7 @@ import { el, store, BACKEND_LABEL, VIEW_KEY, COLS_KEY, api, qs, rkey, errorBox, 
 import { resultFilterParams, RESULT_ITEMS } from "./result-filter.js";
 import { select, stackBar, statusChip, pagination, paginatedList, operatorSummary, caseLabel } from "./widgets.js";
 import { PAGES, go, render, caseDrawer, openCase } from "./router.js";
-import { isAdmin, me } from "./auth.js";
+import { isAdmin, me, requireLogin } from "./auth.js";
 import { showActionBar, hideActionBar, popMenu, openDrawer } from "./ui.js";
 
 // Keep copied commands tied to the backend represented by the row.
@@ -189,6 +189,7 @@ function pivotTable(groups, selected, updateBar) {
 }
 
 export async function retestDrawer(keys, groups, options = {}) {
+  if (!requireLogin("请先登录后操作")) return;
   let plan = options.plan;
   const known = new Set(groups.flatMap(g => g.executions.map(e => e.backend)).filter(b => b !== "cpu"));
   const chosenBackends = options.selectedBackends

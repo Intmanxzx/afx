@@ -85,6 +85,12 @@ export function showLogin(message) {
         el("button", { onclick: () => showChangePassword(userId.value.trim()) }, "修改密码"))),
     passwordMsg, tokenPanel));
 }
+export function requireLogin(message = "请先登录后再操作") {
+  if (me) return true;
+  showLogin(message);
+  return false;
+}
+
 export async function loadMe() {
   const credential = token();
   let identity;
