@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import zipfile
+import tomllib
 
 import pytest
 
@@ -235,3 +236,9 @@ def test_github_token_is_never_placed_in_the_url(artifact, monkeypatch):
     for url, headers in seen:
         assert 'topsecret' not in url
         assert headers['Authorization'] == 'Bearer topsecret'
+
+
+def test_declared_versions_match():
+    import autofusex
+    project = tomllib.loads((Path(__file__).parents[1] / 'pyproject.toml').read_text())
+    assert project['project']['version'] == autofusex.__version__
