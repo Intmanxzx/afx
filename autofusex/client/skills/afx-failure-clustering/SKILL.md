@@ -1,6 +1,6 @@
 ---
 name: afx-failure-clustering
-version: 1.0.1
+version: 1.0.2
 description: 根据单用例 finding 和已有聚类卡片直接生成失败用例聚类操作。
 ---
 
@@ -13,7 +13,8 @@ description: 根据单用例 finding 和已有聚类卡片直接生成失败用�
 - 比较失败模块、被破坏的约束、根因机制和触发条件。
 - 报错文本、算子、dtype、shape 或芯片不同，但根因机制相同，可以同组。
 - 仅报错文本、失败阶段或算子相同，但根因不同，不能同组。
-- 功能、精度、性能默认分别聚类；环境版本用于界定适用范围。
+- 功能、精度、性能、用例问题（`case_issue`）默认分别聚类；环境版本用于界定适用范围。
+- 一个 `create_new` / `assign_existing` 操作只能包含同一 problem dimension 的 finding；如果本批结果包含多个维度，可以输出多个 `create_new` 操作，允许一次任务产生多个聚类结果。
 - 每个决定必须有 reason；evidence_refs 只能引用选中 finding 已提供的引用。
 - 本批每个有效 finding 必须且只能归入一个当前聚类；不能遗漏或重复。
 - 证据不足或结论冲突时使用 needs_review，不编造根因。

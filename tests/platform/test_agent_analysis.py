@@ -48,12 +48,12 @@ def _claim_analysis(client, headers):
     return tasks[0]
 
 
-def _succeed_analysis(client, headers, task, cause="same_root"):
+def _succeed_analysis(client, headers, task, cause="same_root", dimension=None):
     body = {"machine_id": "npu-1", "lease_id": task["lease_id"], "attempt": task["attempt"],
             "request_key": f"analysis-{task['task_id']}-{task['attempt']}", "status": "success",
             "agent": {"provider": "cannbot", "model": "test-model"},
             "finding": {"case_key": task["case"]["case_key"], "exec_uuid": task["exec_uuid"],
-                        "dimension": task["dimension"], "failure_stage": "runtime", "cause_code": cause,
+                        "dimension": dimension or task["dimension"], "failure_stage": "runtime", "cause_code": cause,
                         "summary": "相同模块的相同错误机制", "confidence": 0.9,
                         "evidence_refs": ["execution", "log"]}}
     response = client.post(f"/api/client/agent-analysis/tasks/{task['task_id']}/complete", json=body, headers=headers)
@@ -129,6 +129,41 @@ def test_failed_batch_agent_analysis_cluster_and_issue_generation(tmp_path):
         assert [issue["issue_id"] for issue in issues] == [issue_id]
         records = client.get("/api/testdev/task-records?scope=all", headers=headers).json()["data"]["cases"]
         assert {row["issue_id"] for row in records} == {issue_id}
+
+
+def test_cluster_create_new_splits_multiple_dimensions(tmp_path):
+    store, headers = _world(tmp_path, cases=2)
+    with TestClient(create_app(store)) as client:
+        case_ids = [row[0] for row in store.reader().execute("SELECT case_id FROM testdev_cases ORDER BY case_id")]
+        run = client.post("/api/testdev/runs", json={"case_ids": case_ids, "environments": ["npu-1"]}, headers=headers).json()["data"]
+        execution_tasks = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"]
+        for task in execution_tasks:
+            client.post(f"/api/testdev/tasks/{task['task_id']}/complete",
+                        json={"result": "fail", "log": "RuntimeError: shared failure"}, headers=headers)
+        first = _claim_analysis(client, headers)
+        _succeed_analysis(client, headers, first, dimension="performance")
+        second = _claim_analysis(client, headers)
+        _succeed_analysis(client, headers, second, dimension="case_issue")
+        cluster_task = client.post("/api/client/agent-cluster/tasks/claim",
+                                   json={"machine_id": "npu-1", "capability": _capability()}, headers=headers).json()["data"]["tasks"][0]
+        operations = [{"operation": "create_new", "title": "跨维度聚类结果",
+                       "summary": "同一操作包含多个 problem dimension",
+                       "analysis_task_ids": [first["task_id"], second["task_id"]],
+                       "reason": "允许一个操作按维度拆成多个聚类结果", "confidence": 0.9,
+                       "evidence_refs": ["log"]}]
+        completed = client.post(f"/api/client/agent-cluster/tasks/{cluster_task['task_id']}/complete", headers=headers, json={
+            "machine_id": "npu-1", "lease_id": cluster_task["lease_id"], "attempt": cluster_task["attempt"],
+            "request_key": "cluster-multi-dimension", "status": "success", "base_cluster_revision": 0,
+            "operations": operations})
+        assert completed.status_code == 200, completed.text
+        result = completed.json()["data"]
+        assert len(result["cluster_ids"]) == 2 and len(result["issue_ids"]) == 2
+        clusters = client.get(f"/api/agent-analysis/runs/{run['run']['run_id']}", headers=headers).json()["data"]["clusters"]
+        assert {cluster["dimension"] for cluster in clusters} == {"performance", "case_issue"}
+        assert all(len(cluster["members"]) == 1 for cluster in clusters)
+        issues = client.get("/api/issues?view=rows", headers=headers).json()["data"]["issues"]
+        assert len(issues) == 2
+        assert {issue["dimension"] for issue in issues} == {"performance", "case_issue"}
 
 
 def test_analysis_failure_retries_with_new_attempt(tmp_path):
