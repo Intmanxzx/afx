@@ -25,6 +25,94 @@ function similarLink(issue) {
     e.preventDefault(); openRelatedIssue(issue.similar_to);
   } }, "与问题 " + issue.similar_to + " 相似") : null;
 }
+
+let issueRootCausePopover = null;
+let issueRootCauseHideTimer = null;
+let issueRootCauseTrigger = null;
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
+  } catch {}
+  const area = document.createElement("textarea");
+  area.value = text; area.style.position = "fixed"; area.style.opacity = "0";
+  document.body.append(area); area.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch {}
+  area.remove();
+  return ok;
+}
+
+function hideIssueRootCausePopover() {
+  clearTimeout(issueRootCauseHideTimer);
+  issueRootCauseHideTimer = null;
+  if (issueRootCauseTrigger) issueRootCauseTrigger.removeAttribute("aria-describedby");
+  issueRootCauseTrigger = null;
+  if (issueRootCausePopover) issueRootCausePopover.hidden = true;
+}
+
+function scheduleHideIssueRootCausePopover() {
+  clearTimeout(issueRootCauseHideTimer);
+  issueRootCauseHideTimer = setTimeout(hideIssueRootCausePopover, 120);
+}
+
+function showIssueRootCausePopover(trigger, title, rootCause, category) {
+  clearTimeout(issueRootCauseHideTimer);
+  issueRootCauseHideTimer = null;
+  if (!issueRootCausePopover) {
+    issueRootCausePopover = el("div", { class: "issue-root-cause-popover", id: "issue-root-cause-tooltip", role: "tooltip" });
+    issueRootCausePopover.addEventListener("pointerenter", () => {
+      clearTimeout(issueRootCauseHideTimer);
+      issueRootCauseHideTimer = null;
+    });
+    issueRootCausePopover.addEventListener("pointerleave", scheduleHideIssueRootCausePopover);
+    window.addEventListener("scroll", event => {
+      if (!issueRootCausePopover || issueRootCausePopover.hidden) return;
+      if (event.target && issueRootCausePopover.contains?.(event.target)) return;
+      hideIssueRootCausePopover();
+    }, true);
+    document.body.append(issueRootCausePopover);
+  }
+  const copy = el("button", { class: "mini-btn", type: "button", "aria-label": "复制问题根因",
+    onclick: async event => {
+      event?.stopPropagation?.();
+      const ok = await copyText(rootCause);
+      copy.textContent = ok ? "已复制" : "复制失败";
+      setTimeout(() => { copy.textContent = "复制"; }, 1200);
+    } }, "复制");
+  issueRootCausePopover.replaceChildren(
+    title && title !== rootCause ? el("div", { class: "issue-root-cause-popover-title" }, title) : null,
+    category ? el("div", { class: "small muted" }, category) : null,
+    el("div", { class: "issue-root-cause-popover-text" }, rootCause),
+    el("div", { class: "issue-root-cause-popover-actions" }, copy));
+  issueRootCausePopover.hidden = false;
+  issueRootCauseTrigger = trigger;
+  trigger.setAttribute("aria-describedby", "issue-root-cause-tooltip");
+  const bounds = trigger.getBoundingClientRect();
+  const tip = issueRootCausePopover.getBoundingClientRect();
+  const left = Math.max(8, Math.min(bounds.left, innerWidth - tip.width - 8));
+  let top = bounds.bottom + 8;
+  if (top + tip.height > innerHeight - 8) top = Math.max(8, bounds.top - tip.height - 8);
+  issueRootCausePopover.style.left = left + "px";
+  issueRootCausePopover.style.top = top + "px";
+}
+
+function issueRootCauseCell(issue) {
+  const title = String(issue.title || "").trim();
+  const detail = String(issue.log_summary || "").trim();
+  const rootCause = detail || title;
+  if (!title && !rootCause) return "—";
+  const trigger = el("div", { class: "issue-root-cause", tabindex: "0", "aria-label": `问题根因：${rootCause || title}` },
+    el("strong", {}, title || rootCause),
+    issue.primary_category ? el("div", { class: "muted small" }, issue.primary_category) : null);
+  if (rootCause) {
+    trigger.addEventListener("pointerenter", () => showIssueRootCausePopover(trigger, title, rootCause, issue.primary_category));
+    trigger.addEventListener("pointerleave", scheduleHideIssueRootCausePopover);
+    trigger.addEventListener("focus", () => showIssueRootCausePopover(trigger, title, rootCause, issue.primary_category));
+    trigger.addEventListener("blur", scheduleHideIssueRootCausePopover);
+  }
+  return trigger;
+}
 function issueCell(issue) {
   return el("td", { class: "issue-cell" },
     el("a", { href: "#", class: "issue-summary-link", "aria-label": `查看问题 ${issue.issue_id} 详情`,
@@ -194,6 +282,12 @@ PAGES.repair = async (root, params) => {
     },
     selectedIssues: new Set(),
   };
+  let assignUsers = [];
+  const userLabel = id => {
+    if (!id) return "—";
+    const user = assignUsers.find(item => item.user_id === id);
+    return user?.display_name ? `${user.display_name}（${id}）` : id;
+  };
   const FILTER_FIELDS = [
     { key: "issue_id", label: "问题编号", type: "text", placeholder: "输入问题编号，如 F24", maxlength: 128 },
     { key: "case", label: "当前失败用例", type: "text", placeholder: "输入用例名或 case key", maxlength: 256 },
@@ -339,7 +433,7 @@ PAGES.repair = async (root, params) => {
   renderFilterChips();
   const mainlineSummary = el("div");
   const tableBox = el("div");
-  let batchBtn;
+  let batchBtn, claimSelectedBtn, assignBtn, transferBtn;
   let pageData = { issues: [], total: 0, page: 1 };
   let caseData = [];
 
@@ -382,7 +476,8 @@ PAGES.repair = async (root, params) => {
       el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "mine"), onclick: () => { if (state.scope === "mine") return; state.scope = "mine"; state.page = 1; syncUrl(); renderTabs(); load(); } }, "我负责的"),
       el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "all"), onclick: () => { if (state.scope === "all") return; state.scope = "all"; state.page = 1; syncUrl(); renderTabs(); load(); } }, "全部问题"),
     );
-    filterBar.classList.toggle("hidden", state.scope !== "all");
+    filterBar.classList.remove("hidden");
+    syncActionButtons();
   }
 
   async function claimIssue(issue, button) {
@@ -398,6 +493,95 @@ PAGES.repair = async (root, params) => {
     } catch (err) {
       status.replaceChildren(errorBox(err));
       button.disabled = false;
+    }
+  }
+
+  async function claimSelected() {
+    if (!state.selectedIssues.size) { showMessageDialog("请先勾选要认领的问题"); return; }
+    status.textContent = "";
+    try {
+      const result = await api("/api/issues/claim-many", { method: "POST", body: {
+        request_key: rkey(), issue_ids: [...state.selectedIssues],
+      } });
+      state.selectedIssues.clear();
+      await load();
+      status.textContent = `已认领 ${fmt(result.count)} 个问题` +
+        (result.skipped_issue_ids?.length ? `，跳过 ${fmt(result.skipped_issue_ids.length)} 个不可认领问题` : "");
+    } catch (err) { status.replaceChildren(errorBox(err)); }
+  }
+
+  function openOwnerDialog(issueIds, mode) {
+    if (!issueIds.length) { showMessageDialog(mode === "assign" ? "请先勾选要分配的问题" : "请先勾选要转发的问题"); return; }
+    const title = mode === "assign" ? "分配问题" : "转发问题";
+    const choices = mode === "transfer" ? assignUsers.filter(user => user.user_id !== me?.user_id) : assignUsers;
+    if (!choices.length) { showMessageDialog(mode === "assign" ? "暂无可分配的用户" : "暂无可转发的用户"); return; }
+    let selected = choices[0].user_id;
+    const search = el("input", { type: "search", placeholder: "搜索责任人（用户名 / 显示名）", "aria-label": "搜索责任人", autocomplete: "off" });
+    const list = el("div", { class: "owner-picker-list", role: "listbox", "aria-label": "责任人列表" });
+    const error = el("p", { class: "dialog-error", role: "alert", hidden: "" });
+    const confirm = el("button", { class: "primary", type: "button" }, mode === "assign" ? "确认分配" : "确认转发");
+    const cancel = el("button", { type: "button", onclick: closeDrawer }, "取消");
+    const renderChoices = () => {
+      const query = search.value.trim().toLowerCase();
+      const filtered = choices.filter(user => !query
+        || user.user_id.toLowerCase().includes(query)
+        || (user.display_name || "").toLowerCase().includes(query));
+      if (!filtered.some(user => user.user_id === selected)) selected = filtered[0]?.user_id || "";
+      list.replaceChildren(...(filtered.length ? filtered.map(user => el("button", {
+        type: "button", class: "owner-picker-option" + (user.user_id === selected ? " selected" : ""),
+        role: "option", "aria-selected": String(user.user_id === selected),
+        onclick: () => { selected = user.user_id; renderChoices(); },
+      }, el("strong", {}, user.display_name || user.user_id),
+        el("span", { class: "muted small mono" }, user.user_id),
+        el("span", { class: "chip gray" }, user.role === "admin" ? "管理员" : "开发"))) : [el("div", { class: "muted small" }, "未找到匹配的责任人")]));
+      confirm.disabled = !selected;
+    };
+    search.addEventListener("input", renderChoices);
+    confirm.addEventListener("click", async () => {
+      if (!selected) return;
+      confirm.disabled = true; error.hidden = true; error.textContent = "";
+      try {
+        const endpoint = mode === "assign" ? "/api/issues/assign" : "/api/issues/transfer";
+        const result = await api(endpoint, { method: "POST", body: {
+          request_key: rkey(), issue_ids: issueIds, user_id: selected,
+        } });
+        closeDrawer();
+        state.selectedIssues.clear();
+        await load();
+        status.textContent = mode === "assign"
+          ? `已分配 ${fmt(result.count)} 个问题给 ${userLabel(result.user_id)}`
+          : `已转发 ${fmt(result.count)} 个问题给 ${userLabel(result.user_id)}`;
+      } catch (err) {
+        error.replaceChildren(errorBox(err)); error.hidden = false;
+        confirm.disabled = false;
+      }
+    });
+    renderChoices();
+    openDrawer(
+      el("h2", {}, title),
+      el("p", { class: "muted small" }, `将 ${fmt(issueIds.length)} 个问题${mode === "assign" ? "分配给" : "转发给"}：`),
+      el("label", { class: "login-field" }, "搜索责任人", search),
+      list, error,
+      el("div", { class: "toolbar" }, confirm, cancel));
+  }
+
+  function syncActionButtons() {
+    const selectedCount = state.selectedIssues.size;
+    if (batchBtn) batchBtn.textContent = selectedCount ? `批量复测（${selectedCount}）` : "批量复测";
+    if (claimSelectedBtn) {
+      claimSelectedBtn.classList.toggle("hidden", state.scope !== "all");
+      claimSelectedBtn.textContent = selectedCount ? `批量认领（${selectedCount}）` : "批量认领";
+      claimSelectedBtn.disabled = selectedCount === 0;
+    }
+    if (assignBtn) {
+      assignBtn.classList.toggle("hidden", !(state.scope === "all" && isAdmin()));
+      assignBtn.textContent = selectedCount ? `批量分配（${selectedCount}）` : "批量分配";
+      assignBtn.disabled = selectedCount === 0;
+    }
+    if (transferBtn) {
+      transferBtn.classList.toggle("hidden", state.scope !== "mine");
+      transferBtn.textContent = selectedCount ? `批量转发（${selectedCount}）` : "批量转发";
+      transferBtn.disabled = selectedCount === 0;
     }
   }
 
@@ -429,17 +613,27 @@ PAGES.repair = async (root, params) => {
         if (issueBox.checked) state.selectedIssues.add(issue.issue_id); else state.selectedIssues.delete(issue.issue_id);
         redraw();
       });
+      const canAssign = isAdmin() && !["closed", "resolved"].includes(issue.status) && !issue.duplicate_of;
+      const canClaim = me && !issue.owner_user && issue.status === "open" && issue.treatment !== "ignore";
+      const handlerCell = el("td", { title: issue.owner_user || "" }, issue.owner_user ? userLabel(issue.owner_user) : "待认领");
+      const operationButtons = [];
+      if (canClaim) operationButtons.push(el("button", { class: "primary claim-btn", type: "button", onclick: event => claimIssue(issue, event.currentTarget) }, "认领"));
+      if (canAssign) operationButtons.push(el("button", { class: "mini-btn", type: "button", onclick: () => openOwnerDialog([issue.issue_id], "assign") }, "分配"));
+      const allActionsCell = el("td", {}, operationButtons.length ? el("div", { class: "issue-row-actions" }, ...operationButtons) : "—");
       return el("tr", {},
         el("td", {}, issueBox),
         el("td", {}, el("button", { class: "run-link mono", type: "button", onclick: () => issueDrawer(issue.issue_id) }, issue.issue_id)),
         el("td", {}, el("span", { class: "chip warn" }, REPAIR_TYPE_LABEL[issue.dimension] || issue.dimension || "—")),
-        el("td", {}, el("strong", {}, issue.title || issue.log_summary || "—"), el("div", { class: "muted small" }, issue.primary_category || "")),
+        el("td", {}, issueRootCauseCell(issue)),
+        ...(state.scope === "mine" ? [el("td", { title: issue.previous_owner || "" }, userLabel(issue.previous_owner))] : []),
         caseCell,
-        state.scope === "all" ? el("td", {}, me && !issue.owner_user && issue.status === "open" && issue.treatment !== "ignore"
-          ? el("button", { class: "primary claim-btn", type: "button", onclick: event => claimIssue(issue, event.currentTarget) }, "认领")
-          : (issue.owner_user || "待认领")) : null,
+        state.scope === "all" ? handlerCell : null,
+        state.scope === "all" ? allActionsCell : null,
         el("td", {}, el("span", { class: "chip " + (issue.status === "open" ? "warn" : issue.status === "closed" || issue.status === "resolved" ? "ok" : "info") }, STATUS_LABEL[issue.status] || issue.status)),
         el("td", { class: "small" }, time(issue.resolved_at)),
+        ...(state.scope === "mine" ? [el("td", {}, el("button", { class: "mini-btn", type: "button",
+          disabled: ["closed", "resolved"].includes(issue.status) || issue.duplicate_of ? "" : null,
+          onclick: () => openOwnerDialog([issue.issue_id], "transfer") }, "转发"))] : []),
         issue.latest_retest
           ? el("td", {}, el("span", { class: "chip " + (issue.latest_retest.result === "pass" ? "ok" : "warn") }, issue.latest_retest.result === "pass" ? "通过" : "未通过"),
             el("div", { class: "muted small" }, time(issue.latest_retest.created_at)),
@@ -473,23 +667,30 @@ PAGES.repair = async (root, params) => {
       }
       redraw();
     });
-    if (batchBtn) batchBtn.textContent = state.selectedIssues.size ? `批量复测（${state.selectedIssues.size}）` : "批量复测";
+    syncActionButtons();
     tableBox.replaceChildren(
       el("div", { class: "table-wrap" }, el("table", { class: "grid" },
         el("thead", {}, el("tr", {}, [
           el("th", {}, selectAllBox),
-          ...[ "问题编号", "问题类型", "问题根因", "失败用例", ...(state.scope === "all" ? ["当前处理人"] : []), "问题状态", "完成时间"].map(t => el("th", { title: t === "失败用例" ? "显示当前关联用例；当前为空时显示历史累计数量" : null }, t)),
+          ...[ "问题编号", "问题类型", "问题根因", ...(state.scope === "mine" ? ["上一处理人"] : []), "失败用例", ...(state.scope === "all" ? ["当前处理人", "操作"] : []), "问题状态", "完成时间", ...(state.scope === "mine" ? ["操作"] : [])].map(t => el("th", { title: t === "失败用例" ? "显示当前关联用例；当前为空时显示历史累计数量" : null }, t)),
           el("th", {}, "最新复测结果"),
           el("th", { "data-tooltip": "每天会有定时任务拉取最新的主线包，对问题进行回归验证。" },
             "最新主线验证情况", el("span", { class: "th-help", "data-tooltip": "每天会有定时任务拉取最新的主线包，对问题进行回归验证。", "aria-label": "最新主线验证情况说明" }, "?")),
         ])),
-        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: state.scope === "all" ? "10" : "9", class: "empty" }, hasFilters() ? "没有匹配的问题" : "暂无问题"))]))),
-      el("div", { class: "toolbar td-pager" },
-        el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
-        el("span", { class: "td-spacer" }),
-        sizeSelect,
-        el("button", { class: "mini-btn", type: "button", disabled: pageData.page <= 1 ? "" : null, onclick: () => { state.page = Math.max(1, state.page - 1); syncUrl(); load(); } }, "上一页"),
-        el("button", { class: "mini-btn", type: "button", disabled: pageData.page >= totalPages ? "" : null, onclick: () => { state.page += 1; syncUrl(); load(); } }, "下一页")),
+        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "11", class: "empty" }, hasFilters() ? "没有匹配的问题" : "暂无问题"))]))),
+      (() => {
+        const jumpInput = el("input", { type: "number", min: "1", max: String(totalPages), value: String(pageData.page), "aria-label": "跳转页码", style: { width: "64px" } });
+        const jumpPage = () => { state.page = Math.min(totalPages, Math.max(1, parseInt(jumpInput.value, 10) || 1)); syncUrl(); load(); };
+        jumpInput.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); jumpPage(); } });
+        return el("div", { class: "toolbar td-pager" },
+          el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
+          el("span", { class: "td-spacer" }),
+          sizeSelect,
+          el("button", { class: "mini-btn", type: "button", disabled: pageData.page <= 1 ? "" : null, onclick: () => { state.page = Math.max(1, state.page - 1); syncUrl(); load(); } }, "上一页"),
+          el("button", { class: "mini-btn", type: "button", disabled: pageData.page >= totalPages ? "" : null, onclick: () => { state.page += 1; syncUrl(); load(); } }, "下一页"),
+          el("span", { class: "muted small" }, "跳至"), jumpInput, el("span", { class: "muted small" }, "页"),
+          el("button", { class: "mini-btn", type: "button", onclick: jumpPage }, "跳转"));
+      })(),
     );
   }
 
@@ -504,10 +705,12 @@ PAGES.repair = async (root, params) => {
       if (state.filters.status.length) query.status = state.filters.status.join(",");
       if (state.filters.mainline.length) query.mainline_status = state.filters.mainline.join(",");
       if (state.filters.type.length) query.dimension = state.filters.type.join(",");
-      const [issueData, mainlineData] = await Promise.all([
+      const [issueData, mainlineData, userData] = await Promise.all([
         api("/api/issues" + qs(query)),
         api("/api/issues/mainline/latest").catch(() => ({ run: null, failures: [] })),
+        api("/api/retest-users").catch(() => ({ users: [] })),
       ]);
+      assignUsers = userData.users || [];
       pageData = issueData;
       renderMainlineSummary(mainlineSummary, mainlineData);
       caseData = await Promise.all(pageData.issues.map(issue =>
@@ -516,13 +719,17 @@ PAGES.repair = async (root, params) => {
     } catch (err) { tableBox.replaceChildren(errorBox(err)); }
   }
 
+  const tabsActions = el("div", { class: "td-head-actions" },
+    claimSelectedBtn = el("button", { class: "primary hidden", type: "button", disabled: "", onclick: claimSelected }, "批量认领"),
+    assignBtn = el("button", { class: "primary hidden", type: "button", disabled: "", onclick: () => openOwnerDialog([...state.selectedIssues], "assign") }, "批量分配"),
+    transferBtn = el("button", { class: "primary hidden", type: "button", disabled: "", onclick: () => openOwnerDialog([...state.selectedIssues], "transfer") }, "批量转发"),
+    batchBtn = el("button", { class: "primary", type: "button", onclick: batchRetest }, "批量复测"));
+  const tabsRow = el("div", { class: "td-tabs-row" }, tabs, tabsActions);
   root.append(
     el("div", { class: "section-head td-head td-testdev-head" },
-      el("div", {}, el("h2", {}, "问题处理")),
-      el("div", { class: "td-head-actions" },
-        batchBtn = el("button", { class: "primary", type: "button", onclick: batchRetest }, "批量复测"))),
+      el("div", {}, el("h2", {}, "问题处理"))),
     mainlineSummary,
-    el("div", { class: "panel td-toolbar-panel" }, tabs, filterBar, status, tableBox),
+    el("div", { class: "panel td-toolbar-panel" }, tabsRow, filterBar, status, tableBox),
   );
   renderTabs();
   await load();

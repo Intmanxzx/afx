@@ -514,6 +514,21 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def issue_treatment(issue_id: str, body: m.IssueTreatment, principal=Depends(administrator)):
         return _success(issues.set_treatment(store, principal, issue_id, data(body)))
 
+    @route('/api/issues/assign', 'POST')
+    def issue_assign(body: m.IssueOwnerChange, principal=Depends(administrator)):
+        from autofusex.server import issues
+        return _success(issues.assign(store, principal, data(body)))
+
+    @route('/api/issues/transfer', 'POST')
+    def issue_transfer(body: m.IssueOwnerChange, principal=Depends(writer)):
+        from autofusex.server import issues
+        return _success(issues.transfer(store, principal, data(body)))
+
+    @route('/api/issues/claim-many', 'POST')
+    def issue_claim_many(body: m.IssueClaimMany, principal=Depends(writer)):
+        from autofusex.server import issues
+        return _success(issues.claim_many(store, principal, data(body)))
+
     @route('/api/issues/claim', 'POST')
     def claim(body: m.Claim, principal=Depends(writer)):
         return _success(issues.claim(store, principal, data(body)))
@@ -774,13 +789,14 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(testdev.retest_runs(store, principal, **data(body)))
 
     @route('/api/testdev/runs')
-    def testdev_list_runs(limit: int = Query(default=50, ge=1, le=200), scope: str = "mine", run_kind: str = "batch", principal=Depends(identity)):
+    def testdev_list_runs(limit: int = Query(default=20, ge=1, le=200), page: int = Query(default=1, ge=1),
+                          scope: str = "mine", run_kind: str = "batch", principal=Depends(identity)):
         from autofusex.server import testdev
-        return _success(testdev.list_runs(store, principal, limit=limit, scope=scope, run_kind=run_kind))
+        return _success(testdev.list_runs(store, principal, limit=limit, page=page, scope=scope, run_kind=run_kind))
 
     @route('/api/testdev/task-records')
     def testdev_task_records(scope: str = "mine", page: int = Query(default=1, ge=1),
-                             limit: int = Query(default=100, ge=1, le=500), principal=Depends(identity)):
+                             limit: int = Query(default=20, ge=1, le=500), principal=Depends(identity)):
         from autofusex.server import testdev
         return _success(testdev.list_task_records(store, principal, scope=scope, page=page, limit=limit))
 

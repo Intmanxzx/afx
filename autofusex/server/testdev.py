@@ -1017,7 +1017,9 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
             "page": page, "limit": limit}
 
 
-def list_runs(store, principal, limit=50, scope="mine", run_kind="batch"):
+def list_runs(store, principal, limit=20, page=1, scope="mine", run_kind="batch"):
+    page = max(1, int(page))
+    limit = max(1, min(int(limit), 500))
     clauses, args = [], []
     if run_kind in ("batch", "retest"):
         clauses.append("r.run_kind=?")
@@ -1026,7 +1028,10 @@ def list_runs(store, principal, limit=50, scope="mine", run_kind="batch"):
         clauses.append("r.created_by=?")
         args.append(principal.user_id)
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
-    rows = store.reader().execute(
+    conn = store.reader()
+    total = conn.execute("SELECT COUNT(*) FROM testdev_runs r" + where, args).fetchone()[0]
+    offset = (page - 1) * limit
+    rows = conn.execute(
         "SELECT r.*, COUNT(t.task_id) AS task_total, "
         "COALESCE(SUM(CASE WHEN t.status='done' AND t.result='pass' THEN 1 ELSE 0 END), 0) AS passed, "
         "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' THEN 1 ELSE 0 END), 0) AS failed, "
@@ -1036,10 +1041,9 @@ def list_runs(store, principal, limit=50, scope="mine", run_kind="batch"):
         "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='case_issue' THEN 1 ELSE 0 END), 0) AS case_issue_failed, "
         "COALESCE(SUM(CASE WHEN t.status<>'done' THEN 1 ELSE 0 END), 0) AS pending "
         "FROM testdev_runs r LEFT JOIN testdev_tasks t ON t.run_id=r.run_id" + where +
-        " GROUP BY r.run_id ORDER BY r.run_id DESC LIMIT ?", (*args, limit)
+        " GROUP BY r.run_id ORDER BY r.run_id DESC LIMIT ? OFFSET ?", (*args, limit, offset)
     ).fetchall()
     runs = []
-    conn = store.reader()
     for row in rows:
         item = dict(row)
         if isinstance(item.get("environments"), str):
@@ -1057,10 +1061,10 @@ def list_runs(store, principal, limit=50, scope="mine", run_kind="batch"):
         from autofusex.server import agent_analysis
         item["agent_analysis"] = agent_analysis.run_summary(conn, item["run_id"])
         runs.append(item)
-    return {"runs": runs}
+    return {"runs": runs, "total": total, "page": page, "limit": limit}
 
 
-def list_task_records(store, principal, *, scope="mine", page=1, limit=100):
+def list_task_records(store, principal, *, scope="mine", page=1, limit=20):
     page = max(1, int(page))
     limit = max(1, min(int(limit), 500))
     clauses, args = [], []
