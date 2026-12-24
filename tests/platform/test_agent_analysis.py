@@ -76,7 +76,12 @@ def test_failed_batch_agent_analysis_cluster_and_issue_generation(tmp_path):
         assert store.reader().execute("SELECT COUNT(*) FROM issues").fetchone()[0] == 0
         assert store.reader().execute("SELECT COUNT(*) FROM agent_analysis_tasks").fetchone()[0] == 2
 
+        pending_detail = client.get(f"/api/agent-analysis/runs/{run['run']['run_id']}", headers=headers).json()["data"]
+        assert {item["status"] for item in pending_detail["analyses"]} == {"pending"}
+        assert len(pending_detail["analyses"]) == 2
         first = _claim_analysis(client, headers)
+        claimed_detail = client.get(f"/api/agent-analysis/runs/{run['run']['run_id']}", headers=headers).json()["data"]
+        assert {item["status"] for item in claimed_detail["analyses"]} == {"claimed", "pending"}
         first_body, first_result = _succeed_analysis(client, headers, first)
         assert first_result["status"] == "success"
         assert store.reader().execute("SELECT COUNT(*) FROM agent_cluster_tasks").fetchone()[0] == 0

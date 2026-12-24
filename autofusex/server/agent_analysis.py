@@ -568,6 +568,15 @@ def run_summary(conn, run_id: int) -> dict[str, Any]:
             "cluster_count": cluster_count, "issue_ids": issue_ids}
 
 
+def _analysis_payloads(conn, run_id: int) -> list[dict[str, Any]]:
+    rows = read_db.fetch_all(conn, "agent_analysis.analysis_status",
+        "SELECT task_id,case_id,status,dimension,error,claimed_by,attempt FROM agent_analysis_tasks "
+        "WHERE run_id=? ORDER BY task_id", (run_id,))
+    return [{"task_id": row["task_id"], "case_key": f"M:testdev:{row['case_id']}",
+             "status": row["status"], "dimension": row["dimension"], "error": row["error"],
+             "claimed_by": row["claimed_by"], "attempt": row["attempt"]} for row in rows]
+
+
 def run_detail(store, principal, run_id: int) -> dict[str, Any]:
     conn = store.reader()
     run = read_db.fetch_one(conn, "agent_analysis.detail_run", "SELECT created_by FROM testdev_runs WHERE run_id=?", (run_id,))
@@ -575,4 +584,5 @@ def run_detail(store, principal, run_id: int) -> dict[str, Any]:
         raise IssueError("not_found", "test-dev run not found", 404)
     from autofusex.server import agent_clustering
     return {"summary": run_summary(conn, run_id), "findings": _finding_payloads(conn, run_id),
+            "analyses": _analysis_payloads(conn, run_id),
             "clusters": agent_clustering.list_for_run(conn, run_id)}

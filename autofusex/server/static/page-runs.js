@@ -94,8 +94,20 @@ function showAgentRootCausePopover(trigger, causeCode, rootCause) {
   agentRootCausePopover.style.top = top + "px";
 }
 
-function agentRootCauseCell(task, finding) {
-  if (task.result === "pass" || !finding) return "—";
+function agentRootCauseCell(task, finding, analysis) {
+  if (task.result === "pass") return "—";
+  if (!finding) {
+    if (analysis && ["pending", "claimed"].includes(analysis.status)) {
+      return el("span", { class: "chip info" }, "分析中");
+    }
+    if (analysis?.status === "insufficient_evidence") {
+      return el("span", { class: "chip warn", title: analysis.error || "" }, "证据不足");
+    }
+    if (analysis && ["failed", "timeout"].includes(analysis.status)) {
+      return el("span", { class: "chip gray", title: analysis.error || "" }, "分析失败");
+    }
+    return "—";
+  }
   const causeCode = String(finding.cause_code || "").trim();
   const summary = String(finding.summary || "").trim();
   const rootCause = summary || causeCode;
@@ -641,6 +653,7 @@ PAGES.runs = async (root, params) => {
         api(`/api/agent-analysis/runs/${runId}`).catch(() => null),
       ]);
       const findingsByCase = new Map((agent?.findings || []).map(finding => [finding.case_key, finding]));
+      const analysesByCase = new Map((agent?.analyses || []).map(item => [item.case_key, item]));
       const issueByCase = issuesByCaseMap(agent);
       if (detailSelectionRun !== runId) { detailSelectionRun = runId; detailSelection = new Set(); }
       const selectedCases = detailSelection;
@@ -686,7 +699,7 @@ PAGES.runs = async (root, params) => {
           el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
           el("td", {}, task.result || "—"),
           el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
-          el("td", {}, agentRootCauseCell(task, findingsByCase.get(`M:testdev:${task.case_id}`))),
+          el("td", {}, agentRootCauseCell(task, findingsByCase.get(`M:testdev:${task.case_id}`), analysesByCase.get(`M:testdev:${task.case_id}`))),
           el("td", {}, issueByCase.has(`M:testdev:${task.case_id}`) ? issueLink(issueByCase.get(`M:testdev:${task.case_id}`)) : "—"),
           el("td", {}, task.claimed_by ? envLabel(task.claimed_by, clients) : "—"),
           el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"));
