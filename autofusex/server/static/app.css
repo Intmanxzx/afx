@@ -645,9 +645,11 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .td-table th:first-child, .td-table td:first-child { width: 48px; }
 .td-table th:last-child, .td-table td:last-child { width: 150px; }
 .td-table .bar { gap: 6px; flex-wrap: wrap; }
-.td-case-table td { vertical-align: middle; font-weight: 400; }
-.td-case-table td strong { font-weight: 400; }
-.td-case-table td .mini-btn, .td-case-table td .chip, .td-case-table td input, .td-case-table td select { vertical-align: middle; }
+table.grid.td-case-table td { vertical-align: middle; font-weight: 400; }
+table.grid.td-case-table td strong { font-weight: 400; }
+table.grid.td-case-table td .mini-btn, table.grid.td-case-table td .chip,
+table.grid.td-case-table td input, table.grid.td-case-table td select { vertical-align: middle; }
+table.grid.td-case-table td > div { align-items: center; }
 .td-row-actions { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .td-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 .td-env-field { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
