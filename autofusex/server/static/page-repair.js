@@ -705,13 +705,15 @@ PAGES.repair = async (root, params) => {
       if (state.filters.status.length) query.status = state.filters.status.join(",");
       if (state.filters.mainline.length) query.mainline_status = state.filters.mainline.join(",");
       if (state.filters.type.length) query.dimension = state.filters.type.join(",");
-      const [issueData, mainlineData, userData] = await Promise.all([
+      const countQuery = { ...query, view: "count" };
+      const [issueData, countData, mainlineData, userData] = await Promise.all([
         api("/api/issues" + qs(query)),
+        api("/api/issues" + qs(countQuery)),
         api("/api/issues/mainline/latest").catch(() => ({ run: null, failures: [] })),
         api("/api/retest-users").catch(() => ({ users: [] })),
       ]);
       assignUsers = userData.users || [];
-      pageData = issueData;
+      pageData = { ...issueData, total: countData.total, total_pages: countData.total_pages };
       renderMainlineSummary(mainlineSummary, mainlineData);
       caseData = await Promise.all(pageData.issues.map(issue =>
         api(`/api/issues/${issue.issue_id}/cases?role=affected&limit=3&scope=current`).catch(() => ({ cases: [], total: 0 }))));

@@ -162,7 +162,7 @@ function pagerBar({ page, limit, total, onPage, onLimit }) {
   const totalPages = Math.max(1, Math.ceil((total || 0) / limit));
   const current = Math.min(Math.max(1, page || 1), totalPages);
   const sizeSelect = el("select", { "aria-label": "每页条数" },
-    ...[20, 50, 100].map(n => el("option", { value: String(n), selected: n === limit ? "" : null }, `每页 ${n} 条`)));
+    ...[20, 50, 100].map(n => el("option", { value: String(n), selected: n === limit ? "" : null }, `${n} 条`)));
   sizeSelect.value = String(limit);
   sizeSelect.addEventListener("change", () => onLimit(Number(sizeSelect.value)));
   const jump = el("input", { type: "number", min: "1", max: String(totalPages), value: String(current),
