@@ -476,7 +476,7 @@ PAGES.repair = async (root, params) => {
       el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "mine"), onclick: () => { if (state.scope === "mine") return; state.scope = "mine"; state.page = 1; syncUrl(); renderTabs(); load(); } }, "我负责的"),
       el("button", { type: "button", role: "tab", "aria-selected": String(state.scope === "all"), onclick: () => { if (state.scope === "all") return; state.scope = "all"; state.page = 1; syncUrl(); renderTabs(); load(); } }, "全部问题"),
     );
-    filterBar.classList.toggle("hidden", state.scope !== "all");
+    filterBar.classList.remove("hidden");
     syncActionButtons();
   }
 
