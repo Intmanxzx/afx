@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from autofusex.client.platform_transport import API, APIError
 from autofusex.client.store import Store
@@ -373,7 +374,8 @@ def _execute(api, home, task, settings, client_config, device):
                 if time.monotonic() - last_status_check >= 3:
                     last_status_check = time.monotonic()
                     try:
-                        status = api.call("GET", f"/api/testdev/tasks/{task_id}/status")
+                        machine_query = f"?machine_id={quote(str(task.get('claimed_by') or ''), safe='')}" if task.get("claimed_by") else ""
+                        status = api.call("GET", f"/api/testdev/tasks/{task_id}/status{machine_query}")
                         if status.get("status") == "cancelled" or status.get("run_status") == "cancelled":
                             cancelled = True
                             stop_process()

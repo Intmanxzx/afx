@@ -811,9 +811,10 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(testdev.resume_run(store, principal, run_id))
 
     @route('/api/testdev/tasks/{task_id}/status')
-    def testdev_task_status(task_id: int, principal=Depends(identity)):
+    def testdev_task_status(task_id: int, machine_id: Optional[str] = Query(default=None, min_length=1, max_length=128),
+                            principal=Depends(identity)):
         from autofusex.server import testdev
-        return _success(testdev.task_status(store, task_id, principal))
+        return _success(testdev.task_status(store, task_id, principal, machine_id))
 
     @route('/api/testdev/runs/{run_id}')
     def testdev_get_run(run_id: int, page: int = Query(default=1, ge=1),
