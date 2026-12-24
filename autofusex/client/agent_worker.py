@@ -19,6 +19,16 @@ from autofusex.server.agent_analysis import (
 )
 
 
+def _seconds(value, name: str, default: float, low: float, high: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise AgentCliError(f"invalid {name}") from exc
+    if not low <= number <= high:
+        raise AgentCliError(f"{name} must be in {low:g}..{high:g} seconds")
+    return number
+
+
 def _settings(home: Path) -> dict:
     path = home / "agent.json"
     try:
@@ -30,9 +40,22 @@ def _settings(home: Path) -> dict:
     provider = str(value.get("provider") or os.environ.get("AUTOFUSEX_AGENT_CLI") or "cannbot").lower()
     command = value.get("command") or os.environ.get("AUTOFUSEX_AGENT_COMMAND") or provider
     model = str(value.get("model") or os.environ.get("AUTOFUSEX_AGENT_MODEL") or "default")
-    timeout = float(value.get("timeout_seconds") or os.environ.get("AUTOFUSEX_AGENT_TIMEOUT") or 300)
+    timeout = _seconds(value.get("timeout_seconds") or os.environ.get("AUTOFUSEX_AGENT_TIMEOUT") or 300,
+                       "timeout_seconds", 300, 1, 3600)
+    probe_interval = _seconds(
+        value.get("probe_interval_seconds") or os.environ.get("AUTOFUSEX_AGENT_PROBE_INTERVAL") or 300,
+        "probe_interval_seconds", 300, 60, 86400)
+    probe_retry = _seconds(
+        value.get("probe_retry_seconds") or os.environ.get("AUTOFUSEX_AGENT_PROBE_RETRY") or 60,
+        "probe_retry_seconds", 60, 30, 3600)
+    probe_timeout = _seconds(
+        value.get("probe_timeout_seconds") or os.environ.get("AUTOFUSEX_AGENT_PROBE_TIMEOUT") or 60,
+        "probe_timeout_seconds", 60, 1, 600)
     return {"provider": provider, "command": command, "model": model, "timeout": timeout,
-            "probe_model": value.get("probe_model", True) is not False}
+            "probe_model": value.get("probe_model", True) is not False,
+            "probe_interval_seconds": probe_interval,
+            "probe_retry_seconds": probe_retry,
+            "probe_timeout_seconds": probe_timeout}
 
 
 def bundled_capabilities() -> list[dict]:
@@ -52,6 +75,10 @@ class AgentWorker:
         self.machine_id = machine_id
         self.settings = _settings(self.home)
         self.cli = cli or CliAgent(**{key: self.settings[key] for key in ("provider", "command", "model", "timeout")})
+        self._capability_lock = threading.Lock()
+        self._report_lock = threading.Lock()
+        self._probe_stop = threading.Event()
+        self._probe_thread = None
         self.capability = self._probe()
         self.last_report = 0.0
 
@@ -60,36 +87,76 @@ class AgentWorker:
         version = self.cli.detect_version() if installed else ""
         available, reason, checked_at = False, "Agent CLI 未安装", None
         if installed:
-            checked_at = int(time.time() * 1000)
             if not self.settings["probe_model"]:
                 reason = "未执行模型可用性探测"
             else:
                 probe_dir = self.home / "agent-runs" / "probe"
                 try:
-                    self.cli.run("仅输出一个 JSON 对象：{\"ok\":true}", probe_dir)
+                    self.cli.run("仅输出一个 JSON 对象：{\"ok\":true}", probe_dir,
+                                 timeout=self.settings["probe_timeout_seconds"])
                     available, reason = True, ""
                 except Exception as exc:
                     reason = f"{type(exc).__name__}: {str(exc)[:400]}"
+            checked_at = int(time.time() * 1000)
         return {
             "agent": {"provider": self.cli.provider, "installed": installed,
                       "ready": installed, "version": version,
                       "reason": "" if installed else "Agent CLI 未安装"},
             "model": {"name": self.cli.model, "available": available,
-                      "checked_at": checked_at, "reason": reason},
+                      "checked_at": checked_at, "reason": reason,
+                      "probe_interval_seconds": int(self.settings["probe_interval_seconds"])},
             "skills": bundled_capabilities(), "max_inflight": 1,
         }
 
+    def capability_snapshot(self) -> dict:
+        with self._capability_lock:
+            return self.capability
+
     def ready(self) -> bool:
-        return (self.capability["agent"]["ready"] and self.capability["model"]["available"])
+        capability = self.capability_snapshot()
+        return capability["agent"]["ready"] and capability["model"]["available"]
 
     def report(self, *, force: bool = False) -> None:
         now = time.monotonic()
-        if not force and now - self.last_report < 30:
+        with self._report_lock:
+            if not force and now - self.last_report < 30:
+                return
+            self.api.call("POST", "/api/client/heartbeat", {
+                "machine_id": self.machine_id, "agent_capability": self.capability_snapshot(),
+            }, attempts=2)
+            self.last_report = now
+
+    def probe_now(self) -> dict:
+        capability = self._probe()
+        with self._capability_lock:
+            self.capability = capability
+        try:
+            self.report(force=True)
+        except Exception as exc:
+            print(f"[agent-worker] capability report {type(exc).__name__}: {str(exc)[:300]}", flush=True)
+        return capability
+
+    def _probe_timer(self) -> None:
+        while True:
+            delay = (self.settings["probe_interval_seconds"] if self.ready()
+                     else self.settings["probe_retry_seconds"])
+            if self._probe_stop.wait(delay):
+                return
+            self.probe_now()
+
+    def start_probe_loop(self) -> None:
+        if self._probe_thread is not None or not self.settings["probe_model"]:
             return
-        self.api.call("POST", "/api/client/heartbeat", {
-            "machine_id": self.machine_id, "agent_capability": self.capability,
-        }, attempts=2)
-        self.last_report = now
+        self._probe_stop.clear()
+        self._probe_thread = threading.Thread(target=self._probe_timer,
+                                               name="agent-model-probe", daemon=True)
+        self._probe_thread.start()
+
+    def stop_probe_loop(self) -> None:
+        self._probe_stop.set()
+        if self._probe_thread is not None:
+            self._probe_thread.join(timeout=2)
+            self._probe_thread = None
 
     def _complete(self, kind: str, task: dict, status: str, **extra) -> None:
         request = {"machine_id": self.machine_id, "lease_id": task["lease_id"],
@@ -178,15 +245,16 @@ class AgentWorker:
         self.report()
         if not self.ready():
             return False
+        capability = self.capability_snapshot()
         claimed = self.api.call("POST", "/api/client/agent-analysis/tasks/claim", {
-            "machine_id": self.machine_id, "capability": self.capability, "limit": 1,
+            "machine_id": self.machine_id, "capability": capability, "limit": 1,
         })
         tasks = claimed.get("tasks") or []
         if tasks:
             self._run_analysis(tasks[0])
             return True
         clustered = self.api.call("POST", "/api/client/agent-cluster/tasks/claim", {
-            "machine_id": self.machine_id, "capability": self.capability,
+            "machine_id": self.machine_id, "capability": capability,
         })
         tasks = clustered.get("tasks") or []
         if tasks:
@@ -222,15 +290,20 @@ def run(home: Path, *, once: bool = False, poll_interval: float = 2.0) -> int:
 
         signal.signal(signal.SIGTERM, stop_handler)
         signal.signal(signal.SIGINT, stop_handler)
-        while not stopping:
-            try:
-                processed = worker.run_once()
-            except Exception as exc:
-                print(f"[agent-worker] {type(exc).__name__}: {str(exc)[:500]}", flush=True)
-                processed = False
-            if once:
-                break
-            time.sleep(0.5 if processed else max(0.5, poll_interval))
+        if not once:
+            worker.start_probe_loop()
+        try:
+            while not stopping:
+                try:
+                    processed = worker.run_once()
+                except Exception as exc:
+                    print(f"[agent-worker] {type(exc).__name__}: {str(exc)[:500]}", flush=True)
+                    processed = False
+                if once:
+                    break
+                time.sleep(0.5 if processed else max(0.5, poll_interval))
+        finally:
+            worker.stop_probe_loop()
     return 0
 
 

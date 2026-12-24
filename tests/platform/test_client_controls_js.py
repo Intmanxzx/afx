@@ -72,6 +72,15 @@ const missing = agentCapabilityChip({...base, agent_capability:{...base.agent_ca
 assert.equal(missing.children[0], 'Agent：未安装 · Skill 2');
 const unavailable = agentCapabilityChip({...base, agent_capability:{...base.agent_capability, model:{available:false}}});
 assert.equal(unavailable.children[0], '模型：不可用 · Skill 2');
+const timed = {...base, agent_capability:{...base.agent_capability, model:{...base.agent_capability.model,
+  checked_at: Date.now() - 1000, probe_interval_seconds: 300}}};
+const fresh = agentCapabilityChip(timed);
+assert.equal(fresh.children[0], 'Agent：可用 · Skill 2');
+assert(fresh.attrs['data-tooltip'].includes('上次探测：'));
+assert(fresh.attrs['data-tooltip'].includes('探测周期：300 秒'));
+const stale = agentCapabilityChip({...timed, agent_capability:{...timed.agent_capability,
+  model:{...timed.agent_capability.model, checked_at: 1}}});
+assert.equal(stale.children[0], 'Agent：探测过期 · Skill 2');
 '''
     result = subprocess.run([node, '-e', script], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

@@ -222,14 +222,19 @@ function agentCapabilityChip(client) {
   if (!capability) return el("span", { class: "chip gray" }, "Agent：未上报");
   const agent = capability.agent || {}, model = capability.model || {};
   const skills = capability.skills || [];
-  const ready = client.online && agent.ready && model.available;
-  const label = !agent.installed ? "Agent：未安装" : !model.available ? "模型：不可用" : ready ? "Agent：可用" : "Agent：离线";
+  const probeInterval = Number(model.probe_interval_seconds || 0);
+  const probeStale = probeInterval > 0 && (!model.checked_at || Date.now() - model.checked_at > probeInterval * 2000 + 60000);
+  const ready = client.online && agent.ready && model.available && !probeStale;
+  const label = !agent.installed ? "Agent：未安装" : !model.available ? "模型：不可用" : probeStale ? "Agent：探测过期" : ready ? "Agent：可用" : "Agent：离线";
   const detail = [
     `Provider：${agent.provider || "—"}`, `Agent 版本：${agent.version || "—"}`,
-    `模型：${model.name || "—"}`, `Skill：${skills.map(skill => `${skill.name}@${skill.version}`).join(", ") || "无"}`,
+    `模型：${model.name || "—"}`,
+    `上次探测：${model.checked_at ? time(model.checked_at) : "未探测"}`,
+    `探测周期：${probeInterval > 0 ? `${probeInterval} 秒` : "未上报"}`,
+    `Skill：${skills.map(skill => `${skill.name}@${skill.version}`).join(", ") || "无"}`,
     agent.reason || model.reason || "", client.agent_capability_at ? `上报时间：${time(client.agent_capability_at)}` : "",
   ].filter(Boolean).join("\n");
-  return el("span", { class: "chip " + (ready ? "ok" : model.available === false ? "warn" : "gray"), "data-tooltip": detail }, label + ` · Skill ${skills.length}`);
+  return el("span", { class: "chip " + (ready ? "ok" : model.available === false || probeStale ? "warn" : "gray"), "data-tooltip": detail }, label + ` · Skill ${skills.length}`);
 }
 
 function clientControls(client, latestVersion, part = null) {
