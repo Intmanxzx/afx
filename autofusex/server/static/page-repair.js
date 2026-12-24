@@ -525,6 +525,8 @@ PAGES.repair = async (root, params) => {
   );
   renderTabs();
   await load();
+  const requestedIssue = params.get("issue");
+  if (requestedIssue) await issueDrawer(requestedIssue);
 };
 export async function issueDrawer(issueId, options = {}) {
   const { push = false, back = false } = options;
