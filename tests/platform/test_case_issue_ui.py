@@ -49,5 +49,6 @@ def test_issue_owner_assignment_and_transfer_ui():
     repair = Path("autofusex/server/static/page-repair.js").read_text()
     for text in ("批量分配", "批量转发", "上一处理人", "/api/issues/assign", "/api/issues/transfer",
                  "openOwnerDialog", "openOwnerDialog([issue.issue_id], \"assign\")",
-                 "openOwnerDialog([issue.issue_id], \"transfer\")"):
+                 "openOwnerDialog([issue.issue_id], \"transfer\")", "搜索责任人", "owner-picker-option",
+                 "openDrawer(", "request_key"):
         assert text in repair

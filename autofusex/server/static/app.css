@@ -714,6 +714,11 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .issue-filter-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-size: 12px; }
 .issue-filter-chip-x { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; }
 
+.owner-picker-list { display: flex; flex-direction: column; gap: 6px; max-height: 360px; overflow: auto; margin: 10px 0; }
+.owner-picker-option { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.owner-picker-option.selected { border-color: var(--accent); background: var(--accent-soft); }
+.owner-picker-option .chip { margin-left: auto; }
+
 .claim-btn { padding: 7px 12px; min-height: 36px; font-size: 13px; line-height: 1.6; border-radius: 6px; }
 
 .td-toast { position: fixed; z-index: 120; top: 84px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: min(720px, calc(100vw - 32px)); padding: 10px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 12px 32px rgba(15, 23, 42, .18); }

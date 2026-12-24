@@ -412,20 +412,37 @@ PAGES.repair = async (root, params) => {
     const title = mode === "assign" ? "分配问题" : "转发问题";
     const choices = mode === "transfer" ? assignUsers.filter(user => user.user_id !== me?.user_id) : assignUsers;
     if (!choices.length) { showMessageDialog(mode === "assign" ? "暂无可分配的用户" : "暂无可转发的用户"); return; }
-    const dlg = el("dialog", { class: "testdev-dialog" });
-    const select = el("select", { "aria-label": "目标处理人" },
-      ...choices.map(user => el("option", { value: user.user_id }, userLabel(user.user_id))));
+    let selected = choices[0].user_id;
+    const search = el("input", { type: "search", placeholder: "搜索责任人（用户名 / 显示名）", "aria-label": "搜索责任人", autocomplete: "off" });
+    const list = el("div", { class: "owner-picker-list", role: "listbox", "aria-label": "责任人列表" });
     const error = el("p", { class: "dialog-error", role: "alert", hidden: "" });
-    const cancel = el("button", { type: "button", onclick: () => dlg.close() }, "取消");
     const confirm = el("button", { class: "primary", type: "button" }, mode === "assign" ? "确认分配" : "确认转发");
+    const cancel = el("button", { type: "button", onclick: closeDrawer }, "取消");
+    const renderChoices = () => {
+      const query = search.value.trim().toLowerCase();
+      const filtered = choices.filter(user => !query
+        || user.user_id.toLowerCase().includes(query)
+        || (user.display_name || "").toLowerCase().includes(query));
+      if (!filtered.some(user => user.user_id === selected)) selected = filtered[0]?.user_id || "";
+      list.replaceChildren(...(filtered.length ? filtered.map(user => el("button", {
+        type: "button", class: "owner-picker-option" + (user.user_id === selected ? " selected" : ""),
+        role: "option", "aria-selected": String(user.user_id === selected),
+        onclick: () => { selected = user.user_id; renderChoices(); },
+      }, el("strong", {}, user.display_name || user.user_id),
+        el("span", { class: "muted small mono" }, user.user_id),
+        el("span", { class: "chip gray" }, user.role === "admin" ? "管理员" : "开发"))) : [el("div", { class: "muted small" }, "未找到匹配的责任人")]));
+      confirm.disabled = !selected;
+    };
+    search.addEventListener("input", renderChoices);
     confirm.addEventListener("click", async () => {
+      if (!selected) return;
       confirm.disabled = true; error.hidden = true; error.textContent = "";
       try {
         const endpoint = mode === "assign" ? "/api/issues/assign" : "/api/issues/transfer";
         const result = await api(endpoint, { method: "POST", body: {
-          request_key: rkey(), issue_ids: issueIds, user_id: select.value,
+          request_key: rkey(), issue_ids: issueIds, user_id: selected,
         } });
-        dlg.close();
+        closeDrawer();
         state.selectedIssues.clear();
         await load();
         status.textContent = mode === "assign"
@@ -436,13 +453,13 @@ PAGES.repair = async (root, params) => {
         confirm.disabled = false;
       }
     });
-    dlg.append(el("h2", {}, title),
+    renderChoices();
+    openDrawer(
+      el("h2", {}, title),
       el("p", { class: "muted small" }, `将 ${fmt(issueIds.length)} 个问题${mode === "assign" ? "分配给" : "转发给"}：`),
-      el("label", { class: "login-field" }, "目标处理人", select),
-      error, el("div", { class: "toolbar" }, confirm, cancel));
-    dlg.addEventListener("close", () => dlg.remove());
-    document.body.append(dlg);
-    dlg.showModal();
+      el("label", { class: "login-field" }, "搜索责任人", search),
+      list, error,
+      el("div", { class: "toolbar" }, confirm, cancel));
   }
 
   function hasFilters() {
