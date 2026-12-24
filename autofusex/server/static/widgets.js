@@ -108,6 +108,15 @@ export function pagination(current, pages, total, onchange, subject = "问题", 
     previous = n;
   }
   nav.append(button(current + 1, "下一页", current >= pages));
+  const jump = el("input", { type: "number", min: "1", max: String(Math.max(1, pages)),
+    value: String(pages ? current : 1), "aria-label": "跳转页码" });
+  const jumpPage = () => {
+    if (!pages) return;
+    const target = Math.min(pages, Math.max(1, parseInt(jump.value, 10) || 1));
+    if (target !== current) onchange(target);
+  };
+  nav.append(el("span", { class: "muted small" }, "跳至"), jump,
+    el("span", { class: "muted small" }, "页"), el("button", { type: "button", onclick: jumpPage }, "跳转"));
   return styleNav(nav);
 }
 export function statusChip(e) {

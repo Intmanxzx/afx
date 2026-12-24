@@ -678,12 +678,19 @@ PAGES.repair = async (root, params) => {
             "最新主线验证情况", el("span", { class: "th-help", "data-tooltip": "每天会有定时任务拉取最新的主线包，对问题进行回归验证。", "aria-label": "最新主线验证情况说明" }, "?")),
         ])),
         el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "11", class: "empty" }, hasFilters() ? "没有匹配的问题" : "暂无问题"))]))),
-      el("div", { class: "toolbar td-pager" },
-        el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
-        el("span", { class: "td-spacer" }),
-        sizeSelect,
-        el("button", { class: "mini-btn", type: "button", disabled: pageData.page <= 1 ? "" : null, onclick: () => { state.page = Math.max(1, state.page - 1); syncUrl(); load(); } }, "上一页"),
-        el("button", { class: "mini-btn", type: "button", disabled: pageData.page >= totalPages ? "" : null, onclick: () => { state.page += 1; syncUrl(); load(); } }, "下一页")),
+      (() => {
+        const jumpInput = el("input", { type: "number", min: "1", max: String(totalPages), value: String(pageData.page), "aria-label": "跳转页码", style: { width: "64px" } });
+        const jumpPage = () => { state.page = Math.min(totalPages, Math.max(1, parseInt(jumpInput.value, 10) || 1)); syncUrl(); load(); };
+        jumpInput.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); jumpPage(); } });
+        return el("div", { class: "toolbar td-pager" },
+          el("span", { class: "muted small" }, `共 ${fmt(pageData.total)} 条，每页 ${state.limit} 条，第 ${pageData.page} / ${totalPages} 页`),
+          el("span", { class: "td-spacer" }),
+          sizeSelect,
+          el("button", { class: "mini-btn", type: "button", disabled: pageData.page <= 1 ? "" : null, onclick: () => { state.page = Math.max(1, state.page - 1); syncUrl(); load(); } }, "上一页"),
+          el("button", { class: "mini-btn", type: "button", disabled: pageData.page >= totalPages ? "" : null, onclick: () => { state.page += 1; syncUrl(); load(); } }, "下一页"),
+          el("span", { class: "muted small" }, "跳至"), jumpInput, el("span", { class: "muted small" }, "页"),
+          el("button", { class: "mini-btn", type: "button", onclick: jumpPage }, "跳转"));
+      })(),
     );
   }
 

@@ -31,9 +31,9 @@ assert.equal(paginationLayout(700).buttonMinWidth, 34);
 assert.equal(paginationLayout(1000).leadingPages, 4);
 const labels = nav => nav.children.filter(n => n.tag === 'button').map(n => n.children[0]);
 const first = pagination(1, 47, 922, () => {}, '任务', false, '', paginationLayout(700));
-assert.deepEqual(labels(first), ['上一页','1','2','3','45','46','47','下一页']);
+assert.deepEqual(labels(first), ['上一页','1','2','3','45','46','47','下一页','跳转']);
 const middle = pagination(24, 47, 922, () => {}, '任务', false, '', paginationLayout(700));
-assert.deepEqual(labels(middle), ['上一页','1','2','3','23','24','25','45','46','47','下一页']);
+assert.deepEqual(labels(middle), ['上一页','1','2','3','23','24','25','45','46','47','下一页','跳转']);
 console.log('ok');
 '''
     result = subprocess.run([node, "-e", script], capture_output=True, text=True)

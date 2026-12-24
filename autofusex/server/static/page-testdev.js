@@ -291,6 +291,9 @@ PAGES.testdev = async (root, params) => {
       const sizeSelect = el("select", { "aria-label": "每页条数" }, ...[20, 50, 100, 200].map(n => el("option", { value: String(n) }, `每页 ${n} 条`)));
       sizeSelect.value = String(state.limit);
       sizeSelect.addEventListener("change", () => { state.limit = Number(sizeSelect.value); state.page = 1; loadCases(); });
+      const jumpInput = el("input", { type: "number", min: "1", max: String(totalPages), value: String(pageData.page), "aria-label": "跳转页码", style: { width: "64px" } });
+      const jumpPage = () => { state.page = Math.min(totalPages, Math.max(1, parseInt(jumpInput.value, 10) || 1)); loadCases(); };
+      jumpInput.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); jumpPage(); } });
       tableBox.replaceChildren(
         el("div", { class: "table-wrap" }, el("table", { class: "grid td-table" },
           el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例", "框架", "来源 / 代码仓一致性", "操作", "操作记录"].map(t => el("th", {}, t))])),
@@ -300,7 +303,9 @@ PAGES.testdev = async (root, params) => {
           el("span", { class: "td-spacer" }),
           sizeSelect,
           el("button", { class: "mini-btn", type: "button", disabled: pageData.page <= 1 ? "" : null, onclick: () => { state.page = Math.max(1, state.page - 1); loadCases(); } }, "上一页"),
-          el("button", { class: "mini-btn", type: "button", disabled: pageData.page >= totalPages ? "" : null, onclick: () => { state.page += 1; loadCases(); } }, "下一页")),
+          el("button", { class: "mini-btn", type: "button", disabled: pageData.page >= totalPages ? "" : null, onclick: () => { state.page += 1; loadCases(); } }, "下一页"),
+          el("span", { class: "muted small" }, "跳至"), jumpInput, el("span", { class: "muted small" }, "页"),
+          el("button", { class: "mini-btn", type: "button", onclick: jumpPage }, "跳转")),
       );
       updateSelected();
     }
