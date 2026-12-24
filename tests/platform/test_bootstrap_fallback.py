@@ -33,7 +33,7 @@ console.log("fallback ok");
     assert "fallback ok" in result.stdout
 
 
-def test_bootstrap_auto_reloads_once_then_shows_retry():
+def test_bootstrap_auto_reloads_with_backoff_then_shows_retry():
     node = shutil.which("node")
     if not node:
         return
@@ -58,11 +58,20 @@ globalThis.sessionStorage = {
 };
 let reloads = 0;
 globalThis.location = { reload() { reloads += 1; } };
-await import("./autofusex/server/static/bootstrap.js?first");
-if (reloads !== 1) throw new Error("first failure should auto reload, got " + reloads);
-if (main.children.length) throw new Error("first failure should not leave fallback panel while reloading");
-await import("./autofusex/server/static/bootstrap.js?second");
-if (reloads !== 1) throw new Error("second failure in cooldown must not reload");
+const timers = [];
+globalThis.setTimeout = (fn, delay) => { timers.push({fn, delay}); return timers.length; };
+for (const [index, expectedDelay] of [[0, 1000], [1, 2500], [2, 5000]]) {
+  await import("./autofusex/server/static/bootstrap.js?retry" + index);
+  if (reloads !== index) throw new Error("unexpected reload timing " + reloads);
+  const timer = timers.shift();
+  if (!timer || timer.delay !== expectedDelay) throw new Error("wrong retry delay " + JSON.stringify(timer));
+  timer.fn();
+  if (reloads !== index + 1) throw new Error("reload was not triggered " + reloads);
+  if (main.children.length) throw new Error("fallback shown before retries exhausted");
+}
+await import("./autofusex/server/static/bootstrap.js?retry3");
+if (reloads !== 3) throw new Error("must stop after three auto reloads, got " + reloads);
+if (timers.length) throw new Error("no further reload should be scheduled");
 const panel = main.children[0];
 const text = panel.children.map(item => item.textContent).join(" ");
 if (!text.includes("network down") || !text.includes("重新加载")) throw new Error("missing fallback: " + text);

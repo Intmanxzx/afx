@@ -1,20 +1,32 @@
 "use strict";
 // Both hosts serve this shell and the same packaged assets. The host declares capabilities.
-// A failed module/API request gets one automatic refresh; repeated failure stays visible.
-const RELOAD_KEY = "afx.bootstrap.reloadAt";
-function autoReloadOnce() {
+// A failed module/API request gets bounded delayed refreshes before showing a retry panel.
+const RELOAD_KEY = "afx.bootstrap.reloadState";
+const RELOAD_DELAYS = [1000, 2500, 5000];
+function scheduleAutoReload() {
+  let state = { attempts: 0, last: 0 };
   try {
-    const previous = Number(sessionStorage.getItem(RELOAD_KEY) || 0);
-    if (previous && Date.now() - previous < 60000) return false;
-    sessionStorage.setItem(RELOAD_KEY, String(Date.now()));
-  } catch { return false; }
+    const raw = sessionStorage.getItem(RELOAD_KEY);
+    if (raw) {
+      try { state = JSON.parse(raw) || state; } catch {}
+    }
+  } catch { return null; }
+  let attempts = Number(state.attempts) || 0;
+  const last = Number(state.last) || 0;
+  if (last && Date.now() - last > 120000) attempts = 0;
+  if (attempts >= RELOAD_DELAYS.length) return null;
+  const delay = RELOAD_DELAYS[attempts];
+  attempts += 1;
+  try {
+    sessionStorage.setItem(RELOAD_KEY, JSON.stringify({ attempts, last: Date.now() }));
+  } catch { return null; }
   try {
     if (globalThis.location && typeof globalThis.location.reload === "function") {
-      globalThis.location.reload();
-      return true;
+      setTimeout(() => globalThis.location.reload(), delay);
+      return delay;
     }
   } catch {}
-  return false;
+  return null;
 }
 try {
   const response = await fetch("api/capabilities", {cache: "no-store"});
@@ -39,22 +51,22 @@ try {
   }
   try { sessionStorage.removeItem(RELOAD_KEY); } catch {}
 } catch (error) {
-  if (autoReloadOnce()) {
-    // The page is reloading; keep the current message hidden until navigation completes.
+  if (scheduleAutoReload() !== null) {
+    // Reload is scheduled with backoff; keep the current page until navigation.
   } else {
-  const main = document.getElementById("main") || document.body;
-  const panel = document.createElement("div");
-  panel.className = "panel";
-  const title = document.createElement("h2");
-  title.textContent = "页面加载失败";
-  const message = document.createElement("p");
-  message.textContent = String(error?.message || error || "资源加载失败") + "，请重试；如持续失败请检查网络或服务端日志。";
-  const retry = document.createElement("button");
-  retry.type = "button";
-  retry.className = "primary";
-  retry.textContent = "重新加载";
-  retry.addEventListener("click", () => location.reload());
-  panel.append(title, message, retry);
-  main.replaceChildren(panel);
+    const main = document.getElementById("main") || document.body;
+    const panel = document.createElement("div");
+    panel.className = "panel";
+    const title = document.createElement("h2");
+    title.textContent = "页面加载失败";
+    const message = document.createElement("p");
+    message.textContent = String(error?.message || error || "资源加载失败") + "，请重试；如持续失败请检查网络或服务端日志。";
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "primary";
+    retry.textContent = "重新加载";
+    retry.addEventListener("click", () => location.reload());
+    panel.append(title, message, retry);
+    main.replaceChildren(panel);
   }
 }
