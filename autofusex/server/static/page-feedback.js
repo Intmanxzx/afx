@@ -45,7 +45,8 @@ PAGES.feedback = async (root, params) => {
   const tab = params.get("tab") || (isAdmin() ? "all" : "submit");
   const mine = await api("/api/feedback");
   const notice = el("div");
-  root.append(el("h1", {}, "建议与反馈"), el("div", { class: "toolbar" },
+  root.append(el("div", { class: "section-head td-head td-testdev-head" }, el("div", {}, el("h2", {}, "建议与反馈"))),
+    el("div", { class: "toolbar" },
     el("button", { class: tab === "submit" ? "primary" : "", onclick: () => go("feedback", { tab: "submit" }) }, "提交反馈"),
     el("button", { class: tab === "mine" ? "primary" : "", onclick: () => go("feedback", { tab: "mine" }) }, `我的反馈（${mine.items.length}）`),
     isAdmin() ? el("button", { class: tab === "all" ? "primary" : "", onclick: () => go("feedback", { tab: "all" }) }, "全部反馈") : null), notice);

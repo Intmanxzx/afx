@@ -32,3 +32,14 @@ assert.strictEqual(failureBreakdown({}), '—');
 '''
     subprocess.run([node, "-e", harness + helpers + assertions],
                    check=True, capture_output=True, text=True)
+
+
+def test_case_issue_problem_list_ui_labels():
+    repair = Path("autofusex/server/static/page-repair.js").read_text()
+    summary = Path("autofusex/server/static/issue-summary.js").read_text()
+    actions = Path("autofusex/server/static/issue-actions.js").read_text()
+    assert 'case_issue: "用例问题"' in repair
+    assert '{ value: ["case_issue"], label: "用例问题" }' in repair
+    assert 'case_issue:"用例问题"' in repair
+    assert 'issue.dimension === "case_issue"' in summary
+    assert "['C', '用例问题']" in actions

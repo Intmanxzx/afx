@@ -5,6 +5,7 @@ import {TREATMENTS} from "./result-filter.js";
 export function issueClassification(issue) {
   if (issue.dimension === "accuracy") return el("span", { class: "chip warn" }, "精度失败");
   if (issue.dimension === "performance") return el("span", { class: "chip bad" }, "性能问题");
+  if (issue.dimension === "case_issue") return el("span", { class: "chip gray" }, "用例问题");
   if (issue.classifications === undefined) return el("span", {class:"muted small"}, "分类加载中…");
   const classifications = issue.classifications || [];
   return classifications.length ? el("span", {}, classifications.map(statusChip))
@@ -25,7 +26,7 @@ export function treatmentChip(issue) {
   return el("span", { class: "chip priority-" + issue.treatment }, new Map(TREATMENTS).get(issue.treatment));
 }
 export function issueSummary(issue, reason = null) {
-  reason ??= issue.dimension === "function" ? issue.log_summary || "" : issue.dimension === "accuracy" ? accuracyReason(issue) : issue.category || "";
+  reason ??= issue.dimension === "function" ? issue.log_summary || "" : issue.dimension === "accuracy" ? accuracyReason(issue) : issue.dimension === "case_issue" ? issue.log_summary || issue.title || "" : issue.category || "";
   return el("span", {class:"issue-summary"},
     el("span", {class:"issue-number" + (issue.similar_to ? " similar" : "")}, issue.issue_id),
     treatmentChip(issue), issueClassification(issue),

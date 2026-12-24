@@ -63,7 +63,7 @@ wheel 内置两个版本化 Skill：
 - `afx-failure-analysis`：分析一个失败 case，输出 finding；问题维度支持 `function / accuracy / performance / case_issue`。
 - `afx-failure-clustering`：读取本批可聚类 finding 和已有聚类卡片，输出聚类操作。
 
-平台在派发时校验 Skill 名称、版本和 SHA-256，任务中保存实际使用版本。每个 attempt 使用独立目录：
+平台不校验 Agent 版本、Skill 版本、SHA-256 或维度列表；只要客户端已上报 Agent 已安装且就绪、模型可用且探测未过期即可领取任务。任务中仍记录创建时的 Skill 元数据用于追踪。每个 attempt 使用独立目录：
 
 ```text
 ~/.local/share/autofusex/agent-runs/
@@ -94,7 +94,7 @@ CLI 使用 argv 数组和独立进程组启动。环境变量采用白名单，�
 
 完成请求携带 `lease_id + attempt + request_key`。平台验证任务所有权、case/exec 身份、Schema、证据引用和聚类版本；相同请求重试返回原回执，旧租约或旧聚类版本返回冲突。
 
-分析 Agent 的证据明确指向用例自身时可将 finding 的 `dimension` 判定为 `case_issue`；平台回写失败类型为“用例问题”，同步运行统计、环境统计和主线记录。`case_issue` 不进入聚类和自动 Issue 生成；若整批仅有该类型，Agent 分析状态为“暂无可用分析结果”。
+分析 Agent 的证据明确指向用例自身时可将 finding 的 `dimension` 判定为 `case_issue`；平台回写失败类型为“用例问题”，同步运行统计、环境统计和主线记录。`case_issue` 与功能、精度、性能一样进入聚类和自动 Issue 生成，问题编号前缀为 `C`，并在问题处理列表中展示和筛选，便于后续交给测试修改用例。
 
 ## 5. 聚类与 Issue 边界
 

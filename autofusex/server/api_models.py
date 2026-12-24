@@ -19,7 +19,7 @@ class RequestKey(Payload):
 class Claim(RequestKey):
     agent_id: str = Field(min_length=1, max_length=64)
     issue_id: Optional[str] = None
-    dimension: Optional[Literal['function', 'accuracy', 'performance']] = None
+    dimension: Optional[Literal['function', 'accuracy', 'performance', 'case_issue']] = None
     backend: Optional[str] = None
 
 
@@ -553,7 +553,7 @@ class IssueAssignment(RequestKey):
     skip_existing: bool = False
     npu_arch: str | None = Field(default=None, max_length=32)
     target_issue_id: str | None = None
-    issue_type: Literal['F', 'A', 'P', 'MF', 'MA', 'MP', 'HF', 'HA', 'HP'] | None = None
+    issue_type: Literal['F', 'A', 'P', 'C', 'MF', 'MA', 'MP', 'HF', 'HA', 'HP'] | None = None
     title: str | None = Field(default=None, max_length=300)
     report: str | None = Field(default=None, max_length=1000000)
     expected_issue_ids: list[str] | None = None

@@ -82,7 +82,7 @@ export function reportPanel(issueId) {
 export function assignmentEditor(caseId, done, {npu_arch, task_id, issue_id, reassign = false} = {}) {
   const type = el('select', {'aria-label':'问题类型'}, [
     ['HF', '疑难功能问题'], ['HA', '疑难精度问题'], ['HP', '疑难性能问题'],
-    ['F', '功能问题'], ['A', '精度问题'], ['P', '性能问题'],
+    ['F', '功能问题'], ['A', '精度问题'], ['P', '性能问题'], ['C', '用例问题'],
     ['MF', '纯AF-MLIR功能问题'], ['MA', '纯AF-MLIR精度问题'], ['MP', '纯AF-MLIR性能问题'],
   ].map(([value, description]) => el('option', {value}, value + ' - ' + description)));
   const title = el('input', {placeholder:'新 issue 标题', maxlength:300});

@@ -20,7 +20,7 @@ DEFAULT_REF = "master"
 DEFAULT_SUITE = "AutoFuse"
 CASE_SUITE_PREFIX = "smoke-testing/cann-ge/feature/AutoFuse/"
 CASE_PATH = re.compile(
-    r"^smoke-testing/cann-ge/feature/([^/]+)/([^/]+)/([^/]+)/([^/]+)\.py$"
+    r"^smoke-testing/cann-ge/feature/([^/]+)/(.+)\.py$"
 )
 FRAMEWORK_ALIASES = {
     "tf": "TF",
@@ -127,11 +127,17 @@ def _case_rows(repo, commit, suite):
         match = CASE_PATH.fullmatch(path)
         if not match:
             continue
-        case_suite, iter_name, feature_name, case_name = match.groups()
+        case_suite, relative = match.groups()
+        parts = relative.split("/")
+        if len(parts) < 3:
+            continue
+        case_name = parts[-1]
         if case_name == "__init__":
             continue
         if suite and case_suite != suite:
             continue
+        feature_name = parts[-2]
+        iter_name = "/".join(parts[:-2]) or feature_name
         rows.append({
             "path": path,
             "suite": case_suite,
@@ -169,28 +175,14 @@ def sync(store, principal, *, repo=DEFAULT_REPO, ref=DEFAULT_REF, suite=DEFAULT_
         paths = paths[:limit]
     stamp = now_ms()
     with store.write() as conn:
-        existing = {
-            row["path"]: row for row in conn.execute(
-                "SELECT path, classified_by, revision, source_commit FROM testdev_cases"
-            ).fetchall()
-        }
-        old_commits = {row["source_commit"] for row in existing.values()
-                       if row["source_commit"] and row["source_commit"] != commit}
-        if not old_commits:
-            changed_paths = set()
-        else:
-            try:
-                changed_paths = set()
-                for old_commit in old_commits:
-                    changed_paths.update(_git(["diff", "--name-only", old_commit, commit], cwd=repo_path).splitlines())
-            except IssueError:
-                changed_paths = None
-        if old_commits:
-            conn.execute("UPDATE testdev_cases SET source_commit=?, updated_at=? WHERE source_commit<>?",
-                         (commit, stamp, commit))
+        existing_rows = conn.execute(
+            "SELECT case_id, path, classified_by, revision, source_commit, source_type FROM testdev_cases"
+        ).fetchall()
+        existing = {row["path"]: row for row in existing_rows}
+        current_paths = {item["path"] for item in paths}
         for item in paths:
             current = existing.get(item["path"])
-            if current is not None and changed_paths is not None and item["path"] not in changed_paths:
+            if current is not None and current["source_commit"] == commit:
                 continue
             if current and (current["classified_by"] == "manual" or current["revision"] > 1):
                 conn.execute(
@@ -212,6 +204,24 @@ def sync(store, principal, *, repo=DEFAULT_REPO, ref=DEFAULT_REF, suite=DEFAULT_
                     (item["path"], item["suite"], item["iter_name"], item["feature_name"], item["case_name"], commit,
                      framework, json.dumps(evidence, ensure_ascii=False), stamp),
                 )
+        if limit is None or limit <= 0:
+            referenced = {row[0] for row in conn.execute("SELECT DISTINCT case_id FROM testdev_tasks")}
+            referenced.update(row[0] for row in conn.execute("SELECT DISTINCT testdev_case_id FROM mainline_tasks"))
+            referenced.update(row[0] for row in conn.execute("SELECT DISTINCT testdev_case_id FROM mainline_issue_cases"))
+            stale = [row for row in existing_rows
+                     if row["path"] not in current_paths and row["source_type"] == "testdev"
+                     and row["classified_by"] != "manual" and row["revision"] <= 1]
+            archived = [row["case_id"] for row in stale if row["case_id"] in referenced]
+            remove = [row["case_id"] for row in stale if row["case_id"] not in referenced]
+            for offset in range(0, len(archived), 500):
+                batch = archived[offset:offset + 500]
+                marks = ",".join("?" for _ in batch)
+                conn.execute(f"UPDATE testdev_cases SET source_type='archived', updated_at=? WHERE case_id IN ({marks})",
+                             (stamp, *batch))
+            for offset in range(0, len(remove), 500):
+                batch = remove[offset:offset + 500]
+                marks = ",".join("?" for _ in batch)
+                conn.execute(f"DELETE FROM testdev_cases WHERE case_id IN ({marks})", batch)
     start_background(store)
     return {"commit": commit, "suite": suite, "total": total, "synced": len(paths), "limit": limit}
 
@@ -419,7 +429,7 @@ def _directory_filter(directory):
 def list_cases(store, *, framework=None, q="", directory=None, repo_consistent=None, page=1, limit=100):
     if page < 1 or not 1 <= limit <= 500:
         raise IssueError("invalid", "invalid page or limit", 400)
-    clauses, args = ["(source_type='imported' OR path LIKE ?)"], [CASE_SUITE_PREFIX + "%"]
+    clauses, args = ["(source_type='imported' OR (source_type='testdev' AND path LIKE ?))"], [CASE_SUITE_PREFIX + "%"]
     if framework:
         parts = [str(value).strip() for value in str(framework).split(",") if str(value).strip()]
         wants_unknown = any(value.upper() == "UNKNOWN" for value in parts)
@@ -809,15 +819,28 @@ def retest_runs(store, principal, *, run_ids=None, case_ids=None, environments=N
         case_clause = f" AND case_id IN ({','.join('?' for _ in case_ids)})"
         case_args = case_ids
     tasks = conn.execute(
-        f"SELECT DISTINCT case_id, framework FROM testdev_tasks WHERE run_id IN ({marks}){case_clause} ORDER BY case_id",
+        "SELECT DISTINCT t.case_id, t.framework, c.case_name, c.source_type "
+        "FROM testdev_tasks t JOIN testdev_cases c ON c.case_id=t.case_id "
+        f"WHERE t.run_id IN ({marks}){case_clause.replace('case_id', 't.case_id')} ORDER BY t.case_id",
         (*run_ids, *case_args),
     ).fetchall()
     case_ids = []
     frameworks = {}
     for task in tasks:
-        case_ids.append(task["case_id"])
-        if task["framework"] in ("TF", "PyTorch"):
-            frameworks[str(task["case_id"])] = task["framework"]
+        case_id, framework = task["case_id"], task["framework"]
+        if task["source_type"] == "archived":
+            matches = conn.execute(
+                "SELECT case_id, framework FROM testdev_cases "
+                "WHERE source_type='testdev' AND case_name=? ORDER BY case_id",
+                (task["case_name"],),
+            ).fetchall()
+            if len(matches) != 1:
+                raise IssueError("invalid", f"旧用例已失效且无法匹配当前用例：{task['case_name']}", 409)
+            case_id, framework = matches[0]["case_id"], matches[0]["framework"]
+        if case_id not in case_ids:
+            case_ids.append(case_id)
+        if framework in ("TF", "PyTorch"):
+            frameworks[str(case_id)] = framework
     if not case_ids:
         raise IssueError("invalid", "所选批跑记录没有可复测的用例", 400)
     return create_run(store, principal, case_ids=case_ids, frameworks=frameworks,
@@ -1051,7 +1074,11 @@ def list_task_records(store, principal, *, scope="mine", page=1, limit=100):
     ).fetchone()[0]
     offset = (page - 1) * limit
     rows = conn.execute(
-        "SELECT t.*, r.label AS run_label, r.created_at AS run_created_at, r.created_by, r.status AS run_status "
+        "SELECT t.*, r.label AS run_label, r.created_at AS run_created_at, r.created_by, r.status AS run_status, "
+        "(SELECT c.issue_id FROM agent_clusters c JOIN agent_cluster_cases cc ON cc.cluster_id=c.cluster_id "
+        "JOIN agent_analysis_tasks a ON a.task_id=cc.analysis_task_id "
+        "WHERE a.run_id=t.run_id AND a.case_id=t.case_id AND c.issue_id IS NOT NULL "
+        "ORDER BY c.updated_at DESC, c.cluster_id DESC LIMIT 1) AS issue_id "
         "FROM testdev_tasks t JOIN testdev_runs r ON r.run_id=t.run_id" + where +
         " ORDER BY t.task_id DESC LIMIT ? OFFSET ?", (*args, limit, offset)
     ).fetchall()

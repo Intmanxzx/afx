@@ -20,10 +20,6 @@ function failureTypeChip(type) {
   return el("span", { class: "chip " + (FAILURE_TYPE_CHIP[type] || "gray") }, FAILURE_TYPE_LABEL[type] || type);
 }
 
-function failureReasonCell(reason) {
-  return reason ? el("div", { class: "failure-reason", title: reason }, reason) : "—";
-}
-
 async function copyText(text) {
   try {
     if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
@@ -40,23 +36,93 @@ async function copyText(text) {
   return ok;
 }
 
-function agentRootCauseCell(task, finding) {
-  if (task.result === "pass" || !finding) return "—";
-  const causeCode = String(finding.cause_code || "").trim();
-  const summary = String(finding.summary || "").trim();
-  const rootCause = summary || causeCode;
-  if (!rootCause) return "—";
-  const copy = el("button", { class: "mini-btn", type: "button", title: "复制根因", "aria-label": "复制 Agent 分析根因",
-    onclick: async () => {
+let agentRootCausePopover = null;
+let agentRootCauseHideTimer = null;
+let agentRootCauseTrigger = null;
+
+function hideAgentRootCausePopover() {
+  clearTimeout(agentRootCauseHideTimer);
+  agentRootCauseHideTimer = null;
+  if (agentRootCauseTrigger) agentRootCauseTrigger.removeAttribute("aria-describedby");
+  agentRootCauseTrigger = null;
+  if (agentRootCausePopover) agentRootCausePopover.hidden = true;
+}
+
+function scheduleHideAgentRootCausePopover() {
+  clearTimeout(agentRootCauseHideTimer);
+  agentRootCauseHideTimer = setTimeout(hideAgentRootCausePopover, 120);
+}
+
+function showAgentRootCausePopover(trigger, causeCode, rootCause) {
+  clearTimeout(agentRootCauseHideTimer);
+  agentRootCauseHideTimer = null;
+  if (!agentRootCausePopover) {
+    agentRootCausePopover = el("div", { class: "agent-root-cause-popover", id: "agent-root-cause-tooltip", role: "tooltip" });
+    agentRootCausePopover.addEventListener("pointerenter", () => {
+      clearTimeout(agentRootCauseHideTimer);
+      agentRootCauseHideTimer = null;
+    });
+    agentRootCausePopover.addEventListener("pointerleave", scheduleHideAgentRootCausePopover);
+    window.addEventListener("scroll", event => {
+      if (!agentRootCausePopover || agentRootCausePopover.hidden) return;
+      if (event.target && agentRootCausePopover.contains?.(event.target)) return;
+      hideAgentRootCausePopover();
+    }, true);
+    document.body.append(agentRootCausePopover);
+  }
+  const copy = el("button", { class: "mini-btn agent-root-cause-copy", type: "button",
+    "aria-label": "复制 Agent 分析根因",
+    onclick: async event => {
+      event?.stopPropagation?.();
       const ok = await copyText(rootCause);
       copy.textContent = ok ? "已复制" : "复制失败";
       setTimeout(() => { copy.textContent = "复制"; }, 1200);
     } }, "复制");
-  return el("div", { class: "agent-root-cause" },
-    el("div", { class: "agent-root-cause-head" },
-      causeCode ? el("span", { class: "small muted mono" }, causeCode) : el("span"),
-      copy),
-    summary && summary !== causeCode ? el("div", { class: "failure-reason", title: summary }, summary) : null);
+  agentRootCausePopover.replaceChildren(
+    causeCode ? el("div", { class: "small muted mono" }, causeCode) : null,
+    el("div", { class: "agent-root-cause-popover-text" }, rootCause),
+    el("div", { class: "agent-root-cause-popover-actions" }, copy));
+  agentRootCausePopover.hidden = false;
+  agentRootCauseTrigger = trigger;
+  trigger.setAttribute("aria-describedby", "agent-root-cause-tooltip");
+  const bounds = trigger.getBoundingClientRect();
+  const tip = agentRootCausePopover.getBoundingClientRect();
+  const left = Math.max(8, Math.min(bounds.left, innerWidth - tip.width - 8));
+  let top = bounds.bottom + 8;
+  if (top + tip.height > innerHeight - 8) top = Math.max(8, bounds.top - tip.height - 8);
+  agentRootCausePopover.style.left = left + "px";
+  agentRootCausePopover.style.top = top + "px";
+}
+
+function agentRootCauseCell(task, finding, analysis) {
+  if (task.result === "pass") return "—";
+  if (!finding) {
+    if (analysis?.status === "pending") {
+      return el("span", { class: "chip gray" }, "排队中");
+    }
+    if (analysis?.status === "claimed") {
+      return el("span", { class: "chip info" }, "分析中");
+    }
+    if (analysis?.status === "insufficient_evidence") {
+      return el("span", { class: "chip warn", title: analysis.error || "" }, "证据不足");
+    }
+    if (analysis && ["failed", "timeout"].includes(analysis.status)) {
+      return el("span", { class: "chip gray", title: analysis.error || "" }, "分析失败");
+    }
+    return "—";
+  }
+  const causeCode = String(finding.cause_code || "").trim();
+  const summary = String(finding.summary || "").trim();
+  const rootCause = summary || causeCode;
+  if (!rootCause) return "—";
+  const trigger = el("div", { class: "agent-root-cause", tabindex: "0", "aria-label": `Agent 分析根因：${rootCause}` },
+    causeCode ? el("div", { class: "small muted mono" }, causeCode) : null,
+    el("div", { class: "failure-reason agent-root-cause-preview" }, rootCause));
+  trigger.addEventListener("pointerenter", () => showAgentRootCausePopover(trigger, causeCode, rootCause));
+  trigger.addEventListener("pointerleave", scheduleHideAgentRootCausePopover);
+  trigger.addEventListener("focus", () => showAgentRootCausePopover(trigger, causeCode, rootCause));
+  trigger.addEventListener("blur", scheduleHideAgentRootCausePopover);
+  return trigger;
 }
 
 function failureBreakdown(run) {
@@ -102,6 +168,17 @@ function agentAnalysisChip(summary) {
 
 function issueLink(issueId) {
   return el("a", { href: "#repair?issue=" + encodeURIComponent(issueId), class: "mono", "aria-label": `查看问题 ${issueId}` }, issueId);
+}
+
+function issuesByCaseMap(agent) {
+  const result = new Map();
+  for (const cluster of agent?.clusters || []) {
+    if (!cluster.issue_id) continue;
+    for (const member of cluster.members || []) {
+      if (member.case_key) result.set(member.case_key, cluster.issue_id);
+    }
+  }
+  return result;
 }
 
 function openAgentAnalysis(runId) {
@@ -579,6 +656,8 @@ PAGES.runs = async (root, params) => {
         api(`/api/agent-analysis/runs/${runId}`).catch(() => null),
       ]);
       const findingsByCase = new Map((agent?.findings || []).map(finding => [finding.case_key, finding]));
+      const analysesByCase = new Map((agent?.analyses || []).map(item => [item.case_key, item]));
+      const issueByCase = issuesByCaseMap(agent);
       if (detailSelectionRun !== runId) { detailSelectionRun = runId; detailSelection = new Set(); }
       const selectedCases = detailSelection;
       const tasks = detail.tasks;
@@ -623,8 +702,8 @@ PAGES.runs = async (root, params) => {
           el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
           el("td", {}, task.result || "—"),
           el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
-          el("td", {}, task.result === "pass" ? "—" : failureReasonCell(task.failure_reason)),
-          el("td", {}, agentRootCauseCell(task, findingsByCase.get(`M:testdev:${task.case_id}`))),
+          el("td", {}, agentRootCauseCell(task, findingsByCase.get(`M:testdev:${task.case_id}`), analysesByCase.get(`M:testdev:${task.case_id}`))),
+          el("td", {}, issueByCase.has(`M:testdev:${task.case_id}`) ? issueLink(issueByCase.get(`M:testdev:${task.case_id}`)) : "—"),
           el("td", {}, task.claimed_by ? envLabel(task.claimed_by, clients) : "—"),
           el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"));
       });
@@ -649,7 +728,7 @@ PAGES.runs = async (root, params) => {
         el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
           el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "批跑状态", "结果", "失败类型", "失败原因", "Agent 分析根因", "执行机器", "操作"].map(t => el("th", {}, t))])),
+          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "批跑状态", "结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器", "操作"].map(t => el("th", {}, t))])),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "10", class: "empty" }, "暂无任务"))]))),
         el("div", { class: "toolbar td-pager" },
           el("span", { class: "muted small" }, `共 ${fmt(totalTasks)} 个任务，第 ${detail.page} / ${totalPages} 页`),
@@ -703,10 +782,12 @@ PAGES.runs = async (root, params) => {
     const load = async (nextPage = page) => {
       content.replaceChildren(el("div", { class: "muted" }, "加载中…"));
       try {
-        const [detail, clients] = await Promise.all([
+        const [detail, clients, agent] = await Promise.all([
           api(`/api/testdev/runs/${runId}?page=${nextPage}&limit=100`),
           api("/api/clients").catch(() => []),
+          api(`/api/agent-analysis/runs/${runId}`).catch(() => null),
         ]);
+        const issueByCase = issuesByCaseMap(agent);
         page = detail.page || nextPage;
         const totalPages = Math.max(1, Math.ceil(detail.task_total / 100));
         const retestAll = el("button", { class: "primary", type: "button", onclick: () => openCaseRetest(sourceRunId || runId, [], detail.run.npu_arches || [], result => {
@@ -748,7 +829,7 @@ PAGES.runs = async (root, params) => {
             el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
             el("td", {}, task.result || "—"),
             el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
-            el("td", {}, task.result === "pass" ? "—" : failureReasonCell(task.failure_reason)),
+            el("td", {}, issueByCase.has(`M:testdev:${task.case_id}`) ? issueLink(issueByCase.get(`M:testdev:${task.case_id}`)) : "—"),
             el("td", {}, task.claimed_by ? envLabel(task.claimed_by, clients) : "—"),
             el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"));
         });
@@ -760,7 +841,7 @@ PAGES.runs = async (root, params) => {
           el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
             el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
           el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-            el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "批跑状态", "结果", "失败类型", "失败原因", "执行机器", "操作"].map(t => el("th", {}, t))])),
+            el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "批跑状态", "结果", "失败类型", "关联问题", "执行机器", "操作"].map(t => el("th", {}, t))])),
             el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无任务"))]))),
           el("div", { class: "toolbar td-pager" },
             el("span", { class: "muted small" }, `共 ${fmt(detail.task_total)} 个任务，第 ${page} / ${totalPages} 页`),
@@ -841,13 +922,13 @@ PAGES.runs = async (root, params) => {
         el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
         el("td", {}, task.result || "—"),
         el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
-        el("td", {}, task.result === "pass" ? "—" : failureReasonCell(task.failure_reason)),
+        el("td", {}, task.issue_id ? issueLink(task.issue_id) : "—"),
         el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${task.run_id}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"),
         el("td", { class: "small" }, time(task.run_created_at)),
       ));
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, ["用例 / 快照", "批跑执行名称 / 编号", "框架", "批跑状态", "结果", "失败类型", "失败原因", "操作", "批跑时间"].map(t => el("th", {}, t)))),
+          el("thead", {}, el("tr", {}, ["用例 / 快照", "批跑执行名称 / 编号", "框架", "批跑状态", "结果", "失败类型", "关联问题", "操作", "批跑时间"].map(t => el("th", {}, t)))),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无用例执行记录"))]))),
         el("div", { class: "toolbar td-pager" },
           el("span", { class: "muted small" }, `共 ${fmt(data.total)} 条，第 ${data.page} / ${totalPages} 页`),

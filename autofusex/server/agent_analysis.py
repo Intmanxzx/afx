@@ -63,13 +63,14 @@ def clean_capability(raw: Any) -> dict[str, Any]:
     for skill in skills:
         if not isinstance(skill, dict):
             raise IssueError("invalid", "Skill entries must be objects", 400)
-        name, version, digest = skill.get("name"), skill.get("version"), skill.get("sha256")
+        name, version, digest = skill.get("name"), skill.get("version") or "", skill.get("sha256") or ""
         dimensions = skill.get("dimensions") or []
         if (not isinstance(name, str) or not _NAME.fullmatch(name)
-                or not isinstance(version, str) or not 1 <= len(version) <= 64
-                or not isinstance(digest, str) or not _SHA256.fullmatch(digest)
-                or not isinstance(dimensions, list) or any(value not in _DIMENSIONS for value in dimensions)):
-            raise IssueError("invalid", "invalid Skill name, version, hash or dimensions", 400)
+                or not isinstance(version, str) or len(version) > 128
+                or not isinstance(digest, str) or len(digest) > 128
+                or not isinstance(dimensions, list)
+                or any(not isinstance(value, str) or len(value) > 64 for value in dimensions)):
+            raise IssueError("invalid", "invalid Skill metadata", 400)
         clean_skills.append({"name": name, "version": version, "sha256": digest,
                              "dimensions": sorted(set(dimensions))})
     checked_at = model.get("checked_at")
@@ -123,15 +124,10 @@ def _probe_fresh(model: dict[str, Any]) -> bool:
             and now_ms() - checked_at <= interval * 2000 + 60_000)
 
 
-def _supports(capability: dict[str, Any], skill_name: str, dimension: str | None = None) -> bool:
+def _supports(capability: dict[str, Any], skill_name: str | None = None,
+              dimension: str | None = None) -> bool:
     agent, model = capability["agent"], capability["model"]
-    if not agent["installed"] or not agent["ready"] or not model["available"] or not _probe_fresh(model):
-        return False
-    expected = skill_descriptor(skill_name)
-    return any(skill["name"] == skill_name and skill["version"] == expected["version"]
-               and skill["sha256"] == expected["sha256"]
-               and (dimension is None or not skill["dimensions"] or dimension in skill["dimensions"])
-               for skill in capability["skills"])
+    return bool(agent["installed"] and agent["ready"] and model["available"] and _probe_fresh(model))
 
 
 def _claim_capability(conn, principal, machine_id: str, raw: Any, skill_name: str,
@@ -146,9 +142,9 @@ def _claim_capability(conn, principal, machine_id: str, raw: Any, skill_name: st
         return {"ok": False, "reason": "agent_or_model_unavailable"}
     if not _probe_fresh(model):
         return {"ok": False, "reason": "agent_probe_stale"}
-    if _supports(capability, skill_name, dimension):
+    if _supports(capability):
         return {"ok": True, "capability": capability}
-    return {"ok": False, "reason": "required_skill_unavailable"}
+    return {"ok": False, "reason": "agent_or_model_unavailable"}
 
 
 def _event(conn, kind: str, task_id: int, phase: str, message: str = "") -> None:
@@ -197,8 +193,7 @@ def maybe_create_cluster(conn, run_id: int) -> int | None:
         return None
     findings = read_db.scalar(conn, "agent_analysis.findings_ready",
         "SELECT COUNT(*) FROM agent_analysis_tasks a JOIN agent_findings f ON f.task_id=a.task_id "
-        "WHERE a.run_id=? AND a.status='succeeded' AND f.finding_id IS NOT NULL "
-        "AND COALESCE(json_extract(f.finding_json,'$.dimension'),a.dimension)<>'case_issue'",
+        "WHERE a.run_id=? AND a.status='succeeded' AND f.finding_id IS NOT NULL",
         (run_id,)) or 0
     if not findings:
         return None
@@ -428,8 +423,8 @@ def progress_cluster(store, principal, task_id: int, body: dict) -> dict[str, An
     return _progress(store, principal, "agent_cluster_tasks", "cluster", task_id, body)
 
 
-def _finding_payloads(conn, run_id: int, *, exclude_case_issue: bool = False) -> list[dict[str, Any]]:
-    rows = read_db.fetch_all(conn, f"agent_analysis.cluster_findings.{int(exclude_case_issue)}",
+def _finding_payloads(conn, run_id: int) -> list[dict[str, Any]]:
+    rows = read_db.fetch_all(conn, "agent_analysis.cluster_findings",
         "SELECT f.*,a.task_id AS analysis_task_id FROM agent_findings f JOIN agent_analysis_tasks a ON a.task_id=f.task_id "
         "WHERE f.run_id=? ORDER BY f.task_id", (run_id,))
     result = []
@@ -438,8 +433,6 @@ def _finding_payloads(conn, run_id: int, *, exclude_case_issue: bool = False) ->
         finding.update(analysis_task_id=row["analysis_task_id"], finding_id=row["finding_id"],
                        provider=row["provider"], model=row["model"],
                        skill={"name": row["skill_name"], "version": row["skill_version"], "sha256": row["skill_sha256"]})
-        if exclude_case_issue and finding.get("dimension") == "case_issue":
-            continue
         result.append(finding)
     return result
 
@@ -483,7 +476,7 @@ def claim_cluster(store, principal, body: dict) -> dict[str, Any]:
         task = {"task_id": row["task_id"], "run_id": row["run_id"], "analysis_revision": row["analysis_revision"],
                 "lease_id": lease_id, "attempt": attempt, "lease_expires_at": now + LEASE_MS,
                 "skill": {"name": row["skill_name"], "version": row["skill_version"], "sha256": row["skill_sha256"]},
-                "findings": _finding_payloads(conn, claimed["run_id"], exclude_case_issue=True),
+                "findings": _finding_payloads(conn, claimed["run_id"]),
                 "existing_clusters": cards,
                 "base_cluster_revision": claimed["base_cluster_revision"]}
         return {"tasks": [task], "reason": None}
@@ -532,10 +525,6 @@ def run_summary(conn, run_id: int) -> dict[str, Any]:
     counts = {row["status"]: row["count"] for row in read_db.fetch_all(conn, "agent_analysis.summary_analysis",
         "SELECT status,COUNT(*) AS count FROM agent_analysis_tasks WHERE run_id=? GROUP BY status", (run_id,))}
     findings = counts.get("succeeded", 0)
-    clusterable = read_db.scalar(conn, "agent_analysis.summary_clusterable",
-        "SELECT COUNT(*) FROM agent_analysis_tasks a JOIN agent_findings f ON f.task_id=a.task_id "
-        "WHERE a.run_id=? AND a.status='succeeded' AND f.finding_id IS NOT NULL "
-        "AND COALESCE(json_extract(f.finding_json,'$.dimension'),a.dimension)<>'case_issue'", (run_id,)) or 0
     cluster = read_db.fetch_one(conn, "agent_analysis.summary_cluster",
         "SELECT status,task_id FROM agent_cluster_tasks WHERE run_id=? ORDER BY analysis_revision DESC,task_id DESC LIMIT 1",
         (run_id,))
@@ -548,7 +537,7 @@ def run_summary(conn, run_id: int) -> dict[str, Any]:
         state = "waiting_execution"
     elif counts.get("pending", 0) + counts.get("claimed", 0):
         state = "analyzing"
-    elif not clusterable:
+    elif not findings:
         state = "no_clusterable_findings"
     elif cluster is None:
         state = "waiting_cluster"
@@ -572,6 +561,15 @@ def run_summary(conn, run_id: int) -> dict[str, Any]:
             "cluster_count": cluster_count, "issue_ids": issue_ids}
 
 
+def _analysis_payloads(conn, run_id: int) -> list[dict[str, Any]]:
+    rows = read_db.fetch_all(conn, "agent_analysis.analysis_status",
+        "SELECT task_id,case_id,status,dimension,error,claimed_by,attempt FROM agent_analysis_tasks "
+        "WHERE run_id=? ORDER BY task_id", (run_id,))
+    return [{"task_id": row["task_id"], "case_key": f"M:testdev:{row['case_id']}",
+             "status": row["status"], "dimension": row["dimension"], "error": row["error"],
+             "claimed_by": row["claimed_by"], "attempt": row["attempt"]} for row in rows]
+
+
 def run_detail(store, principal, run_id: int) -> dict[str, Any]:
     conn = store.reader()
     run = read_db.fetch_one(conn, "agent_analysis.detail_run", "SELECT created_by FROM testdev_runs WHERE run_id=?", (run_id,))
@@ -579,4 +577,5 @@ def run_detail(store, principal, run_id: int) -> dict[str, Any]:
         raise IssueError("not_found", "test-dev run not found", 404)
     from autofusex.server import agent_clustering
     return {"summary": run_summary(conn, run_id), "findings": _finding_payloads(conn, run_id),
+            "analyses": _analysis_payloads(conn, run_id),
             "clusters": agent_clustering.list_for_run(conn, run_id)}

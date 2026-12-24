@@ -53,8 +53,6 @@ def _available_cases(conn, run_id: int) -> dict[int, dict[str, Any]]:
             continue
         finding = json.loads(row["finding_json"])
         dimension = finding.get("dimension") or row["dimension"]
-        if dimension == "case_issue":
-            continue
         result[row["task_id"]] = {"analysis_task_id": row["task_id"], "case_key": finding["case_key"],
                                   "exec_uuid": finding["exec_uuid"], "dimension": dimension,
                                   "run_id": row["run_id"], "current": True,
@@ -67,7 +65,8 @@ def _historical_cases(conn, cluster_ids: list[str]) -> dict[int, dict[str, Any]]
         return {}
     marks = ",".join("?" for _ in cluster_ids)
     rows = read_db.fetch_all(conn, "agent_clustering.historical_cases",
-        f"SELECT cc.analysis_task_id,cc.case_key,a.dimension,a.run_id FROM agent_cluster_cases cc "
+        f"SELECT cc.analysis_task_id,cc.case_key,c.dimension,a.run_id FROM agent_cluster_cases cc "
+        f"JOIN agent_clusters c ON c.cluster_id=cc.cluster_id "
         f"JOIN agent_analysis_tasks a ON a.task_id=cc.analysis_task_id WHERE cc.cluster_id IN ({marks})", cluster_ids)
     return {row["analysis_task_id"]: {"analysis_task_id": row["analysis_task_id"], "case_key": row["case_key"],
             "dimension": row["dimension"], "run_id": row["run_id"], "current": False,
