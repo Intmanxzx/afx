@@ -53,3 +53,9 @@ def test_issue_owner_assignment_and_transfer_ui():
                  "openDrawer(", "request_key", "issueRootCauseCell", "复制问题根因", "/api/issues/claim-many",
                  '["当前处理人", "操作"]'):
         assert text in repair
+
+
+def test_issue_page_uses_total_count_endpoint():
+    repair = Path("autofusex/server/static/page-repair.js").read_text()
+    assert 'view: "count"' in repair
+    assert "countData.total" in repair
