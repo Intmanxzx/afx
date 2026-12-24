@@ -63,7 +63,7 @@ wheel 内置两个版本化 Skill：
 - `afx-failure-analysis`：分析一个失败 case，输出 finding；问题维度支持 `function / accuracy / performance / case_issue`。
 - `afx-failure-clustering`：读取本批可聚类 finding 和已有聚类卡片，输出聚类操作。
 
-平台在派发时校验 Skill 名称、版本和 SHA-256，任务中保存实际使用版本。每个 attempt 使用独立目录：
+平台不校验 Agent 版本、Skill 版本、SHA-256 或维度列表；只要客户端已上报 Agent 已安装且就绪、模型可用且探测未过期即可领取任务。任务中仍记录创建时的 Skill 元数据用于追踪。每个 attempt 使用独立目录：
 
 ```text
 ~/.local/share/autofusex/agent-runs/

@@ -153,9 +153,14 @@ def test_analysis_failure_retries_with_new_attempt(tmp_path):
         assert store.reader().execute("SELECT status FROM agent_cluster_tasks").fetchone()[0] == "pending"
 
 
-def test_agent_claim_requires_model_and_skill(tmp_path):
+def test_agent_claim_requires_usable_model_not_skill_version(tmp_path):
     store, headers = _world(tmp_path, cases=1)
     with TestClient(create_app(store)) as client:
+        case_id = store.reader().execute("SELECT case_id FROM testdev_cases").fetchone()[0]
+        client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers)
+        execution = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"][0]
+        client.post(f"/api/testdev/tasks/{execution['task_id']}/complete",
+                    json={"result": "fail", "log": "RuntimeError: old client skill"}, headers=headers)
         capability = _capability()
         capability["model"]["available"] = False
         claimed = client.post("/api/client/agent-analysis/tasks/claim",
@@ -163,15 +168,19 @@ def test_agent_claim_requires_model_and_skill(tmp_path):
         assert claimed.status_code == 200
         assert claimed.json()["data"] == {"tasks": [], "reason": "agent_or_model_unavailable"}
         capability = _capability()
-        capability["skills"] = [skill for skill in capability["skills"] if skill["name"] != ANALYSIS_SKILL]
-        claimed = client.post("/api/client/agent-analysis/tasks/claim",
-                              json={"machine_id": "npu-1", "capability": capability}, headers=headers)
-        assert claimed.json()["data"]["reason"] == "required_skill_unavailable"
-        capability = _capability()
         capability["model"].update(probe_interval_seconds=300, checked_at=1)
         claimed = client.post("/api/client/agent-analysis/tasks/claim",
                               json={"machine_id": "npu-1", "capability": capability}, headers=headers)
         assert claimed.json()["data"]["reason"] == "agent_probe_stale"
+        capability = _capability()
+        capability["agent"]["version"] = "0.0.1"
+        capability["skills"] = [{"name": ANALYSIS_SKILL, "version": "0.0.1", "sha256": "0" * 64,
+                                 "dimensions": []}]
+        claimed = client.post("/api/client/agent-analysis/tasks/claim",
+                              json={"machine_id": "npu-1", "capability": capability}, headers=headers)
+        assert claimed.status_code == 200, claimed.text
+        tasks = claimed.json()["data"]["tasks"]
+        assert len(tasks) == 1 and tasks[0]["skill"]["name"] == ANALYSIS_SKILL
 
 
 def test_agent_reclassifies_failure_as_case_issue(tmp_path):

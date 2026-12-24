@@ -63,13 +63,14 @@ def clean_capability(raw: Any) -> dict[str, Any]:
     for skill in skills:
         if not isinstance(skill, dict):
             raise IssueError("invalid", "Skill entries must be objects", 400)
-        name, version, digest = skill.get("name"), skill.get("version"), skill.get("sha256")
+        name, version, digest = skill.get("name"), skill.get("version") or "", skill.get("sha256") or ""
         dimensions = skill.get("dimensions") or []
         if (not isinstance(name, str) or not _NAME.fullmatch(name)
-                or not isinstance(version, str) or not 1 <= len(version) <= 64
-                or not isinstance(digest, str) or not _SHA256.fullmatch(digest)
-                or not isinstance(dimensions, list) or any(value not in _DIMENSIONS for value in dimensions)):
-            raise IssueError("invalid", "invalid Skill name, version, hash or dimensions", 400)
+                or not isinstance(version, str) or len(version) > 128
+                or not isinstance(digest, str) or len(digest) > 128
+                or not isinstance(dimensions, list)
+                or any(not isinstance(value, str) or len(value) > 64 for value in dimensions)):
+            raise IssueError("invalid", "invalid Skill metadata", 400)
         clean_skills.append({"name": name, "version": version, "sha256": digest,
                              "dimensions": sorted(set(dimensions))})
     checked_at = model.get("checked_at")
@@ -123,15 +124,10 @@ def _probe_fresh(model: dict[str, Any]) -> bool:
             and now_ms() - checked_at <= interval * 2000 + 60_000)
 
 
-def _supports(capability: dict[str, Any], skill_name: str, dimension: str | None = None) -> bool:
+def _supports(capability: dict[str, Any], skill_name: str | None = None,
+              dimension: str | None = None) -> bool:
     agent, model = capability["agent"], capability["model"]
-    if not agent["installed"] or not agent["ready"] or not model["available"] or not _probe_fresh(model):
-        return False
-    expected = skill_descriptor(skill_name)
-    return any(skill["name"] == skill_name and skill["version"] == expected["version"]
-               and skill["sha256"] == expected["sha256"]
-               and (dimension is None or not skill["dimensions"] or dimension in skill["dimensions"])
-               for skill in capability["skills"])
+    return bool(agent["installed"] and agent["ready"] and model["available"] and _probe_fresh(model))
 
 
 def _claim_capability(conn, principal, machine_id: str, raw: Any, skill_name: str,
@@ -146,9 +142,9 @@ def _claim_capability(conn, principal, machine_id: str, raw: Any, skill_name: st
         return {"ok": False, "reason": "agent_or_model_unavailable"}
     if not _probe_fresh(model):
         return {"ok": False, "reason": "agent_probe_stale"}
-    if _supports(capability, skill_name, dimension):
+    if _supports(capability):
         return {"ok": True, "capability": capability}
-    return {"ok": False, "reason": "required_skill_unavailable"}
+    return {"ok": False, "reason": "agent_or_model_unavailable"}
 
 
 def _event(conn, kind: str, task_id: int, phase: str, message: str = "") -> None:
