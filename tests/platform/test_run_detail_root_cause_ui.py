@@ -13,8 +13,9 @@ def test_run_detail_agent_root_cause_copy():
     assert "失败原因" not in source
     for text in ("Agent 分析根因", "关联问题", "issuesByCaseMap", "analysesByCase", "排队中", "分析中",
                  "/api/agent-analysis/runs/${runId}",
-                 "M:testdev:${task.case_id}", 'colspan: "10"', 'colspan: "9"'):
+                 "M:testdev:${task.case_id}", '"框架", "执行结果"', 'colspan: "9"', 'colspan: "8"'):
         assert text in source
+    assert "批跑状态" not in source
     helpers = source[source.index("async function copyText("):source.index("function failureBreakdown(")]
     harness = r'''
 const assert = require('assert');
