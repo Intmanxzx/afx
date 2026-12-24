@@ -429,3 +429,30 @@ def test_sync_removes_unreferenced_stale_paths_without_repointing_commit(tmp_pat
         assert retried_data["task_count"] == 1
         assert retried_data["tasks"][0]["case_path"] == deep_path
         assert retried_data["tasks"][0]["source_commit"] == second_commit
+
+
+def test_testdev_runs_and_task_records_paginate_with_total(tmp_path):
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
+    with TestClient(create_app(store)) as client:
+        with store.write() as db:
+            for index in range(5):
+                db.execute("INSERT INTO testdev_runs(status,created_by,created_at,label,run_kind) VALUES('done','alice',?,?,'batch')",
+                           (1000 + index, f"run-{index}"))
+        first = client.get("/api/testdev/runs?page=1&limit=2", headers=headers).json()["data"]
+        second = client.get("/api/testdev/runs?page=2&limit=2", headers=headers).json()["data"]
+        assert first["total"] == 5 and first["page"] == 1 and first["limit"] == 2 and len(first["runs"]) == 2
+        assert second["total"] == 5 and second["page"] == 2 and len(second["runs"]) == 2
+        assert {row["run_id"] for row in first["runs"]}.isdisjoint({row["run_id"] for row in second["runs"]})
+        with store.write() as db:
+            db.execute("INSERT INTO testdev_cases(path,suite,iter_name,feature_name,case_name,source_commit,content_sha256,framework,evidence,classified_by,updated_at) "
+                       "VALUES('smoke-testing/cann-ge/feature/AutoFuse/i/f/tc_demo.py','AutoFuse','i','f','tc_demo','c','h','TF','{}','auto',1)")
+            case_id = db.execute("SELECT case_id FROM testdev_cases").fetchone()[0]
+            for index in range(3):
+                db.execute("INSERT INTO testdev_tasks(run_id,case_id,case_path,source_commit,framework,status,result,created_at) "
+                           "VALUES(1,?,'smoke-testing/cann-ge/feature/AutoFuse/i/f/tc_demo.py','c','TF','done','pass',?)",
+                           (case_id, 2000 + index))
+        records = client.get("/api/testdev/task-records?page=1&limit=2", headers=headers).json()["data"]
+        assert records["total"] == 3 and records["page"] == 1 and records["limit"] == 2 and len(records["cases"]) == 2

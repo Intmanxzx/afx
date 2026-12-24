@@ -154,6 +154,31 @@ function downloadText(name, text) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function caseFileLabel(path) {
+  return String(path || "").split("/").pop().replace(/\.py$/i, "");
+}
+
+function pagerBar({ page, limit, total, onPage, onLimit }) {
+  const totalPages = Math.max(1, Math.ceil((total || 0) / limit));
+  const current = Math.min(Math.max(1, page || 1), totalPages);
+  const sizeSelect = el("select", { "aria-label": "每页条数" },
+    ...[20, 50, 100].map(n => el("option", { value: String(n), selected: n === limit ? "" : null }, `每页 ${n} 条`)));
+  sizeSelect.value = String(limit);
+  sizeSelect.addEventListener("change", () => onLimit(Number(sizeSelect.value)));
+  const jump = el("input", { type: "number", min: "1", max: String(totalPages), value: String(current),
+    "aria-label": "跳转页码", style: { width: "64px" } });
+  const jumpPage = () => onPage(Math.min(totalPages, Math.max(1, parseInt(jump.value, 10) || 1)));
+  jump.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); jumpPage(); } });
+  return el("div", { class: "toolbar td-pager" },
+    el("span", { class: "muted small" }, `共 ${fmt(total || 0)} 条，第 ${current} / ${totalPages} 页`),
+    el("span", { class: "td-spacer" }),
+    el("label", { class: "muted small", style: { display: "inline-flex", alignItems: "center", gap: "4px" } }, "每页", sizeSelect),
+    el("button", { class: "mini-btn", type: "button", disabled: current <= 1 ? "" : null, onclick: () => onPage(current - 1) }, "上一页"),
+    el("button", { class: "mini-btn", type: "button", disabled: current >= totalPages ? "" : null, onclick: () => onPage(current + 1) }, "下一页"),
+    el("span", { class: "muted small" }, "跳至"), jump, el("span", { class: "muted small" }, "页"),
+    el("button", { class: "mini-btn", type: "button", onclick: jumpPage }, "跳转"));
+}
+
 const AGENT_ANALYSIS_STATE = {
   not_needed: ["无需分析", "gray"], waiting_execution: ["等待批跑结束", "gray"],
   analyzing: ["Agent 分析中", "info"], no_clusterable_findings: ["暂无可用分析结果", "warn"],
@@ -237,8 +262,12 @@ PAGES.runs = async (root, params) => {
     sub: params.get("sub") === "cases" ? "cases" : "batch",
     scope: "mine",
     detailRun: params.get("run") ? Number(params.get("run")) : null,
+    batchPage: 1,
+    batchLimit: 20,
     runPage: 1,
+    detailLimit: 20,
     casePage: Number(params.get("page") || 1),
+    caseLimit: 20,
     selectedRuns: new Set(),
     runMeta: new Map(),
   };
@@ -547,7 +576,7 @@ PAGES.runs = async (root, params) => {
     view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
     try {
       const [data, clients, retestRuns] = await Promise.all([
-        api(`/api/testdev/runs?limit=200&scope=${state.scope}`),
+        api(`/api/testdev/runs?page=${state.batchPage}&limit=${state.batchLimit}&scope=${state.scope}`),
         api("/api/clients").catch(() => []),
         api(`/api/testdev/runs?limit=200&scope=${state.scope}&run_kind=retest`).catch(() => ({ runs: [] })),
       ]);
@@ -642,7 +671,8 @@ PAGES.runs = async (root, params) => {
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["批次", "执行环境", "执行NPU型号", "执行数量", "已完成", "成功数量", "失败数量", "失败类型", "待执行", "状态", "批跑时间", "复跑记录", "操作"].map(t => el("th", {}, t))])),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "14", class: "empty" }, "暂无批跑记录"))])))));
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "14", class: "empty" }, "暂无批跑记录"))]))),
+        pagerBar({ page: data.page, limit: state.batchLimit, total: data.total, onPage: next => { state.batchPage = next; loadBatchList(); }, onLimit: next => { state.batchLimit = next; state.batchPage = 1; loadBatchList(); } })));
       updateRetestBtn();
     } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
   }
@@ -651,7 +681,7 @@ PAGES.runs = async (root, params) => {
     view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
     try {
       const [detail, clients, agent] = await Promise.all([
-        api(`/api/testdev/runs/${runId}?page=${state.runPage}&limit=100`),
+        api(`/api/testdev/runs/${runId}?page=${state.runPage}&limit=${state.detailLimit}`),
         api("/api/clients").catch(() => []),
         api(`/api/agent-analysis/runs/${runId}`).catch(() => null),
       ]);
@@ -662,7 +692,7 @@ PAGES.runs = async (root, params) => {
       const selectedCases = detailSelection;
       const tasks = detail.tasks;
       const totalTasks = detail.task_total;
-      const totalPages = Math.max(1, Math.ceil(totalTasks / 100));
+      const totalPages = Math.max(1, Math.ceil(totalTasks / state.detailLimit));
       const activeRun = detail.run.status === "pending" || detail.run.status === "running";
       const resumableRun = detail.run.status === "cancelled";
       const retestAll = el("button", { class: "primary", type: "button", onclick: () => openCaseRetest(runId, [], detail.run.npu_arches || [], result => {
@@ -697,7 +727,7 @@ PAGES.runs = async (root, params) => {
         });
         return el("tr", {},
           el("td", {}, box),
-          el("td", { title: task.case_path }, el("strong", { class: "mono small" }, task.case_path.split("/").pop()), el("div", { class: "muted small" }, task.source_commit.slice(0, 12))),
+          el("td", { title: task.case_path }, el("strong", { class: "mono small" }, caseFileLabel(task.case_path)), el("div", { class: "muted small" }, task.source_commit.slice(0, 12))),
           el("td", {}, frameworkChip(task.framework)),
           el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
           el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
@@ -729,11 +759,9 @@ PAGES.runs = async (root, params) => {
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器", "操作"].map(t => el("th", {}, t))])),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无任务"))]))),
-        el("div", { class: "toolbar td-pager" },
-          el("span", { class: "muted small" }, `共 ${fmt(totalTasks)} 个任务，第 ${detail.page} / ${totalPages} 页`),
-          el("span", { class: "td-spacer" }),
-          el("button", { class: "mini-btn", type: "button", disabled: detail.page <= 1 ? "" : null, onclick: () => { state.runPage = Math.max(1, state.runPage - 1); draw(); } }, "上一页"),
-          el("button", { class: "mini-btn", type: "button", disabled: detail.page >= totalPages ? "" : null, onclick: () => { state.runPage += 1; draw(); } }, "下一页")),
+        pagerBar({ page: detail.page, limit: state.detailLimit, total: totalTasks,
+          onPage: next => { state.runPage = next; draw(); },
+          onLimit: next => { state.detailLimit = next; state.runPage = 1; draw(); } }),
       ));
     } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
   }
@@ -741,15 +769,20 @@ PAGES.runs = async (root, params) => {
   function openRetestRecords(sourceRunId) {
     const content = el("div", { class: "muted" }, "加载中…");
     openDrawer(el("h2", {}, "复跑记录"), el("p", { class: "muted small" }, "该批跑记录产生的复跑批次"), content);
+    let linkedPage = 1, linkedLimit = 20;
     api(`/api/testdev/runs?limit=200&scope=${state.scope}&run_kind=retest`).then(data => {
       const linked = (data.runs || []).filter(r => {
         let sources = r.source_run_ids || [];
         if (typeof sources === "string") { try { sources = JSON.parse(sources); } catch { sources = []; } }
         return sources.includes(sourceRunId);
       });
-      const rows = linked.map(r => {
-        const pending = r.pending || 0;
-        return el("tr", {},
+      const render = () => {
+        const totalPages = Math.max(1, Math.ceil(linked.length / linkedLimit));
+        const currentPage = Math.min(linkedPage, totalPages);
+        const visible = linked.slice((currentPage - 1) * linkedLimit, currentPage * linkedLimit);
+        const rows = visible.map(r => {
+          const pending = r.pending || 0;
+          return el("tr", {},
           el("td", { class: "small" }, time(r.created_at)),
           el("td", {}, el("strong", { class: "mono small" }, r.label || `复测批次 ${r.run_id}`)),
           el("td", {}, "批跑复测"),
@@ -762,11 +795,16 @@ PAGES.runs = async (root, params) => {
           el("td", { class: "small" }, r.created_by || "—"),
           el("td", {}, el("button", { class: "mini-btn", type: "button", onclick: () => openRetestRunDetail(r.run_id, sourceRunId) }, "查看详情"),
             pending > 0 ? el("button", { class: "mini-btn", type: "button", style: { marginLeft: "4px" }, onclick: () => stopRun(r.run_id, () => openRetestRecords(sourceRunId)) }, "停止复测") : null),
-        );
-      });
-      content.replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-        el("thead", {}, el("tr", {}, ["复测时间", "复测批次", "类型", "用例数", "成功", "失败", "失败类型", "待执行", "状态", "创建人", "操作"].map(t => el("th", {}, t)))),
-        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "11", class: "empty" }, "暂无复跑记录"))]))));
+          );
+        });
+        content.replaceChildren(el("div", { class: "table-wrap" }, el("table", { class: "grid" },
+          el("thead", {}, el("tr", {}, ["复测时间", "复测批次", "类型", "用例数", "成功", "失败", "失败类型", "待执行", "状态", "创建人", "操作"].map(t => el("th", {}, t)))),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "11", class: "empty" }, "暂无复跑记录"))]))),
+          pagerBar({ page: currentPage, limit: linkedLimit, total: linked.length,
+            onPage: next => { linkedPage = next; render(); },
+            onLimit: next => { linkedLimit = next; linkedPage = 1; render(); } }));
+      };
+      render();
     }).catch(err => content.replaceChildren(errorBox(err)));
   }
 
@@ -776,19 +814,19 @@ PAGES.runs = async (root, params) => {
       el("div", { class: "bar" }, el("button", { type: "button", onclick: () => openRetestRecords(sourceRunId) }, "← 返回复跑记录")),
       el("h2", {}, "复跑详情"),
       content);
-    let page = 1;
+    let page = 1, limit = 20;
     const selectedCases = new Set();
     const load = async (nextPage = page) => {
       content.replaceChildren(el("div", { class: "muted" }, "加载中…"));
       try {
         const [detail, clients, agent] = await Promise.all([
-          api(`/api/testdev/runs/${runId}?page=${nextPage}&limit=100`),
+          api(`/api/testdev/runs/${runId}?page=${nextPage}&limit=${limit}`),
           api("/api/clients").catch(() => []),
           api(`/api/agent-analysis/runs/${runId}`).catch(() => null),
         ]);
         const issueByCase = issuesByCaseMap(agent);
         page = detail.page || nextPage;
-        const totalPages = Math.max(1, Math.ceil(detail.task_total / 100));
+        const totalPages = Math.max(1, Math.ceil(detail.task_total / limit));
         const retestAll = el("button", { class: "primary", type: "button", onclick: () => openCaseRetest(sourceRunId || runId, [], detail.run.npu_arches || [], result => {
           selectedCases.clear();
           if (result?.run?.run_id) openRunDetail(result.run.run_id);
@@ -823,7 +861,7 @@ PAGES.runs = async (root, params) => {
           });
           return el("tr", {},
             el("td", {}, box),
-            el("td", { title: task.case_path }, el("strong", { class: "mono small" }, task.case_path.split("/").pop()), el("div", { class: "muted small" }, task.source_commit.slice(0, 12))),
+            el("td", { title: task.case_path }, el("strong", { class: "mono small" }, caseFileLabel(task.case_path)), el("div", { class: "muted small" }, task.source_commit.slice(0, 12))),
             el("td", {}, frameworkChip(task.framework)),
             el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
             el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
@@ -841,11 +879,9 @@ PAGES.runs = async (root, params) => {
           el("div", { class: "table-wrap" }, el("table", { class: "grid" },
             el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "关联问题", "执行机器", "操作"].map(t => el("th", {}, t))])),
             el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "8", class: "empty" }, "暂无任务"))]))),
-          el("div", { class: "toolbar td-pager" },
-            el("span", { class: "muted small" }, `共 ${fmt(detail.task_total)} 个任务，第 ${page} / ${totalPages} 页`),
-            el("span", { class: "td-spacer" }),
-            el("button", { class: "mini-btn", type: "button", disabled: page <= 1 ? "" : null, onclick: () => load(page - 1) }, "上一页"),
-            el("button", { class: "mini-btn", type: "button", disabled: page >= totalPages ? "" : null, onclick: () => load(page + 1) }, "下一页")));
+          pagerBar({ page, limit, total: detail.task_total,
+            onPage: next => load(next),
+            onLimit: next => { limit = next; page = 1; load(1); } }));
       } catch (err) { content.replaceChildren(errorBox(err)); }
     };
     void load(1);
@@ -865,7 +901,7 @@ PAGES.runs = async (root, params) => {
   function openRetestRecordDetail(record, back) {
     const isRound = record.kind === "issue";
     const content = el("div");
-    let page = 1;
+    let page = 1, limit = 20;
     const title = isRound ? `${record.issue_id} · 第 ${record.round_no} 轮` : `复测批次 ${record.batch}`;
     openDrawer(
       el("div", { class: "bar" }, el("button", { type: "button", onclick: back }, "← 返回复测记录")),
@@ -876,8 +912,8 @@ PAGES.runs = async (root, params) => {
       content.replaceChildren(el("div", { class: "muted" }, "加载中…"));
       try {
         const data = isRound
-          ? await api(`/api/issues/${encodeURIComponent(record.issue_id)}/rounds/${record.round_no}/tasks?page=${nextPage}&limit=100`)
-          : await api(`/api/retests/batch/${encodeURIComponent(record.batch)}?page=${nextPage}&limit=100&requested_by=${encodeURIComponent(record.requested_by || "")}`);
+          ? await api(`/api/issues/${encodeURIComponent(record.issue_id)}/rounds/${record.round_no}/tasks?page=${nextPage}&limit=${limit}`)
+          : await api(`/api/retests/batch/${encodeURIComponent(record.batch)}?page=${nextPage}&limit=${limit}&requested_by=${encodeURIComponent(record.requested_by || "")}`);
         page = data.page || nextPage;
         const tasks = isRound ? data.tasks : data.items;
         const total = isRound ? data.total : data.tasks;
@@ -896,11 +932,9 @@ PAGES.runs = async (root, params) => {
           el("div", { class: "table-wrap" }, el("table", { class: "grid" },
             el("thead", {}, el("tr", {}, ["用例", "后端", "芯片", "结果", "详情", "执行用户"].map(t => el("th", {}, t)))),
             el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无任务"))]))),
-          el("div", { class: "toolbar td-pager" },
-            el("span", { class: "muted small" }, `共 ${fmt(total || 0)} 个任务，第 ${page} / ${Math.max(1, pages || 1)} 页`),
-            el("span", { class: "td-spacer" }),
-            el("button", { class: "mini-btn", type: "button", disabled: page <= 1 ? "" : null, onclick: () => load(page - 1) }, "上一页"),
-            el("button", { class: "mini-btn", type: "button", disabled: page >= (pages || 1) ? "" : null, onclick: () => load(page + 1) }, "下一页")));
+          pagerBar({ page, limit, total: total || 0,
+            onPage: next => load(next),
+            onLimit: next => { limit = next; page = 1; load(1); } }));
       } catch (err) { content.replaceChildren(errorBox(err)); }
     };
     load(1);
@@ -909,10 +943,9 @@ PAGES.runs = async (root, params) => {
   async function loadCaseExecutionList() {
     view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
     try {
-      const data = await api(`/api/testdev/task-records?scope=${state.scope}&page=${state.casePage}&limit=100`);
-      const totalPages = Math.max(1, Math.ceil(data.total / 100));
+      const data = await api(`/api/testdev/task-records?scope=${state.scope}&page=${state.casePage}&limit=${state.caseLimit}`);
       const rows = data.cases.map(task => el("tr", {},
-        el("td", { title: task.case_path }, el("strong", { class: "mono small" }, task.case_path.split("/").pop())),
+        el("td", { title: task.case_path }, el("strong", { class: "mono small" }, caseFileLabel(task.case_path))),
         el("td", {},
           el("button", { class: "run-link", type: "button", onclick: () => openRunDetail(task.run_id) }, task.run_label || `批次 ${task.run_id}`),
           ),
@@ -927,11 +960,9 @@ PAGES.runs = async (root, params) => {
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, ["用例 / 快照", "批跑执行名称 / 编号", "框架", "执行结果", "失败类型", "关联问题", "操作", "批跑时间"].map(t => el("th", {}, t)))),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "8", class: "empty" }, "暂无用例执行记录"))]))),
-        el("div", { class: "toolbar td-pager" },
-          el("span", { class: "muted small" }, `共 ${fmt(data.total)} 条，第 ${data.page} / ${totalPages} 页`),
-          el("span", { class: "td-spacer" }),
-          el("button", { class: "mini-btn", type: "button", disabled: data.page <= 1 ? "" : null, onclick: () => { state.casePage = Math.max(1, state.casePage - 1); draw(); } }, "上一页"),
-          el("button", { class: "mini-btn", type: "button", disabled: data.page >= totalPages ? "" : null, onclick: () => { state.casePage += 1; draw(); } }, "下一页")),
+        pagerBar({ page: data.page, limit: state.caseLimit, total: data.total,
+          onPage: next => { state.casePage = next; draw(); },
+          onLimit: next => { state.caseLimit = next; state.casePage = 1; draw(); } }),
       ));
     } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
   }
