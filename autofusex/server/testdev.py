@@ -819,15 +819,28 @@ def retest_runs(store, principal, *, run_ids=None, case_ids=None, environments=N
         case_clause = f" AND case_id IN ({','.join('?' for _ in case_ids)})"
         case_args = case_ids
     tasks = conn.execute(
-        f"SELECT DISTINCT case_id, framework FROM testdev_tasks WHERE run_id IN ({marks}){case_clause} ORDER BY case_id",
+        "SELECT DISTINCT t.case_id, t.framework, c.case_name, c.source_type "
+        "FROM testdev_tasks t JOIN testdev_cases c ON c.case_id=t.case_id "
+        f"WHERE t.run_id IN ({marks}){case_clause.replace('case_id', 't.case_id')} ORDER BY t.case_id",
         (*run_ids, *case_args),
     ).fetchall()
     case_ids = []
     frameworks = {}
     for task in tasks:
-        case_ids.append(task["case_id"])
-        if task["framework"] in ("TF", "PyTorch"):
-            frameworks[str(task["case_id"])] = task["framework"]
+        case_id, framework = task["case_id"], task["framework"]
+        if task["source_type"] == "archived":
+            matches = conn.execute(
+                "SELECT case_id, framework FROM testdev_cases "
+                "WHERE source_type='testdev' AND case_name=? ORDER BY case_id",
+                (task["case_name"],),
+            ).fetchall()
+            if len(matches) != 1:
+                raise IssueError("invalid", f"旧用例已失效且无法匹配当前用例：{task['case_name']}", 409)
+            case_id, framework = matches[0]["case_id"], matches[0]["framework"]
+        if case_id not in case_ids:
+            case_ids.append(case_id)
+        if framework in ("TF", "PyTorch"):
+            frameworks[str(case_id)] = framework
     if not case_ids:
         raise IssueError("invalid", "所选批跑记录没有可复测的用例", 400)
     return create_run(store, principal, case_ids=case_ids, frameworks=frameworks,

@@ -399,7 +399,7 @@ def test_sync_removes_unreferenced_stale_paths_without_repointing_commit(tmp_pat
         # Simulate the upstream layout move: old shallow paths disappear, deep path appears.
         import shutil
         shutil.rmtree(repo / "smoke-testing" / "cann-ge" / "feature" / "AutoFuse" / "iter1")
-        deep = repo / "smoke-testing" / "cann-ge" / "feature" / "AutoFuse" / "AutoFuseGE" / "requirement" / "tf" / "TorinoC10_deep" / "tc_af_tf1_deep_0001.py"
+        deep = repo / "smoke-testing" / "cann-ge" / "feature" / "AutoFuse" / "AutoFuseGE" / "requirement" / "tf" / "TorinoC10_deep" / "tc_af_tf_0001.py"
         deep.parent.mkdir(parents=True)
         deep.write_text("import tensorflow as tf\n", encoding="utf-8")
         _git(repo, "add", "-A")
@@ -414,8 +414,18 @@ def test_sync_removes_unreferenced_stale_paths_without_repointing_commit(tmp_pat
             assert rows[referenced["path"]]["source_commit"] == first_commit
             assert rows[referenced["path"]]["source_type"] == "archived"
             assert removed["path"] not in rows
-            deep_path = "smoke-testing/cann-ge/feature/AutoFuse/AutoFuseGE/requirement/tf/TorinoC10_deep/tc_af_tf1_deep_0001.py"
+            deep_path = "smoke-testing/cann-ge/feature/AutoFuse/AutoFuseGE/requirement/tf/TorinoC10_deep/tc_af_tf_0001.py"
             assert deep_path in rows and rows[deep_path]["source_commit"] == second_commit
             assert not any(row["source_commit"] == second_commit and row["path"] == referenced["path"] for row in rows.values())
         listed = client.get("/api/testdev/cases", headers=headers).json()["data"]
-        assert listed["total"] == 1 and listed["cases"][0]["path"].endswith("tc_af_tf1_deep_0001.py")
+        assert listed["total"] == 1 and listed["cases"][0]["path"].endswith("tc_af_tf_0001.py")
+        old_run_id = client.get("/api/testdev/runs?limit=10&scope=mine", headers=headers).json()["data"]["runs"][-1]["run_id"]
+        retried = client.post("/api/testdev/runs/retest", json={
+            "request_key": "retest-old-run-after-layout-change", "run_ids": [old_run_id],
+            "environments": ["npu-1"], "label": "复跑旧批次",
+        }, headers=headers)
+        assert retried.status_code == 200, retried.text
+        retried_data = retried.json()["data"]
+        assert retried_data["task_count"] == 1
+        assert retried_data["tasks"][0]["case_path"] == deep_path
+        assert retried_data["tasks"][0]["source_commit"] == second_commit
