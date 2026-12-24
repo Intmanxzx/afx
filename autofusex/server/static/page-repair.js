@@ -45,7 +45,7 @@ function subway(issue) {
   void lastRound;
   return box;
 }
-const REPAIR_TYPE_LABEL = { function: "功能失败", accuracy: "精度失败", performance: "性能失败" };
+const REPAIR_TYPE_LABEL = { function: "功能失败", accuracy: "精度失败", performance: "性能失败", case_issue: "用例问题" };
 
 function openFullRegressionFlow(selectedIssues = []) {
   const body = el("div");
@@ -207,6 +207,7 @@ PAGES.repair = async (root, params) => {
     ] },
     { key: "type", label: "问题类型", type: "enum", options: [
       { value: ["function"], label: "功能失败" }, { value: ["accuracy"], label: "精度失败" }, { value: ["performance"], label: "性能失败" },
+      { value: ["case_issue"], label: "用例问题" },
     ] },
   ];
   const syncUrl = () => {
@@ -556,7 +557,7 @@ export async function issueDrawer(issueId, options = {}) {
   const related = el("div", {class:"kv issue-metadata-grid"}, el("div", {}, "关联信息"), el("div", {class:"muted"}, "加载中…"));
   const metadata = el("details", {class:"issue-metadata", open:true}, el("summary", {}, "问题元信息"),
     el("div", {class:"kv issue-metadata-grid"}, [
-      ["类型", issue.issue_type], ["维度", {function:"功能", accuracy:"精度", performance:"性能"}[issue.dimension]],
+      ["类型", issue.issue_type], ["维度", {function:"功能", accuracy:"精度", performance:"性能", case_issue:"用例问题"}[issue.dimension]],
       ["领取", issue.owner_user ? [issue.owner_user, issue.agent_id].filter(Boolean).join(" / ") : "未领取"],
       ["候选版本", issue.fix_version || "—"], ["首次后端", label(issue.backend)],
       ["主算子类别", issue.primary_category || "—"], ["处理标签", treatmentChip(issue)],

@@ -216,10 +216,30 @@ def test_agent_reclassifies_failure_as_case_issue(tmp_path):
         assert detail["case_issue_failed"] == 1
         assert detail["run"]["environment_stats"][0]["case_issue_fail_count"] == 1
         analysis = client.get(f"/api/agent-analysis/runs/{run['run']['run_id']}", headers=headers).json()["data"]
-        assert analysis["summary"]["state"] == "no_clusterable_findings"
+        assert analysis["summary"]["state"] == "clustering"
         assert analysis["findings"][0]["dimension"] == "case_issue"
-        assert store.reader().execute("SELECT COUNT(*) FROM agent_cluster_tasks").fetchone()[0] == 0
+        assert store.reader().execute("SELECT COUNT(*) FROM agent_cluster_tasks").fetchone()[0] == 1
         assert store.reader().execute("SELECT COUNT(*) FROM issues").fetchone()[0] == 0
+        claimed = client.post("/api/client/agent-cluster/tasks/claim",
+                              json={"machine_id": "npu-1", "capability": _capability()}, headers=headers).json()["data"]["tasks"]
+        assert len(claimed) == 1
+        cluster_task = claimed[0]
+        assert cluster_task["findings"][0]["dimension"] == "case_issue"
+        completed = client.post(f"/api/client/agent-cluster/tasks/{cluster_task['task_id']}/complete", headers=headers, json={
+            "machine_id": "npu-1", "lease_id": cluster_task["lease_id"], "attempt": cluster_task["attempt"],
+            "request_key": "cluster-case-issue", "status": "success", "base_cluster_revision": 0,
+            "operations": [{"operation": "create_new", "title": "用例输入配置错误", "summary": "用例脚本输入与校验条件不一致",
+                            "analysis_task_ids": [task["task_id"]], "reason": "finding 明确指向用例自身",
+                            "confidence": 0.9, "evidence_refs": ["source"]}],
+        })
+        assert completed.status_code == 200, completed.text
+        issue_id = completed.json()["data"]["issue_ids"][0]
+        assert issue_id.startswith("C")
+        issue = client.get(f"/api/issues/{issue_id}?view=basic", headers=headers).json()["data"]
+        assert issue["dimension"] == "case_issue" and issue["issue_type"] == "C"
+        listed = client.get("/api/issues?view=rows&dimension=case_issue", headers=headers).json()["data"]["issues"]
+        assert [item["issue_id"] for item in listed] == [issue_id]
+        assert store.reader().execute("SELECT COUNT(*) FROM issue_cases WHERE issue_id=?", (issue_id,)).fetchone()[0] == 1
 
 
 def test_clients_include_agent_capability_for_environment_selection(tmp_path):

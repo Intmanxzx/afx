@@ -94,7 +94,7 @@ CLI 使用 argv 数组和独立进程组启动。环境变量采用白名单，�
 
 完成请求携带 `lease_id + attempt + request_key`。平台验证任务所有权、case/exec 身份、Schema、证据引用和聚类版本；相同请求重试返回原回执，旧租约或旧聚类版本返回冲突。
 
-分析 Agent 的证据明确指向用例自身时可将 finding 的 `dimension` 判定为 `case_issue`；平台回写失败类型为“用例问题”，同步运行统计、环境统计和主线记录。`case_issue` 不进入聚类和自动 Issue 生成；若整批仅有该类型，Agent 分析状态为“暂无可用分析结果”。
+分析 Agent 的证据明确指向用例自身时可将 finding 的 `dimension` 判定为 `case_issue`；平台回写失败类型为“用例问题”，同步运行统计、环境统计和主线记录。`case_issue` 与功能、精度、性能一样进入聚类和自动 Issue 生成，问题编号前缀为 `C`，并在问题处理列表中展示和筛选，便于后续交给测试修改用例。
 
 ## 5. 聚类与 Issue 边界
 

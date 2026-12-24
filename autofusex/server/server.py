@@ -486,7 +486,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         from autofusex.server import issue_queries
         from autofusex.server.read_queries import response
         identities = list(dict.fromkeys(ids.split(',')))
-        if not 1 <= len(identities) <= 100 or any(not re.fullmatch(r'[MH]?[FAP][0-9]{1,9}', value) for value in identities):
+        if not 1 <= len(identities) <= 100 or any(not re.fullmatch(r'[MH]?[FAPC][0-9]{1,9}', value) for value in identities):
             raise HTTPError(400, 'invalid', 'specify 1..100 issue IDs')
         def compute():
             items = [{'issue_id': identity} for identity in identities]
@@ -554,7 +554,7 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(mainline.fail_run(store, principal, run_id, data(body)))
 
     @route('/api/issues/{issue_id}')
-    def issue_detail(issue_id: str = PathParam(pattern='^(?:[MH]?[FAP])[0-9]{1,9}$'), view: str = 'full', principal=Depends(identity)):
+    def issue_detail(issue_id: str = PathParam(pattern='^(?:[MH]?[FAPC])[0-9]{1,9}$'), view: str = 'full', principal=Depends(identity)):
         return _success(issues.issue_detail(store, issue_id, view=view))
 
     @route('/api/cases/{case_id}/issue-history')

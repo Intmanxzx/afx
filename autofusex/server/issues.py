@@ -18,8 +18,8 @@ from autofusex.server.auth import Principal
 from autofusex.server.comparisons import accuracy_pass
 from autofusex.server.store import Store, now_ms, get_content
 
-DIMENSION_PREFIX = {"function": "F", "accuracy": "A", "performance": "P"}
-DIMENSION_LABEL = {"function": "功能", "accuracy": "精度", "performance": "性能"}
+DIMENSION_PREFIX = {"function": "F", "accuracy": "A", "performance": "P", "case_issue": "C"}
+DIMENSION_LABEL = {"function": "功能", "accuracy": "精度", "performance": "性能", "case_issue": "用例"}
 
 ACTIVE = ("claimed", "verifying", "regressing", "summarizing")
 TERMINAL = ("resolved", "closed")
@@ -587,7 +587,7 @@ def claim(store: Store, principal: Principal, body: dict):
     wanted = body.get("issue_id")
     dimension, backend = body.get("dimension"), body.get("backend")
     if dimension is not None and dimension not in DIMENSION_PREFIX:
-        raise IssueError("invalid", "dimension must be function, accuracy or performance")
+        raise IssueError("invalid", "dimension must be function, accuracy, performance or case_issue")
 
     def action(conn):
         held = read_db.fetch_one(conn, 'issues.action.1', "SELECT issue_id FROM issues WHERE owner_user=? AND agent_id=? AND lease_id IS NOT NULL", (principal.user_id, agent_id))

@@ -4,8 +4,8 @@ import uuid
 from autofusex.server import db, issue_reports, issues, regression
 from autofusex.server.store import now_ms
 
-TYPES = {'F', 'A', 'P', 'MF', 'MA', 'MP', 'HF', 'HA', 'HP'}
-DIMENSIONS = {'F': 'function', 'A': 'accuracy', 'P': 'performance'}
+TYPES = {'F', 'A', 'P', 'C', 'MF', 'MA', 'MP', 'HF', 'HA', 'HP'}
+DIMENSIONS = {'F': 'function', 'A': 'accuracy', 'P': 'performance', 'C': 'case_issue'}
 LETTERS = {dimension: letter for letter, dimension in DIMENSIONS.items()}
 
 

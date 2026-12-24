@@ -1610,6 +1610,105 @@ CREATE INDEX agent_task_events_task ON agent_task_events(task_kind,task_id,event
 """))
 
 
+CORE.append((86, None))
+
+
+def _migrate_86(conn: sqlite3.Connection) -> None:
+    """Allow case_issue in issues and agent_clusters without dropping child rows."""
+    def objects(table):
+        return [row[2] for row in conn.execute(
+            "SELECT type,name,sql FROM sqlite_master WHERE tbl_name=? AND type IN ('index','trigger') AND sql IS NOT NULL",
+            (table,)).fetchall()]
+
+    issue_columns = (
+        "issue_no,issue_id,dimension,backend,signature,category,title,log_summary,status,priority,case_count,"
+        "owner_user,agent_id,lease_id,lease_expires_at,fix_version,fix_sha256,fix_ref,knowledge_id,caused_by,"
+        "duplicate_of,close_reason,round_no,first_seen_at,last_seen_at,claimed_at,resolved_at,updated_at,attrs,"
+        "treatment,primary_category,cluster_generation,similar_to,canonical_signature,frozen_at,comparison_scope,"
+        "pair_no,issue_type,current_report_id,membership_status,mainline_status,mainline_run_id,mainline_at,"
+        "mainline_passed_cases,mainline_failed_cases,mainline_failure_reason")
+    issue_objects = objects("issues")
+    conn.execute("""CREATE TABLE issues_new(
+  issue_no INTEGER PRIMARY KEY,
+  issue_id TEXT NOT NULL UNIQUE,
+  dimension TEXT NOT NULL CHECK(dimension IN ('function','accuracy','performance','case_issue')),
+  backend TEXT NOT NULL,
+  signature BLOB NOT NULL,
+  category TEXT NOT NULL,
+  title TEXT NOT NULL,
+  log_summary TEXT,
+  status TEXT NOT NULL CHECK(status IN ('open','claimed','verifying','regressing','summarizing','resolved','closed')),
+  priority INTEGER NOT NULL DEFAULT 0,
+  case_count INTEGER NOT NULL DEFAULT 0,
+  owner_user TEXT,
+  agent_id TEXT,
+  lease_id TEXT,
+  lease_expires_at INTEGER,
+  fix_version TEXT,
+  fix_sha256 TEXT,
+  fix_ref TEXT,
+  knowledge_id TEXT,
+  caused_by TEXT,
+  duplicate_of TEXT,
+  close_reason TEXT,
+  round_no INTEGER NOT NULL DEFAULT 0,
+  first_seen_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  claimed_at INTEGER,
+  resolved_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  attrs TEXT,
+  treatment TEXT NOT NULL DEFAULT 'normal' CHECK(treatment IN ('ignore','low','normal','high')),
+  primary_category TEXT NOT NULL DEFAULT 'Unknown',
+  cluster_generation INTEGER NOT NULL DEFAULT 1,
+  similar_to TEXT,
+  canonical_signature BLOB,
+  frozen_at INTEGER,
+  comparison_scope TEXT NOT NULL DEFAULT 'general',
+  pair_no INTEGER,
+  issue_type TEXT NOT NULL DEFAULT 'F'
+   CHECK(issue_type IN ('F','A','P','C','MF','MA','MP','HF','HA','HP')),
+  current_report_id INTEGER,
+  membership_status TEXT NOT NULL DEFAULT 'active'
+   CHECK(membership_status IN ('active','empty','merged')),
+  mainline_status TEXT,
+  mainline_run_id INTEGER,
+  mainline_at INTEGER,
+  mainline_passed_cases INTEGER NOT NULL DEFAULT 0,
+  mainline_failed_cases INTEGER NOT NULL DEFAULT 0,
+  mainline_failure_reason TEXT,
+  UNIQUE(dimension, backend, signature)
+)""")
+    conn.execute(f"INSERT INTO issues_new({issue_columns}) SELECT {issue_columns} FROM issues")
+    conn.execute("DROP TABLE issues")
+    conn.execute("ALTER TABLE issues_new RENAME TO issues")
+    for sql in issue_objects:
+        conn.execute(sql)
+
+    cluster_columns = "cluster_id,dimension,title,summary,status,confidence,issue_id,merged_into,created_at,updated_at"
+    cluster_objects = objects("agent_clusters")
+    conn.execute("""CREATE TABLE agent_clusters_new(
+  cluster_id TEXT PRIMARY KEY,
+  dimension TEXT NOT NULL CHECK(dimension IN ('function','accuracy','performance','case_issue')),
+  title TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('active','needs_review','merged','split')),
+  confidence REAL NOT NULL DEFAULT 0,
+  issue_id TEXT,
+  merged_into TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+)""")
+    conn.execute(f"INSERT INTO agent_clusters_new({cluster_columns}) SELECT {cluster_columns} FROM agent_clusters")
+    conn.execute("DROP TABLE agent_clusters")
+    conn.execute("ALTER TABLE agent_clusters_new RENAME TO agent_clusters")
+    for sql in cluster_objects:
+        conn.execute(sql)
+    violations = conn.execute("PRAGMA foreign_key_check").fetchall()
+    if violations:
+        raise RuntimeError("migration 86 foreign key check failed")
+
+
 def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
     """Apply pending migrations for one attached schema ('main', 'content', 'stats')."""
     conn.execute(f"CREATE TABLE IF NOT EXISTS {schema}.schema_migrations("
@@ -1618,6 +1717,9 @@ def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
     for version, sql in migrations:
         if version in done:
             continue
+        disable_fk = sql is None and schema == "main" and version == 86
+        if disable_fk:
+            conn.execute("PRAGMA foreign_keys=OFF")
         conn.execute("BEGIN IMMEDIATE")
         try:
             if sql is None and schema == "main" and version == 11:
@@ -1651,6 +1753,8 @@ def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
                     backfill(conn)
                 finally:
                     conn.row_factory = previous_factory
+            elif sql is None and schema == "main" and version == 86:
+                _migrate_86(conn)
             elif sql is None and schema == "main" and version == 80:
                 columns = {row[1] for row in conn.execute("PRAGMA table_info(testdev_tasks)")}
                 if "failure_type" not in columns:
@@ -1672,6 +1776,9 @@ def apply(conn: sqlite3.Connection, schema: str, migrations) -> None:
         except Exception:
             conn.execute("ROLLBACK")
             raise
+        finally:
+            if disable_fk:
+                conn.execute("PRAGMA foreign_keys=ON")
 
 
 def _statements(sql: str):
