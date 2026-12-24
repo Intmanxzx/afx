@@ -3,6 +3,7 @@
 import { el, api, time, fmt, errorBox, rkey, archLabel, archFamily, clientUnavailableReason, agentStatusChip } from "./core.js";
 import { PAGES, go, render } from "./router.js";
 import { openDrawer, closeDrawer } from "./ui.js";
+import { requireLogin } from "./auth.js";
 
 const FRAMEWORK_LABEL = { TF: "TF", PyTorch: "PyTorch" };
 
@@ -312,6 +313,7 @@ PAGES.runs = async (root, params) => {
   }
 
   function openCaseRetest(runId, caseIds, arches, after, allCases = false) {
+    if (!requireLogin("请先登录后再操作")) return;
     if (!allCases && !caseIds.length) { alert("请先勾选要复跑的用例"); return; }
     const requiredArch = Array.isArray(arches) && arches.length === 1 ? arches[0] : "";
     const dlg = el("dialog", { class: "testdev-dialog" });
@@ -401,6 +403,7 @@ PAGES.runs = async (root, params) => {
   }
 
   function openBatchRetest() {
+    if (!requireLogin("请先登录后再操作")) return;
     if (!state.selectedRuns.size) { alert("请先勾选要复测的批跑记录"); return; }
     const dlg = el("dialog", { class: "testdev-dialog" });
     const body = el("div", {}, el("p", { class: "muted" }, "加载执行环境…"));
@@ -516,6 +519,7 @@ PAGES.runs = async (root, params) => {
   }
 
   async function stopRun(runId, reload = () => loadBatchList()) {
+    if (!requireLogin("请先登录后再操作")) return;
     if (!confirm("确定取消该批跑并终止未完成任务吗？已完成的结果会保留。")) return;
     try {
       await api(`/api/testdev/runs/${runId}/stop`, { method: "POST", body: { request_key: rkey() } });
@@ -544,6 +548,7 @@ PAGES.runs = async (root, params) => {
   }
 
   async function resumeRun(runId, reload = () => loadBatchList()) {
+    if (!requireLogin("请先登录后再操作")) return;
     if (!confirm("确定继续执行该批跑吗？未完成的任务会重新排队。")) return null;
     try {
       const result = await api(`/api/testdev/runs/${runId}/resume`, { method: "POST", body: { request_key: rkey() } });

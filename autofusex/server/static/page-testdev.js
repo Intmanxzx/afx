@@ -3,7 +3,7 @@
 // 未知框架人工选择、编辑/重置/导入、操作记录以及按框架创建执行任务。
 import { el, api, time, fmt, errorBox, clientUnavailableReason, agentStatusChip } from "./core.js";
 import { PAGES, go } from "./router.js";
-import { isAdmin } from "./auth.js";
+import { isAdmin, requireLogin } from "./auth.js";
 import { openDrawer, closeDrawer } from "./ui.js";
 
 const FRAMEWORK_LABEL = { TF: "TF", PyTorch: "PyTorch", UNKNOWN: "未知" };
@@ -83,6 +83,7 @@ PAGES.testdev = async (root, params) => {
       { error: true, ...options });
     const listBox = el("div");
     const syncBtn = !isAdmin() ? null : el("button", { class: "primary td-sync", type: "button", onclick: async () => {
+      if (!requireLogin("请先登录后再操作")) return;
       syncBtn.disabled = true; showNotice("同步中…", { autoHide: false });
       try {
         const result = await api("/api/testdev/sync", { method: "POST", body: { ref: "master", suite: "AutoFuse", limit: 0 } });
@@ -246,6 +247,7 @@ PAGES.testdev = async (root, params) => {
           select.addEventListener("change", () => state.choices.set(c.case_id, select.value));
           frameworkCell = el("div", {}, frameworkChip("UNKNOWN"), " ", select, " ",
             el("button", { class: "mini-btn", type: "button", onclick: async () => {
+              if (!requireLogin("请先登录后再操作")) return;
               const value = select.value;
               if (!value) { showError(el("span", { class: "dialog-error" }, "请先选择框架")); return; }
               try {
@@ -295,7 +297,7 @@ PAGES.testdev = async (root, params) => {
       const jumpPage = () => { state.page = Math.min(totalPages, Math.max(1, parseInt(jumpInput.value, 10) || 1)); loadCases(); };
       jumpInput.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); jumpPage(); } });
       tableBox.replaceChildren(
-        el("div", { class: "table-wrap" }, el("table", { class: "grid td-table" },
+        el("div", { class: "table-wrap" }, el("table", { class: "grid td-table td-case-table" },
           el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例", "框架", "来源 / 代码仓一致性", "操作", "操作记录"].map(t => el("th", {}, t))])),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "6", class: "empty" }, "暂无用例，请先同步 Baize 或导入用例。"))]))),
         el("div", { class: "toolbar td-pager" },
@@ -322,6 +324,7 @@ PAGES.testdev = async (root, params) => {
       } catch (err) { tableBox.replaceChildren(errorBox(err)); }
     }
     async function openEdit(c) {
+      if (!requireLogin("请先登录后再操作")) return;
       let source;
       try { source = (await api(`/api/testdev/cases/${c.case_id}`)).source; }
       catch (err) { showError(err); return; }
@@ -373,6 +376,7 @@ PAGES.testdev = async (root, params) => {
       ), async () => {}, "关闭");
     }
     function openImport() {
+      if (!requireLogin("请先登录后再操作")) return;
       const file = el("input", { type: "file", accept: ".py", required: "" });
       const body = el("div", {}, el("label", {}, "选择 Python 文件", file),
         el("p", { class: "muted small" }, "导入用例进入固定来源“导入”，框架按源码 import 自动识别；全部重置不会影响导入用例。"));
@@ -387,6 +391,7 @@ PAGES.testdev = async (root, params) => {
       }, "导入");
     }
     function resetCases(caseIds, all) {
+      if (!requireLogin("请先登录后再操作")) return;
       const count = all ? "全部基线用例" : `${caseIds.length} 条用例`;
       dialog("重置用例", el("p", {}, `将重置 ${count}；导入用例会被跳过。历史版本和操作记录保留。`), async () => {
         showNotice("重置中…", { autoHide: false });
@@ -445,6 +450,7 @@ PAGES.testdev = async (root, params) => {
       return values;
     }
     function openRunDialog() {
+      if (!requireLogin("请先登录后再操作")) return;
       const caseIds = [...state.selected];
       if (!caseIds.length) { showError(el("span", { class: "dialog-error" }, "请先勾选要执行的用例")); return; }
       const frameworks = {};
@@ -466,6 +472,7 @@ PAGES.testdev = async (root, params) => {
     }
 
     function openRunAllDialog() {
+      if (!requireLogin("请先登录后再操作")) return;
       const scope = [
         state.filters.q ? `用例：${state.filters.q}` : "",
         state.filters.directory ? `用例目录：${state.filters.directory}` : "",

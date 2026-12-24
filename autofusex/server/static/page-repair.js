@@ -4,7 +4,7 @@ import { el, api, qs, rkey, time, label, fmt, archLabel, STATUS_LABEL, errorBox 
 import { select, paginatedList, statusChip } from "./widgets.js";
 import { PAGES, go } from "./router.js";
 import { sourceFilterQuery, DEFAULT_BACKENDS, TREATMENTS, REPAIR_DEFAULT_RESULTS, REPAIR_DEFAULT_STATUSES } from "./result-filter.js";
-import { isAdmin, me } from "./auth.js";
+import { isAdmin, me, requireLogin } from "./auth.js";
 import { openDrawer, closeDrawer } from "./ui.js";
 import { retestDrawer } from "./page-discovery.js";
 
@@ -458,6 +458,7 @@ PAGES.repair = async (root, params) => {
   }
 
   async function batchRetest() {
+    if (!requireLogin("请先登录后再操作")) return;
     if (!state.selectedIssues.size) {
       showMessageDialog("请先勾选要复测的问题");
       return;
@@ -481,6 +482,7 @@ PAGES.repair = async (root, params) => {
   }
 
   async function claimIssue(issue, button) {
+    if (!requireLogin("请先登录后再操作")) return;
     if (button.disabled) return;
     button.disabled = true;
     status.replaceChildren();
@@ -497,6 +499,7 @@ PAGES.repair = async (root, params) => {
   }
 
   async function claimSelected() {
+    if (!requireLogin("请先登录后再操作")) return;
     if (!state.selectedIssues.size) { showMessageDialog("请先勾选要认领的问题"); return; }
     status.textContent = "";
     try {
@@ -511,6 +514,7 @@ PAGES.repair = async (root, params) => {
   }
 
   function openOwnerDialog(issueIds, mode) {
+    if (!requireLogin("请先登录后再操作")) return;
     if (!issueIds.length) { showMessageDialog(mode === "assign" ? "请先勾选要分配的问题" : "请先勾选要转发的问题"); return; }
     const title = mode === "assign" ? "分配问题" : "转发问题";
     const choices = mode === "transfer" ? assignUsers.filter(user => user.user_id !== me?.user_id) : assignUsers;
