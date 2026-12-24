@@ -517,7 +517,7 @@ PAGES.repair = async (root, params) => {
   }
 
   root.append(
-    el("div", { class: "section-head td-head" },
+    el("div", { class: "section-head td-head td-testdev-head" },
       el("div", {}, el("h2", {}, "问题处理")),
       el("div", { class: "td-head-actions" },
         batchBtn = el("button", { class: "primary", type: "button", onclick: batchRetest }, "批量复测"))),

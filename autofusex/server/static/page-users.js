@@ -72,7 +72,8 @@ PAGES.users = async (root, params) => {
   if (!isAdmin()) { root.append(el("p", {}, "仅管理员可管理用户。")); return; }
   const data = await api("/api/admin/users");
   const tab = params.get("tab") || "users";
-  root.append(el("h1", {}, "用户管理"), el("div", { class: "toolbar" },
+  root.append(el("div", { class: "section-head td-head td-testdev-head" }, el("div", {}, el("h2", {}, "用户管理"))),
+    el("div", { class: "toolbar" },
     el("button", { onclick: () => go("users", { tab: "requests", q: null }) }, "待审核（" + data.requests.length + "）"),
     el("button", { onclick: () => go("users", { tab: "users", q: null }) }, "已有用户"),
     el("button", { onclick: showChangePassword }, "修改我的密码")));
