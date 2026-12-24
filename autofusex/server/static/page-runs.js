@@ -97,7 +97,10 @@ function showAgentRootCausePopover(trigger, causeCode, rootCause) {
 function agentRootCauseCell(task, finding, analysis) {
   if (task.result === "pass") return "—";
   if (!finding) {
-    if (analysis && ["pending", "claimed"].includes(analysis.status)) {
+    if (analysis?.status === "pending") {
+      return el("span", { class: "chip gray" }, "排队中");
+    }
+    if (analysis?.status === "claimed") {
       return el("span", { class: "chip info" }, "分析中");
     }
     if (analysis?.status === "insufficient_evidence") {

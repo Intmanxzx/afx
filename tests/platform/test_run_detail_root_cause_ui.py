@@ -11,7 +11,7 @@ def test_run_detail_agent_root_cause_copy():
         pytest.skip("node unavailable")
     source = Path("autofusex/server/static/page-runs.js").read_text()
     assert "失败原因" not in source
-    for text in ("Agent 分析根因", "关联问题", "issuesByCaseMap", "analysesByCase", "分析中",
+    for text in ("Agent 分析根因", "关联问题", "issuesByCaseMap", "analysesByCase", "排队中", "分析中",
                  "/api/agent-analysis/runs/${runId}",
                  "M:testdev:${task.case_id}", 'colspan: "10"', 'colspan: "9"'):
         assert text in source
@@ -46,7 +46,7 @@ const setTimeout = (fn, ms) => timers.push([fn, ms]);
     assertions = r'''
 assert.strictEqual(agentRootCauseCell({result: 'pass'}, {cause_code: 'x', summary: 'y'}), '—');
 assert.strictEqual(agentRootCauseCell({result: 'fail'}, null), '—');
-assert.strictEqual(text(agentRootCauseCell({result: 'fail'}, null, {status: 'pending'})), '分析中');
+assert.strictEqual(text(agentRootCauseCell({result: 'fail'}, null, {status: 'pending'})), '排队中');
 assert.strictEqual(text(agentRootCauseCell({result: 'fail'}, null, {status: 'claimed'})), '分析中');
 assert.strictEqual(text(agentRootCauseCell({result: 'fail'}, null, {status: 'failed', error: 'x'})), '分析失败');
 assert.strictEqual(text(agentRootCauseCell({result: 'fail'}, null, {status: 'insufficient_evidence'})), '证据不足');
