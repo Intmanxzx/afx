@@ -122,6 +122,8 @@ def test_failed_batch_agent_analysis_cluster_and_issue_generation(tmp_path):
         assert len(final["clusters"][0]["members"]) == 2
         issues = client.get("/api/issues?view=rows", headers=headers).json()["data"]["issues"]
         assert [issue["issue_id"] for issue in issues] == [issue_id]
+        records = client.get("/api/testdev/task-records?scope=all", headers=headers).json()["data"]["cases"]
+        assert {row["issue_id"] for row in records} == {issue_id}
 
 
 def test_analysis_failure_retries_with_new_attempt(tmp_path):

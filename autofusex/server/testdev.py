@@ -1051,7 +1051,11 @@ def list_task_records(store, principal, *, scope="mine", page=1, limit=100):
     ).fetchone()[0]
     offset = (page - 1) * limit
     rows = conn.execute(
-        "SELECT t.*, r.label AS run_label, r.created_at AS run_created_at, r.created_by, r.status AS run_status "
+        "SELECT t.*, r.label AS run_label, r.created_at AS run_created_at, r.created_by, r.status AS run_status, "
+        "(SELECT c.issue_id FROM agent_clusters c JOIN agent_cluster_cases cc ON cc.cluster_id=c.cluster_id "
+        "JOIN agent_analysis_tasks a ON a.task_id=cc.analysis_task_id "
+        "WHERE a.run_id=t.run_id AND a.case_id=t.case_id AND c.issue_id IS NOT NULL "
+        "ORDER BY c.updated_at DESC, c.cluster_id DESC LIMIT 1) AS issue_id "
         "FROM testdev_tasks t JOIN testdev_runs r ON r.run_id=t.run_id" + where +
         " ORDER BY t.task_id DESC LIMIT ? OFFSET ?", (*args, limit, offset)
     ).fetchall()
