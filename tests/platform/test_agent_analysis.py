@@ -13,7 +13,7 @@ from autofusex.server.store import Store
 
 def _capability():
     analysis = skill_descriptor(ANALYSIS_SKILL)
-    analysis["dimensions"] = ["function", "accuracy", "performance"]
+    analysis["dimensions"] = ["function", "accuracy", "performance", "case_issue"]
     cluster = skill_descriptor(CLUSTER_SKILL)
     cluster["dimensions"] = []
     return {"agent": {"provider": "cannbot", "installed": True, "ready": True, "version": "test"},
@@ -170,3 +170,45 @@ def test_agent_claim_requires_model_and_skill(tmp_path):
         claimed = client.post("/api/client/agent-analysis/tasks/claim",
                               json={"machine_id": "npu-1", "capability": capability}, headers=headers)
         assert claimed.json()["data"]["reason"] == "agent_probe_stale"
+
+
+def test_agent_reclassifies_failure_as_case_issue(tmp_path):
+    store, headers = _world(tmp_path, cases=1)
+    with TestClient(create_app(store)) as client:
+        case_id = store.reader().execute("SELECT case_id FROM testdev_cases").fetchone()[0]
+        run = client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers).json()["data"]
+        execution = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"][0]
+        client.post(f"/api/testdev/tasks/{execution['task_id']}/complete",
+                    json={"result": "fail", "log": "RuntimeError: test case problem"}, headers=headers)
+        task = _claim_analysis(client, headers)
+        assert task["dimension"] == "function"
+        body = {
+            "machine_id": "npu-1", "lease_id": task["lease_id"], "attempt": task["attempt"],
+            "request_key": "case-issue", "status": "success",
+            "agent": {"provider": "cannbot", "model": "test-model"},
+            "finding": {
+                "case_key": task["case"]["case_key"], "exec_uuid": task["exec_uuid"],
+                "dimension": "case_issue", "failure_stage": "runtime", "cause_code": "case_input_mismatch",
+                "summary": "用例脚本声明的输入与校验条件不一致", "confidence": 0.92,
+                "evidence_refs": ["log", "source"],
+            },
+        }
+        response = client.post(f"/api/client/agent-analysis/tasks/{task['task_id']}/complete", json=body, headers=headers)
+        assert response.status_code == 200, response.text
+        detail = client.get(f"/api/testdev/runs/{run['run']['run_id']}", headers=headers).json()["data"]
+        assert detail["tasks"][0]["failure_type"] == "case_issue"
+        assert detail["case_issue_failed"] == 1
+        assert detail["run"]["environment_stats"][0]["case_issue_fail_count"] == 1
+        analysis = client.get(f"/api/agent-analysis/runs/{run['run']['run_id']}", headers=headers).json()["data"]
+        assert analysis["summary"]["state"] == "no_clusterable_findings"
+        assert analysis["findings"][0]["dimension"] == "case_issue"
+        assert store.reader().execute("SELECT COUNT(*) FROM agent_cluster_tasks").fetchone()[0] == 0
+        assert store.reader().execute("SELECT COUNT(*) FROM issues").fetchone()[0] == 0
+
+
+def test_clients_include_agent_capability_for_environment_selection(tmp_path):
+    store, headers = _world(tmp_path, cases=0)
+    with TestClient(create_app(store)) as client:
+        clients = client.get("/api/clients", headers=headers).json()["data"]
+        assert clients[0]["agent_capability"]["agent"]["provider"] == "cannbot"
+        assert clients[0]["agent_capability_at"]

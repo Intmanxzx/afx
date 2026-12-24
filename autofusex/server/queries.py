@@ -380,10 +380,20 @@ def case_spec(store: Store, case_key: str) -> dict:
 
 
 def clients(store: Store) -> list:
-    return [dict(row) for row in db.fetch_all(store.reader(), 'clients.list',
+    result = []
+    for row in db.fetch_all(store.reader(), 'clients.list',
         "SELECT client_id, user_id, machine_id, display_name, hostname, npu_arch, afx_version, first_seen_at, "
-        "last_seen_at, last_heartbeat_at, workload_states, target_afx_version, update_status "
-        "FROM clients WHERE deleted_at IS NULL ORDER BY last_seen_at DESC")]
+        "last_seen_at, last_heartbeat_at, workload_states, target_afx_version, update_status, "
+        "agent_capability, agent_capability_at "
+        "FROM clients WHERE deleted_at IS NULL ORDER BY last_seen_at DESC"):
+        item = dict(row)
+        if isinstance(item.get("agent_capability"), str):
+            try:
+                item["agent_capability"] = json.loads(item["agent_capability"])
+            except ValueError:
+                item["agent_capability"] = None
+        result.append(item)
+    return result
 
 
 def settings(store: Store) -> dict:

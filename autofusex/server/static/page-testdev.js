@@ -1,7 +1,7 @@
 "use strict";
 // 用例执行：参考 baize-workbench.html 的用例执行台，支持 Baize 用例同步、按 import 识别框架、
 // 未知框架人工选择、编辑/重置/导入、操作记录以及按框架创建执行任务。
-import { el, api, time, fmt, errorBox, clientUnavailableReason } from "./core.js";
+import { el, api, time, fmt, errorBox, clientUnavailableReason, agentStatusChip } from "./core.js";
 import { PAGES, go } from "./router.js";
 import { isAdmin } from "./auth.js";
 import { openDrawer, closeDrawer } from "./ui.js";
@@ -418,6 +418,7 @@ PAGES.testdev = async (root, params) => {
           input,
           " ", el("strong", {}, c.display_name || c.hostname || c.machine_id),
           el("small", { class: "muted" }, ` ${c.machine_id} · ${c.npu_arch || "—"} · AFX ${c.afx_version || "—"}`),
+          el("span", { style: { marginLeft: "6px" } }, agentStatusChip(c)),
           reason ? el("span", { class: "chip gray", style: { marginLeft: "6px" } }, reason) : null));
       }
       if (!clients.some(c => !clientUnavailableReason(c))) {

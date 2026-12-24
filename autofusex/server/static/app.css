@@ -741,6 +741,10 @@ body[data-page="testdev"] .td-toolbar-panel { margin-bottom: 0; }
 .section-row .section-label { margin: 0; }
 
 .failure-reason { max-width: 420px; white-space: pre-wrap; word-break: break-word; line-height: 1.45; }
+.agent-root-cause { display: flex; flex-direction: column; gap: 4px; max-width: 380px; }
+.agent-root-cause-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.agent-root-cause .failure-reason { max-width: none; }
+.agent-root-cause .mini-btn { flex: 0 0 auto; min-width: 48px; }
 .failure-types { display: flex; flex-wrap: wrap; gap: 4px; }
 
 .backend-version-line { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
