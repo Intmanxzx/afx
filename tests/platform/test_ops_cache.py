@@ -1,4 +1,5 @@
 """Historical reads coalesce while client controls remain live."""
+import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from autofusex.server import ops
@@ -47,3 +48,43 @@ def test_cached_summary_keeps_client_state_live(tmp_path, monkeypatch):
     result = ops.summary(store)
     assert result['online_clients'] == 0
     assert result['clients'][0]['daemon_state'] == 'stopped'
+
+
+def test_latest_pypi_version_refresh_bypasses_memory_and_cdn_cache(monkeypatch):
+    monkeypatch.setattr(ops, '_PYPI_CACHE', {})
+    clock = [1_000_000]
+    monkeypatch.setattr(ops, 'now_ms', lambda: clock[0])
+    versions = ['0.14.9', '0.14.10']
+    calls = []
+
+    class Response:
+        def __init__(self, version):
+            self.version = version
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return json.dumps({'info': {'version': self.version}}).encode()
+
+    def fake_urlopen(url, timeout=5):
+        calls.append(url)
+        return Response(versions.pop(0))
+
+    monkeypatch.setattr(ops.urllib.request, 'urlopen', fake_urlopen)
+
+    assert ops.latest_pypi_version(None) is None
+    assert calls == []
+    assert ops.latest_pypi_version(None, refresh=True) == '0.14.9'
+    assert calls[-1].endswith('?ts=1000000')
+    assert ops.latest_pypi_version(None) == '0.14.9'
+    assert len(calls) == 1
+
+    clock[0] += 1_000
+    assert ops.latest_pypi_version(None, refresh=True) == '0.14.10'
+    assert len(calls) == 2
+    assert calls[-1].endswith('?ts=1001000')
+    assert ops.latest_pypi_version(None) == '0.14.10'

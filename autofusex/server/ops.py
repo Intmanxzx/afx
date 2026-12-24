@@ -32,10 +32,11 @@ def latest_pypi_version(store, *, refresh=False):
         cached = dict(_PYPI_CACHE)
     if not refresh:
         return cached.get('version') if now - cached.get('at', 0) < 300_000 else None
-    if cached.get('version') and now - cached.get('at', 0) < 300_000:
-        return cached['version']
     try:
-        with urllib.request.urlopen('https://pypi.org/pypi/autofusex/json', timeout=5) as response:
+        # Explicit refresh must bypass both the in-memory cache and PyPI's CDN
+        # cache (the JSON endpoint advertises max-age=900).
+        url = f'https://pypi.org/pypi/autofusex/json?ts={now}'
+        with urllib.request.urlopen(url, timeout=5) as response:
             value = json.loads(response.read()).get('info', {}).get('version')
         if isinstance(value, str) and _VERSION.fullmatch(value):
             with _PYPI_LOCK:
