@@ -127,7 +127,8 @@ table.users-table td { vertical-align: middle; }
 .user-actions { display: flex; align-items: center; gap: 6px; }
 table.grid { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.grid th { text-align: left; font-weight: 600; color: var(--muted); padding: 8px; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: var(--panel); }
-table.grid td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.grid td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; font-weight: 400; }
+table.grid td strong, table.grid td b { font-weight: 400; }
 table.grid tr.group-start td { border-top: 2px solid var(--line); }
 table.grid td.case-cell { background: var(--panel); min-width: 220px; position: relative; }
 .case-ops { width: 300px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
