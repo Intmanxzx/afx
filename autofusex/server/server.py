@@ -524,6 +524,11 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         from autofusex.server import issues
         return _success(issues.transfer(store, principal, data(body)))
 
+    @route('/api/issues/claim-many', 'POST')
+    def issue_claim_many(body: m.IssueClaimMany, principal=Depends(writer)):
+        from autofusex.server import issues
+        return _success(issues.claim_many(store, principal, data(body)))
+
     @route('/api/issues/claim', 'POST')
     def claim(body: m.Claim, principal=Depends(writer)):
         return _success(issues.claim(store, principal, data(body)))

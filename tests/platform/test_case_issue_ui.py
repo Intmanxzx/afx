@@ -47,8 +47,9 @@ def test_case_issue_problem_list_ui_labels():
 
 def test_issue_owner_assignment_and_transfer_ui():
     repair = Path("autofusex/server/static/page-repair.js").read_text()
-    for text in ("批量分配", "批量转发", "上一处理人", "/api/issues/assign", "/api/issues/transfer",
+    for text in ("批量分配", "批量转发", "批量认领", "上一处理人", "/api/issues/assign", "/api/issues/transfer",
                  "openOwnerDialog", "openOwnerDialog([issue.issue_id], \"assign\")",
                  "openOwnerDialog([issue.issue_id], \"transfer\")", "搜索责任人", "owner-picker-option",
-                 "openDrawer(", "request_key"):
+                 "openDrawer(", "request_key", "issueRootCauseCell", "复制问题根因", "/api/issues/claim-many",
+                 '["当前处理人", "操作"]'):
         assert text in repair

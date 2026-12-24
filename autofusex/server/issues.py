@@ -656,6 +656,34 @@ def transfer(store: Store, principal: Principal, body: dict):
     return idempotent(store, principal, "transfer", body.pop("request_key", None), body, action)
 
 
+def claim_many(store: Store, principal: Principal, body: dict):
+    """Claim a set of unowned open issues for the caller."""
+    principal.require_write()
+    ids = _issue_ids(body)
+
+    def action(conn):
+        now = now_ms()
+        claimed, skipped = [], []
+        for issue_id in ids:
+            issue = read_db.fetch_one(conn, "issues.claim_many.get", "SELECT * FROM issues WHERE issue_id=?", (issue_id,))
+            if issue is None:
+                raise IssueError("not_found", f"issue not found: {issue_id}", 404)
+            if (issue["status"] != "open" or issue["owner_user"] is not None or issue["lease_id"] is not None
+                    or issue["treatment"] == "ignore" or issue["duplicate_of"] or issue["membership_status"] == "merged"):
+                skipped.append(issue_id)
+                continue
+            agent_id = f"web-{issue_id.lower()}"[:64]
+            lease_id = secrets.token_hex(16)
+            _set_status(conn, issue, "claimed", principal.user_id, "claimed", agent_id,
+                        owner_user=principal.user_id, agent_id=agent_id, lease_id=lease_id,
+                        claimed_at=now, lease_expires_at=now + _setting(conn, "issue.lease_days") * 86_400_000)
+            claimed.append(issue_id)
+        return {"issue_ids": claimed, "skipped_issue_ids": skipped, "count": len(claimed)}
+
+    body = dict(body)
+    return idempotent(store, principal, "claim-many", body.pop("request_key", None), body, action)
+
+
 def claim(store: Store, principal: Principal, body: dict):
     principal.require_write()
     agent_id = body.get("agent_id")

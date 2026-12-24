@@ -28,6 +28,10 @@ class IssueOwnerChange(RequestKey):
     user_id: str = Field(min_length=1, max_length=64)
 
 
+class IssueClaimMany(RequestKey):
+    issue_ids: list[str] = Field(min_length=1, max_length=200)
+
+
 class Lease(RequestKey):
     lease_id: str
 

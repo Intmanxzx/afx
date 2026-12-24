@@ -714,6 +714,15 @@ table.grid tbody tr:hover td { background: color-mix(in srgb, var(--accent) 4%, 
 .issue-filter-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-size: 12px; }
 .issue-filter-chip-x { border: 0; background: transparent; color: inherit; cursor: pointer; padding: 0 2px; font-size: 14px; line-height: 1; }
 
+.issue-root-cause { display: flex; flex-direction: column; gap: 2px; max-width: 420px; padding: 2px 4px; margin: -2px -4px; border-radius: 6px; cursor: default; outline: none; }
+.issue-root-cause:hover, .issue-root-cause:focus-visible { background: var(--accent-soft); }
+.issue-root-cause strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.issue-root-cause-popover { position: fixed; z-index: 100; width: min(480px, calc(100vw - 16px)); max-height: 50vh; overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 10px 12px; }
+.issue-root-cause-popover[hidden] { display: none; }
+.issue-root-cause-popover-title { font-weight: 650; margin-bottom: 4px; }
+.issue-root-cause-popover-text { font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; margin-top: 4px; }
+.issue-root-cause-popover-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
+.issue-row-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .owner-picker-list { display: flex; flex-direction: column; gap: 6px; max-height: 360px; overflow: auto; margin: 10px 0; }
 .owner-picker-option { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
 .owner-picker-option.selected { border-color: var(--accent); background: var(--accent-soft); }

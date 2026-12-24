@@ -79,3 +79,25 @@ def test_issue_assignment_rejects_invalid_target_and_terminal_issue(tmp_path):
         closed = client.post("/api/issues/assign", headers=admin,
                              json={"request_key": "assign-closed", "issue_ids": [issue_id], "user_id": "dev"})
         assert closed.status_code == 409
+
+
+def test_issue_bulk_claim_skips_unavailable(tmp_path):
+    world = World(tmp_path)
+    world.upload([
+        item("claim-many-1", 711, status="compile_fail", fail_stage="schedule", summary="Schedule failed 1"),
+        item("claim-many-2", 712, status="compile_fail", fail_stage="schedule", summary="Schedule failed 2"),
+    ])
+    issue_ids = [row["issue_id"] for row in issues.list_issues(world.store, results="schedule")["issues"]]
+    with TestClient(create_app(world.store)) as client:
+        dev = _headers(world.store, "dev")
+        result = client.post("/api/issues/claim-many", headers=dev,
+                             json={"request_key": "claim-many", "issue_ids": issue_ids})
+        assert result.status_code == 200, result.text
+        assert result.json()["data"]["count"] == 2 and result.json()["data"]["skipped_issue_ids"] == []
+        for issue_id in issue_ids:
+            detail = client.get(f"/api/issues/{issue_id}?view=basic", headers=dev).json()["data"]
+            assert detail["owner_user"] == "dev" and detail["status"] == "claimed"
+        replay = client.post("/api/issues/claim-many", headers=dev,
+                             json={"request_key": "claim-many-2", "issue_ids": issue_ids})
+        assert replay.json()["data"]["count"] == 0
+        assert set(replay.json()["data"]["skipped_issue_ids"]) == set(issue_ids)
