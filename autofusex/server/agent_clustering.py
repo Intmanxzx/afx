@@ -107,6 +107,13 @@ def _check_dimension(cases: list[dict[str, Any]], expected: str | None = None) -
     return dimensions.pop()
 
 
+def _group_by_dimension(cases: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]]]]:
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for case in cases:
+        groups.setdefault(case["dimension"], []).append(case)
+    return list(groups.items())
+
+
 def _check_refs(operation: dict, cases: list[dict[str, Any]]) -> None:
     refs = operation.get("evidence_refs") or []
     if not isinstance(refs, list) or any(not isinstance(ref, str) for ref in refs):
@@ -243,24 +250,40 @@ def apply(conn, cluster_task, operations: Any) -> dict[str, Any]:
             touched.extend(_split(conn, operation, available))
             continue
         cases = _selected_cases(operation, available)
-        dimension = _check_dimension(cases)
         _check_refs(operation, cases)
         if kind == "create_new":
-            cluster_id = _new_cluster(conn, operation, dimension)
-        elif kind == "assign_existing":
+            # An Agent decision may cover findings from several problem
+            # dimensions; store one cluster per dimension so every cluster
+            # keeps a single dimension while the task still yields multiple
+            # clustering results.
+            for dimension, group in _group_by_dimension(cases):
+                cluster_id = _new_cluster(conn, operation, dimension)
+                _add_cases(conn, cluster_id, group, operation)
+                touched.append(cluster_id)
+            continue
+        if kind == "assign_existing":
+            dimension = _check_dimension(cases)
             cluster = _cluster(conn, operation.get("cluster_id"))
             if cluster["dimension"] != dimension:
                 raise IssueError("invalid", "finding dimension does not match target cluster", 400)
-            cluster_id = cluster["cluster_id"]
+            _add_cases(conn, cluster["cluster_id"], cases, operation)
+            touched.append(cluster["cluster_id"])
+            continue
+        existing = operation.get("cluster_id")
+        if existing:
+            dimension = _check_dimension(cases)
+            cluster = _cluster(conn, existing)
+            if cluster["dimension"] != dimension:
+                raise IssueError("invalid", "finding dimension does not match target cluster", 400)
+            conn.execute("UPDATE agent_clusters SET status='needs_review',updated_at=? WHERE cluster_id=?",
+                         (now_ms(), cluster["cluster_id"]))
+            _add_cases(conn, cluster["cluster_id"], cases, operation)
+            touched.append(cluster["cluster_id"])
         else:
-            existing = operation.get("cluster_id")
-            cluster_id = (_cluster(conn, existing)["cluster_id"] if existing
-                          else _new_cluster(conn, operation, dimension, status="needs_review"))
-            if existing:
-                conn.execute("UPDATE agent_clusters SET status='needs_review',updated_at=? WHERE cluster_id=?",
-                             (now_ms(), cluster_id))
-        _add_cases(conn, cluster_id, cases, operation)
-        touched.append(cluster_id)
+            for dimension, group in _group_by_dimension(cases):
+                cluster_id = _new_cluster(conn, operation, dimension, status="needs_review")
+                _add_cases(conn, cluster_id, group, operation)
+                touched.append(cluster_id)
     # A successful batch must account for every valid finding exactly once. The
     # unique owner index prevents duplicates; this explicit check prevents an
     # otherwise valid JSON response from silently dropping difficult cases.

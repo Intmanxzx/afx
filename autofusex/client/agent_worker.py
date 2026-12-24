@@ -228,7 +228,9 @@ class AgentWorker:
         prompt_task = {key: value for key, value in task.items() if key != "lease_id"}
         prompt = (
             f"使用 {CLUSTER_SKILL} Skill 对本批有效 finding 直接完成聚类。"
-            "本批每个 finding 必须且只能归入一个当前聚类。仅输出聚类操作 JSON，不直接创建 Issue。\n"
+            "本批每个 finding 必须且只能归入一个当前聚类。"
+            "允许输出多个 create_new 聚类结果；每个操作只能包含同一 problem dimension 的 finding。"
+            "仅输出聚类操作 JSON，不直接创建 Issue。\n"
             + json.dumps(prompt_task, ensure_ascii=False)
         )
         try:
@@ -238,8 +240,11 @@ class AgentWorker:
             self._failure("cluster", task, exc)
             return
         operations = result.get("operations") if isinstance(result, dict) else None
-        self._complete("cluster", task, "success", operations=operations,
-                       base_cluster_revision=task["base_cluster_revision"])
+        try:
+            self._complete("cluster", task, "success", operations=operations,
+                           base_cluster_revision=task["base_cluster_revision"])
+        except Exception as exc:
+            self._failure("cluster", task, exc)
 
     def run_once(self) -> bool:
         self.report()
