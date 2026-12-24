@@ -579,6 +579,83 @@ def _set_status(conn, issue, to_status, actor, kind, detail=None, **fields):
 _AGENT = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 
 
+def _issue_ids(body):
+    ids = body.get("issue_ids")
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= 200
+            or any(not isinstance(value, str) or not value for value in ids)):
+        raise IssueError("invalid", "issue_ids must be a nonempty list of issue IDs")
+    return list(dict.fromkeys(ids))
+
+
+def _owner_target(conn, user_id):
+    if not isinstance(user_id, str) or not user_id:
+        raise IssueError("invalid", "user_id is required")
+    user = read_db.fetch_one(conn, "issues.owner_target",
+        "SELECT user_id FROM users WHERE user_id=? AND status='active' AND role IN ('admin','developer')", (user_id,))
+    if user is None:
+        raise IssueError("invalid", "target user is unavailable")
+    return user_id
+
+
+def _change_issue_owner(conn, issue, principal, target, kind):
+    old = issue["owner_user"]
+    if old == target:
+        return False
+    now = now_ms()
+    _set_status(conn, issue, "claimed" if issue["status"] == "open" else issue["status"],
+                principal.user_id, kind, f"{old or '-'} -> {target}",
+                owner_user=target, previous_owner=old if old else issue["previous_owner"],
+                agent_id=None, lease_id=None, lease_expires_at=None,
+                claimed_at=issue["claimed_at"] or now)
+    return True
+
+
+def assign(store: Store, principal: Principal, body: dict):
+    """Admin assigns one or more active issues to an active handler."""
+    principal.require_admin()
+    ids = _issue_ids(body)
+
+    def action(conn):
+        target = _owner_target(conn, body.get("user_id"))
+        changed = []
+        for issue_id in ids:
+            issue = read_db.fetch_one(conn, "issues.assign.get", "SELECT * FROM issues WHERE issue_id=?", (issue_id,))
+            if issue is None:
+                raise IssueError("not_found", f"issue not found: {issue_id}", 404)
+            if issue["status"] in TERMINAL or issue["duplicate_of"] or issue["membership_status"] == "merged":
+                raise IssueError("wrong_state", f"issue cannot be assigned: {issue_id}", 409)
+            if _change_issue_owner(conn, issue, principal, target, "assigned"):
+                changed.append(issue_id)
+        return {"issue_ids": ids, "user_id": target, "count": len(changed)}
+
+    body = dict(body)
+    return idempotent(store, principal, "assign", body.pop("request_key", None), body, action)
+
+
+def transfer(store: Store, principal: Principal, body: dict):
+    """Current handler transfers owned issues to another active handler."""
+    principal.require_write()
+    ids = _issue_ids(body)
+
+    def action(conn):
+        target = _owner_target(conn, body.get("user_id"))
+        changed = []
+        for issue_id in ids:
+            issue = read_db.fetch_one(conn, "issues.transfer.get", "SELECT * FROM issues WHERE issue_id=?", (issue_id,))
+            if issue is None:
+                raise IssueError("not_found", f"issue not found: {issue_id}", 404)
+            if principal.role != "admin" and issue["owner_user"] != principal.user_id:
+                raise IssueError("forbidden", f"issue is not owned by caller: {issue_id}", 403)
+            if issue["status"] in TERMINAL or issue["duplicate_of"] or issue["membership_status"] == "merged":
+                raise IssueError("wrong_state", f"issue cannot be transferred: {issue_id}", 409)
+            if _change_issue_owner(conn, issue, principal, target, "transferred"):
+                changed.append(issue_id)
+        return {"issue_ids": ids, "user_id": target, "count": len(changed)}
+
+    body = dict(body)
+    return idempotent(store, principal, "transfer", body.pop("request_key", None), body, action)
+
+
 def claim(store: Store, principal: Principal, body: dict):
     principal.require_write()
     agent_id = body.get("agent_id")
@@ -640,6 +717,7 @@ def release(store: Store, principal: Principal, issue_id: str, body: dict):
         issue = _holder(conn, principal, issue_id, body.get("lease_id"))
         to_status = "open" if issue["status"] == "claimed" else issue["status"]
         _set_status(conn, issue, to_status, principal.user_id, "released", issue["agent_id"], owner_user=None,
+                    previous_owner=issue["owner_user"] or issue["previous_owner"],
                     agent_id=None, lease_id=None, lease_expires_at=None)
         return {"issue_id": issue_id, "status": to_status}
     return idempotent(store, principal, f"release:{issue_id}", body.pop("request_key", None), body, action)

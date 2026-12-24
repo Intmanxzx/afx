@@ -23,6 +23,11 @@ class Claim(RequestKey):
     backend: Optional[str] = None
 
 
+class IssueOwnerChange(RequestKey):
+    issue_ids: list[str] = Field(min_length=1, max_length=200)
+    user_id: str = Field(min_length=1, max_length=64)
+
+
 class Lease(RequestKey):
     lease_id: str
 

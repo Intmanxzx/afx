@@ -43,3 +43,11 @@ def test_case_issue_problem_list_ui_labels():
     assert 'case_issue:"用例问题"' in repair
     assert 'issue.dimension === "case_issue"' in summary
     assert "['C', '用例问题']" in actions
+
+
+def test_issue_owner_assignment_and_transfer_ui():
+    repair = Path("autofusex/server/static/page-repair.js").read_text()
+    for text in ("批量分配", "批量转发", "上一处理人", "/api/issues/assign", "/api/issues/transfer",
+                 "openOwnerDialog", "openOwnerDialog([issue.issue_id], \"assign\")",
+                 "openOwnerDialog([issue.issue_id], \"transfer\")"):
+        assert text in repair

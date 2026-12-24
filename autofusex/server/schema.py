@@ -1612,6 +1612,10 @@ CREATE INDEX agent_task_events_task ON agent_task_events(task_kind,task_id,event
 
 CORE.append((86, None))
 
+CORE.append((87, """
+ALTER TABLE issues ADD COLUMN previous_owner TEXT;
+"""))
+
 
 def _migrate_86(conn: sqlite3.Connection) -> None:
     """Allow case_issue in issues and agent_clusters without dropping child rows."""

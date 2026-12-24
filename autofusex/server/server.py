@@ -514,6 +514,16 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def issue_treatment(issue_id: str, body: m.IssueTreatment, principal=Depends(administrator)):
         return _success(issues.set_treatment(store, principal, issue_id, data(body)))
 
+    @route('/api/issues/assign', 'POST')
+    def issue_assign(body: m.IssueOwnerChange, principal=Depends(administrator)):
+        from autofusex.server import issues
+        return _success(issues.assign(store, principal, data(body)))
+
+    @route('/api/issues/transfer', 'POST')
+    def issue_transfer(body: m.IssueOwnerChange, principal=Depends(writer)):
+        from autofusex.server import issues
+        return _success(issues.transfer(store, principal, data(body)))
+
     @route('/api/issues/claim', 'POST')
     def claim(body: m.Claim, principal=Depends(writer)):
         return _success(issues.claim(store, principal, data(body)))

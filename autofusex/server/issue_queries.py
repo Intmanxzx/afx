@@ -12,7 +12,7 @@ from autofusex.server.issues import IssueError, _display_issue, REPRO_LIMIT
 
 
 _ISSUE_COLUMNS = ("issue_id, dimension, backend, category, title, log_summary, status, priority, case_count, "
-                  "owner_user, agent_id, lease_expires_at, fix_version, fix_sha256, fix_ref, knowledge_id, caused_by, "
+                  "owner_user, previous_owner, agent_id, lease_expires_at, fix_version, fix_sha256, fix_ref, knowledge_id, caused_by, "
                   "duplicate_of, close_reason, round_no, first_seen_at, last_seen_at, claimed_at, resolved_at, "
                   "updated_at, treatment, primary_category, cluster_generation, similar_to, frozen_at, comparison_scope, pair_no, issue_type, current_report_id, membership_status, "
                   "mainline_status, mainline_run_id, mainline_at, mainline_passed_cases, mainline_failed_cases, mainline_failure_reason")
