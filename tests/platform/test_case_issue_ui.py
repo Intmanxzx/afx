@@ -1,0 +1,34 @@
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+
+def test_case_issue_failure_type_ui():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node unavailable")
+    source = Path("autofusex/server/static/page-runs.js").read_text()
+    for text in ('case_issue: "用例问题"', '["case_issue", run.case_issue_failed || 0]',
+                 'item.case_issue_fail_count', '"精度失败", "用例问题"'):
+        assert text in source
+    helpers = source[source.index("const FAILURE_TYPE_LABEL"):source.index("function frameworkChip(")]
+    harness = r'''
+const assert = require('assert');
+const el = (tag, attrs, ...children) => ({tag, attrs: attrs || {}, children: children.flat(Infinity)});
+const fmt = value => String(value);
+const text = value => Array.isArray(value)
+  ? value.map(text).join(' ') : value && typeof value === 'object' ? text(value.children) : String(value ?? '');
+'''
+    assertions = r'''
+const chip = failureTypeChip('case_issue');
+assert.strictEqual(text(chip), '用例问题');
+assert.strictEqual(chip.attrs.class, 'chip gray');
+const breakdown = failureBreakdown({case_issue_failed: 2, function_failed: 1});
+assert(text(breakdown).includes('用例问题 2'));
+assert(text(breakdown).includes('功能失败 1'));
+assert.strictEqual(failureBreakdown({}), '—');
+'''
+    subprocess.run([node, "-e", harness + helpers + assertions],
+                   check=True, capture_output=True, text=True)

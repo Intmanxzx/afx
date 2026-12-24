@@ -61,7 +61,7 @@ def _settings(home: Path) -> dict:
 def bundled_capabilities() -> list[dict]:
     analysis = skill_descriptor(ANALYSIS_SKILL)
     cluster = skill_descriptor(CLUSTER_SKILL)
-    analysis["dimensions"] = ["accuracy", "function", "performance"]
+    analysis["dimensions"] = ["accuracy", "case_issue", "function", "performance"]
     cluster["dimensions"] = []
     return [analysis, cluster]
 

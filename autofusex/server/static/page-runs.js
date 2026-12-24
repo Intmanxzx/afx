@@ -1,6 +1,6 @@
 "use strict";
 // 执行记录：按 baize-workbench.html 重构批跑记录 / 用例执行记录，默认仅看当前用户。
-import { el, api, time, fmt, errorBox, rkey, archLabel, archFamily, clientUnavailableReason } from "./core.js";
+import { el, api, time, fmt, errorBox, rkey, archLabel, archFamily, clientUnavailableReason, agentStatusChip } from "./core.js";
 import { PAGES, go, render } from "./router.js";
 import { openDrawer, closeDrawer } from "./ui.js";
 
@@ -12,8 +12,8 @@ function shortTime(ms) {
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-const FAILURE_TYPE_LABEL = { function: "功能失败", performance: "性能失败", accuracy: "精度失败" };
-const FAILURE_TYPE_CHIP = { function: "bad", performance: "warn", accuracy: "info" };
+const FAILURE_TYPE_LABEL = { function: "功能失败", performance: "性能失败", accuracy: "精度失败", case_issue: "用例问题" };
+const FAILURE_TYPE_CHIP = { function: "bad", performance: "warn", accuracy: "info", case_issue: "gray" };
 
 function failureTypeChip(type) {
   if (!type) return "—";
@@ -24,10 +24,45 @@ function failureReasonCell(reason) {
   return reason ? el("div", { class: "failure-reason", title: reason }, reason) : "—";
 }
 
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
+  } catch {}
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.append(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch {}
+  area.remove();
+  return ok;
+}
+
+function agentRootCauseCell(task, finding) {
+  if (task.result === "pass" || !finding) return "—";
+  const causeCode = String(finding.cause_code || "").trim();
+  const summary = String(finding.summary || "").trim();
+  const rootCause = summary || causeCode;
+  if (!rootCause) return "—";
+  const copy = el("button", { class: "mini-btn", type: "button", title: "复制根因", "aria-label": "复制 Agent 分析根因",
+    onclick: async () => {
+      const ok = await copyText(rootCause);
+      copy.textContent = ok ? "已复制" : "复制失败";
+      setTimeout(() => { copy.textContent = "复制"; }, 1200);
+    } }, "复制");
+  return el("div", { class: "agent-root-cause" },
+    el("div", { class: "agent-root-cause-head" },
+      causeCode ? el("span", { class: "small muted mono" }, causeCode) : el("span"),
+      copy),
+    summary && summary !== causeCode ? el("div", { class: "failure-reason", title: summary }, summary) : null);
+}
+
 function failureBreakdown(run) {
   const parts = [
     ["function", run.function_failed || 0], ["performance", run.performance_failed || 0],
-    ["accuracy", run.accuracy_failed || 0],
+    ["accuracy", run.accuracy_failed || 0], ["case_issue", run.case_issue_failed || 0],
   ].filter(([, count]) => count > 0);
   if (!parts.length) return "—";
   return el("div", { class: "failure-types" }, parts.map(([type, count]) =>
@@ -112,11 +147,12 @@ function environmentStatsTable(stats) {
       el("td", {}, fmt(item.success_count || 0)),
       el("td", {}, fmt(item.function_fail_count || 0)),
       el("td", {}, fmt(item.performance_fail_count || 0)),
-      el("td", {}, fmt(item.accuracy_fail_count || 0)));
+      el("td", {}, fmt(item.accuracy_fail_count || 0)),
+      el("td", {}, fmt(item.case_issue_fail_count || 0)));
   });
   return el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-    el("thead", {}, el("tr", {}, ["执行环境", "架构", "AF版本", "TF版本", "Torch_npu版本", "执行用例数", "执行数量", "成功", "功能失败", "性能失败", "精度失败"].map(t => el("th", {}, t)))),
-    el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "11", class: "empty" }, "暂无环境执行记录"))])));
+    el("thead", {}, el("tr", {}, ["执行环境", "架构", "AF版本", "TF版本", "Torch_npu版本", "执行用例数", "执行数量", "成功", "功能失败", "性能失败", "精度失败", "用例问题"].map(t => el("th", {}, t)))),
+    el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "12", class: "empty" }, "暂无环境执行记录"))])));
 }
 
 PAGES.runs = async (root, params) => {
@@ -199,7 +235,7 @@ PAGES.runs = async (root, params) => {
     };
     api("/api/clients").then(clients => {
       const envBox = el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-        el("thead", {}, el("tr", {}, ["选择", "环境名称", "芯片", "AFX版本", "状态"].map(t => el("th", {}, t)))),
+        el("thead", {}, el("tr", {}, ["选择", "环境名称", "芯片", "AFX版本", "Agent 状态", "状态"].map(t => el("th", {}, t)))),
         el("tbody", {}, clients.map(c => {
           const reason = clientUnavailableReason(c);
           const input = el("input", { type: "checkbox", value: c.machine_id, disabled: reason ? "" : null, "aria-label": "选择环境 " + (c.display_name || c.machine_id) });
@@ -209,6 +245,7 @@ PAGES.runs = async (root, params) => {
           return el("tr", {}, el("td", {}, input),
             el("td", {}, el("strong", {}, c.display_name || c.hostname || c.machine_id), el("div", { class: "muted small mono" }, c.machine_id)),
             el("td", {}, archLabel(c.npu_arch)), el("td", {}, c.afx_version || "—"),
+            el("td", {}, agentStatusChip(c)),
             el("td", {}, statusChip));
         }))));
       updateAvailability();
@@ -296,7 +333,7 @@ PAGES.runs = async (root, params) => {
     };
     api("/api/clients").then(clients => {
       const envBox = el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-        el("thead", {}, el("tr", {}, ["选择", "环境名称", "芯片", "AFX版本", "状态"].map(t => el("th", {}, t)))),
+        el("thead", {}, el("tr", {}, ["选择", "环境名称", "芯片", "AFX版本", "Agent 状态", "状态"].map(t => el("th", {}, t)))),
         el("tbody", {}, clients.map(c => {
           const reason = clientUnavailableReason(c);
           const input = el("input", { type: "checkbox", value: c.machine_id, disabled: reason ? "" : null, "aria-label": "选择环境 " + (c.display_name || c.machine_id) });
@@ -308,6 +345,7 @@ PAGES.runs = async (root, params) => {
             el("td", {}, el("strong", {}, c.display_name || c.hostname || c.machine_id), el("div", { class: "muted small mono" }, c.machine_id)),
             el("td", {}, archLabel(c.npu_arch)),
             el("td", {}, c.afx_version || "—"),
+            el("td", {}, agentStatusChip(c)),
             el("td", {}, statusChip));
         }))));
       updateAvailability();
@@ -535,10 +573,12 @@ PAGES.runs = async (root, params) => {
   async function drawRunDetail(runId) {
     view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
     try {
-      const [detail, clients] = await Promise.all([
+      const [detail, clients, agent] = await Promise.all([
         api(`/api/testdev/runs/${runId}?page=${state.runPage}&limit=100`),
         api("/api/clients").catch(() => []),
+        api(`/api/agent-analysis/runs/${runId}`).catch(() => null),
       ]);
+      const findingsByCase = new Map((agent?.findings || []).map(finding => [finding.case_key, finding]));
       if (detailSelectionRun !== runId) { detailSelectionRun = runId; detailSelection = new Set(); }
       const selectedCases = detailSelection;
       const tasks = detail.tasks;
@@ -584,6 +624,7 @@ PAGES.runs = async (root, params) => {
           el("td", {}, task.result || "—"),
           el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
           el("td", {}, task.result === "pass" ? "—" : failureReasonCell(task.failure_reason)),
+          el("td", {}, agentRootCauseCell(task, findingsByCase.get(`M:testdev:${task.case_id}`))),
           el("td", {}, task.claimed_by ? envLabel(task.claimed_by, clients) : "—"),
           el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"));
       });
@@ -608,8 +649,8 @@ PAGES.runs = async (root, params) => {
         el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
           el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "批跑状态", "结果", "失败类型", "失败原因", "执行机器", "操作"].map(t => el("th", {}, t))])),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无任务"))]))),
+          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "批跑状态", "结果", "失败类型", "失败原因", "Agent 分析根因", "执行机器", "操作"].map(t => el("th", {}, t))])),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "10", class: "empty" }, "暂无任务"))]))),
         el("div", { class: "toolbar td-pager" },
           el("span", { class: "muted small" }, `共 ${fmt(totalTasks)} 个任务，第 ${detail.page} / ${totalPages} 页`),
           el("span", { class: "td-spacer" }),

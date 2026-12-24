@@ -850,7 +850,8 @@ def _environment_stats(conn, run_id, environments):
         "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' THEN 1 ELSE 0 END),0) AS fail_count, "
         "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='function' THEN 1 ELSE 0 END),0) AS function_fail_count, "
         "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='performance' THEN 1 ELSE 0 END),0) AS performance_fail_count, "
-        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='accuracy' THEN 1 ELSE 0 END),0) AS accuracy_fail_count "
+        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='accuracy' THEN 1 ELSE 0 END),0) AS accuracy_fail_count, "
+        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='case_issue' THEN 1 ELSE 0 END),0) AS case_issue_fail_count "
         "FROM testdev_tasks WHERE run_id=? AND claimed_by IS NOT NULL AND claimed_by<>'' GROUP BY claimed_by",
         (run_id,),
     ).fetchall()
@@ -892,6 +893,7 @@ def _environment_stats(conn, run_id, environments):
             "function_fail_count": stats.get("function_fail_count", 0),
             "accuracy_fail_count": stats.get("accuracy_fail_count", 0),
             "performance_fail_count": stats.get("performance_fail_count", 0),
+            "case_issue_fail_count": stats.get("case_issue_fail_count", 0),
         })
     return result
 
@@ -958,6 +960,7 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
         "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='function' THEN 1 ELSE 0 END), 0) AS function_failed, "
         "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='performance' THEN 1 ELSE 0 END), 0) AS performance_failed, "
         "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='accuracy' THEN 1 ELSE 0 END), 0) AS accuracy_failed, "
+        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='case_issue' THEN 1 ELSE 0 END), 0) AS case_issue_failed, "
         "COALESCE(SUM(CASE WHEN status='cancelled' THEN 1 ELSE 0 END), 0) AS cancelled, "
         "COALESCE(SUM(CASE WHEN status IN ('pending','claimed') THEN 1 ELSE 0 END), 0) AS pending "
         "FROM testdev_tasks WHERE run_id=?", (run_id,)
@@ -986,7 +989,7 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
     return {"run": run_data, "tasks": [dict(t) for t in tasks], "task_total": total,
             "passed": passed, "failed": failed, "pending": pending, "cancelled": counts["cancelled"],
             "function_failed": counts["function_failed"], "performance_failed": counts["performance_failed"],
-            "accuracy_failed": counts["accuracy_failed"],
+            "accuracy_failed": counts["accuracy_failed"], "case_issue_failed": counts["case_issue_failed"],
             "completed": passed + failed,
             "page": page, "limit": limit}
 
@@ -1007,6 +1010,7 @@ def list_runs(store, principal, limit=50, scope="mine", run_kind="batch"):
         "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='function' THEN 1 ELSE 0 END), 0) AS function_failed, "
         "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='performance' THEN 1 ELSE 0 END), 0) AS performance_failed, "
         "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='accuracy' THEN 1 ELSE 0 END), 0) AS accuracy_failed, "
+        "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='case_issue' THEN 1 ELSE 0 END), 0) AS case_issue_failed, "
         "COALESCE(SUM(CASE WHEN t.status<>'done' THEN 1 ELSE 0 END), 0) AS pending "
         "FROM testdev_runs r LEFT JOIN testdev_tasks t ON t.run_id=r.run_id" + where +
         " GROUP BY r.run_id ORDER BY r.run_id DESC LIMIT ?", (*args, limit)

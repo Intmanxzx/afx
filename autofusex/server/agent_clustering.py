@@ -52,8 +52,11 @@ def _available_cases(conn, run_id: int) -> dict[int, dict[str, Any]]:
         if row["finding_json"] is None:
             continue
         finding = json.loads(row["finding_json"])
+        dimension = finding.get("dimension") or row["dimension"]
+        if dimension == "case_issue":
+            continue
         result[row["task_id"]] = {"analysis_task_id": row["task_id"], "case_key": finding["case_key"],
-                                  "exec_uuid": finding["exec_uuid"], "dimension": row["dimension"],
+                                  "exec_uuid": finding["exec_uuid"], "dimension": dimension,
                                   "run_id": row["run_id"], "current": True,
                                   "evidence_refs": finding.get("evidence_refs") or []}
     return result

@@ -20,12 +20,13 @@ from autofusex.server.store import now_ms, get_content
 
 ANALYSIS_SKILL = "afx-failure-analysis"
 CLUSTER_SKILL = "afx-failure-clustering"
-SKILL_VERSION = "1.0.0"
+SKILL_VERSION = "1.0.1"
 MAX_ATTEMPTS = 3
 LEASE_MS = 30 * 60_000
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
-_DIMENSIONS = {"function", "accuracy", "performance"}
+_STORED_DIMENSIONS = {"function", "accuracy", "performance"}
+_DIMENSIONS = _STORED_DIMENSIONS | {"case_issue"}
 _ACTIVE = ("pending", "claimed")
 
 
@@ -195,7 +196,9 @@ def maybe_create_cluster(conn, run_id: int) -> int | None:
     if analysis != failed or active:
         return None
     findings = read_db.scalar(conn, "agent_analysis.findings_ready",
-        "SELECT COUNT(*) FROM agent_analysis_tasks WHERE run_id=? AND status='succeeded' AND finding_id IS NOT NULL",
+        "SELECT COUNT(*) FROM agent_analysis_tasks a JOIN agent_findings f ON f.task_id=a.task_id "
+        "WHERE a.run_id=? AND a.status='succeeded' AND f.finding_id IS NOT NULL "
+        "AND COALESCE(json_extract(f.finding_json,'$.dimension'),a.dimension)<>'case_issue'",
         (run_id,)) or 0
     if not findings:
         return None
@@ -296,8 +299,8 @@ def _finding(conn, task, raw: Any) -> tuple[dict[str, Any], str]:
     finding.setdefault("dimension", task["dimension"])
     if finding["case_key"] != case_key or finding["exec_uuid"] != task["exec_uuid"]:
         raise IssueError("invalid", "finding case or execution identity mismatch", 400)
-    if finding["dimension"] != task["dimension"]:
-        raise IssueError("invalid", "finding dimension mismatch", 400)
+    if finding.get("dimension") not in _DIMENSIONS:
+        raise IssueError("invalid", "finding.dimension must be function, accuracy, performance or case_issue", 400)
     cause_code, stage, summary = finding.get("cause_code"), finding.get("failure_stage"), finding.get("summary")
     if not isinstance(cause_code, str) or not _NAME.fullmatch(cause_code):
         raise IssueError("invalid", "finding.cause_code is invalid", 400)
@@ -369,6 +372,14 @@ def complete_analysis(store, principal, task_id: int, body: dict) -> dict[str, A
         retry = status in ("failed", "timeout") and bool(body.get("retryable")) and task["attempt"] < MAX_ATTEMPTS
         if status == "success":
             finding, finding_id = _finding(conn, task, body.get("finding"))
+            if finding["dimension"] != task["dimension"]:
+                conn.execute("UPDATE testdev_tasks SET failure_type=? WHERE task_id=?",
+                             (finding["dimension"], task["testdev_task_id"]))
+                conn.execute("UPDATE mainline_tasks SET failure_type=? WHERE testdev_task_id=?",
+                             (finding["dimension"], task["testdev_task_id"]))
+                if finding["dimension"] in _STORED_DIMENSIONS:
+                    conn.execute("UPDATE agent_analysis_tasks SET dimension=? WHERE task_id=?",
+                                 (finding["dimension"], task_id))
             metadata = body.get("agent") if isinstance(body.get("agent"), dict) else {}
             conn.execute(
                 "INSERT INTO agent_findings(finding_id,task_id,run_id,case_id,exec_uuid,provider,model,skill_name,"
@@ -417,8 +428,8 @@ def progress_cluster(store, principal, task_id: int, body: dict) -> dict[str, An
     return _progress(store, principal, "agent_cluster_tasks", "cluster", task_id, body)
 
 
-def _finding_payloads(conn, run_id: int) -> list[dict[str, Any]]:
-    rows = read_db.fetch_all(conn, "agent_analysis.cluster_findings",
+def _finding_payloads(conn, run_id: int, *, exclude_case_issue: bool = False) -> list[dict[str, Any]]:
+    rows = read_db.fetch_all(conn, f"agent_analysis.cluster_findings.{int(exclude_case_issue)}",
         "SELECT f.*,a.task_id AS analysis_task_id FROM agent_findings f JOIN agent_analysis_tasks a ON a.task_id=f.task_id "
         "WHERE f.run_id=? ORDER BY f.task_id", (run_id,))
     result = []
@@ -427,6 +438,8 @@ def _finding_payloads(conn, run_id: int) -> list[dict[str, Any]]:
         finding.update(analysis_task_id=row["analysis_task_id"], finding_id=row["finding_id"],
                        provider=row["provider"], model=row["model"],
                        skill={"name": row["skill_name"], "version": row["skill_version"], "sha256": row["skill_sha256"]})
+        if exclude_case_issue and finding.get("dimension") == "case_issue":
+            continue
         result.append(finding)
     return result
 
@@ -470,7 +483,7 @@ def claim_cluster(store, principal, body: dict) -> dict[str, Any]:
         task = {"task_id": row["task_id"], "run_id": row["run_id"], "analysis_revision": row["analysis_revision"],
                 "lease_id": lease_id, "attempt": attempt, "lease_expires_at": now + LEASE_MS,
                 "skill": {"name": row["skill_name"], "version": row["skill_version"], "sha256": row["skill_sha256"]},
-                "findings": _finding_payloads(conn, claimed["run_id"]),
+                "findings": _finding_payloads(conn, claimed["run_id"], exclude_case_issue=True),
                 "existing_clusters": cards,
                 "base_cluster_revision": claimed["base_cluster_revision"]}
         return {"tasks": [task], "reason": None}
@@ -519,6 +532,10 @@ def run_summary(conn, run_id: int) -> dict[str, Any]:
     counts = {row["status"]: row["count"] for row in read_db.fetch_all(conn, "agent_analysis.summary_analysis",
         "SELECT status,COUNT(*) AS count FROM agent_analysis_tasks WHERE run_id=? GROUP BY status", (run_id,))}
     findings = counts.get("succeeded", 0)
+    clusterable = read_db.scalar(conn, "agent_analysis.summary_clusterable",
+        "SELECT COUNT(*) FROM agent_analysis_tasks a JOIN agent_findings f ON f.task_id=a.task_id "
+        "WHERE a.run_id=? AND a.status='succeeded' AND f.finding_id IS NOT NULL "
+        "AND COALESCE(json_extract(f.finding_json,'$.dimension'),a.dimension)<>'case_issue'", (run_id,)) or 0
     cluster = read_db.fetch_one(conn, "agent_analysis.summary_cluster",
         "SELECT status,task_id FROM agent_cluster_tasks WHERE run_id=? ORDER BY analysis_revision DESC,task_id DESC LIMIT 1",
         (run_id,))
@@ -531,7 +548,7 @@ def run_summary(conn, run_id: int) -> dict[str, Any]:
         state = "waiting_execution"
     elif counts.get("pending", 0) + counts.get("claimed", 0):
         state = "analyzing"
-    elif not findings:
+    elif not clusterable:
         state = "no_clusterable_findings"
     elif cluster is None:
         state = "waiting_cluster"

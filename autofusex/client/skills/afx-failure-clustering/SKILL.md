@@ -1,6 +1,6 @@
 ---
 name: afx-failure-clustering
-version: 1.0.0
+version: 1.0.1
 description: 根据单用例 finding 和已有聚类卡片直接生成失败用例聚类操作。
 ---
 
