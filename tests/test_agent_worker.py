@@ -87,6 +87,10 @@ def test_worker_claims_and_completes_analysis_with_cli_identity(tmp_path):
     api = _FakeApi(task)
     worker = AgentWorker(tmp_path, api, "npu-1", cli=_FakeCli())
     assert worker.ready() is True
+    assert worker.settings["probe_interval_seconds"] == 300
+    assert worker.settings["probe_retry_seconds"] == 60
+    assert worker.settings["probe_timeout_seconds"] == 60
+    assert worker.capability["model"]["probe_interval_seconds"] == 300
     assert worker.run_once() is True
     complete = next(call for call in api.calls if call[1].endswith("/complete"))
     body = complete[2]
@@ -134,3 +138,63 @@ def test_daemon_runner_starts_only_one_agent_worker(tmp_path, monkeypatch):
     assert launches[0][0][1:3] == ["-m", "autofusex.client.agent_worker"]
     agent_runner.stop(manager)
     assert process.terminated is True
+
+
+def test_cli_agent_version_uses_full_wrapper_command_not_python(tmp_path):
+    script = _fake_cli_script(tmp_path / "versioned_agent.py", """
+import sys
+if '--version' in sys.argv:
+    print('cannbot 1.2.3')
+""")
+    cli = CliAgent(provider="cannbot", command=(sys.executable, str(script)), model="cannbot/auto", timeout=20)
+    assert cli.detect_version() == "cannbot 1.2.3"
+
+
+def test_worker_refreshes_capability_when_background_probe_changes(tmp_path):
+    class FlakyCli(_FakeCli):
+        available = True
+
+        def run(self, prompt, workdir, **kwargs):
+            if "ok" in prompt:
+                if not self.available:
+                    raise AgentCliError("model subscription unavailable", retryable=True)
+                return {"ok": True}
+            return super().run(prompt, workdir, **kwargs)
+
+    task = {"task_id": 1, "run_id": 1, "lease_id": "lease", "attempt": 1,
+            "case": {"case_id": 1, "case_key": "M:testdev:1"}, "exec_uuid": "testdev-1",
+            "dimension": "function"}
+    api = _FakeApi(task)
+    cli = FlakyCli()
+    worker = AgentWorker(tmp_path, api, "npu-1", cli=cli)
+    assert worker.ready() is True
+    cli.available = False
+    capability = worker.probe_now()
+    assert capability["model"]["available"] is False and worker.ready() is False
+    assert "subscription unavailable" in capability["model"]["reason"]
+    assert api.calls[-1][1] == "/api/client/heartbeat"
+    assert api.calls[-1][2]["agent_capability"]["model"]["available"] is False
+    cli.available = True
+    assert worker.probe_now()["model"]["available"] is True and worker.ready() is True
+
+
+def test_codex_cli_uses_read_only_exec_and_parses_agent_message(tmp_path):
+    script = _fake_cli_script(tmp_path / "fake_codex.py", """
+import json, pathlib, sys
+pathlib.Path('argv.json').write_text(json.dumps(sys.argv))
+prompt = sys.stdin.read()
+pathlib.Path('prompt.txt').write_text(prompt)
+result = {'cause_code':'codex_result','summary':'ok','confidence':0.8,'evidence_refs':['log']}
+print(json.dumps({'type':'thread.started','thread_id':'00000000-0000-0000-0000-000000000001'}))
+print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':json.dumps(result)}}))
+print(json.dumps({'type':'turn.completed'}))
+""")
+    cli = CliAgent(provider="codex", command=(sys.executable, str(script)), model="default", timeout=20)
+    result = cli.run("分析失败用例", tmp_path / "codex", skill_name="afx-failure-analysis")
+    assert result["cause_code"] == "codex_result"
+    assert (tmp_path / "codex" / "prompt.txt").read_text() == "分析失败用例"
+    argv = json.loads((tmp_path / "codex" / "argv.json").read_text())
+    assert "exec" in argv and "--json" in argv
+    assert argv[argv.index("--sandbox") + 1] == "read-only"
+    assert "--model" not in argv
+    assert argv[-1] == "-"

@@ -32,15 +32,20 @@ Agent Worker 与 CLI 安装在同一台客户端机器上。默认配置文件�
   "provider": "cannbot",
   "command": ["cannbot"],
   "model": "实际模型名称",
-  "timeout_seconds": 300
+  "timeout_seconds": 300,
+  "probe_interval_seconds": 300,
+  "probe_retry_seconds": 60,
+  "probe_timeout_seconds": 60
 }
 ```
 
-- `provider` 支持 `cannbot` 和 `opencode`。
+- `provider` 支持 `cannbot`、`codex` 和 `opencode`。
 - `command` 是 argv 前缀；可写绝对路径，也可带固定参数。
-- 也可使用 `AUTOFUSEX_AGENT_CLI`、`AUTOFUSEX_AGENT_COMMAND`、`AUTOFUSEX_AGENT_MODEL` 和 `AUTOFUSEX_AGENT_TIMEOUT`。
+- 也可使用 `AUTOFUSEX_AGENT_CLI`、`AUTOFUSEX_AGENT_COMMAND`、`AUTOFUSEX_AGENT_MODEL`、`AUTOFUSEX_AGENT_TIMEOUT`、`AUTOFUSEX_AGENT_PROBE_INTERVAL`、`AUTOFUSEX_AGENT_PROBE_RETRY` 和 `AUTOFUSEX_AGENT_PROBE_TIMEOUT`。
 - 模型登录态或凭证只从本机 CLI 配置和安全环境读取，不上传平台。
-- 启动时会执行一次最小 CLI 请求探测模型可用性；探测失败则不领取任务。
+- Worker 启动时立即探测模型，之后在后台按 `probe_interval_seconds`（默认 300 秒）定时探测；失败后按 `probe_retry_seconds`（默认 60 秒）重试。单次探测使用独立超时（默认 60 秒），不阻塞任务轮询。
+- 探测成功后刷新 `model.checked_at`；失败会立即把 `model.available` 置为 false 并上报，暂停领取新任务。平台按探测周期的两倍加宽限判断过期，避免旧能力快照被无限使用。
+- 环境管理“Agent 状态”悬浮详情显示上次探测时间、探测周期、模型、Agent 版本和 Skill 列表。
 
 配置完成后重启客户端：
 

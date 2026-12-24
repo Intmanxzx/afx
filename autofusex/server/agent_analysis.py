@@ -74,15 +74,22 @@ def clean_capability(raw: Any) -> dict[str, Any]:
     checked_at = model.get("checked_at")
     if checked_at is not None and (type(checked_at) is not int or checked_at < 0):
         raise IssueError("invalid", "model.checked_at must be a timestamp", 400)
+    probe_interval = model.get("probe_interval_seconds")
+    if probe_interval is not None and (type(probe_interval) is not int
+                                       or not 60 <= probe_interval <= 86400):
+        raise IssueError("invalid", "model.probe_interval_seconds must be in 60..86400", 400)
     max_inflight = raw.get("max_inflight", 1)
     if type(max_inflight) is not int or not 1 <= max_inflight <= 16:
         raise IssueError("invalid", "max_inflight must be in 1..16", 400)
+    model_data = {"name": model_name, "available": model["available"], "checked_at": checked_at,
+                  "reason": str(model.get("reason") or "")[:500]}
+    if probe_interval is not None:
+        model_data["probe_interval_seconds"] = probe_interval
     return {
         "agent": {"provider": provider, "installed": agent["installed"], "ready": agent["ready"],
                   "version": str(agent.get("version") or "")[:128],
                   "reason": str(agent.get("reason") or "")[:500]},
-        "model": {"name": model_name, "available": model["available"], "checked_at": checked_at,
-                  "reason": str(model.get("reason") or "")[:500]},
+        "model": model_data,
         "skills": clean_skills,
         "max_inflight": max_inflight,
     }
@@ -106,9 +113,18 @@ def _client(conn, principal, machine_id: str):
     return row
 
 
+def _probe_fresh(model: dict[str, Any]) -> bool:
+    interval = model.get("probe_interval_seconds")
+    if interval is None:
+        return True  # Backward compatibility for older clients.
+    checked_at = model.get("checked_at")
+    return (isinstance(checked_at, int)
+            and now_ms() - checked_at <= interval * 2000 + 60_000)
+
+
 def _supports(capability: dict[str, Any], skill_name: str, dimension: str | None = None) -> bool:
     agent, model = capability["agent"], capability["model"]
-    if not agent["installed"] or not agent["ready"] or not model["available"]:
+    if not agent["installed"] or not agent["ready"] or not model["available"] or not _probe_fresh(model):
         return False
     expected = skill_descriptor(skill_name)
     return any(skill["name"] == skill_name and skill["version"] == expected["version"]
@@ -127,6 +143,8 @@ def _claim_capability(conn, principal, machine_id: str, raw: Any, skill_name: st
     agent, model = capability["agent"], capability["model"]
     if not agent["installed"] or not agent["ready"] or not model["available"]:
         return {"ok": False, "reason": "agent_or_model_unavailable"}
+    if not _probe_fresh(model):
+        return {"ok": False, "reason": "agent_probe_stale"}
     if _supports(capability, skill_name, dimension):
         return {"ok": True, "capability": capability}
     return {"ok": False, "reason": "required_skill_unavailable"}

@@ -54,7 +54,11 @@ def _json_text(stdout: str) -> dict[str, Any]:
         part = event.get("part") if isinstance(event.get("part"), dict) else {}
         if event.get("type") == "text" and isinstance(part.get("text"), str):
             chunks.append(part["text"])
-        elif event.get("type") == "error":
+        elif event.get("type") == "item.completed" and event.get("item", {}).get("type") == "agent_message":
+            text = event.get("item", {}).get("text")
+            if isinstance(text, str):
+                chunks.append(text)
+        elif event.get("type") in ("error", "turn.failed"):
             error = event.get("error") or event
     if error is not None:
         raise AgentCliError("Agent CLI returned an error: " + str(error)[:500], retryable=True)
@@ -66,8 +70,8 @@ class CliAgent:
 
     def __init__(self, *, provider: str, command: Any, model: str, timeout: float = 300.0):
         self.provider = provider.strip().lower()
-        if self.provider not in ("cannbot", "opencode"):
-            raise AgentCliError("supported CLI providers: cannbot, opencode")
+        if self.provider not in ("cannbot", "opencode", "codex"):
+            raise AgentCliError("supported CLI providers: cannbot, opencode, codex")
         self.command = split_command(command)
         self.model = model.strip() or "default"
         self.timeout = float(timeout)
@@ -86,8 +90,11 @@ class CliAgent:
         env = {key: os.environ[key] for key in _SAFE_ENV if key in os.environ}
         # An existing AUTOFUSEX agent secret can be consumed by the local CLI,
         # but it is never included in prompts, task payloads or logs.
-        if os.environ.get("AUTOFUSEX_AGENT_API_KEY") and not env.get("CANNBOT_API_KEY"):
-            env["CANNBOT_API_KEY"] = os.environ["AUTOFUSEX_AGENT_API_KEY"]
+        if os.environ.get("AUTOFUSEX_AGENT_API_KEY"):
+            if self.provider == "codex" and not env.get("OPENAI_API_KEY"):
+                env["OPENAI_API_KEY"] = os.environ["AUTOFUSEX_AGENT_API_KEY"]
+            elif self.provider == "cannbot" and not env.get("CANNBOT_API_KEY"):
+                env["CANNBOT_API_KEY"] = os.environ["AUTOFUSEX_AGENT_API_KEY"]
         permissions = {"bash": "deny", "edit": "deny", "write": "deny", "task": "deny",
                        "webfetch": "deny", "websearch": "deny", "external_directory": "deny"}
         if skill_name:
@@ -107,13 +114,21 @@ class CliAgent:
             # CANNBot's shim closes stdin, so the prompt is a positional argument.
             return [*prefix, "run", "--pure", "--format", "json", "--dir", str(workdir),
                     "-m", self.model, prompt], None
+        if self.provider == "codex":
+            command = [*prefix, "exec", "--sandbox", "read-only", "--disable", "shell_tool",
+                       "--disable", "unified_exec", "--disable", "plugins", "-c", "mcp_servers={}",
+                       "-c", 'web_search="disabled"']
+            if self.model != "default":
+                command.extend(["--model", self.model])
+            return [*command, "--json", "--skip-git-repo-check", "-"], prompt
         return [*prefix, "run", "--format", "json", "--pure", "-m", self.model], prompt
 
     def detect_version(self) -> str:
         if not self.binary:
             return ""
         try:
-            result = subprocess.run([self.binary, "--version"], stdout=subprocess.PIPE,
+            command = [self.binary, *self.command[1:], "--version"]
+            result = subprocess.run(command, stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, timeout=10,
                                     env={key: os.environ[key] for key in _SAFE_ENV if key in os.environ})
             self.version = result.stdout.strip().splitlines()[0][:128] if result.stdout.strip() else ""
@@ -122,11 +137,14 @@ class CliAgent:
         return self.version
 
     def run(self, prompt: str, workdir: Path, *, skill_name: str | None = None,
-            artifact_name: str = "result.json") -> dict[str, Any]:
+            artifact_name: str = "result.json", timeout: float | None = None) -> dict[str, Any]:
         workdir = Path(workdir).resolve()
         workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
         if not self.binary:
             raise AgentCliError("Agent CLI is not installed")
+        effective_timeout = self.timeout if timeout is None else float(timeout)
+        if not 1 <= effective_timeout <= 3600:
+            raise AgentCliError("Agent timeout must be in 1..3600 seconds")
         command, stdin_text = self._command(prompt, workdir)
         started = time.perf_counter()
         process = None
@@ -141,7 +159,7 @@ class CliAgent:
                     text=True, errors="replace", start_new_session=True,
                 )
                 try:
-                    output, _ = process.communicate(stdin_text, timeout=self.timeout)
+                    output, _ = process.communicate(stdin_text, timeout=effective_timeout)
                 except subprocess.TimeoutExpired:
                     timed_out = True
                     try:
@@ -172,7 +190,7 @@ class CliAgent:
             "timed_out": timed_out, "elapsed_s": elapsed,
         }), encoding="utf-8")
         if timed_out:
-            raise AgentCliError(f"Agent CLI timed out after {self.timeout}s", retryable=True)
+            raise AgentCliError(f"Agent CLI timed out after {effective_timeout}s", retryable=True)
         if process is None or process.returncode != 0:
             raise AgentCliError(f"Agent CLI exited with code {process.returncode if process else 'unknown'}",
                                 retryable=True)

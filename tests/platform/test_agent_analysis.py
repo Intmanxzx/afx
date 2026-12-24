@@ -165,3 +165,8 @@ def test_agent_claim_requires_model_and_skill(tmp_path):
         claimed = client.post("/api/client/agent-analysis/tasks/claim",
                               json={"machine_id": "npu-1", "capability": capability}, headers=headers)
         assert claimed.json()["data"]["reason"] == "required_skill_unavailable"
+        capability = _capability()
+        capability["model"].update(probe_interval_seconds=300, checked_at=1)
+        claimed = client.post("/api/client/agent-analysis/tasks/claim",
+                              json={"machine_id": "npu-1", "capability": capability}, headers=headers)
+        assert claimed.json()["data"]["reason"] == "agent_probe_stale"
