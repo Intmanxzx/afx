@@ -208,12 +208,18 @@ def sync(store, principal, *, repo=DEFAULT_REPO, ref=DEFAULT_REF, suite=DEFAULT_
             referenced = {row[0] for row in conn.execute("SELECT DISTINCT case_id FROM testdev_tasks")}
             referenced.update(row[0] for row in conn.execute("SELECT DISTINCT testdev_case_id FROM mainline_tasks"))
             referenced.update(row[0] for row in conn.execute("SELECT DISTINCT testdev_case_id FROM mainline_issue_cases"))
-            stale = [row["case_id"] for row in existing_rows
+            stale = [row for row in existing_rows
                      if row["path"] not in current_paths and row["source_type"] == "testdev"
-                     and row["classified_by"] != "manual" and row["revision"] <= 1
-                     and row["case_id"] not in referenced]
-            for offset in range(0, len(stale), 500):
-                batch = stale[offset:offset + 500]
+                     and row["classified_by"] != "manual" and row["revision"] <= 1]
+            archived = [row["case_id"] for row in stale if row["case_id"] in referenced]
+            remove = [row["case_id"] for row in stale if row["case_id"] not in referenced]
+            for offset in range(0, len(archived), 500):
+                batch = archived[offset:offset + 500]
+                marks = ",".join("?" for _ in batch)
+                conn.execute(f"UPDATE testdev_cases SET source_type='archived', updated_at=? WHERE case_id IN ({marks})",
+                             (stamp, *batch))
+            for offset in range(0, len(remove), 500):
+                batch = remove[offset:offset + 500]
                 marks = ",".join("?" for _ in batch)
                 conn.execute(f"DELETE FROM testdev_cases WHERE case_id IN ({marks})", batch)
     start_background(store)
@@ -423,7 +429,7 @@ def _directory_filter(directory):
 def list_cases(store, *, framework=None, q="", directory=None, repo_consistent=None, page=1, limit=100):
     if page < 1 or not 1 <= limit <= 500:
         raise IssueError("invalid", "invalid page or limit", 400)
-    clauses, args = ["(source_type='imported' OR path LIKE ?)"], [CASE_SUITE_PREFIX + "%"]
+    clauses, args = ["(source_type='imported' OR (source_type='testdev' AND path LIKE ?))"], [CASE_SUITE_PREFIX + "%"]
     if framework:
         parts = [str(value).strip() for value in str(framework).split(",") if str(value).strip()]
         wants_unknown = any(value.upper() == "UNKNOWN" for value in parts)

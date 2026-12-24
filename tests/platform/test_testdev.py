@@ -409,10 +409,13 @@ def test_sync_removes_unreferenced_stale_paths_without_repointing_commit(tmp_pat
         assert response.status_code == 200, response.text
         wait_classified(client, headers)
         with store.write() as conn:
-            rows = {row["path"]: row for row in conn.execute("SELECT path,case_id,source_commit FROM testdev_cases")}
+            rows = {row["path"]: row for row in conn.execute("SELECT path,case_id,source_commit,source_type FROM testdev_cases")}
             assert referenced["path"] in rows
             assert rows[referenced["path"]]["source_commit"] == first_commit
+            assert rows[referenced["path"]]["source_type"] == "archived"
             assert removed["path"] not in rows
             deep_path = "smoke-testing/cann-ge/feature/AutoFuse/AutoFuseGE/requirement/tf/TorinoC10_deep/tc_af_tf1_deep_0001.py"
             assert deep_path in rows and rows[deep_path]["source_commit"] == second_commit
             assert not any(row["source_commit"] == second_commit and row["path"] == referenced["path"] for row in rows.values())
+        listed = client.get("/api/testdev/cases", headers=headers).json()["data"]
+        assert listed["total"] == 1 and listed["cases"][0]["path"].endswith("tc_af_tf1_deep_0001.py")
