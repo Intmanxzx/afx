@@ -155,6 +155,26 @@ function downloadText(name, text) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function runEnvironmentIssue(run, clients) {
+  const envs = Array.isArray(run?.environments) ? run.environments : [];
+  if (!envs.length || !["pending", "running"].includes(run.status)) return null;
+  const byId = new Map((clients || []).map(client => [client.machine_id, client]));
+  const reasons = envs.map(id => {
+    const client = byId.get(id);
+    return client ? clientUnavailableReason(client) : "环境不存在";
+  });
+  if (reasons.some(reason => !reason)) return null;
+  return { label: "环境异常", detail: [...new Set(reasons)].join("；") };
+}
+
+function runStatusChip(run, clients) {
+  const issue = runEnvironmentIssue(run, clients);
+  if (issue) return el("span", { class: "chip bad", title: issue.detail, "data-tooltip": issue.detail }, issue.label);
+  const done = (run.passed || 0) + (run.failed || 0);
+  return el("span", { class: "chip " + (run.status === "done" ? "ok" : run.status === "running" ? "info" : "gray") },
+    `${({ done: "已完成", running: "执行中", pending: "排队中", cancelled: "已取消" }[run.status] || run.status)} ${done}/${run.task_total}`);
+}
+
 function caseFileLabel(path) {
   return String(path || "").split("/").pop().replace(/\.py$/i, "");
 }
@@ -650,7 +670,7 @@ PAGES.runs = async (root, params) => {
           el("td", {}, fmt(run.failed)),
           el("td", {}, failureBreakdown(run)),
           el("td", {}, fmt(run.pending)),
-          el("td", {}, el("span", { class: "chip " + (run.status === "done" ? "ok" : run.status === "running" ? "info" : "gray") }, `${({ done: "已完成", running: "执行中", pending: "排队中", cancelled: "已取消" }[run.status] || run.status)} ${(run.passed || 0) + (run.failed || 0)}/${run.task_total}`)),
+          el("td", {}, runStatusChip(run, clients)),
           el("td", { class: "small" }, time(run.created_at)),
           el("td", {},
             (() => {
@@ -744,14 +764,16 @@ PAGES.runs = async (root, params) => {
       updateSelection(); syncSelectAll();
       const envs = Array.isArray(detail.run.environments) ? detail.run.environments : [];
       const envStats = detail.run.environment_stats || [];
+      const envIssue = runEnvironmentIssue(detail.run, clients);
       view.replaceChildren(el("div", { class: "panel" },
+        envIssue ? el("div", { class: "error-box", role: "alert" }, `环境异常：${envIssue.detail}`) : null,
         el("div", { class: "bar" }, el("button", { type: "button", onclick: () => {
           state.detailRun = null; state.runPage = 1;
           if (location.hash === "#runs") draw(); else go("runs");
         } }, "← 返回批跑记录"),
           activeRun ? el("button", { class: "mini-btn danger", type: "button", onclick: () => stopRun(runId) }, "取消批跑") : null,
           resumableRun ? el("button", { class: "mini-btn", type: "button", onclick: () => resumeRun(runId) }, "继续执行批跑") : null),
-        el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
+        el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}　状态：`, runStatusChip(detail.run, clients)),
         el("div", { class: "toolbar" }, agentAnalysisChip(detail.run.agent_analysis),
           el("span", { class: "small muted" }, `失败 ${fmt(detail.run.agent_analysis?.failed_cases)} · 已完成分析 ${fmt(detail.run.agent_analysis?.analysis_succeeded)} · 待分析 ${fmt(detail.run.agent_analysis?.analysis_pending)} · 聚类 ${fmt(detail.run.agent_analysis?.cluster_count)}`),
           (detail.run.agent_analysis?.issue_ids || []).length ? el("span", { class: "small" }, "Issue：",
@@ -877,7 +899,7 @@ PAGES.runs = async (root, params) => {
         updateSelection(); syncSelectAll();
         const envStats = detail.run.environment_stats || [];
         content.replaceChildren(
-          el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}`),
+          el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}　状态：`, runStatusChip(detail.run, clients)),
           envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"), environmentStatsTable(envStats)) : null,
           el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
             el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
