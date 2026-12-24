@@ -20,7 +20,7 @@ DEFAULT_REF = "master"
 DEFAULT_SUITE = "AutoFuse"
 CASE_SUITE_PREFIX = "smoke-testing/cann-ge/feature/AutoFuse/"
 CASE_PATH = re.compile(
-    r"^smoke-testing/cann-ge/feature/([^/]+)/([^/]+)/([^/]+)/([^/]+)\.py$"
+    r"^smoke-testing/cann-ge/feature/([^/]+)/(.+)\.py$"
 )
 FRAMEWORK_ALIASES = {
     "tf": "TF",
@@ -127,11 +127,17 @@ def _case_rows(repo, commit, suite):
         match = CASE_PATH.fullmatch(path)
         if not match:
             continue
-        case_suite, iter_name, feature_name, case_name = match.groups()
+        case_suite, relative = match.groups()
+        parts = relative.split("/")
+        if len(parts) < 3:
+            continue
+        case_name = parts[-1]
         if case_name == "__init__":
             continue
         if suite and case_suite != suite:
             continue
+        feature_name = parts[-2]
+        iter_name = "/".join(parts[:-2]) or feature_name
         rows.append({
             "path": path,
             "suite": case_suite,
@@ -169,28 +175,14 @@ def sync(store, principal, *, repo=DEFAULT_REPO, ref=DEFAULT_REF, suite=DEFAULT_
         paths = paths[:limit]
     stamp = now_ms()
     with store.write() as conn:
-        existing = {
-            row["path"]: row for row in conn.execute(
-                "SELECT path, classified_by, revision, source_commit FROM testdev_cases"
-            ).fetchall()
-        }
-        old_commits = {row["source_commit"] for row in existing.values()
-                       if row["source_commit"] and row["source_commit"] != commit}
-        if not old_commits:
-            changed_paths = set()
-        else:
-            try:
-                changed_paths = set()
-                for old_commit in old_commits:
-                    changed_paths.update(_git(["diff", "--name-only", old_commit, commit], cwd=repo_path).splitlines())
-            except IssueError:
-                changed_paths = None
-        if old_commits:
-            conn.execute("UPDATE testdev_cases SET source_commit=?, updated_at=? WHERE source_commit<>?",
-                         (commit, stamp, commit))
+        existing_rows = conn.execute(
+            "SELECT case_id, path, classified_by, revision, source_commit, source_type FROM testdev_cases"
+        ).fetchall()
+        existing = {row["path"]: row for row in existing_rows}
+        current_paths = {item["path"] for item in paths}
         for item in paths:
             current = existing.get(item["path"])
-            if current is not None and changed_paths is not None and item["path"] not in changed_paths:
+            if current is not None and current["source_commit"] == commit:
                 continue
             if current and (current["classified_by"] == "manual" or current["revision"] > 1):
                 conn.execute(
@@ -212,6 +204,18 @@ def sync(store, principal, *, repo=DEFAULT_REPO, ref=DEFAULT_REF, suite=DEFAULT_
                     (item["path"], item["suite"], item["iter_name"], item["feature_name"], item["case_name"], commit,
                      framework, json.dumps(evidence, ensure_ascii=False), stamp),
                 )
+        if limit is None or limit <= 0:
+            referenced = {row[0] for row in conn.execute("SELECT DISTINCT case_id FROM testdev_tasks")}
+            referenced.update(row[0] for row in conn.execute("SELECT DISTINCT testdev_case_id FROM mainline_tasks"))
+            referenced.update(row[0] for row in conn.execute("SELECT DISTINCT testdev_case_id FROM mainline_issue_cases"))
+            stale = [row["case_id"] for row in existing_rows
+                     if row["path"] not in current_paths and row["source_type"] == "testdev"
+                     and row["classified_by"] != "manual" and row["revision"] <= 1
+                     and row["case_id"] not in referenced]
+            for offset in range(0, len(stale), 500):
+                batch = stale[offset:offset + 500]
+                marks = ",".join("?" for _ in batch)
+                conn.execute(f"DELETE FROM testdev_cases WHERE case_id IN ({marks})", batch)
     start_background(store)
     return {"commit": commit, "suite": suite, "total": total, "synced": len(paths), "limit": limit}
 

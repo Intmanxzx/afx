@@ -337,3 +337,82 @@ def test_retest_allows_a2_a3_family_and_rejects_a5(tmp_path):
         }, headers=headers)
         assert rejected.status_code == 400
         assert rejected.json()["error"]["code"] == "invalid"
+
+
+def test_deep_suite_paths_preserve_full_path_and_bundle(tmp_path):
+    repo = tmp_path / "deep-test-dev"
+    base = repo / "smoke-testing" / "cann-ge"
+    for sub in ("config", "libs"):
+        (base / sub).mkdir(parents=True)
+    (base / "config" / "xman.ini").write_text("[COMMON]\nservice_under_test = AutoFuse\n", encoding="utf-8")
+    (base / "libs" / "__init__.py").write_text("", encoding="utf-8")
+    (base / "xfusion_fmk.py").write_text("print('fake')\n", encoding="utf-8")
+    relative = "smoke-testing/cann-ge/feature/AutoFuse/AutoFuseGE/requirement/tf/AFGroup/7ATT/TorinoC10_deep/tc_af_tf1_deep_0001.py"
+    path = repo / relative
+    path.parent.mkdir(parents=True)
+    source = "import tensorflow as tf\n"
+    path.write_text(source, encoding="utf-8")
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "test")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "deep")
+    _git(repo, "branch", "-M", "main")
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store, "npu-1")
+    with TestClient(create_app(store)) as client:
+        response = client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["data"]["total"] == 1
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        assert len(cases) == 1
+        deep = cases[0]
+        assert deep["path"] == relative
+        assert deep["iter_name"] == "AutoFuseGE/requirement/tf/AFGroup/7ATT"
+        assert deep["feature_name"] == "TorinoC10_deep"
+        assert deep["case_name"] == "tc_af_tf1_deep_0001"
+        assert deep["framework"] == "TF"
+        run = client.post("/api/testdev/runs", json={"case_ids": [deep["case_id"]], "environments": ["npu-1"]}, headers=headers).json()["data"]
+        assert run["tasks"][0]["case_path"] == relative
+        claimed = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"]
+        bundle = client.get(f"/api/testdev/tasks/{claimed[0]['task_id']}/bundle", headers=headers).json()["data"]
+        assert bundle["files"][relative] == source
+
+
+def test_sync_removes_unreferenced_stale_paths_without_repointing_commit(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        old_cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        first_commit = old_cases[0]["source_commit"]
+        referenced = next(c for c in old_cases if c["case_name"] == "tc_af_tf_0001")
+        removed = next(c for c in old_cases if c["case_name"] == "tc_af_torch_0001")
+        client.post("/api/testdev/runs", json={"case_ids": [referenced["case_id"]], "environments": ["npu-1"]}, headers=headers)
+        # Simulate the upstream layout move: old shallow paths disappear, deep path appears.
+        import shutil
+        shutil.rmtree(repo / "smoke-testing" / "cann-ge" / "feature" / "AutoFuse" / "iter1")
+        deep = repo / "smoke-testing" / "cann-ge" / "feature" / "AutoFuse" / "AutoFuseGE" / "requirement" / "tf" / "TorinoC10_deep" / "tc_af_tf1_deep_0001.py"
+        deep.parent.mkdir(parents=True)
+        deep.write_text("import tensorflow as tf\n", encoding="utf-8")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "move layout")
+        second_commit = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+        response = client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        assert response.status_code == 200, response.text
+        wait_classified(client, headers)
+        with store.write() as conn:
+            rows = {row["path"]: row for row in conn.execute("SELECT path,case_id,source_commit FROM testdev_cases")}
+            assert referenced["path"] in rows
+            assert rows[referenced["path"]]["source_commit"] == first_commit
+            assert removed["path"] not in rows
+            deep_path = "smoke-testing/cann-ge/feature/AutoFuse/AutoFuseGE/requirement/tf/TorinoC10_deep/tc_af_tf1_deep_0001.py"
+            assert deep_path in rows and rows[deep_path]["source_commit"] == second_commit
+            assert not any(row["source_commit"] == second_commit and row["path"] == referenced["path"] for row in rows.values())
