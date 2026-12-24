@@ -714,14 +714,13 @@ PAGES.repair = async (root, params) => {
 
   const tabsActions = el("div", { class: "td-head-actions" },
     claimSelectedBtn = el("button", { class: "primary hidden", type: "button", disabled: "", onclick: claimSelected }, "批量认领"),
-    assignBtn = el("button", { class: "primary hidden", type: "button", disabled: "", onclick: () => openOwnerDialog([...state.selectedIssues], "assign") }, "批量分配"));
+    assignBtn = el("button", { class: "primary hidden", type: "button", disabled: "", onclick: () => openOwnerDialog([...state.selectedIssues], "assign") }, "批量分配"),
+    transferBtn = el("button", { class: "primary hidden", type: "button", disabled: "", onclick: () => openOwnerDialog([...state.selectedIssues], "transfer") }, "批量转发"),
+    batchBtn = el("button", { class: "primary", type: "button", onclick: batchRetest }, "批量复测"));
   const tabsRow = el("div", { class: "td-tabs-row" }, tabs, tabsActions);
   root.append(
     el("div", { class: "section-head td-head td-testdev-head" },
-      el("div", {}, el("h2", {}, "问题处理")),
-      el("div", { class: "td-head-actions" },
-        transferBtn = el("button", { class: "primary hidden", type: "button", disabled: "", onclick: () => openOwnerDialog([...state.selectedIssues], "transfer") }, "批量转发"),
-        batchBtn = el("button", { class: "primary", type: "button", onclick: batchRetest }, "批量复测"))),
+      el("div", {}, el("h2", {}, "问题处理"))),
     mainlineSummary,
     el("div", { class: "panel td-toolbar-panel" }, tabsRow, filterBar, status, tableBox),
   );
