@@ -1656,3 +1656,18 @@ def test_migration_repairs_finished_coverage_rounds_without_overriding_workflow(
     with world.store.write() as conn:
         retests.repair_coverage_rounds(conn)
     assert before == [tuple(r) for r in world.store.reader().execute('SELECT * FROM issue_rounds')]
+
+
+def test_signature_target_ignores_orphan_alias(world):
+    world.upload([item('orphan-a', 501, status='compile_fail', fail_stage='schedule',
+                       summary='Schedule failed at 0x1f tile 32')])
+    issue = issues.list_issues(world.store)['issues'][0]
+    with world.store.write() as conn:
+        row = conn.execute("SELECT dimension, signature FROM issues WHERE issue_id=?",
+                           (issue['issue_id'],)).fetchone()
+        conn.execute("INSERT OR REPLACE INTO issue_signature_alias VALUES(?,?,?,?)",
+                     (row['dimension'], '', row['signature'], 'F999999'))
+    world.upload([item('orphan-b', 502, status='compile_fail', fail_stage='schedule',
+                       summary='Schedule failed at 0x1f tile 32')])
+    listed = issues.list_issues(world.store)['issues']
+    assert [entry['issue_id'] for entry in listed] == [issue['issue_id']]

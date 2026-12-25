@@ -428,9 +428,10 @@ def _timed(row) -> bool:
 
 def signature_target(conn, dimension, sig):
     alias = read_db.fetch_one(conn, 'issues.signature_target.1', "SELECT issue_id FROM issue_signature_alias WHERE dimension=? AND backend=? AND signature=?", (dimension, "", sig))
+    issue = None
     if alias is not None:
         issue = read_db.fetch_one(conn, 'issues.signature_target.2', "SELECT * FROM issues WHERE issue_id=?", (alias[0],))
-    else:
+    if issue is None:
         issue = read_db.fetch_one(conn, 'issues.signature_target.3', "SELECT * FROM issues WHERE dimension=? AND cluster_generation=2 AND signature=?", (dimension, sig))
     return issue
 
