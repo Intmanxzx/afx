@@ -20,7 +20,7 @@ Options:
   --af-version VERSION  graph-autofusion package version (default: CANN version)
   --ops-family FAMILY   OPS family, e.g. A3; "auto" detects from NPU chip (default)
   --ops-compat FILE     JSON mapping of ChipName_NPUName to OPS family
-  --install-root DIR    CANN install root (default: $ASCEND_INSTALL_ROOT or /home/developer/Ascend)
+  --install-root DIR    CANN install root (default: $ASCEND_INSTALL_ROOT or $HOME/Ascend)
   --base-dir DIR        Download directory (default: /mnt/workspace/gitCode/cann/test_dev/cann_pkgs)
   --fallback-days N     Days to try backwards when current date has no packages (default: 7)
   --skip-ops            Remove ops from selected components
@@ -37,7 +37,7 @@ AF_VER="${AF_VER:-}"
 PKG_DATE="$(date +%Y%m%d)"
 BASE_DIR="${CANN_PKG_BASE_DIR:-/mnt/workspace/gitCode/cann/test_dev/cann_pkgs}"
 PKG_BASE_URL="${CANN_PKG_BASE_URL:-https://ascend-ci.obs.cn-north-4.myhuaweicloud.com/package/master}"
-INSTALL_ROOT="${ASCEND_INSTALL_ROOT:-/home/developer/Ascend}"
+INSTALL_ROOT="${ASCEND_INSTALL_ROOT:-${HOME}/Ascend}"
 OPS_FAMILY="${CANN_OPS_FAMILY:-auto}"
 OPS_COMPAT_FILE="${CANN_OPS_COMPAT_FILE:-}"
 COMPONENTS="toolkit,ops"
