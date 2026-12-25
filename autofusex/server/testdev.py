@@ -678,6 +678,13 @@ def _environment_unavailable(conn, machine_id):
     return None
 
 
+def _default_run_label(kind: str, stamp: int, task_count: int, source_run_ids=None) -> str:
+    value = f"{kind}-{time.strftime('%Y%m%d-%H%M%S', time.localtime(stamp / 1000))}-{task_count}例"
+    if kind == "复测" and source_run_ids:
+        value += "-来源#" + ",".join(str(item) for item in source_run_ids[:3])
+    return value[:80]
+
+
 def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
                all_cases=False, framework=None, q=None, directory=None, repo_consistent=None, environments=None,
                run_kind="batch", source_run_ids=None):
@@ -746,11 +753,17 @@ def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
             if unknown:
                 raise IssueError("framework_required", "请先为未知框架用例选择框架: " + ", ".join(map(str, unknown)), 409)
         stamp = now_ms()
+        normalized_kind = run_kind if run_kind in ("batch", "retest") else "batch"
+        label_text = (label or "").strip()[:80]
+        if not label_text:
+            label_text = _default_run_label(
+                "复测" if normalized_kind == "retest" else ("全量批跑" if all_cases else "批跑"),
+                stamp, len(rows), source_run_ids)
         cur = conn.execute(
             "INSERT INTO testdev_runs(status, created_by, created_at, label, environments, run_kind, source_run_ids) "
             "VALUES('pending', ?, ?, ?, ?, ?, ?)",
-            (principal.user_id, stamp, (label or "").strip()[:80] or None, json.dumps(environments, ensure_ascii=False),
-             run_kind if run_kind in ("batch", "retest") else "batch",
+            (principal.user_id, stamp, label_text, json.dumps(environments, ensure_ascii=False),
+             normalized_kind,
              json.dumps(source_run_ids) if source_run_ids else None),
         )
         run_id = cur.lastrowid

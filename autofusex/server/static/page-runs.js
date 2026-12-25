@@ -1,6 +1,6 @@
 "use strict";
 // 执行记录：按 baize-workbench.html 重构批跑记录 / 用例执行记录，默认仅看当前用户。
-import { el, api, time, fmt, errorBox, rkey, archLabel, archFamily, clientUnavailableReason, agentStatusChip } from "./core.js";
+import { el, api, time, fmt, errorBox, rkey, archLabel, archFamily, clientUnavailableReason, agentStatusChip, batchLabel } from "./core.js";
 import { PAGES, go, render } from "./router.js";
 import { openDrawer, closeDrawer } from "./ui.js";
 import { requireLogin } from "./auth.js";
@@ -341,7 +341,7 @@ PAGES.runs = async (root, params) => {
     const error = el("p", { class: "dialog-error", role: "alert", hidden: "" });
     const cancel = el("button", { type: "button", onclick: () => dlg.close() }, "取消");
     const confirm = el("button", { class: "primary", type: "button", disabled: "" }, "提交复跑");
-    const label = el("input", { value: `baize_${allCases ? "复跑全部" : "复测"}_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
+    const label = el("input", { value: batchLabel(allCases ? "复跑全部" : "复测", allCases ? null : caseIds.length), maxlength: "80", placeholder: "留空自动生成" });
     const footer = el("div", { class: "toolbar" }, confirm, cancel);
     dlg.append(el("h2", {}, allCases ? "复跑全部用例" : "复跑选中用例"), body, error, footer);
     dlg.addEventListener("close", () => dlg.remove());
@@ -430,7 +430,7 @@ PAGES.runs = async (root, params) => {
     const error = el("p", { class: "dialog-error", role: "alert", hidden: "" });
     const cancel = el("button", { type: "button", onclick: () => dlg.close() }, "取消");
     const confirm = el("button", { class: "primary", type: "button", disabled: "" }, "提交复测");
-    const label = el("input", { value: `baize_复测_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
+    const label = el("input", { value: batchLabel("复测") + `-${state.selectedRuns.size}批`, maxlength: "80", placeholder: "留空自动生成" });
     const footer = el("div", { class: "toolbar" }, confirm, cancel);
     dlg.append(el("h2", {}, "批量复测"), body, error, footer);
     dlg.addEventListener("close", () => dlg.remove());
@@ -660,7 +660,8 @@ PAGES.runs = async (root, params) => {
         return el("tr", {},
           el("td", {}, box),
           el("td", {},
-            el("button", { class: "run-link", type: "button", onclick: () => openRunDetail(run.run_id) }, run.label || `批次 ${run.run_id}`)),
+            el("button", { class: "run-link", type: "button", title: `#${run.run_id} · ${run.label || "未命名批次"}`, onclick: () => openRunDetail(run.run_id) },
+              `#${run.run_id} · ${run.label || "未命名批次"}`)),
           el("td", {},
             envs.length ? el("button", { class: "mini-btn", type: "button", onclick: () => openEnvDetail(run) }, "查看详情") : "—"),
           el("td", {}, (run.npu_arches || []).length ? run.npu_arches.map(archLabel).join("、") : "—"),

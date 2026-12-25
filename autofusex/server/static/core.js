@@ -92,6 +92,14 @@ export const SEARCH_FIELDS = [
   { name: "arch", label: "芯片", example: "arch:910b", enum: () => searchFieldValues.arch || [], text: archLabel },
 ];
 export const time = ms => ms ? new Date(ms).toLocaleString("zh-CN", { hour12: false }) : "—";
+export function localStamp(date = new Date()) {
+  const pad = value => String(value).padStart(2, "0");
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}`;
+}
+export function batchLabel(kind, count = null) {
+  const stamp = localStamp();
+  return count == null ? `${kind}-${stamp}` : `${kind}-${stamp}-${count}例`;
+}
 export const ns = v => v == null ? "—" : v >= 1e9 ? (v / 1e9).toFixed(2) + "s" : v >= 1e6 ? (v / 1e6).toFixed(1) + "ms" : (v / 1e3).toFixed(1) + "µs";
 export const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },

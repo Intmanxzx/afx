@@ -1,6 +1,6 @@
 "use strict";
 // 问题发现: execution records grouped by case (expanded/pivot views) + manual retests.
-import { el, store, BACKEND_LABEL, VIEW_KEY, COLS_KEY, api, qs, rkey, errorBox, label, archLabel, time, ns, clientUnavailableReason } from "./core.js";
+import { el, store, BACKEND_LABEL, VIEW_KEY, COLS_KEY, api, qs, rkey, errorBox, label, archLabel, time, ns, clientUnavailableReason, batchLabel } from "./core.js";
 import { resultFilterParams, RESULT_ITEMS } from "./result-filter.js";
 import { select, stackBar, statusChip, pagination, paginatedList, operatorSummary, caseLabel } from "./widgets.js";
 import { PAGES, go, render, caseDrawer, openCase } from "./router.js";
@@ -275,7 +275,7 @@ export async function retestDrawer(keys, groups, options = {}) {
         const run = await api('/api/testdev/runs', {method:'POST', body:{
           case_ids: [...new Set(modelIds)],
           environments: selectedEnvs.map(c => c.machine_id),
-          label: `baize_复测_${new Date().toISOString().slice(0, 10)}`,
+          label: batchLabel("复测", keys.length),
           run_kind: "retest",
         }});
         modelRunId = run.run?.run_id ?? null;
