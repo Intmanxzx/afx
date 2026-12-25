@@ -22,8 +22,9 @@ def test_staging_selects_source_for_target_and_rollback(tmp_path, monkeypatch, i
     client_updates.stage(store, payload, {})
     assert len(commands) == 2
     for argv, version in zip(commands, ['0.8.3', '0.8.2']):
-        assert argv[argv.index('--index-url') + 1] == (index_url or 'https://pypi.org/simple')
+        assert argv[argv.index('--index-url') + 1] == (index_url or client_updates.DEFAULT_INDEX_URL)
         assert 'autofusex==' + version in argv
+    assert client_updates.DEFAULT_INDEX_URL == 'https://pypi.tuna.tsinghua.edu.cn/simple'
     assert store.get('client_switch')['state'] == 'requested'
 
 

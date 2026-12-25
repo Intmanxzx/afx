@@ -1041,8 +1041,9 @@ class Client:
         if not re.fullmatch(r"[A-Za-z0-9_.+-]{1,64}", version):
             return
         log.warning("updating autofusex to %s as requested by the platform", version)
-        done = subprocess.run([sys.executable, "-m", "pip", "install", f"autofusex=={version}"],
-                              capture_output=True, text=True, timeout=1800)
+        from autofusex.client.client_updates import DEFAULT_INDEX_URL
+        done = subprocess.run([sys.executable, "-m", "pip", "install", "--index-url", DEFAULT_INDEX_URL,
+                               f"autofusex=={version}"], capture_output=True, text=True, timeout=1800)
         if done.returncode != 0:
             log.warning("update failed: %s", done.stderr[-2000:])
             return

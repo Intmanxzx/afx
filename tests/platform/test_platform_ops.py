@@ -773,6 +773,7 @@ def test_stale_failed_update_progress_does_not_cancel_new_target(world):
     ready = ops.heartbeat(store, client, dict(body, daemon_state='stopped', daemon_request_id=waiting['daemon_request_id'],
                                                update_status=stale))
     assert ready['update_to'] == '0.2.2'
+    assert ready['update_index_url'] == 'https://pypi.tuna.tsinghua.edu.cn/simple'
     failed = ops.heartbeat(store, client, dict(body, update_status={'state': 'failed', 'version': '0.2.2'}))
     assert failed['update_to'] is None
     with store.connect(readonly=True) as conn:

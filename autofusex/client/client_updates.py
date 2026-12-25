@@ -7,7 +7,7 @@ import logging
 from autofusex.client.artifacts import command
 
 LOG = logging.getLogger('autofusex.client_update')
-DEFAULT_INDEX_URL = 'https://pypi.org/simple'
+DEFAULT_INDEX_URL = 'https://pypi.tuna.tsinghua.edu.cn/simple'
 
 
 def _canonical_version(value):
