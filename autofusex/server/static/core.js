@@ -220,7 +220,7 @@ export function clientUnavailableReason(client) {
   if (client?.target_afx_version) return "客户端需要升级";
   let update = client?.update_status;
   if (typeof update === "string") { try { update = JSON.parse(update); } catch { update = {}; } }
-  if (update && (["queued", "running", "activating"].includes(update.state) || ["stopping", "upgrading"].includes(update.phase))) return "客户端正在升级";
+  if (update && ["queued", "running", "activating"].includes(update.state) && update.state !== "failed") return "客户端正在升级";
   let states = client?.workload_states;
   if (typeof states === "string") { try { states = JSON.parse(states); } catch { states = {}; } }
   if (!states || typeof states !== "object" || !Object.prototype.hasOwnProperty.call(states, "execution")) return "客户端需要升级后才能执行用例";

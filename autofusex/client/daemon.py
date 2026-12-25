@@ -182,6 +182,9 @@ class Manager:
                 cancelled=self.store.get('cancel:'+identity,False)
                 state='needs_attention' if cancelled else 'failed'
                 message='Cancelled during execution; inspect partial installation before retrying' if cancelled else 'Operation failed; inspect local policy and prerequisites'
+                operation=self.store.operation(identity)
+                if operation and operation.get('kind')=='client.update' and isinstance(exc,(RuntimeError,ValueError,TimeoutError)) and str(exc):
+                    message=str(exc)[:300]
                 self.store.state(identity,state,dict(code=type(exc).__name__,message=message))
             self.active=None
         with self.store.connect() as db:

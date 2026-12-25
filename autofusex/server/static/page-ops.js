@@ -305,8 +305,14 @@ function clientControls(client, latestVersion, part = null) {
   const statuses = el("div", { style: { display: "flex", flexDirection: "column", gap: "4px", alignItems: "flex-start" } },
     status, ...Object.entries(client.workload_controls || {}).map(([name, command]) =>
       el("span", {class: "chip info"}, `${({ fuzz: "Fuzz", execution: "用例执行", retest: "问题回归" }[name] || name)}${command.state === "running" ? "启动" : "停止"}中（等待回执）`)), pending ? el("span", { class: "chip info" }, pending) : null,
-    client.target_afx_version && client.update_status?.phase === "stop_timeout" ? el("span", { class: "chip danger" }, "停止失败") : null,
-    client.target_afx_version && client.update_status?.phase === "upgrade_timeout" ? el("span", { class: "chip danger" }, "升级失败") : null);
+    (() => {
+      const update = client.update_status || {};
+      if (update.state === "failed" || ["stop_timeout", "upgrade_timeout"].includes(update.phase)) {
+        const reason = update.error || (update.phase === "stop_timeout" ? "停止超时" : update.phase === "upgrade_timeout" ? "升级超时" : "未知原因");
+        return el("span", { class: "chip danger", "data-tooltip": reason }, "升级失败：" + reason);
+      }
+      return null;
+    })());
   return part === "status" ? statuses : part === "actions" ? actions : el("div", {}, statuses, actions);
 }
 // One bar per hour for the last 48 hours, counted by unique case IDs when they ran.

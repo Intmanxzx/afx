@@ -767,7 +767,8 @@ def test_restart_requires_matching_running_ack_and_reports_upgrade_progress(worl
         assert ops.heartbeat(store,client,{'machine_id':'restart-check','daemon_state':state,'daemon_request_id':identity})['daemon_state']=='restart'
     assert ops.heartbeat(store,client,{'machine_id':'restart-check','daemon_state':'running','daemon_request_id':cmd['request_id'],'update_status':{'state':'activating','version':'9.0'}})['daemon_state'] is None
     row=next(c for c in ops.summary(store,client)['clients'] if c['client_id']==cid)
-    assert row['update_status']=={'state':'activating','version':'9.0'}
+    assert row['update_status']['state']=='activating' and row['update_status']['version']=='9.0'
+    assert isinstance(row['update_status'].get('started_at'), int)
 
 
 def test_reported_daemon_state_survives_command_ack(world):

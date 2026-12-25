@@ -1,4 +1,5 @@
 """Drain cases and cache wheels for the single installation and rollback."""
+import os
 import sys
 import uuid
 import time
@@ -50,6 +51,12 @@ def stage(store, payload, processes, operation_id=None, switch=None, target_whee
     import importlib.metadata
     version = _canonical_version(payload['version'])
     previous_version = importlib.metadata.version('autofusex')
+    try:
+        download_timeout = float(os.environ.get('AFX_UPDATE_DOWNLOAD_TIMEOUT', '300'))
+    except ValueError:
+        download_timeout = 300.0
+    if download_timeout <= 0:
+        download_timeout = 300.0
     root = store.home / 'update-artifacts' / str(uuid.uuid4())
     root.mkdir(parents=True, mode=0o700)
     for name, release in [('target', version), ('previous', previous_version)]:
@@ -65,7 +72,11 @@ def stage(store, payload, processes, operation_id=None, switch=None, target_whee
         # Host pip mirrors may lag behind the release advertised by the platform.
         args.extend(['--index-url', payload.get('index_url') or DEFAULT_INDEX_URL])
         args.extend(payload.get('extra_args', []))
-        command(args, timeout=1800)
+        try:
+            command(args, timeout=download_timeout)
+        except Exception as exc:
+            detail = str(exc)[:200] if isinstance(exc, (RuntimeError, TimeoutError)) else type(exc).__name__
+            raise RuntimeError(f"下载 autofusex=={release} 失败：{detail}") from None
     target = dict(version=version, python=sys.executable, wheels=str(root/'target'))
     previous = dict(version=previous_version, python=sys.executable, wheels=str(root/'previous'))
     store.put('client_switch', dict(switch or {}, state='requested', target=target, previous=previous,
