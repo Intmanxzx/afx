@@ -75,3 +75,13 @@ def test_task_worker_persists_failure_message_and_traceback(tmp_path):
     # owns that pipe. The traceback must still be emitted to stderr for the
     # parent-created execution log to capture.
     assert 'KeyError' in process.stderr
+
+
+def test_startup_recovers_interrupted_upgrade_switch(tmp_path):
+    from autofusex.client.daemon import recover_interrupted_upgrade
+    from autofusex.client.store import Store
+    store = Store(tmp_path)
+    store.put('client_switch', {'state': 'staging', 'operation_id': 'interrupted', 'resume': False})
+    recover_interrupted_upgrade(store)
+    switch = store.get('client_switch')
+    assert switch['state'] == 'rolled_back' and switch['drained'] is True

@@ -31,6 +31,13 @@ def _next_cleanup_noon(now=None):
     return target.timestamp()
 
 
+def recover_interrupted_upgrade(store):
+    switch = store.get('client_switch', {})
+    if switch.get('state') in {'draining', 'staging'}:
+        switch.update(state='rolled_back', drained=True)
+        store.put('client_switch', switch)
+
+
 class Manager:
     def __init__(self,home):
         self.store=Store(home);self.stop=threading.Event();self.processes={};self.pool=ThreadPoolExecutor(max_workers=1)
@@ -233,6 +240,7 @@ class Manager:
         with (store.home/'manager.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             store.recover()
+            recover_interrupted_upgrade(store)
             with store.connect() as db:
                 db.execute("UPDATE runs SET state='needs_attention' WHERE state IN ('preparing','running','pausing','paused','draining','cancelling')")
             sockpath=_socket_path(store.home);sockpath.unlink(missing_ok=True)
