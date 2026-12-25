@@ -307,7 +307,7 @@ function clientControls(client, latestVersion, part = null) {
       el("span", {class: "chip info"}, `${({ fuzz: "Fuzz", execution: "用例执行", retest: "问题回归" }[name] || name)}${command.state === "running" ? "启动" : "停止"}中（等待回执）`)), pending ? el("span", { class: "chip info" }, pending) : null,
     (() => {
       const update = client.update_status || {};
-      if (update.state === "failed" || ["stop_timeout", "upgrade_timeout"].includes(update.phase)) {
+      if (["failed", "needs_attention"].includes(update.state) || ["stop_timeout", "upgrade_timeout"].includes(update.phase)) {
         const reason = update.error || (update.phase === "stop_timeout" ? "停止超时" : update.phase === "upgrade_timeout" ? "升级超时" : "未知原因");
         return el("span", { class: "chip danger", "data-tooltip": reason }, "升级失败：" + reason);
       }
