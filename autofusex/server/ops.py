@@ -50,19 +50,26 @@ def latest_pypi_version(store, *, refresh=False):
 def _reconcile_update_timeouts(store):
     now = now_ms()
     with store.write() as conn:
-        rows = read_db.fetch_all(conn, 'ops._reconcile_update_timeouts.1', "SELECT client_id, target_afx_version, update_status FROM clients WHERE target_afx_version IS NOT NULL")
+        rows = read_db.fetch_all(conn, 'ops._reconcile_update_timeouts.1',
+                                 "SELECT client_id, target_afx_version, update_status FROM clients "
+                                 "WHERE target_afx_version IS NOT NULL OR update_status IS NOT NULL")
         for row in rows:
             try:
                 status = json.loads(row['update_status'] or '{}')
             except (TypeError, ValueError):
                 status = {}
             phase = status.get('phase')
+            state = status.get('state')
             started = status.get('started_at')
-            if phase not in {'stopping', 'upgrading'} or not isinstance(started, int) or now - started <= _UPDATE_TIMEOUT_MS:
+            active = state in {'queued', 'running', 'activating'} or phase in {'stopping', 'upgrading'}
+            if not active or not isinstance(started, int) or now - started <= _UPDATE_TIMEOUT_MS:
                 continue
             failed_phase = 'stop_timeout' if phase == 'stopping' else 'upgrade_timeout'
+            message = '停止超时' if phase == 'stopping' else '升级超时（超过5分钟未完成）'
+            version = row['target_afx_version'] or status.get('version') or ''
             conn.execute("UPDATE clients SET update_status=?, target_afx_version=NULL, update_request_id=NULL, target_daemon_state=NULL, daemon_request_id=NULL WHERE client_id=?",
-                         (json.dumps({'state': 'failed', 'version': row['target_afx_version'], 'phase': failed_phase, 'failed_at': now}), row['client_id']))
+                         (json.dumps({'state': 'failed', 'version': version, 'phase': failed_phase,
+                                      'error': message, 'failed_at': now}), row['client_id']))
 
 
 def retest_activity(client, runtime, now):
@@ -176,20 +183,25 @@ def heartbeat(store: Store, principal: Principal, body: dict) -> dict:
             if not isinstance(progress, dict) or progress.get('state') not in {'idle','queued','running','activating','succeeded','failed','needs_attention','cancelled'}:
                 raise IssueError('invalid', 'invalid update status')
             safe = dict(state=progress['state'], version=str(progress.get('version',''))[:64])
+            if progress.get('error'):
+                safe['error'] = str(progress['error'])[:500]
             # The server owns stop/upgrade phases and deadlines. Client progress can
             # update the visible state, but must not move an orchestration backwards.
             existing = read_db.fetch_one(conn, 'ops.heartbeat.4', 'SELECT target_afx_version, update_status FROM clients WHERE client_id=?', (client_id,))
             current = json.loads(existing['update_status'] or '{}') if existing and existing['update_status'] else {}
             if existing and existing['target_afx_version'] and current.get('phase') in {'stopping', 'upgrading'}:
-                if progress['state'] in {'succeeded', 'failed', 'needs_attention'}:
-                    safe.update(phase=current.get('phase'), started_at=current.get('started_at'))
-                else:
-                    safe.update(phase=current.get('phase'), started_at=current.get('started_at'))
+                safe.update(phase=current.get('phase'), started_at=current.get('started_at'))
+                if progress['state'] in {'failed', 'needs_attention', 'cancelled'}:
+                    safe['phase'] = 'failed'
+                    conn.execute("UPDATE clients SET target_afx_version=NULL, update_request_id=NULL, target_daemon_state=NULL, daemon_request_id=NULL WHERE client_id=?",
+                                 (client_id,))
             else:
                 phase = str(progress.get('phase',''))[:32]
                 started = progress.get('started_at')
                 if phase or started is not None:
                     safe.update(phase=phase, started_at=started)
+            if safe.get('state') in {'queued', 'running', 'activating'} and not isinstance(safe.get('started_at'), int):
+                safe['started_at'] = now
             conn.execute('UPDATE clients SET update_status=? WHERE client_id=?', (json.dumps(safe), client_id))
         workload_states = body.get('workload_states')
         if workload_states is not None:
@@ -218,6 +230,11 @@ def heartbeat(store: Store, principal: Principal, body: dict) -> dict:
             conn.execute("INSERT INTO audit_log(at, actor, action, detail) VALUES(?,?,?,?)",
                          (now, principal.user_id, "client.updated", f"client {client_id} -> {target}"))
             target = None
+        elif (target is None and row["afx_version"] and progress.get('state') == 'failed'
+              and progress.get('version') == row["afx_version"]):
+            conn.execute("UPDATE clients SET update_status=? WHERE client_id=?",
+                         (json.dumps({'state': 'idle'}), client_id))
+            progress = {'state': 'idle'}
         daemon_target = row["target_daemon_state"]
         daemon_request = row["daemon_request_id"]
         reported_state = body.get("daemon_state")
