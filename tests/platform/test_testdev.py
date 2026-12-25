@@ -1,3 +1,4 @@
+import re
 import subprocess
 import time
 
@@ -482,3 +483,21 @@ def test_testdev_task_lease_renews_and_expired_claimed_task_is_requeued(tmp_path
             db.execute("UPDATE testdev_tasks SET lease_expires_at=1 WHERE task_id=?", (task_id,))
         reclaimed = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1", "limit": 1}, headers=headers).json()["data"]["tasks"]
         assert [task["task_id"] for task in reclaimed] == [task_id]
+
+
+def test_create_run_generates_distinct_default_labels(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        case_id = next(c["case_id"] for c in cases if c["framework"] == "TF")
+        first = client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers).json()["data"]
+        second = client.post("/api/testdev/runs", json={"all_cases": True, "environments": ["npu-1"]}, headers=headers).json()["data"]
+        assert re.fullmatch(r"批跑-\d{8}-\d{6}-1例", first["run"]["label"])
+        assert re.fullmatch(r"全量批跑-\d{8}-\d{6}-\d+例", second["run"]["label"])
+        assert first["run"]["label"] != second["run"]["label"]

@@ -1,7 +1,7 @@
 "use strict";
 // 用例执行：参考 baize-workbench.html 的用例执行台，支持 Baize 用例同步、按 import 识别框架、
 // 未知框架人工选择、编辑/重置/导入、操作记录以及按框架创建执行任务。
-import { el, api, time, fmt, errorBox, clientUnavailableReason, agentStatusChip } from "./core.js";
+import { el, api, time, fmt, errorBox, clientUnavailableReason, agentStatusChip, batchLabel } from "./core.js";
 import { PAGES, go } from "./router.js";
 import { isAdmin, requireLogin } from "./auth.js";
 import { openDrawer, closeDrawer } from "./ui.js";
@@ -455,7 +455,7 @@ PAGES.testdev = async (root, params) => {
       if (!caseIds.length) { showError(el("span", { class: "dialog-error" }, "请先勾选要执行的用例")); return; }
       const frameworks = {};
       for (const id of caseIds) if (state.choices.get(id)) frameworks[String(id)] = state.choices.get(id);
-      const label = el("input", { value: `baize_批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
+      const label = el("input", { value: batchLabel("批跑", caseIds.length), maxlength: "80", placeholder: "留空自动生成" });
       let dlg;
       dlg = dialog("提交批跑", el("div", {},
         el("p", {}, `${caseIds.length} 条用例；提交时冻结用例版本与框架。`),
@@ -479,7 +479,7 @@ PAGES.testdev = async (root, params) => {
         state.filters.framework.length ? `框架：${state.filters.framework.map(frameworkLabel).join("、")}` : "",
         state.filters.repo.length ? `代码仓一致性：${state.filters.repo.map(v => v === "yes" ? "是" : "否").join("、")}` : "",
       ].filter(Boolean).join("，") || "全部 Baize 用例";
-      const label = el("input", { value: `baize_全量批跑_${new Date().toISOString().slice(0, 10)}`, maxlength: "80" });
+      const label = el("input", { value: batchLabel("全量批跑"), maxlength: "80", placeholder: "留空自动生成" });
       let dlg;
       dlg = dialog("全量批跑", el("div", {},
         el("p", {}, `将按当前筛选条件提交：${scope}`),
