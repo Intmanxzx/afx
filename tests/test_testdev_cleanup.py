@@ -22,3 +22,16 @@ def test_cleanup_large_outputs_and_prune_old_workspaces(tmp_path):
     testdev_worker._prune_old_workspaces(tmp_path, {"runs_retention_days": 2})
     assert not old.exists()
     assert (tmp_path / "testdev" / "runs" / "5").exists()
+
+
+
+def test_cleanup_workspace_and_existing_large_outputs(tmp_path):
+    first = tmp_path / "testdev" / "runs" / "6" / "smoke-testing" / "cann-ge"
+    first.mkdir(parents=True)
+    (first / "tf1x_npu_output.txt").write_text("big")
+    (first / "run.log").write_text("log")
+    testdev_worker._cleanup_existing_large_outputs(tmp_path)
+    assert not (first / "tf1x_npu_output.txt").exists()
+    assert (first / "run.log").exists()
+    testdev_worker._cleanup_workspace(tmp_path, 6)
+    assert not (tmp_path / "testdev" / "runs" / "6").exists()

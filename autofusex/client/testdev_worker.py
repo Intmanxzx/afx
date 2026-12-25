@@ -172,6 +172,30 @@ def _cleanup_large_outputs(home, task_id):
         pass
 
 
+def _cleanup_existing_large_outputs(home):
+    if os.environ.get("AFX_TESTDEV_KEEP_WORK") == "1" or os.environ.get("AFX_TESTDEV_KEEP_OUTPUTS") == "1":
+        return
+    root = Path(home) / "testdev" / "runs"
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if entry.is_dir() and entry.name.isdigit():
+            _cleanup_large_outputs(home, entry.name)
+
+
+def _cleanup_workspace(home, task_id):
+    if os.environ.get("AFX_TESTDEV_KEEP_WORK") == "1":
+        return
+    work = Path(home) / "testdev" / "runs" / str(task_id)
+    try:
+        if work.is_dir():
+            shutil.rmtree(work, ignore_errors=True)
+    except OSError:
+        pass
+
+
 def _prune_old_workspaces(home, settings):
     if os.environ.get("AFX_TESTDEV_KEEP_WORK") == "1":
         return
@@ -483,6 +507,7 @@ def run(home):
         workers = max(1, min(workers, 64))
         _log(f"concurrency workers={workers} devices={devices} per_device={per_device}")
         _prune_old_workspaces(home, settings)
+        _cleanup_existing_large_outputs(home)
         device_semaphores = {device: threading.Semaphore(per_device) for device in devices}
         device_lock = threading.Lock()
         device_cursor = {"next": 0}
@@ -517,10 +542,14 @@ def run(home):
                     task = inflight.pop(future)
                     outcome, log = future.result()
                     _cleanup_large_outputs(home, task["task_id"])
+                    completed = False
                     try:
                         api.call("POST", f"/api/testdev/tasks/{task['task_id']}/complete", {"result": outcome, "log": log[:100000]})
+                        completed = True
                     except Exception as error:
                         _log(f"complete failed: {type(error).__name__}: {error}")
+                    if completed and outcome in {"pass", "cancelled"}:
+                        _cleanup_workspace(home, task["task_id"])
                     _log(f"task {task['task_id']} {outcome}")
                     if outcome != "pass":
                         try:
