@@ -154,6 +154,7 @@ PAGES.ops = async (root, params) => {
     el("td", {}, archLabel(c.npu_arch)),
     el("td", {}, c.card_count == null ? "未上报" : fmt(c.card_count)),
     el("td", {}, c.afx_version || "—", c.afx_version && data.latest_afx_version && c.afx_version !== data.latest_afx_version ? el("span", { class: "chip warn", style: { marginLeft: "4px" } }, "落后") : null,
+      updateFailureChip(c),
       c.target_afx_version && c.update_status ? el("span", { class: "chip info" }, ({queued:"等待升级",running:"升级中",activating:"切换中"})[c.update_status.state] || "升级中") : null,
       c.target_afx_version ? el("span", { class: "chip info", style: { marginLeft: "4px" } }, "→ " + c.target_afx_version) : null),
     el("td", {}, agentCapabilityChip(c)),
@@ -237,6 +238,13 @@ function agentCapabilityChip(client) {
   return el("span", { class: "chip " + (ready ? "ok" : model.available === false || probeStale ? "warn" : "gray"), "data-tooltip": detail }, label + ` · Skill ${skills.length}`);
 }
 
+function updateFailureChip(client) {
+  const update = client.update_status || {};
+  if (!["failed", "needs_attention"].includes(update.state) && !["stop_timeout", "upgrade_timeout"].includes(update.phase)) return null;
+  const reason = update.error || (update.phase === "stop_timeout" ? "停止超时" : update.phase === "upgrade_timeout" ? "升级超时" : "未知原因");
+  return el("span", { class: "chip danger", style: { marginLeft: "4px" }, "data-tooltip": reason }, "升级失败：" + reason);
+}
+
 function clientControls(client, latestVersion, part = null) {
   const fresh = client.online && client.daemon_state_at && Date.now() - client.daemon_state_at < 300000;
   const state = { running: "运行中", stopped: "已停止" }[client.daemon_state];
@@ -304,15 +312,7 @@ function clientControls(client, latestVersion, part = null) {
   const pending = { running: "启动中（等待回执）", stopped: "停止中（等待回执）", restart: "重启中（等待回执）" }[client.target_daemon_state];
   const statuses = el("div", { style: { display: "flex", flexDirection: "column", gap: "4px", alignItems: "flex-start" } },
     status, ...Object.entries(client.workload_controls || {}).map(([name, command]) =>
-      el("span", {class: "chip info"}, `${({ fuzz: "Fuzz", execution: "用例执行", retest: "问题回归" }[name] || name)}${command.state === "running" ? "启动" : "停止"}中（等待回执）`)), pending ? el("span", { class: "chip info" }, pending) : null,
-    (() => {
-      const update = client.update_status || {};
-      if (["failed", "needs_attention"].includes(update.state) || ["stop_timeout", "upgrade_timeout"].includes(update.phase)) {
-        const reason = update.error || (update.phase === "stop_timeout" ? "停止超时" : update.phase === "upgrade_timeout" ? "升级超时" : "未知原因");
-        return el("span", { class: "chip danger", "data-tooltip": reason }, "升级失败：" + reason);
-      }
-      return null;
-    })());
+      el("span", {class: "chip info"}, `${({ fuzz: "Fuzz", execution: "用例执行", retest: "问题回归" }[name] || name)}${command.state === "running" ? "启动" : "停止"}中（等待回执）`)), pending ? el("span", { class: "chip info" }, pending) : null);
   return part === "status" ? statuses : part === "actions" ? actions : el("div", {}, statuses, actions);
 }
 // One bar per hour for the last 48 hours, counted by unique case IDs when they ran.
