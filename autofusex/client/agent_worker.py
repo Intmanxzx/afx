@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import socket
 import threading
@@ -166,12 +167,15 @@ class AgentWorker:
             path = f"/api/client/agent-analysis/tasks/{task['task_id']}/complete"
         else:
             path = f"/api/client/agent-cluster/tasks/{task['task_id']}/complete"
-        self.api.call("POST", path, request)
+        return self.api.call("POST", path, request)
 
-    def _failure(self, kind: str, task: dict, error: Exception) -> None:
+    def _failure(self, kind: str, task: dict, error: Exception):
         retryable = bool(getattr(error, "retryable", False))
-        self._complete(kind, task, "timeout" if "timed out" in str(error).lower() else "failed",
-                       retryable=retryable, error=f"{type(error).__name__}: {str(error)[:1500]}")
+        try:
+            return self._complete(kind, task, "timeout" if "timed out" in str(error).lower() else "failed",
+                                  retryable=retryable, error=f"{type(error).__name__}: {str(error)[:1500]}")
+        except Exception:
+            return None
 
     def _monitor(self, kind: str, task: dict, stopping: threading.Event) -> None:
         path = (f"/api/client/agent-analysis/tasks/{task['task_id']}/events" if kind == "analysis"
@@ -194,22 +198,49 @@ class AgentWorker:
             stopping.set()
             monitor.join(timeout=1)
 
+    def _cleanup_analysis_workspace(self, task: dict, workspace_path) -> None:
+        if not workspace_path or os.environ.get("AFX_TESTDEV_KEEP_WORK") == "1":
+            return
+        runs_root = (self.home / "testdev" / "runs").resolve()
+        task_id = task.get("testdev_task_id")
+        target = runs_root / str(task_id) if task_id is not None else Path(workspace_path).resolve().parent.parent
+        try:
+            target = target.resolve()
+            if runs_root in target.parents and target.is_dir():
+                shutil.rmtree(target, ignore_errors=True)
+        except OSError:
+            pass
+
     def _run_analysis(self, task: dict) -> None:
         workdir = self.home / "agent-runs" / f"analysis-{task['task_id']}" / f"attempt-{task['attempt']}"
+        workspace_path = None
         self.api.call("POST", f"/api/client/agent-analysis/tasks/{task['task_id']}/events", {
             "machine_id": self.machine_id, "lease_id": task["lease_id"],
             "phase": "running", "message": "CLI Agent 已启动",
         }, attempts=2)
         prompt_task = {key: value for key, value in task.items() if key != "lease_id"}
+        workspace = task.get("workspace") if isinstance(task.get("workspace"), dict) else {}
+        relative = workspace.get("relative_path")
+        if relative and workspace.get("execution_client") == self.machine_id:
+            candidate = (self.home / relative).resolve()
+            root = self.home.resolve()
+            if root in candidate.parents and candidate.is_dir():
+                workspace_path = candidate
+                prompt_task["workspace_path"] = str(candidate)
         prompt = (
             f"使用 {ANALYSIS_SKILL} Skill 分析以下单个失败用例。严格遵守 Skill 的输出 JSON 协议。\n"
-            "不要执行命令、修改文件或创建 Issue。\n" + json.dumps(prompt_task, ensure_ascii=False)
+            "如果提供了 workspace_path，你可以只读查看该目录下任意文件（日志、源码、融合 kernel、IR、dump、结果等），"
+            "不限于 log_excerpt/source_excerpt；请充分检查与失败相关的文件。\n"
+            "不要修改工作区文件、不要执行有副作用的命令、不要创建 Issue。\n"
+            + json.dumps(prompt_task, ensure_ascii=False)
         )
         try:
             result = self._with_monitor("analysis", task,
                 lambda: self.cli.run(prompt, workdir, skill_name=ANALYSIS_SKILL, artifact_name="finding.json"))
         except Exception as exc:
-            self._failure("analysis", task, exc)
+            response = self._failure("analysis", task, exc)
+            if not (isinstance(response, dict) and response.get("retry")):
+                self._cleanup_analysis_workspace(task, workspace_path)
             return
         finding = result.get("finding") if isinstance(result.get("finding"), dict) else result
         finding = dict(finding)
@@ -217,11 +248,13 @@ class AgentWorker:
         finding.setdefault("exec_uuid", task["exec_uuid"])
         finding.setdefault("dimension", task["dimension"])
         if finding.get("insufficient_evidence") is True:
-            self._complete("analysis", task, "insufficient_evidence",
-                           error=str(finding.get("summary") or "证据不足")[:2000])
+            response = self._complete("analysis", task, "insufficient_evidence",
+                                      error=str(finding.get("summary") or "证据不足")[:2000])
         else:
-            self._complete("analysis", task, "success", finding=finding,
-                           agent={"provider": self.cli.provider, "model": self.cli.model})
+            response = self._complete("analysis", task, "success", finding=finding,
+                                      agent={"provider": self.cli.provider, "model": self.cli.model})
+        if not (isinstance(response, dict) and response.get("retry")):
+            self._cleanup_analysis_workspace(task, workspace_path)
 
     def _run_cluster(self, task: dict) -> None:
         workdir = self.home / "agent-runs" / f"cluster-{task['task_id']}" / f"attempt-{task['attempt']}"
@@ -306,6 +339,14 @@ def run(home: Path, *, once: bool = False, poll_interval: float = 2.0) -> int:
                     processed = False
                 if once:
                     break
+                wake = home / "agent-runs" / "wake"
+                if wake.exists():
+                    try:
+                        wake.unlink()
+                    except OSError:
+                        pass
+                    time.sleep(0.1)
+                    continue
                 time.sleep(0.5 if processed else max(0.5, poll_interval))
         finally:
             worker.stop_probe_loop()

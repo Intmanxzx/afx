@@ -1,0 +1,24 @@
+import os
+import time
+
+from autofusex.client import testdev_worker
+
+
+def test_cleanup_large_outputs_and_prune_old_workspaces(tmp_path):
+    work = tmp_path / "testdev" / "runs" / "5" / "smoke-testing" / "cann-ge"
+    work.mkdir(parents=True)
+    for name in ("tf1x_real_cpu_output.txt", "tf1x_npu_output.txt", "tf1x_af_output.txt", "run.log", "inputs.txt"):
+        (work / name).write_text("x")
+    testdev_worker._cleanup_large_outputs(tmp_path, 5)
+    assert not (work / "tf1x_real_cpu_output.txt").exists()
+    assert not (work / "tf1x_npu_output.txt").exists()
+    assert not (work / "tf1x_af_output.txt").exists()
+    assert (work / "run.log").exists()
+    assert (work / "inputs.txt").exists()
+
+    old = tmp_path / "testdev" / "runs" / "4"
+    old.mkdir(parents=True)
+    os.utime(old, (time.time() - 3 * 86400, time.time() - 3 * 86400))
+    testdev_worker._prune_old_workspaces(tmp_path, {"runs_retention_days": 2})
+    assert not old.exists()
+    assert (tmp_path / "testdev" / "runs" / "5").exists()

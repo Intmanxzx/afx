@@ -157,6 +157,44 @@ def _wait_resources(device, home, settings, task_id):
         time.sleep(3)
 
 
+_LARGE_OUTPUT_PATTERN = re.compile(r"^(?:tf1x|tf2x|torch)_(?:real_cpu|cpu|npu|af|single_op)_output\.txt$")
+
+
+def _cleanup_large_outputs(home, task_id):
+    if os.environ.get("AFX_TESTDEV_KEEP_WORK") == "1" or os.environ.get("AFX_TESTDEV_KEEP_OUTPUTS") == "1":
+        return
+    work = Path(home) / "testdev" / "runs" / str(task_id) / "smoke-testing" / "cann-ge"
+    try:
+        for entry in work.iterdir():
+            if entry.is_file() and _LARGE_OUTPUT_PATTERN.match(entry.name):
+                entry.unlink()
+    except OSError:
+        pass
+
+
+def _prune_old_workspaces(home, settings):
+    if os.environ.get("AFX_TESTDEV_KEEP_WORK") == "1":
+        return
+    try:
+        days = float(settings.get("runs_retention_days", os.environ.get("AFX_TESTDEV_RUNS_RETENTION_DAYS", "2")))
+    except (TypeError, ValueError):
+        days = 2.0
+    if days <= 0:
+        return
+    root = Path(home) / "testdev" / "runs"
+    cutoff = time.time() - days * 86400
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        try:
+            if entry.is_dir() and entry.stat().st_mtime < cutoff:
+                shutil.rmtree(entry, ignore_errors=True)
+        except OSError:
+            pass
+
+
 def _detect_versions(settings):
     versions = {}
     tf_python, _ = _python_for("TF", settings)
@@ -444,6 +482,7 @@ def run(home):
         workers = int(settings.get("workers") or len(devices) * per_device)
         workers = max(1, min(workers, 64))
         _log(f"concurrency workers={workers} devices={devices} per_device={per_device}")
+        _prune_old_workspaces(home, settings)
         device_semaphores = {device: threading.Semaphore(per_device) for device in devices}
         device_lock = threading.Lock()
         device_cursor = {"next": 0}
@@ -466,18 +505,30 @@ def run(home):
 
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="testdev-exec")
         inflight = {}
+        next_prune = time.time() + 300
         try:
             while True:
+                if time.time() >= next_prune:
+                    _prune_old_workspaces(home, settings)
+                    next_prune = time.time() + 300
                 for future in list(inflight):
                     if not future.done():
                         continue
                     task = inflight.pop(future)
                     outcome, log = future.result()
+                    _cleanup_large_outputs(home, task["task_id"])
                     try:
                         api.call("POST", f"/api/testdev/tasks/{task['task_id']}/complete", {"result": outcome, "log": log[:100000]})
                     except Exception as error:
                         _log(f"complete failed: {type(error).__name__}: {error}")
                     _log(f"task {task['task_id']} {outcome}")
+                    if outcome != "pass":
+                        try:
+                            wake = home / "agent-runs" / "wake"
+                            wake.parent.mkdir(parents=True, exist_ok=True)
+                            wake.write_text(str(time.time()), encoding="utf-8")
+                        except OSError:
+                            pass
                 slots = workers - len(inflight)
                 tasks = []
                 if slots > 0:

@@ -240,11 +240,16 @@ def _analysis_payload(conn, row) -> dict[str, Any]:
         "attempt": row["attempt"], "lease_expires_at": row["lease_expires_at"],
         "case": {"case_id": task["case_id"], "case_key": case_key, "name": task["case_name"],
                  "path": task["case_path"], "framework": task["framework"]},
-        "exec_uuid": task["exec_uuid"], "dimension": task["dimension"],
-        "failure_reason": task["failure_reason"],
+        "exec_uuid": task["exec_uuid"], "testdev_task_id": task["testdev_task_id"],
+        "dimension": task["dimension"], "failure_reason": task["failure_reason"],
         "skill": {"name": task["skill_name"], "version": task["skill_version"], "sha256": task["skill_sha256"]},
         "evidence_refs": {"execution": task["exec_uuid"], "log": task["exec_uuid"], "source": case_key},
         "evidence": {"log_excerpt": (task["log"] or "")[-16000:], "source_excerpt": source},
+        "workspace": {
+            "execution_client": task["execution_client"],
+            "relative_path": f"testdev/runs/{task['testdev_task_id']}/smoke-testing/cann-ge",
+            "available": bool(task["execution_client"] and task["execution_client"] == row["claimed_by"]),
+        },
         "environment": dict(environment) if environment else {},
     }
 
@@ -260,10 +265,14 @@ def claim_analysis(store, principal, body: dict) -> dict[str, Any]:
         if not allowed["ok"]:
             return {"tasks": [], "reason": allowed["reason"]}
         _requeue_expired(conn, "agent_analysis_tasks")
-        rows = read_db.fetch_all(conn, "agent_analysis.claim_pending",
-            "SELECT * FROM agent_analysis_tasks WHERE status='pending' ORDER BY task_id LIMIT ?", (limit * 4,))
-        tasks = []
         now = now_ms()
+        rows = read_db.fetch_all(conn, "agent_analysis.claim_pending",
+            "SELECT a.*,t.claimed_by AS execution_client FROM agent_analysis_tasks a "
+            "JOIN testdev_tasks t ON t.task_id=a.testdev_task_id WHERE a.status='pending' "
+            "AND (t.claimed_by=? OR a.created_at<=?) "
+            "ORDER BY CASE WHEN t.claimed_by=? THEN 0 ELSE 1 END, a.task_id LIMIT ?",
+            (machine_id, now - 60_000, machine_id, limit * 4))
+        tasks = []
         for row in rows:
             if not _supports(allowed["capability"], ANALYSIS_SKILL, row["dimension"]):
                 continue
@@ -308,8 +317,8 @@ def _finding(conn, task, raw: Any) -> tuple[dict[str, Any], str]:
         raise IssueError("invalid", "finding.confidence must be in [0,1]", 400)
     refs = finding.get("evidence_refs")
     if (not isinstance(refs, list) or not 1 <= len(refs) <= 16
-            or any(not isinstance(ref, str) or ref not in {"execution", "log", "source"} for ref in refs)):
-        raise IssueError("invalid", "finding.evidence_refs must reference execution, log or source", 400)
+            or any(not isinstance(ref, str) or not ref.strip() or len(ref) > 128 for ref in refs)):
+        raise IssueError("invalid", "finding.evidence_refs must be a nonempty list of evidence references", 400)
     finding["confidence"] = float(confidence)
     finding["primary_op"] = str(finding.get("primary_op") or "")[:256]
     finding["suggested_fix"] = str(finding.get("suggested_fix") or "")[:4000]
