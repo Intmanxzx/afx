@@ -171,8 +171,9 @@ function runStatusChip(run, clients) {
   const issue = runEnvironmentIssue(run, clients);
   if (issue) return el("span", { class: "chip bad", title: issue.detail, "data-tooltip": issue.detail }, issue.label);
   const done = (run.passed || 0) + (run.failed || 0);
+  const total = run.task_total ?? 0;
   return el("span", { class: "chip " + (run.status === "done" ? "ok" : run.status === "running" ? "info" : "gray") },
-    `${({ done: "已完成", running: "执行中", pending: "排队中", cancelled: "已取消" }[run.status] || run.status)} ${done}/${run.task_total}`);
+    `${({ done: "已完成", running: "执行中", pending: "排队中", cancelled: "已取消" }[run.status] || run.status)} ${done}/${total}`);
 }
 
 function caseFileLabel(path) {
