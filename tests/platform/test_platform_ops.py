@@ -759,6 +759,27 @@ def test_update_requests_stop_before_releasing_package(world):
     assert ready['update_to'] == '0.2.3.2'
 
 
+def test_stale_failed_update_progress_does_not_cancel_new_target(world):
+    store, client, admin = world
+    body = {'machine_id': 'stale-update-failure', 'afx_version': '0.2.0', 'daemon_state': 'running'}
+    cid = ops.heartbeat(store, client, body)['client_id']
+    ops.request_update(store, admin, {'request_key': 'stale-upgrade', 'client_ids': [cid], 'version': '0.2.2'})
+    stale = {'state': 'failed', 'version': '0.2.1', 'phase': 'failed'}
+    waiting = ops.heartbeat(store, client, dict(body, update_status=stale))
+    assert waiting['update_to'] is None and waiting['daemon_state'] == 'stopped'
+    with store.connect(readonly=True) as conn:
+        row = conn.execute('SELECT target_afx_version, update_status FROM clients WHERE client_id=?', (cid,)).fetchone()
+        assert row[0] == '0.2.2' and json.loads(row[1])['phase'] == 'stopping'
+    ready = ops.heartbeat(store, client, dict(body, daemon_state='stopped', daemon_request_id=waiting['daemon_request_id'],
+                                               update_status=stale))
+    assert ready['update_to'] == '0.2.2'
+    failed = ops.heartbeat(store, client, dict(body, update_status={'state': 'failed', 'version': '0.2.2'}))
+    assert failed['update_to'] is None
+    with store.connect(readonly=True) as conn:
+        row = conn.execute('SELECT target_afx_version, update_status FROM clients WHERE client_id=?', (cid,)).fetchone()
+        assert row[0] is None and json.loads(row[1])['phase'] == 'failed'
+
+
 def test_restart_requires_matching_running_ack_and_reports_upgrade_progress(world):
     store, client, _ = world
     cid=ops.heartbeat(store,client,{'machine_id':'restart-check'})['client_id']
