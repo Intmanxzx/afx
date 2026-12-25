@@ -254,8 +254,12 @@ def heartbeat(store: Store, principal: Principal, body: dict) -> dict:
             conn.execute("INSERT INTO audit_log(at, actor, action, detail) VALUES(?,?,?,?)",
                          (now, principal.user_id, "client.updated", f"client {client_id} -> {target}"))
             target = None
-        elif (target is None and row["afx_version"] and progress.get('state') == 'failed'
-              and progress.get('version') == row["afx_version"]):
+        elif (target is None and row["afx_version"]
+              and progress.get('state') in {'failed', 'needs_attention', 'cancelled'}
+              and (progress.get('version') == row["afx_version"]
+                   or _version_key(row["afx_version"]) > _version_key(progress.get('version') or ''))):
+            # The client has reached or moved past the failed target (for example
+            # after a manual install); clear the stale failure state.
             conn.execute("UPDATE clients SET update_status=? WHERE client_id=?",
                          (json.dumps({'state': 'idle'}), client_id))
             progress = {'state': 'idle'}
