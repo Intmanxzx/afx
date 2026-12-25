@@ -906,3 +906,20 @@ def test_ab_retest_claim_negotiates_staged_capability_and_batches_queries(world,
     done = retests.complete(store, client, task['task_id'], dict(request_key='ab-complete', lease_id=task['lease_id'],
                             exec_uuids=['ab-replayed'], installed=installed, seed_capabilities=capabilities))
     assert done['result'] == 'pass'
+
+
+def test_manual_newer_client_version_clears_stale_update_failure(world):
+    store, client, admin = world
+    body = {'machine_id': 'manual-newer', 'afx_version': '0.2.0'}
+    cid = ops.heartbeat(store, client, body)['client_id']
+    ops.request_update(store, admin, {'request_key': 'manual-newer-upgrade', 'client_ids': [cid], 'version': '0.2.1'})
+    waiting = ops.heartbeat(store, client, body)
+    ops.heartbeat(store, client, dict(body, daemon_state='stopped', daemon_request_id=waiting['daemon_request_id']))
+    ops.heartbeat(store, client, dict(body, update_status={'state': 'running', 'version': '0.2.1'}))
+    failed = ops.heartbeat(store, client, dict(body, update_status={'state': 'needs_attention', 'version': '0.2.1'}))
+    assert failed['update_to'] is None
+    ops.heartbeat(store, client, dict(body, afx_version='0.2.2',
+                                      update_status={'state': 'needs_attention', 'version': '0.2.1'}))
+    with store.connect(readonly=True) as conn:
+        status = json.loads(conn.execute('SELECT update_status FROM clients WHERE client_id=?', (cid,)).fetchone()[0])
+    assert status == {'state': 'idle'}
