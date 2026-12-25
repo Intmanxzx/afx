@@ -35,3 +35,11 @@ def test_cleanup_workspace_and_existing_large_outputs(tmp_path):
     assert (first / "run.log").exists()
     testdev_worker._cleanup_workspace(tmp_path, 6)
     assert not (tmp_path / "testdev" / "runs" / "6").exists()
+
+
+
+def test_framework_env_puts_venv_bin_first(tmp_path):
+    python = tmp_path / "venv" / "bin" / "python"
+    env = testdev_worker._framework_env(str(python), {"PATH": "/usr/local/bin:/usr/bin"})
+    assert env["PATH"].split(os.pathsep)[0] == str(python.parent)
+    assert env["PATH"].endswith("/usr/local/bin:/usr/bin")

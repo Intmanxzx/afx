@@ -344,6 +344,16 @@ def _prepare_testdev_workspace(cwd, settings):
     return chip_ini, soc_version, chip
 
 
+def _framework_env(python, base_env):
+    # msprof and test-dev helpers invoke `python3` from PATH; put the configured
+    # framework venv first so they use its interpreter instead of system python3.
+    env = dict(base_env)
+    bin_dir = os.path.dirname(str(python))
+    if bin_dir:
+        env["PATH"] = bin_dir + (os.pathsep + env["PATH"] if env.get("PATH") else "")
+    return env
+
+
 def _execute(api, home, task, settings, client_config, device):
     task_id = task["task_id"]
     framework = task["framework"]
@@ -357,7 +367,7 @@ def _execute(api, home, task, settings, client_config, device):
     work = home / "testdev" / "runs" / str(task_id)
     _materialize(bundle, work)
     cwd = work / "smoke-testing" / "cann-ge"
-    env = dict(os.environ)
+    env = _framework_env(python, os.environ)
     env["ASCEND_PROCESS_LOG_PATH"] = str(cwd / "feature" / task["suite"] / task["iter_name"] / task["feature_name"] / task["case_name"] / "log")
     Path(env["ASCEND_PROCESS_LOG_PATH"]).mkdir(parents=True, exist_ok=True)
     if framework == "TF":
