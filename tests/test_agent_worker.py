@@ -104,6 +104,29 @@ def test_worker_claims_and_completes_analysis_with_cli_identity(tmp_path):
     assert {skill["name"] for skill in skills} == {"afx-failure-analysis", "afx-failure-clustering"}
 
 
+def test_worker_passes_local_workspace_to_agent_prompt(tmp_path):
+    workspace = tmp_path / "testdev" / "runs" / "5" / "smoke-testing" / "cann-ge"
+    workspace.mkdir(parents=True)
+    prompts = []
+
+    class CaptureCli(_FakeCli):
+        def run(self, prompt, workdir, **kwargs):
+            if "仅输出一个 JSON 对象" in prompt:
+                return {"ok": True}
+            prompts.append(prompt)
+            return super().run(prompt, workdir, **kwargs)
+
+    task = {"task_id": 8, "run_id": 3, "lease_id": "lease", "attempt": 1,
+            "case": {"case_id": 1, "case_key": "M:testdev:1"}, "exec_uuid": "testdev-8",
+            "dimension": "function",
+            "workspace": {"execution_client": "npu-1", "relative_path": "testdev/runs/5/smoke-testing/cann-ge", "available": True}}
+    worker = AgentWorker(tmp_path, _FakeApi(task), "npu-1", cli=CaptureCli())
+    assert worker.run_once() is True
+    assert prompts and str(workspace.resolve()) in prompts[0]
+    assert "workspace_path" in prompts[0]
+    assert not workspace.exists()
+
+
 def test_daemon_runner_starts_only_one_agent_worker(tmp_path, monkeypatch):
     home = tmp_path / "client"
     ClientStore(home)

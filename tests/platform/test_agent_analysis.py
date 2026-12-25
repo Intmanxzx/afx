@@ -166,6 +166,31 @@ def test_cluster_create_new_splits_multiple_dimensions(tmp_path):
         assert {issue["dimension"] for issue in issues} == {"performance", "case_issue"}
 
 
+def test_analysis_payload_includes_local_workspace_and_accepts_workspace_evidence(tmp_path):
+    store, headers = _world(tmp_path, cases=1)
+    with TestClient(create_app(store)) as client:
+        case_id = store.reader().execute("SELECT case_id FROM testdev_cases").fetchone()[0]
+        run = client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers).json()["data"]
+        execution = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"][0]
+        client.post(f"/api/testdev/tasks/{execution['task_id']}/complete",
+                    json={"result": "fail", "log": "RuntimeError: workspace test"}, headers=headers)
+        task = _claim_analysis(client, headers)
+        assert task["workspace"]["execution_client"] == "npu-1"
+        assert task["workspace"]["relative_path"] == f"testdev/runs/{execution['task_id']}/smoke-testing/cann-ge"
+        assert task["workspace"]["available"] is True
+        body = {"machine_id": "npu-1", "lease_id": task["lease_id"], "attempt": task["attempt"],
+                "request_key": "analysis-workspace-evidence", "status": "success",
+                "agent": {"provider": "cannbot", "model": "test-model"},
+                "finding": {"case_key": task["case"]["case_key"], "exec_uuid": task["exec_uuid"],
+                            "dimension": task["dimension"], "failure_stage": "runtime", "cause_code": "workspace_root",
+                            "summary": "从工作目录日志和融合 kernel 发现根因", "confidence": 0.9,
+                            "evidence_refs": ["workspace", "fused_kernel"]}}
+        response = client.post(f"/api/client/agent-analysis/tasks/{task['task_id']}/complete", json=body, headers=headers)
+        assert response.status_code == 200, response.text
+        finding = store.reader().execute("SELECT finding_json FROM agent_findings").fetchone()[0]
+        assert "fused_kernel" in finding
+
+
 def test_analysis_failure_retries_with_new_attempt(tmp_path):
     store, headers = _world(tmp_path, cases=1)
     with TestClient(create_app(store)) as client:
