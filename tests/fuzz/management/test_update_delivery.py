@@ -31,3 +31,12 @@ def test_current_control_version_does_not_hide_old_execution(tmp_path):
         db.execute('INSERT INTO environments VALUES (?,?,?,?)',
                    ('local','local',json.dumps(dict(python='/old/python',env={},afx_version='0.1.0')),'ready'))
     assert receive(s,importlib.metadata.version('autofusex'),'execution-upgrade')=='queued'
+
+
+def test_receive_passes_platform_mirror_to_download(tmp_path):
+    import json
+    s=Store(tmp_path)
+    receive(s,'9.0.0','mirror',index_url='https://pypi.tuna.tsinghua.edu.cn/simple')
+    with s.connect() as db:
+        payload=json.loads(db.execute("SELECT payload FROM operations WHERE kind='client.update'").fetchone()[0])
+    assert payload['index_url']=='https://pypi.tuna.tsinghua.edu.cn/simple'

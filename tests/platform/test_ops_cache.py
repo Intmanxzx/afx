@@ -68,9 +68,10 @@ def test_latest_pypi_version_refresh_bypasses_memory_and_cdn_cache(monkeypatch):
             return False
 
         def read(self):
-            return json.dumps({'info': {'version': self.version}}).encode()
+            return (f'<a href="../../p/autofusex-{self.version}-py3-none-any.whl">'
+                    f'autofusex-{self.version}-py3-none-any.whl</a>').encode()
 
-    def fake_urlopen(url, timeout=5):
+    def fake_urlopen(url, timeout=10):
         calls.append(url)
         return Response(versions.pop(0))
 
@@ -79,7 +80,7 @@ def test_latest_pypi_version_refresh_bypasses_memory_and_cdn_cache(monkeypatch):
     assert ops.latest_pypi_version(None) is None
     assert calls == []
     assert ops.latest_pypi_version(None, refresh=True) == '0.14.9'
-    assert calls[-1].endswith('?ts=1000000')
+    assert calls[-1] == 'https://pypi.tuna.tsinghua.edu.cn/simple/autofusex/?ts=1000000'
     assert ops.latest_pypi_version(None) == '0.14.9'
     assert len(calls) == 1
 
@@ -88,3 +89,15 @@ def test_latest_pypi_version_refresh_bypasses_memory_and_cdn_cache(monkeypatch):
     assert len(calls) == 2
     assert calls[-1].endswith('?ts=1001000')
     assert ops.latest_pypi_version(None) == '0.14.10'
+
+
+def test_latest_pypi_version_sorts_simple_index_versions(monkeypatch):
+    monkeypatch.setattr(ops, '_PYPI_CACHE', {})
+    body = ''.join(f'<a href="../../p/autofusex-{v}-py3-none-any.whl">autofusex-{v}-py3-none-any.whl</a>'
+                   for v in ['0.14.9', '0.14.13', '0.14.10', '0.9.1'])
+    class Response:
+        def __enter__(self): return self
+        def __exit__(self, *args): return False
+        def read(self): return body.encode()
+    monkeypatch.setattr(ops.urllib.request, 'urlopen', lambda url, timeout=10: Response())
+    assert ops.latest_pypi_version(None, refresh=True) == '0.14.13'

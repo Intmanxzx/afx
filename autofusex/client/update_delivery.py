@@ -24,13 +24,16 @@ def progress(store):
     return out
 
 
-def receive(store, version, request_id):
+def receive(store, version, request_id, index_url=None):
     version=_canonical_version(version)
     with store.connect() as db:
         busy=db.execute("SELECT id FROM operations WHERE kind='client.update' AND state IN ('queued','running','activating') LIMIT 1").fetchone()
     if busy:return 'upgrading'
     store.put('platform_update_request',request_id)
-    operation=store.submit('client.update',dict(version=version,package='autofusex'),'platform-update:'+str(request_id or version))
+    payload=dict(version=version,package='autofusex')
+    if isinstance(index_url,str) and index_url.startswith('https://'):
+        payload['index_url']=index_url
+    operation=store.submit('client.update',payload,'platform-update:'+str(request_id or version))
     with store.connect() as db:
         manifests = [json.loads(r[0]) for r in db.execute("SELECT manifest FROM environments WHERE state='ready'")]
     if _canonical_version(importlib.metadata.version('autofusex')) == version and all(m.get('afx_version') == version for m in manifests):

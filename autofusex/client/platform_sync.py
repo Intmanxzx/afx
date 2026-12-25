@@ -222,7 +222,8 @@ def synchronize(manager, client):
     atomic(store.home/'task.json',config)
     store.put('config_state',dict(revision=effective['revision'],source=effective['source']))
     if beat.get('update_to'):
-        receive(store, beat['update_to'], beat.get('update_request_id'))
+        receive(store, beat['update_to'], beat.get('update_request_id'),
+                index_url=beat.get('update_index_url'))
         heartbeat['update_status'] = progress(store)
         api.call('POST','/api/client/heartbeat',heartbeat, attempts=1)
     if beat.get('daemon_state') in {'running', 'stopped', 'restart'}:

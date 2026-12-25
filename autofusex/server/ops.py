@@ -24,6 +24,14 @@ _VERSION = re.compile(r"^[A-Za-z0-9_.+-]{1,64}$")
 _PYPI_CACHE = {}
 _PYPI_LOCK = threading.Lock()
 _UPDATE_TIMEOUT_MS = 300_000
+PYPI_INDEX_URL = 'https://pypi.tuna.tsinghua.edu.cn/simple'
+PYPI_SIMPLE_URL = PYPI_INDEX_URL + '/autofusex/'
+_SIMPLE_VERSION = re.compile(r'autofusex-([A-Za-z0-9_.+-]+?)(?=-py\d|\.tar\.gz|\.whl)')
+
+
+def _version_key(value):
+    return tuple((0, int(part)) if part.isdigit() else (1, part.lower())
+                 for part in re.findall(r'\d+|[A-Za-z]+', value))
 
 
 def latest_pypi_version(store, *, refresh=False):
@@ -33,16 +41,18 @@ def latest_pypi_version(store, *, refresh=False):
     if not refresh:
         return cached.get('version') if now - cached.get('at', 0) < 300_000 else None
     try:
-        # Explicit refresh must bypass both the in-memory cache and PyPI's CDN
-        # cache (the JSON endpoint advertises max-age=900).
-        url = f'https://pypi.org/pypi/autofusex/json?ts={now}'
-        with urllib.request.urlopen(url, timeout=5) as response:
-            value = json.loads(response.read()).get('info', {}).get('version')
-        if isinstance(value, str) and _VERSION.fullmatch(value):
+        # Query the Tsinghua PyPI mirror so the version check and package
+        # download use the same source; ts bypasses mirror/CDN caching.
+        url = f'{PYPI_SIMPLE_URL}?ts={now}'
+        with urllib.request.urlopen(url, timeout=10) as response:
+            body = response.read().decode('utf-8', 'replace')
+        versions = [value for value in _SIMPLE_VERSION.findall(body) if _VERSION.fullmatch(value)]
+        if versions:
+            value = max(versions, key=_version_key)
             with _PYPI_LOCK:
                 _PYPI_CACHE.update(version=value, at=now)
             return value
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, UnicodeError):
         pass
     raise IssueError('unavailable', '查询 PyPI 最新版本失败，请稍后重试', 502)
 
@@ -269,6 +279,7 @@ def heartbeat(store: Store, principal: Principal, body: dict) -> dict:
                                  for kind in ('verify', 'regress', 'retest', 'fuzz')}
     return {"client_id": client_id, "update_to": target if update_ready else None,
             "update_request_id": row["update_request_id"] if target else None,
+            "update_index_url": PYPI_INDEX_URL if update_ready else None,
             "daemon_state": daemon_target,
             "daemon_request_id": daemon_request if daemon_target else None,
             "workload_controls": workload_controls,
