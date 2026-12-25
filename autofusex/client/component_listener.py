@@ -45,14 +45,8 @@ def _report(api: API, home: Path, machine_id: str, request_id: str, status: str,
         _log(home, f"report {request_id} {status} failed: {type(exc).__name__}: {exc}")
 
 
-def _client_script(home: Path, name: str, *, legacy: bool = False) -> Path:
-    candidates = [home / "afxx-client" / name, home / name]
-    if legacy:
-        candidates.append(Path("/opt/afxx-client") / name)
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
-    return candidates[0]
+def _client_script(home: Path, name: str) -> Path:
+    return home / "afxx-client" / name
 
 
 def _resolve_command(home: Path, target: dict):
@@ -246,7 +240,7 @@ def tick_mainline(api: API, home: Path, machine_id: str) -> bool:
         api.call("POST", f"/api/client/mainline/runs/{run_id}/claim", {"machine_id": machine_id}, attempts=2)
         if run.get("update_packages"):
             override = os.environ.get("AFX_CANN_INSTALL_SCRIPT")
-            script = Path(override) if override else _client_script(home, "install_cann_pkg.sh", legacy=True)
+            script = Path(override) if override else _client_script(home, "install_cann_pkg.sh")
             if not script.is_file():
                 raise RuntimeError(f"未找到 CANN 安装脚本：{script}")
             today = time.strftime("%Y%m%d")

@@ -5,13 +5,10 @@ mode="${2:-latest}"
 date="${3:-}"
 pr="${4:-}"
 python="${AFX_CLIENT_PYTHON:-/mnt/workspace/env/venv/torch210_daily/bin/python}"
-config="${AFXX_CONFIG:-/home/developer/.local/share/autofusex/afxx-config.yaml}"
+config="${AFXX_CONFIG:-${AUTOFUSEX_HOME:-$HOME/.local/share/autofusex}/afxx-config.yaml}"
 venv="${AFX_INDUCTOR_VENV:-/mnt/workspace/afxx-workspace/venv}"
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-cann_install_script="${AFX_CANN_INSTALL_SCRIPT:-$script_dir/afxx-client/install_cann_pkg.sh}"
-if [[ ! -f "$cann_install_script" && -f /opt/afxx-client/install_cann_pkg.sh ]]; then
-  cann_install_script="/opt/afxx-client/install_cann_pkg.sh"
-fi
+cann_install_script="${AFX_CANN_INSTALL_SCRIPT:-$script_dir/install_cann_pkg.sh}"
 case "$component" in
   af|cann_toolkit|cann_ops)
     if [[ "$mode" == "pr" ]]; then
