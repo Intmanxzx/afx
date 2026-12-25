@@ -42,6 +42,7 @@ run() {
   fi
 }
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 HOME_DIR="${HOME}/.local/share/autofusex"
 CLIENT_PYTHON=""
 WHEEL=""
@@ -351,12 +352,25 @@ os.replace(partial, path)
 PY
   fi
 
+  install -d "$HOME_DIR/afxx-client"
+  install -m 755 "$SCRIPT_DIR/install_cann_pkg.sh" "$HOME_DIR/afxx-client/install_cann_pkg.sh"
+  install -m 755 "$SCRIPT_DIR/component-update.sh" "$HOME_DIR/afxx-client/component-update.sh"
+  log "installed client helper scripts under $HOME_DIR/afxx-client"
+
   if (( START )); then
     if pgrep -f "autofusex.client daemon run --data-dir ${HOME_DIR}" >/dev/null 2>&1; then
       log "daemon already running for $HOME_DIR"
     else
       log "starting daemon for $HOME_DIR"
       run "$CLIENT_PYTHON" -m autofusex start --data-dir "$HOME_DIR"
+    fi
+    if pgrep -f "autofusex.client.component_listener --home ${HOME_DIR}" >/dev/null 2>&1; then
+      log "component listener already running for $HOME_DIR"
+    elif (( DRY_RUN )); then
+      printf '[dry-run] %q %q %q %q %q\n' nohup "$CLIENT_PYTHON" -m autofusex.client.component_listener --home "$HOME_DIR"
+    else
+      log "starting component listener for $HOME_DIR"
+      nohup "$CLIENT_PYTHON" -m autofusex.client.component_listener --home "$HOME_DIR" >/dev/null 2>&1 &
     fi
   fi
 fi
