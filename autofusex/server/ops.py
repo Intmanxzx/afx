@@ -202,12 +202,18 @@ def heartbeat(store: Store, principal: Principal, body: dict) -> dict:
             ignore_progress = False
             if existing and existing['target_afx_version'] and current.get('phase') in {'stopping', 'upgrading'}:
                 # Ignore progress left over from the previous operation until the
-                # client starts the requested target version. Otherwise a stale
-                # failure from an older version cancels the new upgrade request.
-                if str(progress.get('version', ''))[:64] != str(existing['target_afx_version'])[:64]:
+                # client reports active progress for the requested target version.
+                # Otherwise a stale failure (even for the same version) cancels
+                # the new upgrade request before the client starts it.
+                target_version = str(existing['target_afx_version'])[:64]
+                if str(progress.get('version', ''))[:64] != target_version:
+                    ignore_progress = True
+                elif (progress['state'] in {'failed', 'needs_attention', 'cancelled'}
+                      and not current.get('progress_seen')):
                     ignore_progress = True
                 else:
-                    safe.update(phase=current.get('phase'), started_at=current.get('started_at'))
+                    seen = bool(current.get('progress_seen')) or progress['state'] in {'queued', 'running', 'activating'}
+                    safe.update(phase=current.get('phase'), started_at=current.get('started_at'), progress_seen=seen)
                     if progress['state'] in {'failed', 'needs_attention', 'cancelled'}:
                         safe['phase'] = 'failed'
                         conn.execute("UPDATE clients SET target_afx_version=NULL, update_request_id=NULL, target_daemon_state=NULL, daemon_request_id=NULL WHERE client_id=?",
@@ -271,8 +277,8 @@ def heartbeat(store: Store, principal: Principal, body: dict) -> dict:
     # is retained throughout the transition.
         if target and reported_state == "stopped" and body.get('daemon_request_id') == row['daemon_request_id'] and progress.get('phase') == 'stopping':
             conn.execute("UPDATE clients SET update_status=? WHERE client_id=?",
-                         (json.dumps({'state': 'running', 'version': target, 'phase': 'upgrading', 'started_at': now}), client_id))
-            progress = {'state': 'running', 'version': target, 'phase': 'upgrading', 'started_at': now}
+                         (json.dumps({'state': 'running', 'version': target, 'phase': 'upgrading', 'started_at': now, 'progress_seen': False}), client_id))
+            progress = {'state': 'running', 'version': target, 'phase': 'upgrading', 'started_at': now, 'progress_seen': False}
         update_ready = target is not None and progress.get('phase') == 'upgrading'
     with store.connect(readonly=True) as settings_conn:
         scheduling_priorities = {kind: store.settings(settings_conn)['scheduling.priority.' + kind]['value']
@@ -314,7 +320,7 @@ def request_update(store: Store, principal: Principal, body: dict):
             count += conn.execute(
                 "UPDATE clients SET target_afx_version=?, update_request_id=?, update_status=?, "
                 "target_daemon_state='stopped', daemon_request_id=?, workload_controls='{}' WHERE client_id=? AND deleted_at IS NULL",
-                (version, request_id, json.dumps({'state': 'queued', 'version': version, 'phase': 'stopping', 'started_at': now_ms()}), daemon_request, client_id)).rowcount
+                (version, request_id, json.dumps({'state': 'queued', 'version': version, 'phase': 'stopping', 'started_at': now_ms(), 'progress_seen': False}), daemon_request, client_id)).rowcount
         conn.execute("INSERT INTO audit_log(at, actor, action, detail) VALUES(?,?,?,?)",
                      (now_ms(), principal.user_id, "client.update_requested", f"{ids} -> {version}"))
         return {"requested": count, "version": version}
