@@ -189,20 +189,28 @@ def heartbeat(store: Store, principal: Principal, body: dict) -> dict:
             # update the visible state, but must not move an orchestration backwards.
             existing = read_db.fetch_one(conn, 'ops.heartbeat.4', 'SELECT target_afx_version, update_status FROM clients WHERE client_id=?', (client_id,))
             current = json.loads(existing['update_status'] or '{}') if existing and existing['update_status'] else {}
+            ignore_progress = False
             if existing and existing['target_afx_version'] and current.get('phase') in {'stopping', 'upgrading'}:
-                safe.update(phase=current.get('phase'), started_at=current.get('started_at'))
-                if progress['state'] in {'failed', 'needs_attention', 'cancelled'}:
-                    safe['phase'] = 'failed'
-                    conn.execute("UPDATE clients SET target_afx_version=NULL, update_request_id=NULL, target_daemon_state=NULL, daemon_request_id=NULL WHERE client_id=?",
-                                 (client_id,))
+                # Ignore progress left over from the previous operation until the
+                # client starts the requested target version. Otherwise a stale
+                # failure from an older version cancels the new upgrade request.
+                if str(progress.get('version', ''))[:64] != str(existing['target_afx_version'])[:64]:
+                    ignore_progress = True
+                else:
+                    safe.update(phase=current.get('phase'), started_at=current.get('started_at'))
+                    if progress['state'] in {'failed', 'needs_attention', 'cancelled'}:
+                        safe['phase'] = 'failed'
+                        conn.execute("UPDATE clients SET target_afx_version=NULL, update_request_id=NULL, target_daemon_state=NULL, daemon_request_id=NULL WHERE client_id=?",
+                                     (client_id,))
             else:
                 phase = str(progress.get('phase',''))[:32]
                 started = progress.get('started_at')
                 if phase or started is not None:
                     safe.update(phase=phase, started_at=started)
-            if safe.get('state') in {'queued', 'running', 'activating'} and not isinstance(safe.get('started_at'), int):
-                safe['started_at'] = now
-            conn.execute('UPDATE clients SET update_status=? WHERE client_id=?', (json.dumps(safe), client_id))
+            if not ignore_progress:
+                if safe.get('state') in {'queued', 'running', 'activating'} and not isinstance(safe.get('started_at'), int):
+                    safe['started_at'] = now
+                conn.execute('UPDATE clients SET update_status=? WHERE client_id=?', (json.dumps(safe), client_id))
         workload_states = body.get('workload_states')
         if workload_states is not None:
             if not isinstance(workload_states, dict) or any(

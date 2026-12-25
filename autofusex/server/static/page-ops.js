@@ -291,7 +291,7 @@ function clientControls(client, latestVersion, part = null) {
     const button = event.currentTarget;
     if (!confirm(`将客户端 ${client.display_name || client.client_id} 停止后升级到 ${latestVersion}，继续吗？`)) return;
     button.disabled = true;
-    try { await api("/api/admin/clients/update", { method: "POST", body: { request_key: rkey(), client_ids: [client.client_id] } }); render(); }
+    try { await api("/api/admin/clients/update", { method: "POST", body: { request_key: rkey(), client_ids: [client.client_id], version: latestVersion } }); render(); }
     catch (err) { button.disabled = false; alert(err.message); }
   } }, "升级"));
   if (isAdmin() && !client.online) maintenance.append(el("button", { class: "danger mini-btn fleet-btn", onclick: async event => {
