@@ -1030,11 +1030,12 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
     run_data["npu_arches"] = _run_npu_arches(conn, run_id, run_data.get("environments"))
     from autofusex.server import agent_analysis
     run_data["agent_analysis"] = agent_analysis.run_summary(conn, run_id)
-    return {"run": run_data, "tasks": [dict(t) for t in tasks], "task_total": total,
-            "passed": passed, "failed": failed, "pending": pending, "cancelled": counts["cancelled"],
-            "function_failed": counts["function_failed"], "performance_failed": counts["performance_failed"],
-            "accuracy_failed": counts["accuracy_failed"], "case_issue_failed": counts["case_issue_failed"],
-            "completed": passed + failed,
+    run_counts = {"task_total": total, "passed": passed, "failed": failed, "pending": pending,
+                  "cancelled": counts["cancelled"], "function_failed": counts["function_failed"],
+                  "performance_failed": counts["performance_failed"], "accuracy_failed": counts["accuracy_failed"],
+                  "case_issue_failed": counts["case_issue_failed"], "completed": passed + failed}
+    run_data.update(run_counts)
+    return {"run": run_data, "tasks": [dict(t) for t in tasks], **run_counts,
             "page": page, "limit": limit}
 
 

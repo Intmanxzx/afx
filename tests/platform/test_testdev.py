@@ -213,6 +213,7 @@ def test_full_batch_run_skips_unknown(tmp_path):
         assert runs[0]["task_total"] == 2 and runs[0]["pending"] == 2
         page = client.get("/api/testdev/runs/1?page=1&limit=1", headers=headers).json()["data"]
         assert page["task_total"] == 2 and len(page["tasks"]) == 1
+        assert page["run"]["task_total"] == 2 and page["run"]["passed"] == 0 and page["run"]["failed"] == 0
 
 
 def test_task_bundle_contains_case_and_libs(tmp_path):

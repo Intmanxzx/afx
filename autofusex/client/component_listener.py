@@ -45,10 +45,20 @@ def _report(api: API, home: Path, machine_id: str, request_id: str, status: str,
         _log(home, f"report {request_id} {status} failed: {type(exc).__name__}: {exc}")
 
 
+def _client_script(home: Path, name: str, *, legacy: bool = False) -> Path:
+    candidates = [home / "afxx-client" / name, home / name]
+    if legacy:
+        candidates.append(Path("/opt/afxx-client") / name)
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return candidates[0]
+
+
 def _resolve_command(home: Path, target: dict):
     component = target.get("component")
     mode = target.get("mode", "latest")
-    hook = home / "component-update.sh"
+    hook = _client_script(home, "component-update.sh")
     if hook.is_file() and os.access(hook, os.X_OK):
         return [str(hook), str(component), str(mode), str(target.get("date") or ""), str(target.get("pr") or "")], None
     if mode == "pr":
@@ -235,7 +245,8 @@ def tick_mainline(api: API, home: Path, machine_id: str) -> bool:
     try:
         api.call("POST", f"/api/client/mainline/runs/{run_id}/claim", {"machine_id": machine_id}, attempts=2)
         if run.get("update_packages"):
-            script = Path(os.environ.get("AFX_CANN_INSTALL_SCRIPT", "/opt/afxx-client/install_cann_pkg.sh"))
+            override = os.environ.get("AFX_CANN_INSTALL_SCRIPT")
+            script = Path(override) if override else _client_script(home, "install_cann_pkg.sh", legacy=True)
             if not script.is_file():
                 raise RuntimeError(f"未找到 CANN 安装脚本：{script}")
             today = time.strftime("%Y%m%d")
@@ -245,7 +256,7 @@ def tick_mainline(api: API, home: Path, machine_id: str) -> bool:
                 "updating_cann", "正在安装最新 Toolkit 和 OPS 包")
             if code != 0:
                 raise RuntimeError("Toolkit/OPS 更新失败：" + (tail.splitlines()[-1] if tail.strip() else f"exit {code}"))
-            hook = home / "component-update.sh"
+            hook = _client_script(home, "component-update.sh")
             if not hook.is_file():
                 raise RuntimeError(f"未找到更新钩子：{hook}")
             code, tail = _run_mainline_command(
