@@ -120,8 +120,14 @@ class CliAgent:
         prefix = [self.binary or self.command[0], *self.command[1:]]
         if self.provider == "cannbot":
             # CANNBot's shim closes stdin, so the prompt is a positional argument.
+            message = prompt
+            if len(prompt.encode("utf-8")) > 60_000:
+                prompt_file = workdir / "prompt.txt"
+                prompt_file.write_text(prompt, encoding="utf-8")
+                message = ("请读取当前目录下的 prompt.txt 文件中的完整任务，"
+                           "并严格按其中要求执行。")
             return [*prefix, "run", "--pure", "--format", "json", "--dir", str(workdir),
-                    "-m", self.model, prompt], None
+                    "-m", self.model, message], None
         if self.provider == "codex":
             command = [*prefix, "exec", "--sandbox", "read-only", "--disable", "shell_tool",
                        "--disable", "unified_exec", "--disable", "plugins", "-c", "mcp_servers={}",

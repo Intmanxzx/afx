@@ -253,3 +253,18 @@ def test_cli_agent_allows_workspace_external_read(tmp_path):
     assert rules["*"] == "deny"
     assert rules[str(tmp_path.resolve())] == "allow"
     assert rules[str(tmp_path.resolve()) + "/**"] == "allow"
+
+
+def test_cli_agent_moves_large_cannbot_prompt_to_workspace_file(tmp_path):
+    script = _fake_cli_script(tmp_path / "fake_agent.py", """
+import json, pathlib, sys
+pathlib.Path('argv.json').write_text(json.dumps(sys.argv))
+print(json.dumps({'type':'text','part':{'text':json.dumps({'ok': True})}}))
+""")
+    cli = CliAgent(provider="cannbot", command=(sys.executable, str(script)), model="test", timeout=20)
+    prompt = "x" * 70000
+    result = cli.run(prompt, tmp_path / "run", skill_name="afx-failure-analysis")
+    assert result == {"ok": True}
+    argv = json.loads((tmp_path / "run" / "argv.json").read_text())
+    assert len(argv[-1]) < 200
+    assert (tmp_path / "run" / "prompt.txt").read_text() == prompt
