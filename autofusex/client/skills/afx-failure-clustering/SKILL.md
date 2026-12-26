@@ -1,12 +1,12 @@
 ---
 name: afx-failure-clustering
-version: 1.0.2
-description: 根据单用例 finding 和已有聚类卡片直接生成失败用例聚类操作。
+version: 1.1.0
+description: 根据单用例 finding 和已有聚类卡片直接生成失败用例聚类操作，支持运行中的增量批次。
 ---
 
 # 失败用例聚类
 
-输入是本批所有有效 finding 和已有聚类摘要。你负责聚类决策，平台只校验并保存结果。
+输入是本批有效 finding（`findings`，可能只是当前 run 的一部分）和已有聚类摘要（`existing_clusters`）。任务可能是运行中的增量批次：`incremental=true`，`batch_finding_ids` 列出本批必须处理的 finding；平台只校验并保存结果。
 
 ## 判断依据
 
@@ -15,8 +15,9 @@ description: 根据单用例 finding 和已有聚类卡片直接生成失败用�
 - 仅报错文本、失败阶段或算子相同，但根因不同，不能同组。
 - 功能、精度、性能、用例问题（`case_issue`）默认分别聚类；环境版本用于界定适用范围。
 - 一个 `create_new` / `assign_existing` 操作只能包含同一 problem dimension 的 finding；如果本批结果包含多个维度，可以输出多个 `create_new` 操作，允许一次任务产生多个聚类结果。
+- 已有聚类只提供摘要（`cluster_id / dimension / title / summary / issue_id / case_count`）；优先用 `assign_existing` 将新 finding 归入匹配的已有聚类，无法匹配再 `create_new`；`merge` 可用已有 `cluster_id`，没有成员列表时不要臆造 `split`，必要时用 `needs_review`。
 - 每个决定必须有 reason；evidence_refs 只能引用选中 finding 已提供的引用。
-- 本批每个有效 finding 必须且只能归入一个当前聚类；不能遗漏或重复。
+- 本批 `findings` 中每个有效 finding 必须且只能归入一个当前聚类；不能遗漏或重复；不要重新分配不在本批 findings 中的历史 finding。
 - 证据不足或结论冲突时使用 needs_review，不编造根因。
 
 ## 操作

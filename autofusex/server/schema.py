@@ -1616,6 +1616,10 @@ CORE.append((87, """
 ALTER TABLE issues ADD COLUMN previous_owner TEXT;
 """))
 
+CORE.append((88, """
+ALTER TABLE agent_cluster_tasks ADD COLUMN finding_ids_json TEXT;
+"""))
+
 
 def _migrate_86(conn: sqlite3.Connection) -> None:
     """Allow case_issue in issues and agent_clusters without dropping child rows."""

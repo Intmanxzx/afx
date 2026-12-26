@@ -348,3 +348,75 @@ def test_clients_include_agent_capability_for_environment_selection(tmp_path):
         clients = client.get("/api/clients", headers=headers).json()["data"]
         assert clients[0]["agent_capability"]["agent"]["provider"] == "cannbot"
         assert clients[0]["agent_capability_at"]
+
+
+def test_incremental_cluster_batches_and_existing_cluster_summary(tmp_path, monkeypatch):
+    from autofusex.server import agent_analysis
+    monkeypatch.setattr(agent_analysis, "CLUSTER_BATCH_SIZE", 2)
+    store, headers = _world(tmp_path, cases=3)
+    with TestClient(create_app(store)) as client:
+        case_ids = [row[0] for row in store.reader().execute("SELECT case_id FROM testdev_cases ORDER BY case_id")]
+        client.post("/api/testdev/runs", json={"case_ids": case_ids, "environments": ["npu-1"]}, headers=headers)
+        execution_tasks = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1", "limit": 10}, headers=headers).json()["data"]["tasks"]
+        assert len(execution_tasks) == 3
+        for task in execution_tasks:
+            client.post(f"/api/testdev/tasks/{task['task_id']}/complete",
+                        json={"result": "fail", "log": "RuntimeError: shared failure"}, headers=headers)
+        analyzed = []
+        for _ in range(3):
+            task = _claim_analysis(client, headers)
+            analyzed.append(task["task_id"])
+            _succeed_analysis(client, headers, task)
+        first_cluster = client.post("/api/client/agent-cluster/tasks/claim",
+                                    json={"machine_id": "npu-1", "capability": _capability()}, headers=headers).json()["data"]["tasks"][0]
+        assert len(first_cluster["findings"]) == 2
+        assert set(first_cluster["batch_finding_ids"]) == set(first_cluster["findings"][0].get("analysis_task_id") for _ in [0]) | {
+            item["analysis_task_id"] for item in first_cluster["findings"]}
+        assert first_cluster["existing_clusters"] == []
+        first_ids = sorted(first_cluster["batch_finding_ids"])
+        body = {"machine_id": "npu-1", "lease_id": first_cluster["lease_id"], "attempt": first_cluster["attempt"],
+                "request_key": "cluster-batch-1", "status": "success",
+                "base_cluster_revision": first_cluster["base_cluster_revision"],
+                "operations": [{"operation": "create_new", "title": "共享根因", "summary": "相同错误机制",
+                                "analysis_task_ids": first_ids, "reason": "日志一致", "confidence": 0.9,
+                                "evidence_refs": ["log"]}]}
+        completed = client.post(f"/api/client/agent-cluster/tasks/{first_cluster['task_id']}/complete", json=body, headers=headers)
+        assert completed.status_code == 200, completed.text
+        cluster_id = completed.json()["data"]["cluster_ids"][0]
+        second_cluster = client.post("/api/client/agent-cluster/tasks/claim",
+                                     json={"machine_id": "npu-1", "capability": _capability()}, headers=headers).json()["data"]["tasks"][0]
+        assert second_cluster["analysis_revision"] == 2
+        assert len(second_cluster["findings"]) == 1
+        remaining = second_cluster["batch_finding_ids"][0]
+        assert remaining not in first_ids
+        assert len(second_cluster["existing_clusters"]) == 1
+        summary = second_cluster["existing_clusters"][0]
+        assert summary["cluster_id"] == cluster_id and summary["case_count"] == 2
+        assert "members" not in summary
+        body = {"machine_id": "npu-1", "lease_id": second_cluster["lease_id"], "attempt": second_cluster["attempt"],
+                "request_key": "cluster-batch-2", "status": "success",
+                "base_cluster_revision": second_cluster["base_cluster_revision"],
+                "operations": [{"operation": "assign_existing", "cluster_id": cluster_id,
+                                "analysis_task_ids": [remaining], "reason": "同根因", "confidence": 0.9,
+                                "evidence_refs": ["log"]}]}
+        completed = client.post(f"/api/client/agent-cluster/tasks/{second_cluster['task_id']}/complete", json=body, headers=headers)
+        assert completed.status_code == 200, completed.text
+        issue_id = completed.json()["data"]["issue_ids"][0]
+        issue = client.get(f"/api/issues/{issue_id}?view=basic", headers=headers).json()["data"]
+        assert issue["case_count"] == 3
+
+
+def test_incremental_cluster_triggers_on_max_wait_while_running(tmp_path, monkeypatch):
+    from autofusex.server import agent_analysis
+    monkeypatch.setattr(agent_analysis, "CLUSTER_MAX_WAIT_MS", 0)
+    store, headers = _world(tmp_path, cases=2)
+    with TestClient(create_app(store)) as client:
+        case_ids = [row[0] for row in store.reader().execute("SELECT case_id FROM testdev_cases ORDER BY case_id")]
+        client.post("/api/testdev/runs", json={"case_ids": case_ids, "environments": ["npu-1"]}, headers=headers)
+        execution_tasks = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1", "limit": 10}, headers=headers).json()["data"]["tasks"]
+        client.post(f"/api/testdev/tasks/{execution_tasks[0]['task_id']}/complete",
+                    json={"result": "fail", "log": "RuntimeError: one failure"}, headers=headers)
+        task = _claim_analysis(client, headers)
+        _succeed_analysis(client, headers, task)
+        assert store.reader().execute("SELECT status FROM testdev_runs WHERE run_id=1").fetchone()[0] == "running"
+        assert store.reader().execute("SELECT COUNT(*) FROM agent_cluster_tasks WHERE run_id=1").fetchone()[0] == 1

@@ -43,10 +43,19 @@ def _new_cluster(conn, operation: dict, dimension: str, status: str = "active") 
     return cluster_id
 
 
-def _available_cases(conn, run_id: int) -> dict[int, dict[str, Any]]:
-    rows = read_db.fetch_all(conn, "agent_clustering.available_cases",
-        "SELECT a.task_id,a.run_id,a.dimension,f.finding_json FROM agent_analysis_tasks a "
-        "LEFT JOIN agent_findings f ON f.task_id=a.task_id WHERE a.run_id=?", (run_id,))
+def _available_cases(conn, run_id: int, task_ids=None) -> dict[int, dict[str, Any]]:
+    if task_ids is None:
+        rows = read_db.fetch_all(conn, "agent_clustering.available_cases",
+            "SELECT a.task_id,a.run_id,a.dimension,f.finding_json FROM agent_analysis_tasks a "
+            "LEFT JOIN agent_findings f ON f.task_id=a.task_id WHERE a.run_id=?", (run_id,))
+    else:
+        if not task_ids:
+            return {}
+        marks = ",".join("?" for _ in task_ids)
+        rows = read_db.fetch_all(conn, "agent_clustering.available_cases_batch",
+            "SELECT a.task_id,a.run_id,a.dimension,f.finding_json FROM agent_analysis_tasks a "
+            "LEFT JOIN agent_findings f ON f.task_id=a.task_id "
+            f"WHERE a.run_id=? AND a.task_id IN ({marks})", (run_id, *task_ids))
     result = {}
     for row in rows:
         if row["finding_json"] is None:
@@ -232,7 +241,14 @@ def apply(conn, cluster_task, operations: Any) -> dict[str, Any]:
     if not isinstance(operations, list) or not 1 <= len(operations) <= 1000:
         raise IssueError("invalid", "operations must contain 1..1000 Agent decisions", 400)
     run_id = cluster_task["run_id"]
-    available = _available_cases(conn, run_id)
+    raw_ids = cluster_task["finding_ids_json"] if "finding_ids_json" in cluster_task.keys() else None
+    batch_ids = None
+    if raw_ids:
+        try:
+            batch_ids = [int(value) for value in json.loads(raw_ids)]
+        except (TypeError, ValueError):
+            raise IssueError("invalid", "invalid cluster batch finding ids", 400) from None
+    available = _available_cases(conn, run_id, batch_ids)
     if not available:
         raise IssueError("invalid", "no valid findings are available for clustering", 400)
     touched: list[str] = []
