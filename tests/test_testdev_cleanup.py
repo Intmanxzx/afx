@@ -50,3 +50,11 @@ def test_concurrency_caps_total_24_and_per_device_12():
     assert _concurrency(["0"], {"workers": 30, "per_device_workers": 20}) == (24, 12)
     assert _concurrency(["0", "1"], {"workers": 24, "per_device_workers": 12}) == (24, 12)
     assert _concurrency(["0"], {}) == (4, 4)
+
+
+def test_default_workspace_retention_is_six_hours(tmp_path):
+    old = tmp_path / "testdev" / "runs" / "7"
+    old.mkdir(parents=True)
+    os.utime(old, (time.time() - 7 * 3600, time.time() - 7 * 3600))
+    testdev_worker._prune_old_workspaces(tmp_path, {})
+    assert not old.exists()

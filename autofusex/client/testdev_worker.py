@@ -206,9 +206,9 @@ def _prune_old_workspaces(home, settings):
     if os.environ.get("AFX_TESTDEV_KEEP_WORK") == "1":
         return
     try:
-        days = float(settings.get("runs_retention_days", os.environ.get("AFX_TESTDEV_RUNS_RETENTION_DAYS", "2")))
+        days = float(settings.get("runs_retention_days", os.environ.get("AFX_TESTDEV_RUNS_RETENTION_DAYS", "0.25")))
     except (TypeError, ValueError):
-        days = 2.0
+        days = 0.25
     if days <= 0:
         return
     root = Path(home) / "testdev" / "runs"
