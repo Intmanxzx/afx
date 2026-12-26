@@ -88,6 +88,12 @@ def _device(client_config, settings):
     return _devices(client_config, settings)[0]
 
 
+def _concurrency(devices, settings):
+    per_device = max(1, min(int(settings.get("per_device_workers", 4)), 12))
+    workers = int(settings.get("workers") or len(devices) * per_device)
+    return max(1, min(workers, 24)), per_device
+
+
 def _host_resources(home, settings):
     memory_gb = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 1024 ** 3 if hasattr(os, "sysconf") else 0
     available_gb = memory_gb
@@ -512,9 +518,7 @@ def run(home):
             except Exception as error:
                 _log(f"report versions failed: {type(error).__name__}: {error}")
         devices = _devices(client_config, settings)
-        per_device = max(1, int(settings.get("per_device_workers", 4)))
-        workers = int(settings.get("workers") or len(devices) * per_device)
-        workers = max(1, min(workers, 64))
+        workers, per_device = _concurrency(devices, settings)
         _log(f"concurrency workers={workers} devices={devices} per_device={per_device}")
         _prune_old_workspaces(home, settings)
         _cleanup_existing_large_outputs(home)

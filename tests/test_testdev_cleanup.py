@@ -43,3 +43,10 @@ def test_framework_env_puts_venv_bin_first(tmp_path):
     env = testdev_worker._framework_env(str(python), {"PATH": "/usr/local/bin:/usr/bin"})
     assert env["PATH"].split(os.pathsep)[0] == str(python.parent)
     assert env["PATH"].endswith("/usr/local/bin:/usr/bin")
+
+
+def test_concurrency_caps_total_24_and_per_device_12():
+    from autofusex.client.testdev_worker import _concurrency
+    assert _concurrency(["0"], {"workers": 30, "per_device_workers": 20}) == (24, 12)
+    assert _concurrency(["0", "1"], {"workers": 24, "per_device_workers": 12}) == (24, 12)
+    assert _concurrency(["0"], {}) == (4, 4)
