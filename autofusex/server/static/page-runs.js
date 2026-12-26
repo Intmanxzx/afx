@@ -284,6 +284,7 @@ PAGES.runs = async (root, params) => {
     sub: params.get("sub") === "cases" ? "cases" : "batch",
     scope: "mine",
     detailRun: params.get("run") ? Number(params.get("run")) : null,
+    runSearch: params.get("q") || "",
     batchPage: 1,
     batchLimit: 20,
     runPage: 1,
@@ -707,8 +708,9 @@ PAGES.runs = async (root, params) => {
   async function drawRunDetail(runId) {
     view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
     try {
+      const searchQuery = state.runSearch ? `&q=${encodeURIComponent(state.runSearch)}` : "";
       const [detail, clients, agent] = await Promise.all([
-        api(`/api/testdev/runs/${runId}?page=${state.runPage}&limit=${state.detailLimit}`),
+        api(`/api/testdev/runs/${runId}?page=${state.runPage}&limit=${state.detailLimit}${searchQuery}`),
         api("/api/clients").catch(() => []),
         api(`/api/agent-analysis/runs/${runId}`).catch(() => null),
       ]);
@@ -767,10 +769,31 @@ PAGES.runs = async (root, params) => {
       const envs = Array.isArray(detail.run.environments) ? detail.run.environments : [];
       const envStats = detail.run.environment_stats || [];
       const envIssue = runEnvironmentIssue(detail.run, clients);
+      const applyRunSearch = value => {
+        const q = String(value || "").trim();
+        if (q === state.runSearch) return;
+        state.runSearch = q;
+        state.runPage = 1;
+        const raw = location.hash.replace(/^#/, "");
+        const query = new URLSearchParams(raw.includes("?") ? raw.slice(raw.indexOf("?") + 1) : "");
+        if (q) query.set("q", q); else query.delete("q");
+        const text = query.toString();
+        history.replaceState(null, "", "#runs" + (text ? "?" + text : ""));
+        draw();
+      };
+      const searchInput = el("input", { type: "search", value: state.runSearch,
+        placeholder: "输入用例编号、文件名或路径", "aria-label": "搜索逐用例执行记录",
+        autocomplete: "off", maxlength: "256", style: { width: "240px" } });
+      searchInput.addEventListener("keydown", event => {
+        if (event.key === "Enter") { event.preventDefault(); applyRunSearch(searchInput.value); }
+      });
+      searchInput.addEventListener("search", () => applyRunSearch(searchInput.value));
+      const searchButton = el("button", { class: "mini-btn", type: "button", onclick: () => applyRunSearch(searchInput.value) }, "搜索");
+      const clearSearchButton = state.runSearch ? el("button", { class: "mini-btn", type: "button", onclick: () => applyRunSearch("") }, "清空") : null;
       view.replaceChildren(el("div", { class: "panel" },
         envIssue ? el("div", { class: "error-box", role: "alert" }, `环境异常：${envIssue.detail}`) : null,
         el("div", { class: "bar" }, el("button", { type: "button", onclick: () => {
-          state.detailRun = null; state.runPage = 1;
+          state.detailRun = null; state.runPage = 1; state.runSearch = "";
           if (location.hash === "#runs") draw(); else go("runs");
         } }, "← 返回批跑记录"),
           activeRun ? el("button", { class: "mini-btn danger", type: "button", onclick: () => stopRun(runId) }, "取消批跑") : null,
@@ -784,10 +807,10 @@ PAGES.runs = async (root, params) => {
         envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
           environmentStatsTable(envStats)) : null,
         el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
-          el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
+          el("div", { class: "toolbar", style: { margin: 0 } }, searchInput, searchButton, clearSearchButton, retestAll, retestSelected)),
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器", "操作"].map(t => el("th", {}, t))])),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无任务"))]))),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, state.runSearch ? "暂无匹配任务" : "暂无任务"))]))),
         pagerBar({ page: detail.page, limit: state.detailLimit, total: totalTasks,
           onPage: next => { state.runPage = next; draw(); },
           onLimit: next => { state.detailLimit = next; state.runPage = 1; draw(); } }),

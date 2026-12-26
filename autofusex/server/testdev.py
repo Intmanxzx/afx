@@ -987,7 +987,7 @@ def task_status(store, task_id, principal=None, machine_id=None):
     return dict(row)
 
 
-def get_run(store, run_id, *, page=1, limit=200, principal=None):
+def get_run(store, run_id, *, page=1, limit=200, principal=None, q=""):
     page = max(1, int(page))
     limit = max(1, min(int(limit), 500))
     conn = store.reader()
@@ -996,7 +996,18 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
         raise IssueError("not_found", "test-dev run not found", 404)
     if principal is not None and principal.role != "admin" and run["created_by"] != principal.user_id:
         raise IssueError("not_found", "test-dev run not found", 404)
-    total = conn.execute("SELECT COUNT(*) FROM testdev_tasks WHERE run_id=?", (run_id,)).fetchone()[0]
+    q = str(q or "").strip()
+    where, args = " WHERE t.run_id=?", [run_id]
+    if q:
+        like = f"%{q}%"
+        where += (" AND (t.case_path LIKE ? OR c.case_name LIKE ? OR c.feature_name LIKE ?"
+                  " OR t.framework LIKE ? OR t.status LIKE ? OR t.result LIKE ?"
+                  " OR t.failure_type LIKE ? OR t.failure_reason LIKE ? OR t.claimed_by LIKE ?)")
+        args.extend([like] * 9)
+    run_total = conn.execute("SELECT COUNT(*) FROM testdev_tasks WHERE run_id=?", (run_id,)).fetchone()[0]
+    total = conn.execute(
+        "SELECT COUNT(*) FROM testdev_tasks t JOIN testdev_cases c ON c.case_id=t.case_id" + where, args
+    ).fetchone()[0]
     counts = conn.execute(
         "SELECT "
         "COALESCE(SUM(CASE WHEN status='done' AND result='pass' THEN 1 ELSE 0 END), 0) AS passed, "
@@ -1011,8 +1022,9 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
     ).fetchone()
     offset = (page - 1) * limit
     tasks = conn.execute(
-        "SELECT * FROM testdev_tasks WHERE run_id=? ORDER BY task_id LIMIT ? OFFSET ?",
-        (run_id, limit, offset),
+        "SELECT t.* FROM testdev_tasks t JOIN testdev_cases c ON c.case_id=t.case_id"
+        + where + " ORDER BY t.task_id LIMIT ? OFFSET ?",
+        [*args, limit, offset],
     ).fetchall()
     run_data = dict(run)
     if isinstance(run_data.get("environments"), str):
@@ -1030,13 +1042,16 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None):
     run_data["npu_arches"] = _run_npu_arches(conn, run_id, run_data.get("environments"))
     from autofusex.server import agent_analysis
     run_data["agent_analysis"] = agent_analysis.run_summary(conn, run_id)
-    run_counts = {"task_total": total, "passed": passed, "failed": failed, "pending": pending,
+    run_counts = {"task_total": run_total, "passed": passed, "failed": failed, "pending": pending,
                   "cancelled": counts["cancelled"], "function_failed": counts["function_failed"],
                   "performance_failed": counts["performance_failed"], "accuracy_failed": counts["accuracy_failed"],
                   "case_issue_failed": counts["case_issue_failed"], "completed": passed + failed}
     run_data.update(run_counts)
-    return {"run": run_data, "tasks": [dict(t) for t in tasks], **run_counts,
-            "page": page, "limit": limit}
+    response = {"run": run_data, "tasks": [dict(t) for t in tasks], **run_counts,
+                "page": page, "limit": limit}
+    # Paging follows the filtered task set; run.task_total keeps the whole-run total.
+    response["task_total"] = total
+    return response
 
 
 def list_runs(store, principal, limit=20, page=1, scope="mine", run_kind="batch"):
