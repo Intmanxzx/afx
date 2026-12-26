@@ -216,6 +216,29 @@ def test_full_batch_run_skips_unknown(tmp_path):
         assert page["run"]["task_total"] == 2 and page["run"]["passed"] == 0 and page["run"]["failed"] == 0
 
 
+def test_run_detail_search_filters_tasks_and_keeps_run_totals(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        ids = [c["case_id"] for c in cases if c["framework"] in ("TF", "PyTorch")]
+        run = client.post("/api/testdev/runs", json={"case_ids": ids, "environments": ["npu-1"]}, headers=headers).json()["data"]
+        run_id = run["run"]["run_id"]
+        found = client.get(f"/api/testdev/runs/{run_id}?q=tc_af_torch_0001", headers=headers).json()["data"]
+        assert found["task_total"] == 1 and len(found["tasks"]) == 1
+        assert found["tasks"][0]["case_path"].endswith("tc_af_torch_0001.py")
+        assert found["run"]["task_total"] == len(ids)
+        none = client.get(f"/api/testdev/runs/{run_id}?q=not-a-case", headers=headers).json()["data"]
+        assert none["task_total"] == 0 and none["tasks"] == []
+        by_framework = client.get(f"/api/testdev/runs/{run_id}?q=PyTorch", headers=headers).json()["data"]
+        assert by_framework["task_total"] == 1 and by_framework["tasks"][0]["framework"] == "PyTorch"
+
+
 def test_task_bundle_contains_case_and_libs(tmp_path):
     repo = make_repo(tmp_path)
     store = Store(tmp_path / "data")
