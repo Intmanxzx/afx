@@ -284,7 +284,13 @@ PAGES.runs = async (root, params) => {
     sub: params.get("sub") === "cases" ? "cases" : "batch",
     scope: "mine",
     detailRun: params.get("run") ? Number(params.get("run")) : null,
-    runSearch: params.get("q") || "",
+    runFilters: {
+      q: params.get("q") || "",
+      outcome: (params.get("outcome") || "").split(",").filter(Boolean),
+      failure_type: (params.get("failure_type") || "").split(",").filter(Boolean),
+      reason: params.get("reason") || "",
+      issue: params.get("issue") || "",
+    },
     batchPage: 1,
     batchLimit: 20,
     runPage: 1,
@@ -708,9 +714,14 @@ PAGES.runs = async (root, params) => {
   async function drawRunDetail(runId) {
     view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
     try {
-      const searchQuery = state.runSearch ? `&q=${encodeURIComponent(state.runSearch)}` : "";
+      const taskQuery = new URLSearchParams({ page: String(state.runPage), limit: String(state.detailLimit) });
+      if (state.runFilters.q) taskQuery.set("q", state.runFilters.q);
+      if (state.runFilters.outcome.length) taskQuery.set("outcome", state.runFilters.outcome.join(","));
+      if (state.runFilters.failure_type.length) taskQuery.set("failure_type", state.runFilters.failure_type.join(","));
+      if (state.runFilters.reason) taskQuery.set("reason", state.runFilters.reason);
+      if (state.runFilters.issue) taskQuery.set("issue", state.runFilters.issue);
       const [detail, clients, agent] = await Promise.all([
-        api(`/api/testdev/runs/${runId}?page=${state.runPage}&limit=${state.detailLimit}${searchQuery}`),
+        api(`/api/testdev/runs/${runId}?${taskQuery}`),
         api("/api/clients").catch(() => []),
         api(`/api/agent-analysis/runs/${runId}`).catch(() => null),
       ]);
@@ -769,32 +780,161 @@ PAGES.runs = async (root, params) => {
       const envs = Array.isArray(detail.run.environments) ? detail.run.environments : [];
       const envStats = detail.run.environment_stats || [];
       const envIssue = runEnvironmentIssue(detail.run, clients);
-      const applyRunSearch = value => {
-        const q = String(value || "").trim();
-        if (q === state.runSearch) return;
-        state.runSearch = q;
-        state.runPage = 1;
+      const FILTER_FIELDS = [
+        { key: "q", label: "用例", type: "text", placeholder: "输入用例编号、文件名或路径", maxlength: 256 },
+        { key: "outcome", label: "执行结果", type: "enum", options: [
+          { value: ["pass"], label: "成功" }, { value: ["fail"], label: "失败" },
+          { value: ["claimed"], label: "执行中" }, { value: ["pending"], label: "待执行" },
+          { value: ["cancelled"], label: "已取消" },
+        ] },
+        { key: "failure_type", label: "失败类型", type: "enum", options: [
+          { value: ["function"], label: "功能失败" }, { value: ["performance"], label: "性能失败" },
+          { value: ["accuracy"], label: "精度失败" }, { value: ["case_issue"], label: "用例问题" },
+        ] },
+        { key: "reason", label: "失败原因 / Agent 根因", type: "text", placeholder: "输入失败原因或 Agent 根因关键字", maxlength: 256 },
+        { key: "issue", label: "关联问题", type: "text", placeholder: "输入问题编号或标题", maxlength: 256 },
+      ];
+      const syncRunFilterUrl = () => {
         const raw = location.hash.replace(/^#/, "");
         const query = new URLSearchParams(raw.includes("?") ? raw.slice(raw.indexOf("?") + 1) : "");
-        if (q) query.set("q", q); else query.delete("q");
+        if (state.runFilters.q) query.set("q", state.runFilters.q); else query.delete("q");
+        if (state.runFilters.outcome.length) query.set("outcome", state.runFilters.outcome.join(",")); else query.delete("outcome");
+        if (state.runFilters.failure_type.length) query.set("failure_type", state.runFilters.failure_type.join(",")); else query.delete("failure_type");
+        if (state.runFilters.reason) query.set("reason", state.runFilters.reason); else query.delete("reason");
+        if (state.runFilters.issue) query.set("issue", state.runFilters.issue); else query.delete("issue");
         const text = query.toString();
         history.replaceState(null, "", "#runs" + (text ? "?" + text : ""));
+      };
+      const applyRunFilters = (keepPanelOpen = false) => {
+        state.runPage = 1;
+        syncRunFilterUrl();
+        state.runFilterOpen = keepPanelOpen;
         draw();
       };
-      const searchInput = el("input", { type: "search", value: state.runSearch,
-        placeholder: "输入用例、执行结果、失败类型、失败原因或关联问题",
-        "aria-label": "搜索逐用例执行记录", autocomplete: "off", maxlength: "256",
-        style: { flex: "1 1 auto", width: "100%", minWidth: "0" } });
-      searchInput.addEventListener("keydown", event => {
-        if (event.key === "Enter") { event.preventDefault(); applyRunSearch(searchInput.value); }
+      const filterSearch = el("input", { type: "search", readonly: true, placeholder: "点击选择筛选条件（可多选）", "aria-label": "筛选逐用例执行记录", autocomplete: "off", "aria-expanded": "false" });
+      const filterPanel = el("div", { class: "issue-filter-panel hidden", role: "listbox" });
+      const filterChips = el("div", { class: "issue-filter-chips" });
+      const filterBackdrop = el("div", { class: "issue-filter-backdrop hidden", onclick: closeFilterPanel });
+      const filterBox = el("div", { class: "issue-filter-box" }, filterSearch, filterBackdrop, filterPanel);
+      const filterBar = el("div", { class: "toolbar td-filter" }, filterBox, filterChips);
+      let openField = null;
+      function fieldCount(field) {
+        if (field.type === "text") return state.runFilters[field.key] ? 1 : 0;
+        return field.options.filter(option => option.value.every(v => state.runFilters[field.key].includes(v))).length;
+      }
+      function renderFilterChips() {
+        const chips = [];
+        const chip = (text, remove) => el("span", { class: "issue-filter-chip" }, text,
+          el("button", { type: "button", class: "issue-filter-chip-x", "aria-label": "移除 " + text,
+            onclick: event => { event.stopPropagation(); remove(); } }, "×"));
+        if (state.runFilters.q) chips.push(chip("用例：" + state.runFilters.q, () => { state.runFilters.q = ""; applyRunFilters(); }));
+        for (const field of FILTER_FIELDS) {
+          if (field.type !== "enum") continue;
+          for (const option of field.options) {
+            if (option.value.every(v => state.runFilters[field.key].includes(v))) {
+              chips.push(chip(field.label + "：" + option.label, () => {
+                state.runFilters[field.key] = state.runFilters[field.key].filter(v => !option.value.includes(v));
+                applyRunFilters();
+              }));
+            }
+          }
+        }
+        for (const key of ["reason", "issue"]) {
+          if (!state.runFilters[key]) continue;
+          const field = FILTER_FIELDS.find(item => item.key === key);
+          chips.push(chip(field.label + "：" + state.runFilters[key], () => { state.runFilters[key] = ""; applyRunFilters(); }));
+        }
+        filterChips.replaceChildren(...chips);
+      }
+      function renderFilterPanel() {
+        filterPanel.replaceChildren();
+        if (openField === null) {
+          filterPanel.append(el("div", { class: "issue-filter-title" }, "选择筛选条件", el("span", { class: "issue-filter-title-spacer" }),
+            el("button", { type: "button", class: "issue-filter-close", "aria-label": "关闭筛选",
+              onclick: event => { event.stopPropagation(); closeFilterPanel(); } }, "×")));
+          for (const field of FILTER_FIELDS) {
+            const count = fieldCount(field);
+            filterPanel.append(el("button", { type: "button", class: "issue-filter-option", role: "option",
+              onclick: event => { event.stopPropagation(); openField = field.key; renderFilterPanel(); } },
+              el("span", {}, field.label), count ? el("span", { class: "muted small" }, "已选 " + count) : null));
+          }
+          return;
+        }
+        const field = FILTER_FIELDS.find(f => f.key === openField);
+        filterPanel.append(el("div", { class: "issue-filter-title" },
+          el("button", { type: "button", class: "issue-filter-back", "aria-label": "返回筛选条件",
+            onclick: event => { event.stopPropagation(); openField = null; renderFilterPanel(); } }, "‹"),
+          el("span", {}, field.label), el("span", { class: "issue-filter-title-spacer" }),
+          el("button", { type: "button", class: "issue-filter-close", "aria-label": "关闭筛选",
+            onclick: event => { event.stopPropagation(); closeFilterPanel(); } }, "×")));
+        if (field.type === "text") {
+          const input = el("input", { type: "text", value: state.runFilters[field.key] || "", placeholder: field.placeholder, maxlength: field.maxlength, "aria-label": field.label });
+          const apply = () => {
+            state.runFilters[field.key] = input.value.trim();
+            openField = null;
+            applyRunFilters(true);
+          };
+          input.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); apply(); } });
+          filterPanel.append(el("div", { class: "issue-filter-input-row" }, input,
+            el("button", { type: "button", class: "primary", onclick: event => { event.stopPropagation(); apply(); } }, "确定")));
+          setTimeout(() => input.focus(), 0);
+          return;
+        }
+        for (const option of field.options) {
+          const selected = option.value.every(v => state.runFilters[field.key].includes(v));
+          filterPanel.append(el("button", { type: "button", class: "issue-filter-option" + (selected ? " selected" : ""),
+            role: "option", "aria-selected": String(selected),
+            onclick: event => {
+              event.stopPropagation();
+              if (selected) state.runFilters[field.key] = state.runFilters[field.key].filter(v => !option.value.includes(v));
+              else state.runFilters[field.key] = [...new Set([...state.runFilters[field.key], ...option.value])];
+              openField = null;
+              applyRunFilters(true);
+            } }, option.label, selected ? el("span", { class: "issue-filter-check" }, "✓") : null));
+        }
+      }
+      function closeFilterPanel() {
+        filterPanel.classList.add("hidden");
+        filterBackdrop.classList.add("hidden");
+        filterSearch.setAttribute("aria-expanded", "false");
+        openField = null;
+      }
+      function openFilterPanel() {
+        filterPanel.classList.remove("hidden");
+        filterBackdrop.classList.remove("hidden");
+        filterSearch.setAttribute("aria-expanded", "true");
+        openField = null;
+        renderFilterPanel();
+      }
+      filterSearch.addEventListener("click", event => {
+        event.stopPropagation();
+        if (filterPanel.classList.contains("hidden")) openFilterPanel(); else closeFilterPanel();
       });
-      searchInput.addEventListener("search", () => applyRunSearch(searchInput.value));
-      const searchButton = el("button", { class: "mini-btn", type: "button", onclick: () => applyRunSearch(searchInput.value) }, "搜索");
-      const clearSearchButton = state.runSearch ? el("button", { class: "mini-btn", type: "button", onclick: () => applyRunSearch("") }, "清空") : null;
+      filterBox.addEventListener("keydown", event => {
+        if (event.key === "Escape") { closeFilterPanel(); filterSearch.blur(); }
+      });
+      if (typeof document !== "undefined") {
+        const closeOnOutsideClick = event => {
+          if (!filterBox.isConnected) { document.removeEventListener("click", closeOnOutsideClick); return; }
+          if (!filterBox.contains(event.target)) closeFilterPanel();
+        };
+        document.addEventListener("click", closeOnOutsideClick);
+      }
+      renderFilterChips();
+      if (state.runFilterOpen) {
+        state.runFilterOpen = false;
+        filterPanel.classList.remove("hidden");
+        filterBackdrop.classList.remove("hidden");
+        filterSearch.setAttribute("aria-expanded", "true");
+        openField = null;
+        renderFilterPanel();
+      }
+      const hasRunFilters = () => FILTER_FIELDS.some(field => fieldCount(field) > 0);
       view.replaceChildren(el("div", { class: "panel" },
         envIssue ? el("div", { class: "error-box", role: "alert" }, `环境异常：${envIssue.detail}`) : null,
         el("div", { class: "bar" }, el("button", { type: "button", onclick: () => {
-          state.detailRun = null; state.runPage = 1; state.runSearch = "";
+          state.detailRun = null; state.runPage = 1; state.runFilterOpen = false;
+          state.runFilters = { q: "", outcome: [], failure_type: [], reason: "", issue: "" };
           if (location.hash === "#runs") draw(); else go("runs");
         } }, "← 返回批跑记录"),
           activeRun ? el("button", { class: "mini-btn danger", type: "button", onclick: () => stopRun(runId) }, "取消批跑") : null,
@@ -809,10 +949,10 @@ PAGES.runs = async (root, params) => {
           environmentStatsTable(envStats)) : null,
         el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
           el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
-        el("div", { class: "toolbar", style: { margin: "0 0 8px", flexWrap: "nowrap" } }, searchInput, searchButton, clearSearchButton),
+        filterBar,
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器", "操作"].map(t => el("th", {}, t))])),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, state.runSearch ? "暂无匹配任务" : "暂无任务"))]))),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, hasRunFilters() ? "暂无匹配任务" : "暂无任务"))]))),
         pagerBar({ page: detail.page, limit: state.detailLimit, total: totalTasks,
           onPage: next => { state.runPage = next; draw(); },
           onLimit: next => { state.detailLimit = next; state.runPage = 1; draw(); } }),

@@ -246,6 +246,14 @@ def test_run_detail_search_filters_tasks_and_keeps_run_totals(tmp_path):
         assert failed["task_total"] == 1 and failed["tasks"][0]["task_id"] == first
         issue = client.get(f"/api/testdev/runs/{run_id}?q=缺少性能数据", headers=headers).json()["data"]
         assert issue["task_total"] == 1 and issue["tasks"][0]["task_id"] == first
+        by_outcome = client.get(f"/api/testdev/runs/{run_id}?outcome=fail", headers=headers).json()["data"]
+        assert by_outcome["task_total"] == 1 and by_outcome["tasks"][0]["task_id"] == first
+        by_failure_type = client.get(f"/api/testdev/runs/{run_id}?failure_type=performance", headers=headers).json()["data"]
+        assert by_failure_type["task_total"] == 1
+        by_reason = client.get(f"/api/testdev/runs/{run_id}?reason=缺少性能数据", headers=headers).json()["data"]
+        assert by_reason["task_total"] == 1
+        by_issue = client.get(f"/api/testdev/runs/{run_id}?issue=ISS-1", headers=headers).json()["data"]
+        assert by_issue["task_total"] == 0
 
 
 def test_task_bundle_contains_case_and_libs(tmp_path):

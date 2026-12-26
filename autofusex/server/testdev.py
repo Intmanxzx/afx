@@ -987,7 +987,8 @@ def task_status(store, task_id, principal=None, machine_id=None):
     return dict(row)
 
 
-def get_run(store, run_id, *, page=1, limit=200, principal=None, q=""):
+def get_run(store, run_id, *, page=1, limit=200, principal=None, q="", outcome="",
+            failure_type="", reason="", issue=""):
     page = max(1, int(page))
     limit = max(1, min(int(limit), 500))
     conn = store.reader()
@@ -1036,6 +1037,34 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None, q=""):
             terms.append("t.status='cancelled'")
         where += " AND (" + " OR ".join(terms) + ")"
         args.extend(values)
+    outcomes = [value for value in str(outcome or "").split(",") if value in {"pass", "fail", "claimed", "pending", "cancelled"}]
+    if outcomes:
+        parts, values = [], []
+        for value in outcomes:
+            if value == "pass":
+                parts.append("(t.status='done' AND t.result='pass')")
+            elif value == "fail":
+                parts.append("(t.status='done' AND t.result<>'pass')")
+            else:
+                parts.append("t.status=?")
+                values.append(value)
+        where += " AND (" + " OR ".join(parts) + ")"
+        args.extend(values)
+    failure_types = [value for value in str(failure_type or "").split(",")
+                     if value in {"function", "performance", "accuracy", "case_issue"}]
+    if failure_types:
+        where += " AND t.failure_type IN (" + ",".join("?" for _ in failure_types) + ")"
+        args.extend(failure_types)
+    reason = str(reason or "").strip()
+    if reason:
+        like = f"%{reason}%"
+        where += " AND (t.failure_reason LIKE ? OR f.finding_json LIKE ?)"
+        args.extend([like, like])
+    issue = str(issue or "").strip()
+    if issue:
+        like = f"%{issue}%"
+        where += " AND (cl.issue_id LIKE ? OR i.title LIKE ? OR cl.title LIKE ?)"
+        args.extend([like, like, like])
     run_total = conn.execute("SELECT COUNT(*) FROM testdev_tasks WHERE run_id=?", (run_id,)).fetchone()[0]
     total = conn.execute("SELECT COUNT(*)" + task_from + where, args).fetchone()[0]
     counts = conn.execute(
