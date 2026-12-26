@@ -420,3 +420,36 @@ def test_incremental_cluster_triggers_on_max_wait_while_running(tmp_path, monkey
         _succeed_analysis(client, headers, task)
         assert store.reader().execute("SELECT status FROM testdev_runs WHERE run_id=1").fetchone()[0] == "running"
         assert store.reader().execute("SELECT COUNT(*) FROM agent_cluster_tasks WHERE run_id=1").fetchone()[0] == 1
+
+
+def test_cancel_run_analysis_cancels_pending_and_claimed(tmp_path):
+    store, headers = _world(tmp_path, cases=2)
+    with TestClient(create_app(store)) as client:
+        case_ids = [row[0] for row in store.reader().execute("SELECT case_id FROM testdev_cases ORDER BY case_id")]
+        run = client.post("/api/testdev/runs", json={"case_ids": case_ids, "environments": ["npu-1"]}, headers=headers).json()["data"]
+        execution_tasks = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1", "limit": 10}, headers=headers).json()["data"]["tasks"]
+        for task in execution_tasks:
+            client.post(f"/api/testdev/tasks/{task['task_id']}/complete",
+                        json={"result": "fail", "log": "RuntimeError: cancel analysis"}, headers=headers)
+        claimed = _claim_analysis(client, headers)
+        response = client.post(f"/api/agent-analysis/runs/{run['run']['run_id']}/cancel",
+                               json={"request_key": "cancel-analysis-1"}, headers=headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["data"]["cancelled"] == 2
+        detail = client.get(f"/api/agent-analysis/runs/{run['run']['run_id']}", headers=headers).json()["data"]
+        assert detail["summary"]["analysis_pending"] == 0
+        assert detail["summary"]["analysis_cancelled"] == 2
+        assert detail["summary"]["state"] == "cancelled"
+        assert {item["status"] for item in detail["analyses"]} == {"cancelled"}
+        assert store.reader().execute("SELECT COUNT(*) FROM agent_analysis_tasks WHERE run_id=? AND cancelled_at IS NOT NULL",
+                                      (run["run"]["run_id"],)).fetchone()[0] == 2
+        other = client.post("/api/client/agent-analysis/tasks/claim",
+                            json={"machine_id": "npu-1", "capability": _capability(), "limit": 1}, headers=headers)
+        assert other.json()["data"]["tasks"] == []
+        stale = client.post(f"/api/client/agent-analysis/tasks/{claimed['task_id']}/complete", headers=headers, json={
+            "machine_id": "npu-1", "lease_id": claimed["lease_id"], "attempt": claimed["attempt"],
+            "request_key": "cancel-stale", "status": "success",
+            "finding": {"case_key": claimed["case"]["case_key"], "exec_uuid": claimed["exec_uuid"],
+                        "dimension": claimed["dimension"], "failure_stage": "runtime", "cause_code": "late",
+                        "summary": "late", "confidence": 0.5, "evidence_refs": ["log"]}})
+        assert stale.status_code == 409

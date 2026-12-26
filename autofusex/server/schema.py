@@ -1620,6 +1620,10 @@ CORE.append((88, """
 ALTER TABLE agent_cluster_tasks ADD COLUMN finding_ids_json TEXT;
 """))
 
+CORE.append((89, """
+ALTER TABLE agent_analysis_tasks ADD COLUMN cancelled_at INTEGER;
+"""))
+
 
 def _migrate_86(conn: sqlite3.Connection) -> None:
     """Allow case_issue in issues and agent_clusters without dropping child rows."""

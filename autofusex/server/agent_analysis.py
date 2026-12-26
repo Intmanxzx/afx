@@ -232,6 +232,30 @@ def _create_due_clusters(conn) -> None:
         maybe_create_cluster(conn, row["run_id"])
 
 
+def cancel_run_analysis(store, principal, run_id: int) -> dict[str, Any]:
+    """Cancel all pending or claimed Agent analyses for one test-dev run."""
+    principal.require_write()
+    with store.write() as conn:
+        run = read_db.fetch_one(conn, "agent_analysis.detail_run",
+                                "SELECT created_by FROM testdev_runs WHERE run_id=?", (run_id,))
+        if run is None:
+            raise IssueError("not_found", "test-dev run not found", 404)
+        if principal.role != "admin" and run["created_by"] != principal.user_id:
+            raise IssueError("forbidden", "cannot cancel another user's run analysis", 403)
+        now = now_ms()
+        rows = read_db.fetch_all(conn, "agent_analysis.cancel_tasks",
+            "SELECT task_id FROM agent_analysis_tasks WHERE run_id=? "
+            "AND status IN ('pending','claimed') AND cancelled_at IS NULL", (run_id,))
+        count = conn.execute(
+            "UPDATE agent_analysis_tasks SET status='failed',error='用户取消分析',cancelled_at=?,"
+            "claimed_by=NULL,lease_id=NULL,lease_expires_at=NULL,finished_at=COALESCE(finished_at,?),updated_at=? "
+            "WHERE run_id=? AND status IN ('pending','claimed') AND cancelled_at IS NULL",
+            (now, now, now, run_id)).rowcount
+        for row in rows:
+            _event(conn, "analysis", row["task_id"], "cancelled", "用户取消分析")
+    return {"run_id": run_id, "cancelled": count}
+
+
 def _requeue_expired(conn, table: str) -> None:
     now = now_ms()
     conn.execute(
@@ -573,6 +597,8 @@ def run_summary(conn, run_id: int) -> dict[str, Any]:
         (run_id,)) or 0
     counts = {row["status"]: row["count"] for row in read_db.fetch_all(conn, "agent_analysis.summary_analysis",
         "SELECT status,COUNT(*) AS count FROM agent_analysis_tasks WHERE run_id=? GROUP BY status", (run_id,))}
+    cancelled = read_db.scalar(conn, "agent_analysis.summary_cancelled",
+        "SELECT COUNT(*) FROM agent_analysis_tasks WHERE run_id=? AND cancelled_at IS NOT NULL", (run_id,)) or 0
     findings = counts.get("succeeded", 0)
     cluster = read_db.fetch_one(conn, "agent_analysis.summary_cluster",
         "SELECT status,task_id FROM agent_cluster_tasks WHERE run_id=? ORDER BY analysis_revision DESC,task_id DESC LIMIT 1",
@@ -587,6 +613,8 @@ def run_summary(conn, run_id: int) -> dict[str, Any]:
         state = "waiting_execution"
     elif counts.get("pending", 0) + counts.get("claimed", 0):
         state = "analyzing"
+    elif cancelled and not findings:
+        state = "cancelled"
     elif not findings:
         state = "no_clusterable_findings"
     elif cluster is None:
@@ -606,8 +634,9 @@ def run_summary(conn, run_id: int) -> dict[str, Any]:
     return {"state": state, "failed_cases": failed, "analysis_total": sum(counts.values()),
             "analysis_pending": counts.get("pending", 0) + counts.get("claimed", 0),
             "analysis_succeeded": findings,
-            "analysis_failed": counts.get("failed", 0) + counts.get("timeout", 0)
-                               + counts.get("insufficient_evidence", 0),
+            "analysis_failed": max(0, counts.get("failed", 0) + counts.get("timeout", 0)
+                                   + counts.get("insufficient_evidence", 0) - cancelled),
+            "analysis_cancelled": cancelled,
             "cluster_task_id": cluster["task_id"] if cluster else None,
             "cluster_status": cluster["status"] if cluster else None,
             "cluster_count": cluster_count, "issue_ids": issue_ids,
@@ -617,10 +646,11 @@ def run_summary(conn, run_id: int) -> dict[str, Any]:
 
 def _analysis_payloads(conn, run_id: int) -> list[dict[str, Any]]:
     rows = read_db.fetch_all(conn, "agent_analysis.analysis_status",
-        "SELECT task_id,case_id,status,dimension,error,claimed_by,attempt FROM agent_analysis_tasks "
+        "SELECT task_id,case_id,status,dimension,error,claimed_by,attempt,cancelled_at FROM agent_analysis_tasks "
         "WHERE run_id=? ORDER BY task_id", (run_id,))
     return [{"task_id": row["task_id"], "case_key": f"M:testdev:{row['case_id']}",
-             "status": row["status"], "dimension": row["dimension"], "error": row["error"],
+             "status": "cancelled" if row["cancelled_at"] else row["status"],
+             "dimension": row["dimension"], "error": row["error"],
              "claimed_by": row["claimed_by"], "attempt": row["attempt"]} for row in rows]
 
 

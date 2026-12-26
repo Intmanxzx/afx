@@ -880,6 +880,11 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         from autofusex.server import agent_analysis
         return _success(agent_analysis.run_detail(store, principal, run_id))
 
+    @route('/api/agent-analysis/runs/{run_id}/cancel', 'POST')
+    def agent_analysis_cancel(run_id: int, body: m.RequestKey, principal=Depends(writer)):
+        from autofusex.server import agent_analysis
+        return _success(agent_analysis.cancel_run_analysis(store, principal, run_id))
+
     @route('/api/source-cases', 'POST')
     def source_case(body: m.SourceBundle, principal=Depends(writer)):
         from autofusex.server import source_jobs
