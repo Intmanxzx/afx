@@ -237,6 +237,15 @@ def test_run_detail_search_filters_tasks_and_keeps_run_totals(tmp_path):
         assert none["task_total"] == 0 and none["tasks"] == []
         by_framework = client.get(f"/api/testdev/runs/{run_id}?q=PyTorch", headers=headers).json()["data"]
         assert by_framework["task_total"] == 1 and by_framework["tasks"][0]["framework"] == "PyTorch"
+        waiting = client.get(f"/api/testdev/runs/{run_id}?q=待执行", headers=headers).json()["data"]
+        assert waiting["task_total"] == len(ids)
+        with store.write() as db:
+            first = db.execute("SELECT task_id FROM testdev_tasks WHERE run_id=? ORDER BY task_id LIMIT 1", (run_id,)).fetchone()[0]
+            db.execute("UPDATE testdev_tasks SET status='done', result='fail', failure_type='performance', failure_reason='缺少性能数据文件' WHERE task_id=?", (first,))
+        failed = client.get(f"/api/testdev/runs/{run_id}?q=性能失败", headers=headers).json()["data"]
+        assert failed["task_total"] == 1 and failed["tasks"][0]["task_id"] == first
+        issue = client.get(f"/api/testdev/runs/{run_id}?q=缺少性能数据", headers=headers).json()["data"]
+        assert issue["task_total"] == 1 and issue["tasks"][0]["task_id"] == first
 
 
 def test_task_bundle_contains_case_and_libs(tmp_path):

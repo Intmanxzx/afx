@@ -782,8 +782,9 @@ PAGES.runs = async (root, params) => {
         draw();
       };
       const searchInput = el("input", { type: "search", value: state.runSearch,
-        placeholder: "输入用例编号、文件名或路径", "aria-label": "搜索逐用例执行记录",
-        autocomplete: "off", maxlength: "256", style: { width: "240px" } });
+        placeholder: "输入用例、执行结果、失败类型、失败原因或关联问题",
+        "aria-label": "搜索逐用例执行记录", autocomplete: "off", maxlength: "256",
+        style: { flex: "1 1 auto", width: "100%", minWidth: "0" } });
       searchInput.addEventListener("keydown", event => {
         if (event.key === "Enter") { event.preventDefault(); applyRunSearch(searchInput.value); }
       });
@@ -807,7 +808,8 @@ PAGES.runs = async (root, params) => {
         envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
           environmentStatsTable(envStats)) : null,
         el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
-          el("div", { class: "toolbar", style: { margin: 0 } }, searchInput, searchButton, clearSearchButton, retestAll, retestSelected)),
+          el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
+        el("div", { class: "toolbar", style: { margin: "0 0 8px", flexWrap: "nowrap" } }, searchInput, searchButton, clearSearchButton),
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器", "操作"].map(t => el("th", {}, t))])),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, state.runSearch ? "暂无匹配任务" : "暂无任务"))]))),

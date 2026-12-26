@@ -997,17 +997,47 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None, q=""):
     if principal is not None and principal.role != "admin" and run["created_by"] != principal.user_id:
         raise IssueError("not_found", "test-dev run not found", 404)
     q = str(q or "").strip()
+    task_from = (
+        " FROM testdev_tasks t JOIN testdev_cases c ON c.case_id=t.case_id"
+        " LEFT JOIN agent_analysis_tasks a ON a.testdev_task_id=t.task_id"
+        " LEFT JOIN agent_findings f ON f.task_id=a.task_id"
+        " LEFT JOIN agent_cluster_cases cc ON cc.analysis_task_id=a.task_id"
+        " LEFT JOIN agent_clusters cl ON cl.cluster_id=cc.cluster_id"
+        " LEFT JOIN issues i ON i.issue_id=cl.issue_id"
+    )
     where, args = " WHERE t.run_id=?", [run_id]
     if q:
         like = f"%{q}%"
-        where += (" AND (t.case_path LIKE ? OR c.case_name LIKE ? OR c.feature_name LIKE ?"
-                  " OR t.framework LIKE ? OR t.status LIKE ? OR t.result LIKE ?"
-                  " OR t.failure_type LIKE ? OR t.failure_reason LIKE ? OR t.claimed_by LIKE ?)")
-        args.extend([like] * 9)
+        normalized = q.lower()
+        terms = [
+            "t.case_path LIKE ?", "c.case_name LIKE ?", "c.feature_name LIKE ?",
+            "t.framework LIKE ?", "t.status LIKE ?", "t.result LIKE ?",
+            "t.failure_type LIKE ?", "t.failure_reason LIKE ?", "t.claimed_by LIKE ?",
+            "f.finding_json LIKE ?", "cl.issue_id LIKE ?", "i.title LIKE ?", "cl.title LIKE ?",
+        ]
+        values = [like] * len(terms)
+        if "用例问题" in q or "case_issue" in normalized:
+            terms.append("t.failure_type='case_issue'")
+        elif "功能" in q or "function" in normalized:
+            terms.append("t.failure_type='function'")
+        elif "性能" in q or "performance" in normalized:
+            terms.append("t.failure_type='performance'")
+        elif "精度" in q or "accuracy" in normalized:
+            terms.append("t.failure_type='accuracy'")
+        if "成功" in q:
+            terms.append("(t.status='done' AND t.result='pass')")
+        if "失败" in q:
+            terms.append("(t.status='done' AND t.result<>'pass')")
+        if "待执行" in q or normalized == "pending":
+            terms.append("t.status='pending'")
+        if "执行中" in q or normalized == "claimed":
+            terms.append("t.status='claimed'")
+        if "已取消" in q or normalized == "cancelled":
+            terms.append("t.status='cancelled'")
+        where += " AND (" + " OR ".join(terms) + ")"
+        args.extend(values)
     run_total = conn.execute("SELECT COUNT(*) FROM testdev_tasks WHERE run_id=?", (run_id,)).fetchone()[0]
-    total = conn.execute(
-        "SELECT COUNT(*) FROM testdev_tasks t JOIN testdev_cases c ON c.case_id=t.case_id" + where, args
-    ).fetchone()[0]
+    total = conn.execute("SELECT COUNT(*)" + task_from + where, args).fetchone()[0]
     counts = conn.execute(
         "SELECT "
         "COALESCE(SUM(CASE WHEN status='done' AND result='pass' THEN 1 ELSE 0 END), 0) AS passed, "
@@ -1022,8 +1052,7 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None, q=""):
     ).fetchone()
     offset = (page - 1) * limit
     tasks = conn.execute(
-        "SELECT t.* FROM testdev_tasks t JOIN testdev_cases c ON c.case_id=t.case_id"
-        + where + " ORDER BY t.task_id LIMIT ? OFFSET ?",
+        "SELECT t.*" + task_from + where + " ORDER BY t.task_id LIMIT ? OFFSET ?",
         [*args, limit, offset],
     ).fetchall()
     run_data = dict(run)
