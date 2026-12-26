@@ -453,3 +453,32 @@ def test_cancel_run_analysis_cancels_pending_and_claimed(tmp_path):
                         "dimension": claimed["dimension"], "failure_stage": "runtime", "cause_code": "late",
                         "summary": "late", "confidence": 0.5, "evidence_refs": ["log"]}})
         assert stale.status_code == 409
+
+
+def test_retry_testdev_task_requeues_and_recreates_analysis(tmp_path):
+    store, headers = _world(tmp_path, cases=1)
+    with TestClient(create_app(store)) as client:
+        case_id = store.reader().execute("SELECT case_id FROM testdev_cases").fetchone()[0]
+        run = client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers).json()["data"]
+        task = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"][0]
+        client.post(f"/api/testdev/tasks/{task['task_id']}/complete",
+                    json={"result": "fail", "log": "RuntimeError: retry analysis"}, headers=headers)
+        assert store.reader().execute("SELECT COUNT(*) FROM agent_analysis_tasks WHERE testdev_task_id=?",
+                                      (task["task_id"],)).fetchone()[0] == 1
+        response = client.post(f"/api/testdev/tasks/{task['task_id']}/retry",
+                               json={"request_key": "retry-task-1"}, headers=headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["data"]["status"] == "pending"
+        row = store.reader().execute("SELECT status,result,failure_type,failure_reason FROM testdev_tasks WHERE task_id=?",
+                                     (task["task_id"],)).fetchone()
+        assert tuple(row) == ("pending", None, None, None)
+        assert store.reader().execute("SELECT status FROM testdev_runs WHERE run_id=?",
+                                      (run["run"]["run_id"],)).fetchone()[0] == "pending"
+        assert store.reader().execute("SELECT COUNT(*) FROM agent_analysis_tasks WHERE testdev_task_id=?",
+                                      (task["task_id"],)).fetchone()[0] == 0
+        claimed = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"]
+        assert len(claimed) == 1 and claimed[0]["task_id"] == task["task_id"]
+        client.post(f"/api/testdev/tasks/{task['task_id']}/complete",
+                    json={"result": "fail", "log": "RuntimeError: retry analysis second"}, headers=headers)
+        assert store.reader().execute("SELECT status FROM agent_analysis_tasks WHERE testdev_task_id=?",
+                                      (task["task_id"],)).fetchone()[0] == "pending"
