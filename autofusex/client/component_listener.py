@@ -20,6 +20,33 @@ from autofusex.client.platform_transport import API
 from autofusex.client.store import Store
 
 _COMPONENT_FLAGS = {"af": "--afx", "torch_npu": "--torch-npu", "triton": "--triton-ascend"}
+_SCRIPT_NAMES = ("install_cann_pkg.sh", "component-update.sh")
+
+
+def ensure_client_scripts(home: Path) -> list[Path]:
+    """Install/refresh bundled component helper scripts in the client home."""
+    source_dir = Path(__file__).resolve().parent / "scripts"
+    target_dir = Path(home) / "afxx-client"
+    target_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    written = []
+    for name in _SCRIPT_NAMES:
+        source = source_dir / name
+        if not source.is_file():
+            continue
+        target = target_dir / name
+        try:
+            if target.is_file() and target.read_bytes() == source.read_bytes():
+                if not os.access(target, os.X_OK):
+                    target.chmod(0o755)
+                continue
+            temporary = target.with_name(f".{name}.{os.getpid()}.tmp")
+            shutil.copyfile(source, temporary)
+            temporary.chmod(0o755)
+            os.replace(temporary, target)
+            written.append(target)
+        except OSError as exc:
+            _log(Path(home), f"install client script {name} failed: {exc}")
+    return written
 
 
 def _log(home: Path, message: str) -> None:
@@ -288,6 +315,7 @@ def run(home: Path, *, once: bool = False, poll_interval: float = 3.0) -> None:
         client = json.loads(client_path.read_text(encoding="utf-8"))
         if client.get("mode") != "managed":
             return
+        ensure_client_scripts(home)
         api = API(client["endpoint"], client["token"], timeout=30)
         store = Store(home)
         machine_id = store.get("machine_id") or socket.gethostname()
