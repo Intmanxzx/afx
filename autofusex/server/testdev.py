@@ -936,6 +936,31 @@ def _environment_stats(conn, run_id, environments):
     return result
 
 
+def retry_task(store, principal, task_id):
+    """Requeue one completed or cancelled test-dev task in its existing run."""
+    principal.require_write()
+    with store.write() as conn:
+        task = conn.execute("SELECT * FROM testdev_tasks WHERE task_id=?", (task_id,)).fetchone()
+        if task is None:
+            raise IssueError("not_found", "test-dev task not found", 404)
+        run = conn.execute("SELECT * FROM testdev_runs WHERE run_id=?", (task["run_id"],)).fetchone()
+        if run is None:
+            raise IssueError("not_found", "test-dev run not found", 404)
+        if principal.role != "admin" and run["created_by"] != principal.user_id:
+            raise IssueError("forbidden", "cannot retry another user's run", 403)
+        if task["status"] not in ("done", "cancelled"):
+            raise IssueError("invalid", "only completed or cancelled tasks can be retried", 400)
+        conn.execute("DELETE FROM agent_analysis_tasks WHERE testdev_task_id=?", (task_id,))
+        conn.execute(
+            "UPDATE testdev_tasks SET status='pending', result=NULL, log=NULL, failure_type=NULL, "
+            "failure_reason=NULL, finished_at=NULL, claimed_by=NULL, lease_expires_at=NULL, "
+            "env_versions=NULL, env_afx_version=NULL, env_npu_arch=NULL WHERE task_id=?", (task_id,))
+        if run["status"] in ("done", "cancelled"):
+            conn.execute("UPDATE testdev_runs SET status='pending', finished_at=NULL WHERE run_id=?", (run["run_id"],))
+        updated = dict(conn.execute("SELECT * FROM testdev_tasks WHERE task_id=?", (task_id,)).fetchone())
+    return {"task_id": task_id, "run_id": task["run_id"], "status": "pending"}
+
+
 def stop_run(store, principal, run_id):
     principal.require_write()
     with store.write() as conn:

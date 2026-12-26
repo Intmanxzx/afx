@@ -569,6 +569,15 @@ PAGES.runs = async (root, params) => {
     } catch (err) { alert(err.message); }
   }
 
+  async function retryTask(taskId, reload = () => draw()) {
+    if (!requireLogin("请先登录后再操作")) return;
+    if (!confirm("确定重试该用例吗？会清除原结果并重新加入待执行队列，失败后会自动重新分析。")) return;
+    try {
+      await api(`/api/testdev/tasks/${taskId}/retry`, { method: "POST", body: { request_key: rkey() } });
+      reload();
+    } catch (err) { alert(err.message); }
+  }
+
   async function stopSelectedRuns() {
     const runIds = [...state.selectedRuns].filter(runId => {
       const run = state.runMeta.get(runId);
@@ -849,7 +858,9 @@ PAGES.runs = async (root, params) => {
           el("td", {}, agentRootCauseCell(task, findingsByCase.get(`M:testdev:${task.case_id}`), analysesByCase.get(`M:testdev:${task.case_id}`))),
           el("td", {}, issueByCase.has(`M:testdev:${task.case_id}`) ? issueLink(issueByCase.get(`M:testdev:${task.case_id}`)) : "—"),
           el("td", {}, task.claimed_by ? envLabel(task.claimed_by, clients) : "—"),
-          el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"));
+          el("td", {}, el("div", { class: "toolbar", style: { margin: 0 } },
+            task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : null,
+            task.status === "done" || task.status === "cancelled" ? el("button", { class: "mini-btn", type: "button", onclick: () => retryTask(task.task_id, () => draw()) }, "重试") : null)));
       });
       updateSelection(); syncSelectAll();
       const envs = Array.isArray(detail.run.environments) ? detail.run.environments : [];
@@ -1137,7 +1148,9 @@ PAGES.runs = async (root, params) => {
             el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
             el("td", {}, issueByCase.has(`M:testdev:${task.case_id}`) ? issueLink(issueByCase.get(`M:testdev:${task.case_id}`)) : "—"),
             el("td", {}, task.claimed_by ? envLabel(task.claimed_by, clients) : "—"),
-            el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"));
+            el("td", {}, el("div", { class: "toolbar", style: { margin: 0 } },
+              task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : null,
+              task.status === "done" || task.status === "cancelled" ? el("button", { class: "mini-btn", type: "button", onclick: () => retryTask(task.task_id, () => load(page)) }, "重试") : null)));
         });
         updateSelection(); syncSelectAll();
         const envStats = detail.run.environment_stats || [];
