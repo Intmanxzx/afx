@@ -20,7 +20,7 @@ from autofusex.server.store import now_ms, get_content
 
 ANALYSIS_SKILL = "afx-failure-analysis"
 CLUSTER_SKILL = "afx-failure-clustering"
-SKILL_VERSION = "1.0.1"
+SKILL_VERSION = "1.1.0"
 MAX_ATTEMPTS = 3
 LEASE_MS = 30 * 60_000
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
@@ -230,7 +230,7 @@ def _analysis_payload(conn, row) -> dict[str, Any]:
     source = ""
     if task["content_id"] is not None:
         raw = get_content(conn, task["content_id"])
-        source = (raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw or ""))[:16000]
+        source = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw or "")
     environment = read_db.fetch_one(conn, "agent_analysis.analysis_environment",
         "SELECT npu_arch,afx_version,backend_versions FROM clients WHERE machine_id=? ORDER BY client_id DESC LIMIT 1",
         (task["execution_client"] or "",))
@@ -244,7 +244,7 @@ def _analysis_payload(conn, row) -> dict[str, Any]:
         "dimension": task["dimension"], "failure_reason": task["failure_reason"],
         "skill": {"name": task["skill_name"], "version": task["skill_version"], "sha256": task["skill_sha256"]},
         "evidence_refs": {"execution": task["exec_uuid"], "log": task["exec_uuid"], "source": case_key},
-        "evidence": {"log_excerpt": (task["log"] or "")[-16000:], "source_excerpt": source},
+        "evidence": {"log_excerpt": task["log"] or "", "source_excerpt": source},
         "workspace": {
             "execution_client": task["execution_client"],
             "relative_path": f"testdev/runs/{task['testdev_task_id']}/smoke-testing/cann-ge",
@@ -269,9 +269,8 @@ def claim_analysis(store, principal, body: dict) -> dict[str, Any]:
         rows = read_db.fetch_all(conn, "agent_analysis.claim_pending",
             "SELECT a.*,t.claimed_by AS execution_client FROM agent_analysis_tasks a "
             "JOIN testdev_tasks t ON t.task_id=a.testdev_task_id WHERE a.status='pending' "
-            "AND (t.claimed_by=? OR a.created_at<=?) "
-            "ORDER BY CASE WHEN t.claimed_by=? THEN 0 ELSE 1 END, a.task_id LIMIT ?",
-            (machine_id, now - 60_000, machine_id, limit * 4))
+            "AND t.claimed_by=? ORDER BY a.task_id LIMIT ?",
+            (machine_id, limit * 4))
         tasks = []
         for row in rows:
             if not _supports(allowed["capability"], ANALYSIS_SKILL, row["dimension"]):

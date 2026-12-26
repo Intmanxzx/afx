@@ -104,9 +104,24 @@ def test_worker_claims_and_completes_analysis_with_cli_identity(tmp_path):
     assert {skill["name"] for skill in skills} == {"afx-failure-analysis", "afx-failure-clustering"}
 
 
-def test_worker_passes_local_workspace_to_agent_prompt(tmp_path):
+def test_worker_passes_local_workspace_and_manifest_to_agent_prompt(tmp_path):
     workspace = tmp_path / "testdev" / "runs" / "5" / "smoke-testing" / "cann-ge"
     workspace.mkdir(parents=True)
+    (workspace / "feature" / "AutoFuse").mkdir(parents=True)
+    source = workspace / "feature" / "AutoFuse" / "case.py"
+    source.write_text("print('case')\n")
+    kernel_dir = workspace / "kernel_meta_1" / "kernel_meta"
+    kernel_dir.mkdir(parents=True)
+    kernel = kernel_dir / "fused_kernel.cpp"
+    kernel.write_text("void kernel() {}\n")
+    ir = workspace / "ge_onnx_00000000_graph_0_Build.pbtxt"
+    ir.write_text("graph {}\n")
+    result = workspace / "result" / "AutoFuse" / "case_result.csv"
+    result.parent.mkdir(parents=True)
+    result.write_text("case,Failed\n")
+    log = workspace / "logs" / "run.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("ERROR example\n")
     prompts = []
 
     class CaptureCli(_FakeCli):
@@ -117,13 +132,18 @@ def test_worker_passes_local_workspace_to_agent_prompt(tmp_path):
             return super().run(prompt, workdir, **kwargs)
 
     task = {"task_id": 8, "run_id": 3, "lease_id": "lease", "attempt": 1,
-            "case": {"case_id": 1, "case_key": "M:testdev:1"}, "exec_uuid": "testdev-8",
-            "dimension": "function",
+            "case": {"case_id": 1, "case_key": "M:testdev:1", "path": "smoke-testing/cann-ge/feature/AutoFuse/case.py"},
+            "exec_uuid": "testdev-8", "dimension": "function",
             "workspace": {"execution_client": "npu-1", "relative_path": "testdev/runs/5/smoke-testing/cann-ge", "available": True}}
     worker = AgentWorker(tmp_path, _FakeApi(task), "npu-1", cli=CaptureCli())
     assert worker.run_once() is True
     assert prompts and str(workspace.resolve()) in prompts[0]
-    assert "workspace_path" in prompts[0]
+    assert "workspace_manifest" in prompts[0]
+    assert "fused_kernel.cpp" in prompts[0]
+    assert "case_result.csv" in prompts[0]
+    assert "ge_onnx_00000000_graph_0_Build.pbtxt" in prompts[0]
+    assert "不要人为限制行数" in prompts[0]
+    assert "root_cause_chain" in prompts[0]
     assert not workspace.exists()
 
 
@@ -221,3 +241,15 @@ print(json.dumps({'type':'turn.completed'}))
     assert argv[argv.index("--sandbox") + 1] == "read-only"
     assert "--model" not in argv
     assert argv[-1] == "-"
+
+
+def test_cli_agent_allows_workspace_external_read(tmp_path):
+    script = _fake_cli_script(tmp_path / "agent.py", "print('{}')\n")
+    cli = CliAgent(provider="cannbot", command=(sys.executable, str(script)), model="test")
+    env = cli.safe_env("afx-failure-analysis", [tmp_path])
+    permissions = json.loads(env["OPENCODE_CONFIG_CONTENT"])["permission"]
+    assert permissions["read"] == "allow"
+    rules = permissions["external_directory"]
+    assert rules["*"] == "deny"
+    assert rules[str(tmp_path.resolve())] == "allow"
+    assert rules[str(tmp_path.resolve()) + "/**"] == "allow"

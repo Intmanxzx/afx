@@ -86,7 +86,7 @@ class CliAgent:
     def installed(self) -> bool:
         return self.binary is not None
 
-    def safe_env(self, skill_name: str | None) -> dict[str, str]:
+    def safe_env(self, skill_name: str | None, read_dirs=()) -> dict[str, str]:
         env = {key: os.environ[key] for key in _SAFE_ENV if key in os.environ}
         # An existing AUTOFUSEX agent secret can be consumed by the local CLI,
         # but it is never included in prompts, task payloads or logs.
@@ -96,7 +96,15 @@ class CliAgent:
             elif self.provider == "cannbot" and not env.get("CANNBOT_API_KEY"):
                 env["CANNBOT_API_KEY"] = os.environ["AUTOFUSEX_AGENT_API_KEY"]
         permissions = {"bash": "deny", "edit": "deny", "write": "deny", "task": "deny",
-                       "webfetch": "deny", "websearch": "deny", "external_directory": "deny"}
+                       "webfetch": "deny", "websearch": "deny", "external_directory": "deny",
+                       "read": "allow", "list": "allow", "glob": "allow", "grep": "allow"}
+        if read_dirs:
+            rules = {"*": "deny"}
+            for directory in read_dirs:
+                path = str(Path(directory).resolve())
+                rules[path] = "allow"
+                rules[path + "/**"] = "allow"
+            permissions["external_directory"] = rules
         if skill_name:
             permissions["skill"] = {"*": "deny", skill_name: "allow"}
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps({
@@ -137,7 +145,8 @@ class CliAgent:
         return self.version
 
     def run(self, prompt: str, workdir: Path, *, skill_name: str | None = None,
-            artifact_name: str = "result.json", timeout: float | None = None) -> dict[str, Any]:
+            artifact_name: str = "result.json", timeout: float | None = None,
+            read_dirs=()) -> dict[str, Any]:
         workdir = Path(workdir).resolve()
         workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
         if not self.binary:
@@ -153,7 +162,7 @@ class CliAgent:
         try:
             with (workdir / "agent.log").open("w", encoding="utf-8") as log:
                 process = subprocess.Popen(
-                    command, cwd=str(workdir), env=self.safe_env(skill_name),
+                    command, cwd=str(workdir), env=self.safe_env(skill_name, read_dirs),
                     stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, errors="replace", start_new_session=True,

@@ -30,6 +30,62 @@ def _seconds(value, name: str, default: float, low: float, high: float) -> float
     return number
 
 
+def _workspace_manifest(workspace: Path, task: dict) -> dict:
+    """List source, kernel, IR, result and log files for Agent inspection."""
+    root = workspace.resolve()
+    categories = {"source": [], "kernel": [], "ir": [], "result": [], "log": [], "dump": []}
+    seen = set()
+
+    def add(path: Path, kind: str) -> None:
+        try:
+            relative = path.resolve().relative_to(root).as_posix()
+            size = path.stat().st_size
+        except (OSError, ValueError):
+            return
+        if relative in seen:
+            return
+        seen.add(relative)
+        categories[kind].append({"path": relative, "size": size})
+
+    case_path = str((task.get("case") or {}).get("path") or "")
+    for prefix in ("smoke-testing/cann-ge/", "cann-ge/"):
+        if case_path.startswith(prefix):
+            case_path = case_path[len(prefix):]
+    if case_path:
+        for candidate in (root / case_path, root / "smoke-testing" / "cann-ge" / case_path):
+            if candidate.is_file():
+                add(candidate, "source")
+
+    for directory, dirnames, filenames in os.walk(root):
+        dirnames[:] = [name for name in dirnames if name not in {".git", "__pycache__", "build"}]
+        current = Path(directory)
+        relative_dir = current.relative_to(root).as_posix()
+        for name in filenames:
+            path = current / name
+            relative = name if relative_dir == "." else relative_dir + "/" + name
+            lower = name.lower()
+            suffix = path.suffix.lower()
+            parts = relative.lower().split("/")
+            if "kernel_meta" in relative.lower():
+                if suffix in {".cpp", ".cc", ".cxx", ".h", ".hpp", ".cce", ".json", ".txt"}:
+                    add(path, "kernel")
+            elif suffix in {".pbtxt", ".pb", ".ir", ".onnx"} or "ge_onnx" in lower or "graph" in lower and suffix == ".pbtxt":
+                add(path, "ir")
+            elif ("result" in parts[:-1] or "result" in lower) and suffix in {".csv", ".xlsx", ".json", ".txt"}:
+                add(path, "result")
+            elif suffix == ".log" or lower.startswith(("plog", "slog")):
+                add(path, "log")
+            elif ("logs" in parts[:-1] or "log" in parts[:-1]) and suffix in {".log", ".txt", ".json"}:
+                add(path, "log")
+            elif suffix in {".npy", ".bin", ".dump"} or "dump" in relative.lower():
+                if suffix not in {".o", ".so"}:
+                    add(path, "dump")
+    for values in categories.values():
+        values.sort(key=lambda item: item["path"])
+    return {"root": str(root), **categories,
+            "counts": {kind: len(values) for kind, values in categories.items()}}
+
+
 def _settings(home: Path) -> dict:
     path = home / "agent.json"
     try:
@@ -227,16 +283,20 @@ class AgentWorker:
             if root in candidate.parents and candidate.is_dir():
                 workspace_path = candidate
                 prompt_task["workspace_path"] = str(candidate)
+                prompt_task["workspace_manifest"] = _workspace_manifest(candidate, task)
         prompt = (
             f"使用 {ANALYSIS_SKILL} Skill 分析以下单个失败用例。严格遵守 Skill 的输出 JSON 协议。\n"
-            "如果提供了 workspace_path，你可以只读查看该目录下任意文件（日志、源码、融合 kernel、IR、dump、结果等），"
-            "不限于 log_excerpt/source_excerpt；请充分检查与失败相关的文件。\n"
+            "必须优先读取 workspace_path 下的源码、融合 kernel、IR、result CSV、日志等文件，"
+            "不能只依据 log_excerpt/source_excerpt；文件清单见 workspace_manifest。"
+            "读取文件时不要人为限制行数，相关文件按需完整检查。\n"
+            "输出必须包含 root_cause_chain 与 evidence 文件级证据链，并引用具体文件路径/行号/片段。\n"
             "不要修改工作区文件、不要执行有副作用的命令、不要创建 Issue。\n"
             + json.dumps(prompt_task, ensure_ascii=False)
         )
         try:
             result = self._with_monitor("analysis", task,
-                lambda: self.cli.run(prompt, workdir, skill_name=ANALYSIS_SKILL, artifact_name="finding.json"))
+                lambda: self.cli.run(prompt, workdir, skill_name=ANALYSIS_SKILL, artifact_name="finding.json",
+                                     read_dirs=[workspace_path] if workspace_path else []))
         except Exception as exc:
             response = self._failure("analysis", task, exc)
             if not (isinstance(response, dict) and response.get("retry")):
