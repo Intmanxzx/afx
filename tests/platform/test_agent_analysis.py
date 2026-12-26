@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from autofusex.server import auth, ops, testdev
 from autofusex.server.agent_analysis import ANALYSIS_SKILL, CLUSTER_SKILL, skill_descriptor
 from autofusex.server.server import create_app
-from autofusex.server.store import Store
+from autofusex.server.store import Store, put_content
 
 
 def _capability():
@@ -189,6 +189,46 @@ def test_analysis_payload_includes_local_workspace_and_accepts_workspace_evidenc
         assert response.status_code == 200, response.text
         finding = store.reader().execute("SELECT finding_json FROM agent_findings").fetchone()[0]
         assert "fused_kernel" in finding
+
+
+def test_analysis_claim_requires_same_execution_machine(tmp_path):
+    store, headers = _world(tmp_path, cases=1)
+    with TestClient(create_app(store)) as client:
+        principal = auth.Principal("alice", "admin", 1)
+        ops.heartbeat(store, principal, {
+            "machine_id": "npu-2", "workload_states": {"execution": {"state": "running"}},
+            "agent_capability": _capability(),
+        })
+        case_id = store.reader().execute("SELECT case_id FROM testdev_cases").fetchone()[0]
+        client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers)
+        execution = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"][0]
+        client.post(f"/api/testdev/tasks/{execution['task_id']}/complete",
+                    json={"result": "fail", "log": "RuntimeError: same machine only"}, headers=headers)
+        other = client.post("/api/client/agent-analysis/tasks/claim",
+                            json={"machine_id": "npu-2", "capability": _capability(), "limit": 1}, headers=headers)
+        assert other.status_code == 200
+        assert other.json()["data"]["tasks"] == []
+        task = _claim_analysis(client, headers)
+        assert task["workspace"]["execution_client"] == "npu-1"
+        assert task["workspace"]["available"] is True
+
+
+def test_analysis_payload_does_not_truncate_log_or_source(tmp_path):
+    store, headers = _world(tmp_path, cases=1)
+    log = "x" * 20000
+    source = "y" * 20000
+    with store.write() as conn:
+        content_id = put_content(conn, source.encode("utf-8"))
+        conn.execute("UPDATE testdev_cases SET content_id=? WHERE case_id=1", (content_id,))
+    with TestClient(create_app(store)) as client:
+        case_id = store.reader().execute("SELECT case_id FROM testdev_cases").fetchone()[0]
+        client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers)
+        execution = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"][0]
+        client.post(f"/api/testdev/tasks/{execution['task_id']}/complete",
+                    json={"result": "fail", "log": log}, headers=headers)
+        task = _claim_analysis(client, headers)
+        assert len(task["evidence"]["log_excerpt"]) == 20000
+        assert len(task["evidence"]["source_excerpt"]) == 20000
 
 
 def test_analysis_failure_retries_with_new_attempt(tmp_path):
