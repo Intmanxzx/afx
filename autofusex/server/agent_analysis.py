@@ -23,6 +23,8 @@ CLUSTER_SKILL = "afx-failure-clustering"
 SKILL_VERSION = "1.1.0"
 MAX_ATTEMPTS = 3
 LEASE_MS = 30 * 60_000
+CLUSTER_BATCH_SIZE = 30
+CLUSTER_MAX_WAIT_MS = 10 * 60_000
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _STORED_DIMENSIONS = {"function", "accuracy", "performance"}
@@ -175,41 +177,59 @@ def enqueue_failure(conn, testdev_task_id: int) -> int | None:
                           "SELECT task_id FROM agent_analysis_tasks WHERE testdev_task_id=?", (testdev_task_id,))
 
 
+def _unclustered_findings(conn, run_id: int):
+    return read_db.fetch_all(conn, "agent_analysis.unclustered_findings",
+        "SELECT a.task_id,a.dimension,a.created_at FROM agent_analysis_tasks a "
+        "JOIN agent_findings f ON f.task_id=a.task_id "
+        "WHERE a.run_id=? AND a.status='succeeded' AND f.finding_id IS NOT NULL "
+        "AND NOT EXISTS (SELECT 1 FROM agent_cluster_cases cc WHERE cc.analysis_task_id=a.task_id) "
+        "ORDER BY a.task_id", (run_id,))
+
+
 def maybe_create_cluster(conn, run_id: int) -> int | None:
-    """Create the batch cluster task once all execution and analysis is terminal."""
+    """Create an incremental cluster batch while execution is still running."""
     run = read_db.fetch_one(conn, "agent_analysis.run_ready", "SELECT status FROM testdev_runs WHERE run_id=?", (run_id,))
-    if run is None or run["status"] != "done":
+    if run is None:
         return None
-    failed = read_db.scalar(conn, "agent_analysis.failed",
-        "SELECT COUNT(*) FROM testdev_tasks WHERE run_id=? AND status='done' AND result<>'pass' AND result<>'cancelled'",
-        (run_id,)) or 0
-    if not failed:
+    active_cluster = read_db.scalar(conn, "agent_analysis.cluster_active",
+        "SELECT task_id FROM agent_cluster_tasks WHERE run_id=? AND status IN ('pending','claimed') "
+        "ORDER BY task_id DESC LIMIT 1", (run_id,))
+    if active_cluster:
+        return active_cluster
+    rows = _unclustered_findings(conn, run_id)
+    if not rows:
         return None
-    analysis = read_db.scalar(conn, "agent_analysis.analysis_count",
-        "SELECT COUNT(*) FROM agent_analysis_tasks WHERE run_id=?", (run_id,)) or 0
-    active = read_db.scalar(conn, "agent_analysis.analysis_active",
-        "SELECT COUNT(*) FROM agent_analysis_tasks WHERE run_id=? AND status IN ('pending','claimed')", (run_id,)) or 0
-    if analysis != failed or active:
-        return None
-    findings = read_db.scalar(conn, "agent_analysis.findings_ready",
-        "SELECT COUNT(*) FROM agent_analysis_tasks a JOIN agent_findings f ON f.task_id=a.task_id "
-        "WHERE a.run_id=? AND a.status='succeeded' AND f.finding_id IS NOT NULL",
-        (run_id,)) or 0
-    if not findings:
-        return None
-    existing = read_db.scalar(conn, "agent_analysis.cluster_existing",
-        "SELECT task_id FROM agent_cluster_tasks WHERE run_id=? AND analysis_revision=1", (run_id,))
-    if existing:
-        return existing
-    skill = skill_descriptor(CLUSTER_SKILL)
     now = now_ms()
+    if run["status"] != "running":
+        active_analysis = read_db.scalar(conn, "agent_analysis.analysis_active",
+            "SELECT COUNT(*) FROM agent_analysis_tasks WHERE run_id=? AND status IN ('pending','claimed')", (run_id,)) or 0
+        if active_analysis:
+            return None
+    elif len(rows) < CLUSTER_BATCH_SIZE and now - rows[0]["created_at"] < CLUSTER_MAX_WAIT_MS:
+        return None
+    batch = rows[:CLUSTER_BATCH_SIZE]
+    revision = (read_db.scalar(conn, "agent_analysis.cluster_revision_latest",
+        "SELECT MAX(analysis_revision) FROM agent_cluster_tasks WHERE run_id=?", (run_id,)) or 0) + 1
+    skill = skill_descriptor(CLUSTER_SKILL)
     cursor = conn.execute(
         "INSERT INTO agent_cluster_tasks(run_id,analysis_revision,status,attempt,skill_name,skill_version,skill_sha256,"
-        "created_at,updated_at) VALUES(?,1,'pending',0,?,?,?,?,?)",
-        (run_id, skill["name"], skill["version"], skill["sha256"], now, now))
+        "finding_ids_json,created_at,updated_at) VALUES(?,?,'pending',0,?,?,?,?,?,?)",
+        (run_id, revision, skill["name"], skill["version"], skill["sha256"],
+         json.dumps([row["task_id"] for row in batch]), now, now))
     task_id = cursor.lastrowid
-    _event(conn, "cluster", task_id, "pending", "整批失败用例分析结束，聚类任务已就绪")
+    _event(conn, "cluster", task_id, "pending",
+           f"增量聚类任务已就绪：本批 {len(batch)} 个 finding（第 {revision} 批）")
     return task_id
+
+
+def _create_due_clusters(conn) -> None:
+    runs = read_db.fetch_all(conn, "agent_analysis.cluster_due_runs",
+        "SELECT DISTINCT a.run_id FROM agent_analysis_tasks a JOIN agent_findings f ON f.task_id=a.task_id "
+        "WHERE a.status='succeeded' AND f.finding_id IS NOT NULL "
+        "AND NOT EXISTS (SELECT 1 FROM agent_cluster_cases cc WHERE cc.analysis_task_id=a.task_id) "
+        "ORDER BY a.run_id")
+    for row in runs:
+        maybe_create_cluster(conn, row["run_id"])
 
 
 def _requeue_expired(conn, table: str) -> None:
@@ -431,10 +451,18 @@ def progress_cluster(store, principal, task_id: int, body: dict) -> dict[str, An
     return _progress(store, principal, "agent_cluster_tasks", "cluster", task_id, body)
 
 
-def _finding_payloads(conn, run_id: int) -> list[dict[str, Any]]:
-    rows = read_db.fetch_all(conn, "agent_analysis.cluster_findings",
-        "SELECT f.*,a.task_id AS analysis_task_id FROM agent_findings f JOIN agent_analysis_tasks a ON a.task_id=f.task_id "
-        "WHERE f.run_id=? ORDER BY f.task_id", (run_id,))
+def _finding_payloads(conn, run_id: int, task_ids=None) -> list[dict[str, Any]]:
+    if task_ids is None:
+        rows = read_db.fetch_all(conn, "agent_analysis.cluster_findings",
+            "SELECT f.*,a.task_id AS analysis_task_id FROM agent_findings f JOIN agent_analysis_tasks a ON a.task_id=f.task_id "
+            "WHERE f.run_id=? ORDER BY f.task_id", (run_id,))
+    else:
+        if not task_ids:
+            return []
+        marks = ",".join("?" for _ in task_ids)
+        rows = read_db.fetch_all(conn, "agent_analysis.cluster_findings_batch",
+            "SELECT f.*,a.task_id AS analysis_task_id FROM agent_findings f JOIN agent_analysis_tasks a ON a.task_id=f.task_id "
+            f"WHERE f.run_id=? AND a.task_id IN ({marks}) ORDER BY f.task_id", (run_id, *task_ids))
     result = []
     for row in rows:
         finding = json.loads(row["finding_json"])
@@ -457,6 +485,7 @@ def claim_cluster(store, principal, body: dict) -> dict[str, Any]:
         if not allowed["ok"]:
             return {"tasks": [], "reason": allowed["reason"]}
         _requeue_expired(conn, "agent_cluster_tasks")
+        _create_due_clusters(conn)
         row = read_db.fetch_one(conn, "agent_analysis.cluster_pending",
                                 "SELECT * FROM agent_cluster_tasks WHERE status='pending' ORDER BY task_id LIMIT 1")
         if row is None:
@@ -472,19 +501,29 @@ def claim_cluster(store, principal, body: dict) -> dict[str, Any]:
         _event(conn, "cluster", row["task_id"], "claimed", f"attempt={attempt}")
         claimed = read_db.fetch_one(conn, "agent_analysis.cluster_claimed",
                                     "SELECT * FROM agent_cluster_tasks WHERE task_id=?", (row["task_id"],))
-        clusters = read_db.fetch_all(conn, "agent_analysis.cluster_cards",
-            "SELECT c.*,(SELECT COUNT(*) FROM agent_cluster_cases cc WHERE cc.cluster_id=c.cluster_id) AS case_count "
-            "FROM agent_clusters c WHERE c.status='active' ORDER BY c.updated_at DESC LIMIT 100")
+        batch_ids = None
+        if claimed["finding_ids_json"]:
+            try:
+                batch_ids = [int(value) for value in json.loads(claimed["finding_ids_json"])]
+            except (TypeError, ValueError):
+                batch_ids = []
+        findings = _finding_payloads(conn, claimed["run_id"], batch_ids)
+        dimensions = sorted({item.get("dimension") for item in findings if item.get("dimension")})
         cards = []
-        for item in clusters:
-            members = read_db.fetch_all(conn, "agent_analysis.cluster_card_members",
-                "SELECT analysis_task_id,case_key FROM agent_cluster_cases WHERE cluster_id=? ORDER BY analysis_task_id LIMIT 1000",
-                (item["cluster_id"],))
-            cards.append({**dict(item), "members": [dict(member) for member in members]})
+        if dimensions:
+            marks = ",".join("?" for _ in dimensions)
+            clusters = read_db.fetch_all(conn, "agent_analysis.cluster_cards",
+                "SELECT c.cluster_id,c.dimension,c.title,c.summary,c.status,c.confidence,c.issue_id,c.created_at,c.updated_at,"
+                "(SELECT COUNT(*) FROM agent_cluster_cases cc WHERE cc.cluster_id=c.cluster_id) AS case_count "
+                f"FROM agent_clusters c WHERE c.status='active' AND c.dimension IN ({marks}) "
+                "ORDER BY c.updated_at DESC LIMIT 100", tuple(dimensions))
+            cards = [dict(item) for item in clusters]
         task = {"task_id": row["task_id"], "run_id": row["run_id"], "analysis_revision": row["analysis_revision"],
                 "lease_id": lease_id, "attempt": attempt, "lease_expires_at": now + LEASE_MS,
                 "skill": {"name": row["skill_name"], "version": row["skill_version"], "sha256": row["skill_sha256"]},
-                "findings": _finding_payloads(conn, claimed["run_id"]),
+                "incremental": True,
+                "batch_finding_ids": [item["analysis_task_id"] for item in findings],
+                "findings": findings,
                 "existing_clusters": cards,
                 "base_cluster_revision": claimed["base_cluster_revision"]}
         return {"tasks": [task], "reason": None}
@@ -523,6 +562,8 @@ def complete_cluster(store, principal, task_id: int, body: dict) -> dict[str, An
         _event(conn, "cluster", task_id, "retry" if retry else status, str(body.get("error") or "")[:500])
         response = {"task_id": task_id, "status": "pending" if retry else status, "retry": retry, **result}
         _save_receipt(conn, machine_id, request_key, body, response)
+        if not retry and status == "success":
+            maybe_create_cluster(conn, task["run_id"])
         return response
 
 
@@ -536,6 +577,7 @@ def run_summary(conn, run_id: int) -> dict[str, Any]:
     cluster = read_db.fetch_one(conn, "agent_analysis.summary_cluster",
         "SELECT status,task_id FROM agent_cluster_tasks WHERE run_id=? ORDER BY analysis_revision DESC,task_id DESC LIMIT 1",
         (run_id,))
+    unclustered = len(_unclustered_findings(conn, run_id))
     cluster_count = read_db.scalar(conn, "agent_analysis.summary_clusters",
         "SELECT COUNT(DISTINCT c.cluster_id) FROM agent_clusters c JOIN agent_cluster_cases cc ON cc.cluster_id=c.cluster_id "
         "JOIN agent_analysis_tasks a ON a.task_id=cc.analysis_task_id WHERE a.run_id=? AND c.status='active'", (run_id,)) or 0
@@ -551,6 +593,8 @@ def run_summary(conn, run_id: int) -> dict[str, Any]:
         state = "waiting_cluster"
     elif cluster["status"] in ("pending", "claimed"):
         state = "clustering"
+    elif unclustered:
+        state = "waiting_cluster"
     elif cluster["status"] == "succeeded":
         state = "clustered"
     else:
@@ -566,7 +610,9 @@ def run_summary(conn, run_id: int) -> dict[str, Any]:
                                + counts.get("insufficient_evidence", 0),
             "cluster_task_id": cluster["task_id"] if cluster else None,
             "cluster_status": cluster["status"] if cluster else None,
-            "cluster_count": cluster_count, "issue_ids": issue_ids}
+            "cluster_count": cluster_count, "issue_ids": issue_ids,
+            "unclustered_findings": unclustered,
+            "clustered_findings": max(0, findings - unclustered)}
 
 
 def _analysis_payloads(conn, run_id: int) -> list[dict[str, Any]]:
