@@ -494,6 +494,10 @@ class TestdevImport(Payload):
     source: str = Field(min_length=1, max_length=600000)
 
 
+class TestdevResume(RequestKey):
+    environments: Optional[list[str]] = Field(default=None, max_length=50)
+
+
 class TestdevClaim(Payload):
     machine_id: str = Field(min_length=1, max_length=128)
     limit: int = Field(default=10, ge=1, le=50)
