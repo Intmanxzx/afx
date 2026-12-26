@@ -953,7 +953,7 @@ def stop_run(store, principal, run_id):
     return dict(get_run(store, run_id, page=1, limit=1, principal=principal), cancelled=cancelled)
 
 
-def resume_run(store, principal, run_id):
+def resume_run(store, principal, run_id, environments=None):
     principal.require_write()
     with store.write() as conn:
         run = conn.execute("SELECT * FROM testdev_runs WHERE run_id=?", (run_id,)).fetchone()
@@ -961,13 +961,33 @@ def resume_run(store, principal, run_id):
             raise IssueError("not_found", "test-dev run not found", 404)
         if principal.role != "admin" and run["created_by"] != principal.user_id:
             raise IssueError("forbidden", "cannot resume another user's run", 403)
+        chosen_envs = None
+        if environments is not None:
+            if not isinstance(environments, list) or not environments or not all(isinstance(x, str) and x for x in environments):
+                raise IssueError("environment_required", "请选择执行环境（至少选择一个客户端）", 400)
+            chosen_envs = list(dict.fromkeys(environments))[:50]
+            for machine_id in chosen_envs:
+                reason = _environment_unavailable(conn, machine_id)
+                if reason:
+                    raise IssueError("environment_unavailable", reason, 409)
+            arches = {
+                conn.execute("SELECT npu_arch FROM clients WHERE machine_id=? AND deleted_at IS NULL ORDER BY client_id DESC LIMIT 1",
+                             (machine_id,)).fetchone()[0] or ""
+                for machine_id in chosen_envs
+            }
+            if len({arch for arch in arches if arch}) > 1:
+                raise IssueError("invalid", "不能同时选择不同芯片版本的环境", 400)
         count = conn.execute(
             "UPDATE testdev_tasks SET status='pending', result=NULL, log=NULL, failure_type=NULL, failure_reason=NULL, claimed_by=NULL, "
             "lease_expires_at=NULL, finished_at=NULL, env_versions=NULL, env_afx_version=NULL, env_npu_arch=NULL "
             "WHERE run_id=? AND status='cancelled'", (run_id,)).rowcount
         if count == 0:
             raise IssueError("invalid", "没有可继续的用例", 400)
-        conn.execute("UPDATE testdev_runs SET status='pending', finished_at=NULL WHERE run_id=?", (run_id,))
+        if chosen_envs is not None:
+            conn.execute("UPDATE testdev_runs SET status='pending', finished_at=NULL, environments=? WHERE run_id=?",
+                         (json.dumps(chosen_envs, ensure_ascii=False), run_id))
+        else:
+            conn.execute("UPDATE testdev_runs SET status='pending', finished_at=NULL WHERE run_id=?", (run_id,))
     return dict(get_run(store, run_id, page=1, limit=1, principal=principal), resumed=count)
 
 

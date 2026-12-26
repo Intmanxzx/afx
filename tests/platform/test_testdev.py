@@ -319,10 +319,16 @@ def test_stop_run_cancels_pending_and_claimed_tasks(tmp_path):
         detail = client.get(f"/api/testdev/runs/{run_id}", headers=headers).json()["data"]
         assert detail["pending"] == 0
         assert all(t["status"] == "cancelled" for t in detail["tasks"])
-        resumed = client.post(f"/api/testdev/runs/{run_id}/resume", json={"request_key": "resume-run"}, headers=headers)
+        register_runnable(store, "npu-2")
+        resumed = client.post(f"/api/testdev/runs/{run_id}/resume",
+                              json={"request_key": "resume-run", "environments": ["npu-2"]}, headers=headers)
         assert resumed.status_code == 200, resumed.text
         assert resumed.json()["data"]["run"]["status"] == "pending"
+        assert resumed.json()["data"]["run"]["environments"] == ["npu-2"]
         assert all(t["status"] == "pending" for t in resumed.json()["data"]["tasks"])
+        assert client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1", "limit": 10}, headers=headers).json()["data"]["tasks"] == []
+        claimed_new = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-2", "limit": 10}, headers=headers).json()["data"]["tasks"]
+        assert len(claimed_new) == len(case_ids)
 
 
 def test_retest_run_without_case_ids_replays_all_batch_cases(tmp_path):

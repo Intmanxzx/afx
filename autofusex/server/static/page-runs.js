@@ -575,34 +575,96 @@ PAGES.runs = async (root, params) => {
     if (failed) alert(`有 ${failed} 条批跑取消失败`);
   }
 
-  async function resumeRun(runId, reload = () => loadBatchList()) {
+  function openResumeDialog(runIds, presetEnvs, reload) {
     if (!requireLogin("请先登录后再操作")) return;
-    if (!confirm("确定继续执行该批跑吗？未完成的任务会重新排队。")) return null;
-    try {
-      const result = await api(`/api/testdev/runs/${runId}/resume`, { method: "POST", body: { request_key: rkey() } });
-      if (state.detailRun === runId) draw();
-      else reload();
-      return result;
-    } catch (err) { alert(err.message); return null; }
+    const dlg = el("dialog", { class: "testdev-dialog" });
+    const body = el("div", { class: "muted" }, "加载执行环境…");
+    const error = el("p", { class: "dialog-error", role: "alert", hidden: "" });
+    const cancel = el("button", { type: "button", onclick: () => dlg.close() }, "取消");
+    const confirm = el("button", { class: "primary", type: "button", disabled: "" }, "继续执行");
+    dlg.append(el("h2", {}, "继续执行批跑"),
+      el("p", { class: "muted small" }, `将重新排队 ${runIds.length} 条批跑的未完成用例；可以选择新的执行环境。`),
+      body, error, el("div", { class: "toolbar" }, confirm, cancel));
+    dlg.addEventListener("close", () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    let inputs = [];
+    const selectedEnvironments = () => {
+      const selected = inputs.filter(item => item.input.checked).map(item => item.client);
+      if (!selected.length) throw new Error("请至少选择一个执行环境");
+      const unavailable = selected.find(c => clientUnavailableReason(c));
+      if (unavailable) throw new Error(clientUnavailableReason(unavailable));
+      const arches = new Set(selected.map(c => c.npu_arch || "").filter(Boolean));
+      if (arches.size > 1) throw new Error("不能同时选择不同芯片版本的环境");
+      return selected.map(c => c.machine_id);
+    };
+    api("/api/clients").then(clients => {
+      const box = el("fieldset", { class: "td-env-field" }, el("legend", {}, "执行环境（可多选，至少选择一个，且芯片版本需一致）"));
+      inputs = [];
+      const updateAvailability = () => {
+        const selected = inputs.filter(item => item.input.checked);
+        const arch = selected[0]?.client.npu_arch || "";
+        for (const item of inputs) {
+          const mismatch = !item.input.checked && !!arch && !!item.client.npu_arch && item.client.npu_arch !== arch;
+          item.input.disabled = Boolean(item.blocked || mismatch);
+        }
+      };
+      for (const client of clients || []) {
+        const reason = clientUnavailableReason(client);
+        const input = el("input", { type: "checkbox", name: "td-resume-env", value: client.machine_id, disabled: reason ? "" : null });
+        input.checked = !reason && (presetEnvs || []).includes(client.machine_id);
+        const blocked = Boolean(reason);
+        inputs.push({ input, client, blocked });
+        input.addEventListener("change", updateAvailability);
+        box.append(el("label", { class: "td-env-option" + (blocked ? " unavailable" : "") },
+          input, " ", el("strong", {}, client.display_name || client.hostname || client.machine_id),
+          el("small", { class: "muted" }, ` ${client.machine_id} · ${client.npu_arch || "—"} · AFX ${client.afx_version || "—"}`),
+          el("span", { style: { marginLeft: "6px" } }, agentStatusChip(client)),
+          reason ? el("span", { class: "chip gray", style: { marginLeft: "6px" } }, reason) : null));
+      }
+      updateAvailability();
+      if (!(clients || []).some(c => !clientUnavailableReason(c))) {
+        box.append(el("p", { class: "muted small" }, "当前没有可执行用例的环境；请确认客户端在线、已升级并启动用例执行。"));
+      }
+      body.replaceChildren(box);
+      confirm.disabled = false;
+    }).catch(err => body.replaceChildren(errorBox(err)));
+    confirm.addEventListener("click", async () => {
+      error.hidden = true; error.textContent = "";
+      let environments;
+      try { environments = selectedEnvironments(); }
+      catch (err) { error.textContent = err.message; error.hidden = false; return; }
+      confirm.disabled = true;
+      try {
+        for (const runId of runIds) {
+          await api(`/api/testdev/runs/${runId}/resume`, {
+            method: "POST", body: { request_key: rkey(), environments },
+          });
+        }
+        dlg.close();
+        state.selectedRuns.clear();
+        renderToolbar();
+        if (state.detailRun && runIds.includes(state.detailRun)) draw();
+        else reload();
+      } catch (err) {
+        error.textContent = err.message || String(err); error.hidden = false; confirm.disabled = false;
+      }
+    });
   }
 
-  async function resumeSelectedRuns() {
-    const runIds = [...state.selectedRuns].filter(runId => {
-      const run = state.runMeta.get(runId);
-      return run && run.status === "cancelled";
-    });
-    if (!runIds.length) { alert("请先勾选已取消的批跑记录"); return; }
-    if (!confirm(`确定继续执行所选 ${runIds.length} 条已取消批跑吗？未完成的任务会重新排队。`)) return;
-    let failed = 0;
-    for (const runId of runIds) {
-      try {
-        await api(`/api/testdev/runs/${runId}/resume`, { method: "POST", body: { request_key: rkey() } });
-      } catch (err) { failed += 1; }
-    }
-    state.selectedRuns.clear();
-    renderToolbar();
-    await loadBatchList();
-    if (failed) alert(`有 ${failed} 条批跑无法继续执行（可能没有已取消的用例）`);
+  function resumeRun(runId, reload = () => loadBatchList(), run = null) {
+    if (!requireLogin("请先登录后再操作")) return;
+    const preset = Array.isArray(run?.environments) ? run.environments : [];
+    openResumeDialog([runId], preset, reload);
+  }
+
+  function resumeSelectedRuns() {
+    const runs = [...state.selectedRuns].map(runId => state.runMeta.get(runId)).filter(run => run && run.status === "cancelled");
+    if (!runs.length) { alert("请先勾选已取消的批跑记录"); return; }
+    const runIds = runs.map(run => run.run_id);
+    const sets = runs.map(run => new Set(Array.isArray(run.environments) ? run.environments : []));
+    const preset = [...sets[0]].filter(id => sets.every(set => set.has(id)));
+    openResumeDialog(runIds, preset, () => loadBatchList());
   }
 
   async function loadBatchList() {
@@ -698,7 +760,7 @@ PAGES.runs = async (root, params) => {
           el("td", {}, canCancel
             ? el("button", { class: "mini-btn danger", type: "button", onclick: () => stopRun(run.run_id) }, "取消批跑")
             : canResume
-              ? el("button", { class: "mini-btn", type: "button", onclick: () => resumeRun(run.run_id) }, "继续执行批跑")
+              ? el("button", { class: "mini-btn", type: "button", onclick: () => resumeRun(run.run_id, () => loadBatchList(), run) }, "继续执行批跑")
               : "—"));
       });
       syncSelection();
@@ -938,7 +1000,7 @@ PAGES.runs = async (root, params) => {
           if (location.hash === "#runs") draw(); else go("runs");
         } }, "← 返回批跑记录"),
           activeRun ? el("button", { class: "mini-btn danger", type: "button", onclick: () => stopRun(runId) }, "取消批跑") : null,
-          resumableRun ? el("button", { class: "mini-btn", type: "button", onclick: () => resumeRun(runId) }, "继续执行批跑") : null),
+          resumableRun ? el("button", { class: "mini-btn", type: "button", onclick: () => resumeRun(runId, () => loadBatchList(), detail.run) }, "继续执行批跑") : null),
         el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}　状态：`, runStatusChip(detail.run, clients)),
         el("div", { class: "toolbar" }, agentAnalysisChip(detail.run.agent_analysis),
           el("span", { class: "small muted" }, `失败 ${fmt(detail.run.agent_analysis?.failed_cases)} · 已完成分析 ${fmt(detail.run.agent_analysis?.analysis_succeeded)} · 待分析 ${fmt(detail.run.agent_analysis?.analysis_pending)} · 聚类 ${fmt(detail.run.agent_analysis?.cluster_count)}`),
