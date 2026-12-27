@@ -149,6 +149,9 @@ def _settings(home: Path) -> dict:
     model = str(value.get("model") or os.environ.get("AUTOFUSEX_AGENT_MODEL") or "default")
     timeout = _seconds(value.get("timeout_seconds") or os.environ.get("AUTOFUSEX_AGENT_TIMEOUT") or 300,
                        "timeout_seconds", 300, 1, 3600)
+    cluster_timeout = _seconds(
+        value.get("cluster_timeout_seconds") or os.environ.get("AUTOFUSEX_AGENT_CLUSTER_TIMEOUT") or 900,
+        "cluster_timeout_seconds", 900, 300, 3600)
     probe_interval = _seconds(
         value.get("probe_interval_seconds") or os.environ.get("AUTOFUSEX_AGENT_PROBE_INTERVAL") or 300,
         "probe_interval_seconds", 300, 60, 86400)
@@ -176,6 +179,7 @@ def _settings(home: Path) -> dict:
         value.get("agent_memory_estimate_gb") or os.environ.get("AUTOFUSEX_AGENT_MEMORY_ESTIMATE_GB") or 2,
         "agent_memory_estimate_gb", 2, 0.1, 1024)
     return {"provider": provider, "command": command, "model": model, "timeout": timeout,
+            "cluster_timeout": cluster_timeout,
             "probe_model": value.get("probe_model", True) is not False,
             "probe_interval_seconds": probe_interval,
             "probe_retry_seconds": probe_retry,
@@ -403,7 +407,8 @@ class AgentWorker:
         )
         try:
             result = self._with_monitor("cluster", task,
-                lambda: self.cli.run(prompt, workdir, skill_name=CLUSTER_SKILL, artifact_name="cluster.json"))
+                lambda: self.cli.run(prompt, workdir, skill_name=CLUSTER_SKILL, artifact_name="cluster.json",
+                                     timeout=self.settings["cluster_timeout"]))
         except Exception as exc:
             self._failure("cluster", task, exc)
             return

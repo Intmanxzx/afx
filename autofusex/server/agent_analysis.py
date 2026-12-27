@@ -23,7 +23,8 @@ CLUSTER_SKILL = "afx-failure-clustering"
 SKILL_VERSION = "1.1.0"
 MAX_ATTEMPTS = 3
 LEASE_MS = 30 * 60_000
-CLUSTER_BATCH_SIZE = 30
+CLUSTER_BATCH_SIZE = 8
+CLUSTER_RETRY_BATCH_SIZE = 4
 CLUSTER_MAX_WAIT_MS = 10 * 60_000
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -201,14 +202,18 @@ def maybe_create_cluster(conn, run_id: int) -> int | None:
     if not rows:
         return None
     now = now_ms()
+    latest_status = read_db.scalar(conn, "agent_analysis.cluster_latest_status",
+        "SELECT status FROM agent_cluster_tasks WHERE run_id=? ORDER BY task_id DESC LIMIT 1", (run_id,))
+    retry_mode = latest_status in ("failed", "timeout")
+    batch_size = CLUSTER_RETRY_BATCH_SIZE if retry_mode else CLUSTER_BATCH_SIZE
     if run["status"] != "running":
         active_analysis = read_db.scalar(conn, "agent_analysis.analysis_active",
             "SELECT COUNT(*) FROM agent_analysis_tasks WHERE run_id=? AND status IN ('pending','claimed')", (run_id,)) or 0
         if active_analysis:
             return None
-    elif len(rows) < CLUSTER_BATCH_SIZE and now - rows[0]["created_at"] < CLUSTER_MAX_WAIT_MS:
+    elif not retry_mode and len(rows) < batch_size and now - rows[0]["created_at"] < CLUSTER_MAX_WAIT_MS:
         return None
-    batch = rows[:CLUSTER_BATCH_SIZE]
+    batch = rows[:batch_size]
     revision = (read_db.scalar(conn, "agent_analysis.cluster_revision_latest",
         "SELECT MAX(analysis_revision) FROM agent_cluster_tasks WHERE run_id=?", (run_id,)) or 0) + 1
     skill = skill_descriptor(CLUSTER_SKILL)
@@ -476,7 +481,14 @@ def progress_cluster(store, principal, task_id: int, body: dict) -> dict[str, An
     return _progress(store, principal, "agent_cluster_tasks", "cluster", task_id, body)
 
 
-def _finding_payloads(conn, run_id: int, task_ids=None) -> list[dict[str, Any]]:
+_CLUSTER_FINDING_FIELDS = (
+    "analysis_task_id", "finding_id", "case_key", "exec_uuid", "dimension", "failure_stage",
+    "cause_code", "primary_op", "summary", "root_cause_chain", "evidence_refs",
+    "confidence", "suggested_fix", "provider", "model", "skill",
+)
+
+
+def _finding_payloads(conn, run_id: int, task_ids=None, *, compact: bool = False) -> list[dict[str, Any]]:
     if task_ids is None:
         rows = read_db.fetch_all(conn, "agent_analysis.cluster_findings",
             "SELECT f.*,a.task_id AS analysis_task_id FROM agent_findings f JOIN agent_analysis_tasks a ON a.task_id=f.task_id "
@@ -494,6 +506,13 @@ def _finding_payloads(conn, run_id: int, task_ids=None) -> list[dict[str, Any]]:
         finding.update(analysis_task_id=row["analysis_task_id"], finding_id=row["finding_id"],
                        provider=row["provider"], model=row["model"],
                        skill={"name": row["skill_name"], "version": row["skill_version"], "sha256": row["skill_sha256"]})
+        if compact:
+            compact_finding = {key: finding[key] for key in _CLUSTER_FINDING_FIELDS if key in finding}
+            for key, limit in (("summary", 2000), ("root_cause_chain", 1500), ("suggested_fix", 800)):
+                value = compact_finding.get(key)
+                if isinstance(value, str) and len(value) > limit:
+                    compact_finding[key] = value[:limit] + "…"
+            finding = compact_finding
         result.append(finding)
     return result
 
@@ -532,7 +551,7 @@ def claim_cluster(store, principal, body: dict) -> dict[str, Any]:
                 batch_ids = [int(value) for value in json.loads(claimed["finding_ids_json"])]
             except (TypeError, ValueError):
                 batch_ids = []
-        findings = _finding_payloads(conn, claimed["run_id"], batch_ids)
+        findings = _finding_payloads(conn, claimed["run_id"], batch_ids, compact=True)
         dimensions = sorted({item.get("dimension") for item in findings if item.get("dimension")})
         cards = []
         if dimensions:
