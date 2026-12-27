@@ -1035,7 +1035,7 @@ def task_status(store, task_id, principal=None, machine_id=None):
 
 
 def get_run(store, run_id, *, page=1, limit=200, principal=None, q="", outcome="",
-            failure_type="", reason="", issue="", sort=""):
+            failure_type="", analysis_status="", reason="", issue="", sort=""):
     page = max(1, int(page))
     limit = max(1, min(int(limit), 500))
     conn = store.reader()
@@ -1102,6 +1102,23 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None, q="", outcome="
     if failure_types:
         where += " AND t.failure_type IN (" + ",".join("?" for _ in failure_types) + ")"
         args.extend(failure_types)
+    analysis_statuses = [value for value in str(analysis_status or "").split(",")
+                         if value in {"pending", "claimed", "succeeded", "insufficient_evidence",
+                                      "failed", "cancelled", "none"}]
+    if analysis_statuses:
+        parts, values = [], []
+        for value in analysis_statuses:
+            if value == "none":
+                parts.append("a.task_id IS NULL")
+            elif value == "failed":
+                parts.append("(a.status IN ('failed','timeout') OR a.cancelled_at IS NOT NULL)")
+            elif value == "cancelled":
+                parts.append("(a.cancelled_at IS NOT NULL OR a.status='cancelled')")
+            else:
+                parts.append("a.status=?")
+                values.append(value)
+        where += " AND (" + " OR ".join(parts) + ")"
+        args.extend(values)
     reason = str(reason or "").strip()
     if reason:
         like = f"%{reason}%"
