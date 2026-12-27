@@ -1147,6 +1147,8 @@ PAGES.runs = async (root, params) => {
           api("/api/clients").catch(() => []),
           api(`/api/agent-analysis/runs/${runId}`).catch(() => null),
         ]);
+        const findingsByCase = new Map((agent?.findings || []).map(finding => [finding.case_key, finding]));
+        const analysesByCase = new Map((agent?.analyses || []).map(item => [item.case_key, item]));
         const issueByCase = issuesByCaseMap(agent);
         page = detail.page || nextPage;
         const totalPages = Math.max(1, Math.ceil(detail.task_total / limit));
@@ -1192,6 +1194,7 @@ PAGES.runs = async (root, params) => {
             el("td", {}, frameworkChip(task.framework)),
             el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
             el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
+            el("td", {}, agentRootCauseCell(task, findingsByCase.get(`M:testdev:${task.case_id}`), analysesByCase.get(`M:testdev:${task.case_id}`))),
             el("td", {}, issueByCase.has(`M:testdev:${task.case_id}`) ? issueLink(issueByCase.get(`M:testdev:${task.case_id}`)) : "—"),
             el("td", {}, task.claimed_by ? envLabel(task.claimed_by, clients) : "—"),
             executionTimeCell(task),
@@ -1203,14 +1206,20 @@ PAGES.runs = async (root, params) => {
         const envStats = detail.run.environment_stats || [];
         content.replaceChildren(
           el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}　状态：`, runStatusChip(detail.run, clients)),
+          el("div", { class: "toolbar" }, agentAnalysisChip(detail.run.agent_analysis),
+            el("span", { class: "small muted" }, `失败 ${fmt(detail.run.agent_analysis?.failed_cases)} · 已完成分析 ${fmt(detail.run.agent_analysis?.analysis_succeeded)} · 待分析 ${fmt(detail.run.agent_analysis?.analysis_pending)} · 已取消分析 ${fmt(detail.run.agent_analysis?.analysis_cancelled)} · 聚类 ${fmt(detail.run.agent_analysis?.cluster_count)}`),
+            (detail.run.agent_analysis?.issue_ids || []).length ? el("span", { class: "small" }, "Issue：",
+              ...detail.run.agent_analysis.issue_ids.flatMap((id, index) => [index ? ", " : null, issueLink(id)])) : null,
+            el("button", { class: "mini-btn", type: "button", onclick: () => openAgentAnalysis(runId) }, "查看 Agent 分析"),
+            (detail.run.agent_analysis?.analysis_pending || 0) > 0 ? el("button", { class: "mini-btn danger", type: "button", onclick: () => cancelRunAnalysis(runId, () => load(page)) }, `取消剩余分析（${fmt(detail.run.agent_analysis.analysis_pending)}）`) : null),
           envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"), environmentStatsTable(envStats)) : null,
           el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
             el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
           el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-            el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "关联问题", "执行机器"].map(t => el("th", {}, t)),
+            el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器"].map(t => el("th", {}, t)),
             el("th", {}, el("button", { type: "button", title: "点击按执行时间排序", style: { background: "none", border: "none", padding: 0, font: "inherit", color: "inherit", cursor: "pointer" }, onclick: () => { state.runSort = state.runSort === "time_desc" ? "time_asc" : "time_desc"; load(1); } }, `执行时间${state.runSort === "time_asc" ? " ↑" : state.runSort === "time_desc" ? " ↓" : ""}`)),
             el("th", {}, "操作")])),
-            el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无任务"))]))),
+            el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "10", class: "empty" }, "暂无任务"))]))),
           pagerBar({ page, limit, total: detail.task_total,
             onPage: next => load(next),
             onLimit: next => { limit = next; page = 1; load(1); } }));
