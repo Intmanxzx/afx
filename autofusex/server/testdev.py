@@ -1125,18 +1125,12 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None, q="", outcome="
         "FROM testdev_tasks WHERE run_id=?", (run_id,)
     ).fetchone()
     offset = (page - 1) * limit
-    duration_expr = (
-        "(CASE WHEN t.started_at IS NOT NULL THEN "
-        "COALESCE(t.finished_at, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) - t.started_at "
-        "WHEN t.finished_at IS NOT NULL THEN t.finished_at - t.created_at ELSE NULL END)"
-    )
+    time_expr = "COALESCE(t.started_at, t.finished_at, t.created_at)"
     sort = str(sort or "").strip()
     if sort == "time_asc":
-        order = f"({duration_expr} IS NULL), {duration_expr} ASC, t.task_id ASC"
-    elif sort == "time_desc":
-        order = f"({duration_expr} IS NULL), {duration_expr} DESC, t.task_id DESC"
+        order = f"({time_expr} IS NULL), {time_expr} ASC, t.task_id ASC"
     else:
-        order = "t.task_id"
+        order = f"({time_expr} IS NULL), {time_expr} DESC, t.task_id DESC"
     tasks = conn.execute(
         "SELECT t.*" + task_from + where + " ORDER BY " + order + " LIMIT ? OFFSET ?",
         [*args, limit, offset],
@@ -1229,18 +1223,12 @@ def list_task_records(store, principal, *, scope="mine", page=1, limit=20, sort=
         "SELECT COUNT(*) FROM testdev_tasks t JOIN testdev_runs r ON r.run_id=t.run_id" + where, args
     ).fetchone()[0]
     offset = (page - 1) * limit
-    duration_expr = (
-        "(CASE WHEN t.started_at IS NOT NULL THEN "
-        "COALESCE(t.finished_at, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) - t.started_at "
-        "WHEN t.finished_at IS NOT NULL THEN t.finished_at - t.created_at ELSE NULL END)"
-    )
+    time_expr = "COALESCE(t.started_at, t.finished_at, t.created_at)"
     sort = str(sort or "").strip()
     if sort == "time_asc":
-        order = f"({duration_expr} IS NULL), {duration_expr} ASC, t.task_id ASC"
-    elif sort == "time_desc":
-        order = f"({duration_expr} IS NULL), {duration_expr} DESC, t.task_id DESC"
+        order = f"({time_expr} IS NULL), {time_expr} ASC, t.task_id ASC"
     else:
-        order = "t.task_id DESC"
+        order = f"({time_expr} IS NULL), {time_expr} DESC, t.task_id DESC"
     rows = conn.execute(
         "SELECT t.*, r.label AS run_label, r.created_at AS run_created_at, r.created_by, r.status AS run_status, "
         "(SELECT c.issue_id FROM agent_clusters c JOIN agent_cluster_cases cc ON cc.cluster_id=c.cluster_id "

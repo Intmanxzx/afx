@@ -33,11 +33,14 @@ function formatDuration(ms) {
 }
 
 function executionTimeCell(task) {
+  const start = task.started_at ?? task.finished_at ?? task.created_at;
   const ms = taskDurationMs(task);
   const title = task.started_at
     ? `${time(task.started_at)} ~ ${task.finished_at ? time(task.finished_at) : "执行中"}`
-    : "历史任务未记录开始时间";
-  return el("td", { title }, formatDuration(ms));
+    : "历史任务未记录开始时间，显示完成时间";
+  return el("td", { title, class: "small" },
+    el("div", {}, time(start)),
+    ms != null ? el("div", { class: "muted small" }, formatDuration(ms)) : null);
 }
 
 const FAILURE_TYPE_LABEL = { function: "功能失败", performance: "性能失败", accuracy: "精度失败", case_issue: "用例问题" };
@@ -324,8 +327,8 @@ PAGES.runs = async (root, params) => {
     sub: params.get("sub") === "cases" ? "cases" : "batch",
     scope: "mine",
     detailRun: params.get("run") ? Number(params.get("run")) : null,
-    runSort: "",
-    caseSort: "",
+    runSort: "time_desc",
+    caseSort: "time_desc",
     runFilters: {
       q: params.get("q") || "",
       outcome: (params.get("outcome") || "").split(",").filter(Boolean),
