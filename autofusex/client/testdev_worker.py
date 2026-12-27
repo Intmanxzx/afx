@@ -108,6 +108,55 @@ def _host_resources(home, settings):
     return available_gb, disk_gb
 
 
+def _cgroup_memory():
+    """Return cgroup memory limit/used/available in GiB when constrained."""
+    limit_path = usage_path = stat_path = None
+    for root in (Path("/sys/fs/cgroup"),):
+        if (root / "memory.max").is_file():
+            limit_path, usage_path, stat_path = root / "memory.max", root / "memory.current", root / "memory.stat"
+            break
+        if (root / "memory/memory.limit_in_bytes").is_file():
+            limit_path = root / "memory/memory.limit_in_bytes"
+            usage_path = root / "memory/memory.usage_in_bytes"
+            stat_path = root / "memory/memory.stat"
+            break
+    if not limit_path:
+        return None
+    try:
+        raw_limit = limit_path.read_text().strip()
+        if raw_limit == "max":
+            return None
+        limit = int(raw_limit)
+        usage = int(usage_path.read_text().strip())
+    except (OSError, ValueError):
+        return None
+    if limit <= 0 or limit > (1 << 52):
+        return None
+    reclaimable = 0
+    try:
+        stat = {}
+        for line in stat_path.read_text().splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                stat[parts[0]] = int(parts[1])
+        reclaimable = stat.get("inactive_file", stat.get("total_inactive_file", 0))
+    except (OSError, ValueError):
+        reclaimable = 0
+    used = max(0, usage - reclaimable)
+    available = max(0, limit - used)
+    return {"limit_gb": limit / 1024 ** 3, "used_gb": used / 1024 ** 3,
+            "available_gb": available / 1024 ** 3}
+
+
+def _memory_limited_slots(available_slots, settings, cgroup):
+    if not cgroup or available_slots <= 0:
+        return available_slots
+    reserve = float(settings.get("cgroup_reserve_gb", 16))
+    estimate = max(0.1, float(settings.get("task_memory_estimate_gb", 10)))
+    budget = max(0.0, cgroup["available_gb"] - reserve)
+    return max(0, min(available_slots, int(budget // estimate)))
+
+
 def _npu_free_memory_mb(device, settings):
     cann_home = settings.get("cann_home") or os.environ.get("CANN_HOME") or "/usr/local/Ascend"
     env = dict(os.environ)
@@ -140,14 +189,18 @@ def _wait_resources(device, home, settings, task_id):
     min_host_gb = float(settings.get("min_host_memory_gb", 2))
     min_disk_gb = float(settings.get("min_disk_gb", 2))
     min_npu_mb = int(settings.get("min_free_npu_mb", 1024))
+    min_cgroup_gb = float(settings.get("min_cgroup_memory_gb", 10))
     deadline = time.monotonic() + float(settings.get("resource_wait_seconds", 600))
     logged = 0
     while True:
         available_gb, disk_gb = _host_resources(home, settings)
         npu_free = _npu_free_memory_mb(device, settings)
+        cgroup = _cgroup_memory()
         reasons = []
         if available_gb < min_host_gb:
             reasons.append(f"主机内存不足 {available_gb:.1f}/{min_host_gb}GB")
+        if cgroup and cgroup["available_gb"] < min_cgroup_gb:
+            reasons.append(f"容器内存不足 {cgroup['available_gb']:.1f}/{min_cgroup_gb}GB(上限{cgroup['limit_gb']:.1f}GB)")
         if disk_gb < min_disk_gb:
             reasons.append(f"磁盘空间不足 {disk_gb:.1f}/{min_disk_gb}GB")
         if npu_free is not None and npu_free < min_npu_mb:
@@ -546,6 +599,9 @@ def run(home):
                 _log(f"report versions failed: {type(error).__name__}: {error}")
         devices = _devices(client_config, settings)
         workers, per_device = _concurrency(devices, settings)
+        cgroup = _cgroup_memory()
+        if cgroup:
+            _log(f"cgroup memory limit={cgroup['limit_gb']:.1f}GB used={cgroup['used_gb']:.1f}GB available={cgroup['available_gb']:.1f}GB")
         _log(f"concurrency workers={workers} devices={devices} per_device={per_device}")
         _prune_old_workspaces(home, settings)
         _cleanup_existing_large_outputs(home)
@@ -600,6 +656,7 @@ def run(home):
                         except OSError:
                             pass
                 slots = workers - len(inflight)
+                slots = _memory_limited_slots(slots, settings, _cgroup_memory())
                 tasks = []
                 if slots > 0:
                     kinds = _claim_run_kinds(store)
