@@ -829,11 +829,12 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
                         failure_type: str = Query(default="", max_length=256),
                         reason: str = Query(default="", max_length=256),
                         issue: str = Query(default="", max_length=256),
+                        sort: str = Query(default="", max_length=32),
                         principal=Depends(identity)):
         from autofusex.server import testdev
         return _success(testdev.get_run(store, run_id, page=page, limit=limit, principal=principal,
                                        q=q, outcome=outcome, failure_type=failure_type,
-                                       reason=reason, issue=issue))
+                                       reason=reason, issue=issue, sort=sort))
 
     @route('/api/testdev/tasks/claim', 'POST')
     def testdev_claim_tasks(body: m.TestdevClaim, principal=Depends(writer)):

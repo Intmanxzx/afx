@@ -953,7 +953,7 @@ def retry_task(store, principal, task_id):
         conn.execute("DELETE FROM agent_analysis_tasks WHERE testdev_task_id=?", (task_id,))
         conn.execute(
             "UPDATE testdev_tasks SET status='pending', result=NULL, log=NULL, failure_type=NULL, "
-            "failure_reason=NULL, finished_at=NULL, claimed_by=NULL, lease_expires_at=NULL, "
+            "failure_reason=NULL, started_at=NULL, finished_at=NULL, claimed_by=NULL, lease_expires_at=NULL, "
             "env_versions=NULL, env_afx_version=NULL, env_npu_arch=NULL WHERE task_id=?", (task_id,))
         if run["status"] in ("done", "cancelled"):
             conn.execute("UPDATE testdev_runs SET status='pending', finished_at=NULL WHERE run_id=?", (run["run_id"],))
@@ -1004,7 +1004,7 @@ def resume_run(store, principal, run_id, environments=None):
                 raise IssueError("invalid", "不能同时选择不同芯片版本的环境", 400)
         count = conn.execute(
             "UPDATE testdev_tasks SET status='pending', result=NULL, log=NULL, failure_type=NULL, failure_reason=NULL, claimed_by=NULL, "
-            "lease_expires_at=NULL, finished_at=NULL, env_versions=NULL, env_afx_version=NULL, env_npu_arch=NULL "
+            "lease_expires_at=NULL, started_at=NULL, finished_at=NULL, env_versions=NULL, env_afx_version=NULL, env_npu_arch=NULL "
             "WHERE run_id=? AND status='cancelled'", (run_id,)).rowcount
         if count == 0:
             raise IssueError("invalid", "没有可继续的用例", 400)
@@ -1033,7 +1033,7 @@ def task_status(store, task_id, principal=None, machine_id=None):
 
 
 def get_run(store, run_id, *, page=1, limit=200, principal=None, q="", outcome="",
-            failure_type="", reason="", issue=""):
+            failure_type="", reason="", issue="", sort=""):
     page = max(1, int(page))
     limit = max(1, min(int(limit), 500))
     conn = store.reader()
@@ -1125,8 +1125,20 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None, q="", outcome="
         "FROM testdev_tasks WHERE run_id=?", (run_id,)
     ).fetchone()
     offset = (page - 1) * limit
+    duration_expr = (
+        "(CASE WHEN t.started_at IS NOT NULL THEN "
+        "COALESCE(t.finished_at, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) - t.started_at "
+        "WHEN t.finished_at IS NOT NULL THEN t.finished_at - t.created_at ELSE NULL END)"
+    )
+    sort = str(sort or "").strip()
+    if sort == "time_asc":
+        order = f"({duration_expr} IS NULL), {duration_expr} ASC, t.task_id ASC"
+    elif sort == "time_desc":
+        order = f"({duration_expr} IS NULL), {duration_expr} DESC, t.task_id DESC"
+    else:
+        order = "t.task_id"
     tasks = conn.execute(
-        "SELECT t.*" + task_from + where + " ORDER BY t.task_id LIMIT ? OFFSET ?",
+        "SELECT t.*" + task_from + where + " ORDER BY " + order + " LIMIT ? OFFSET ?",
         [*args, limit, offset],
     ).fetchall()
     run_data = dict(run)
@@ -1289,7 +1301,7 @@ def claim_tasks(store, principal, *, machine_id, limit=10, versions=None, run_ki
     stamp = now_ms()
     with store.write() as conn:
         conn.execute(
-            "UPDATE testdev_tasks SET status='pending',claimed_by=NULL,lease_expires_at=NULL "
+            "UPDATE testdev_tasks SET status='pending',claimed_by=NULL,lease_expires_at=NULL,started_at=NULL "
             "WHERE status='claimed' AND ("
             "(lease_expires_at IS NOT NULL AND lease_expires_at<?) OR "
             "NOT EXISTS (SELECT 1 FROM clients c WHERE c.machine_id=testdev_tasks.claimed_by "
@@ -1324,17 +1336,18 @@ def claim_tasks(store, principal, *, machine_id, limit=10, versions=None, run_ki
         for row in rows:
             conn.execute(
                 "UPDATE testdev_tasks SET status='claimed', claimed_by=?, lease_expires_at=?, "
-                "env_versions=?, env_afx_version=?, env_npu_arch=? WHERE task_id=?",
+                "env_versions=?, env_afx_version=?, env_npu_arch=?, started_at=? WHERE task_id=?",
                 (machine_id, stamp + TASK_LEASE_MS,
                  json.dumps(merged_versions) if merged_versions else None,
                  client["afx_version"] if client else None,
                  client["npu_arch"] if client else None,
-                 row["task_id"]),
+                 stamp, row["task_id"]),
             )
             conn.execute("UPDATE testdev_runs SET status='running' WHERE run_id=? AND status='pending'", (row["run_id"],))
             task = dict(row)
             task["status"] = "claimed"
             task["claimed_by"] = machine_id
+            task["started_at"] = stamp
             tasks.append(task)
     return {"tasks": tasks}
 
