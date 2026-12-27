@@ -58,3 +58,13 @@ def test_default_workspace_retention_is_six_hours(tmp_path):
     os.utime(old, (time.time() - 7 * 3600, time.time() - 7 * 3600))
     testdev_worker._prune_old_workspaces(tmp_path, {})
     assert not old.exists()
+
+
+def test_compile_debug_dir_redirects_legacy_case_path(tmp_path):
+    cwd = tmp_path / "smoke-testing" / "cann-ge"
+    case = cwd / "feature/AutoFuse/AutoFuseGE/fuzz/FuzzCase/Feature/tc_case.py"
+    case.parent.mkdir(parents=True)
+    case.write_text("current_path = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(case_path))))\n"
+                    "cache_path = current_path + '/torch_compile_debug/'\n", encoding="utf-8")
+    got = testdev_worker._compile_debug_dir(cwd, {"case_path": "smoke-testing/cann-ge/feature/AutoFuse/AutoFuseGE/fuzz/FuzzCase/Feature/tc_case.py"})
+    assert got == str(cwd / "feature/AutoFuse")

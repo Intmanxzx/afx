@@ -309,6 +309,29 @@ def _lspci_chip():
         return None
 
 
+def _compile_debug_dir(cwd, task):
+    """Detect legacy cases expecting torch_compile_debug outside cwd."""
+    source_path = str(task.get("case_path") or "")
+    if source_path.startswith("smoke-testing/cann-ge/"):
+        source_path = source_path[len("smoke-testing/cann-ge/"):]
+    case_file = Path(source_path)
+    if not case_file.is_absolute():
+        case_file = Path(cwd) / case_file
+    try:
+        source = case_file.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if "torch_compile_debug" not in source:
+        return None
+    match = re.search(r"current_path\s*=\s*((?:os\.path\.dirname\()+)", source)
+    if not match:
+        return None
+    target = case_file.parent
+    for _ in range(match.group(1).count("os.path.dirname")):
+        target = target.parent
+    return str(target) if target.is_dir() else None
+
+
 def _prepare_testdev_workspace(cwd, settings):
     cann_home = Path(settings.get("cann_home") or os.environ.get("CANN_HOME") or "/usr/local/Ascend")
     ini = cwd / "config" / "xfusion_fmk.ini"
@@ -374,6 +397,9 @@ def _execute(api, home, task, settings, client_config, device):
     _materialize(bundle, work)
     cwd = work / "smoke-testing" / "cann-ge"
     env = _framework_env(python, os.environ)
+    compile_debug_dir = _compile_debug_dir(cwd, task)
+    if compile_debug_dir:
+        env["TORCH_COMPILE_DEBUG_DIR"] = compile_debug_dir
     env["ASCEND_PROCESS_LOG_PATH"] = str(cwd / "feature" / task["suite"] / task["iter_name"] / task["feature_name"] / task["case_name"] / "log")
     Path(env["ASCEND_PROCESS_LOG_PATH"]).mkdir(parents=True, exist_ok=True)
     if framework == "TF":
