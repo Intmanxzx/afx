@@ -296,6 +296,142 @@ function openAgentAnalysis(runId) {
   }).catch(err => content.replaceChildren(errorBox(err)));
 }
 
+const TASK_FILTER_FIELDS = [
+  { key: "q", label: "用例", type: "text", placeholder: "输入用例编号、文件名或路径", maxlength: 256 },
+  { key: "outcome", label: "执行结果", type: "enum", options: [
+    { value: ["pass"], label: "成功" }, { value: ["fail"], label: "失败" },
+    { value: ["claimed"], label: "执行中" }, { value: ["pending"], label: "待执行" },
+    { value: ["cancelled"], label: "已取消" },
+  ] },
+  { key: "failure_type", label: "失败类型", type: "enum", options: [
+    { value: ["function"], label: "功能失败" }, { value: ["performance"], label: "性能失败" },
+    { value: ["accuracy"], label: "精度失败" }, { value: ["case_issue"], label: "用例问题" },
+  ] },
+  { key: "reason", label: "失败原因 / Agent 根因", type: "text", placeholder: "输入失败原因或 Agent 根因关键字", maxlength: 256 },
+  { key: "issue", label: "关联问题", type: "text", placeholder: "输入问题编号或标题", maxlength: 256 },
+];
+
+function createRunFilterBar({ filters, onChange, initialOpen = false }) {
+  const filterSearch = el("input", { type: "search", readonly: true, placeholder: "点击选择筛选条件（可多选）", "aria-label": "筛选逐用例执行记录", autocomplete: "off", "aria-expanded": "false" });
+  const filterPanel = el("div", { class: "issue-filter-panel hidden", role: "listbox" });
+  const filterChips = el("div", { class: "issue-filter-chips" });
+  const filterBackdrop = el("div", { class: "issue-filter-backdrop hidden", onclick: closeFilterPanel });
+  const filterBox = el("div", { class: "issue-filter-box" }, filterSearch, filterBackdrop, filterPanel);
+  const filterBar = el("div", { class: "toolbar td-filter" }, filterBox, filterChips);
+  let openField = null;
+  function fieldCount(field) {
+    if (field.type === "text") return filters[field.key] ? 1 : 0;
+    return field.options.filter(option => option.value.every(v => filters[field.key].includes(v))).length;
+  }
+  function renderFilterChips() {
+    const chips = [];
+    const chip = (text, remove) => el("span", { class: "issue-filter-chip" }, text,
+      el("button", { type: "button", class: "issue-filter-chip-x", "aria-label": "移除 " + text,
+        onclick: event => { event.stopPropagation(); remove(); } }, "×"));
+    if (filters.q) chips.push(chip("用例：" + filters.q, () => { filters.q = ""; onChange(); }));
+    for (const field of TASK_FILTER_FIELDS) {
+      if (field.type !== "enum") continue;
+      for (const option of field.options) {
+        if (option.value.every(v => filters[field.key].includes(v))) {
+          chips.push(chip(field.label + "：" + option.label, () => {
+            filters[field.key] = filters[field.key].filter(v => !option.value.includes(v));
+            onChange();
+          }));
+        }
+      }
+    }
+    for (const key of ["reason", "issue"]) {
+      if (!filters[key]) continue;
+      const field = TASK_FILTER_FIELDS.find(item => item.key === key);
+      chips.push(chip(field.label + "：" + filters[key], () => { filters[key] = ""; onChange(); }));
+    }
+    filterChips.replaceChildren(...chips);
+  }
+  function renderFilterPanel() {
+    filterPanel.replaceChildren();
+    if (openField === null) {
+      filterPanel.append(el("div", { class: "issue-filter-title" }, "选择筛选条件", el("span", { class: "issue-filter-title-spacer" }),
+        el("button", { type: "button", class: "issue-filter-close", "aria-label": "关闭筛选",
+          onclick: event => { event.stopPropagation(); closeFilterPanel(); } }, "×")));
+      for (const field of TASK_FILTER_FIELDS) {
+        const count = fieldCount(field);
+        filterPanel.append(el("button", { type: "button", class: "issue-filter-option", role: "option",
+          onclick: event => { event.stopPropagation(); openField = field.key; renderFilterPanel(); } },
+          el("span", {}, field.label), count ? el("span", { class: "muted small" }, "已选 " + count) : null));
+      }
+      return;
+    }
+    const field = TASK_FILTER_FIELDS.find(f => f.key === openField);
+    filterPanel.append(el("div", { class: "issue-filter-title" },
+      el("button", { type: "button", class: "issue-filter-back", "aria-label": "返回筛选条件",
+        onclick: event => { event.stopPropagation(); openField = null; renderFilterPanel(); } }, "‹"),
+      el("span", {}, field.label), el("span", { class: "issue-filter-title-spacer" }),
+      el("button", { type: "button", class: "issue-filter-close", "aria-label": "关闭筛选",
+        onclick: event => { event.stopPropagation(); closeFilterPanel(); } }, "×")));
+    if (field.type === "text") {
+      const input = el("input", { type: "text", value: filters[field.key] || "", placeholder: field.placeholder, maxlength: field.maxlength, "aria-label": field.label });
+      const apply = () => {
+        filters[field.key] = input.value.trim();
+        openField = null;
+        onChange(true);
+      };
+      input.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); apply(); } });
+      filterPanel.append(el("div", { class: "issue-filter-input-row" }, input,
+        el("button", { type: "button", class: "primary", onclick: event => { event.stopPropagation(); apply(); } }, "确定")));
+      setTimeout(() => input.focus(), 0);
+      return;
+    }
+    for (const option of field.options) {
+      const selected = option.value.every(v => filters[field.key].includes(v));
+      filterPanel.append(el("button", { type: "button", class: "issue-filter-option" + (selected ? " selected" : ""),
+        role: "option", "aria-selected": String(selected),
+        onclick: event => {
+          event.stopPropagation();
+          if (selected) filters[field.key] = filters[field.key].filter(v => !option.value.includes(v));
+          else filters[field.key] = [...new Set([...filters[field.key], ...option.value])];
+          openField = null;
+          onChange(true);
+        } }, option.label, selected ? el("span", { class: "issue-filter-check" }, "✓") : null));
+    }
+  }
+  function closeFilterPanel() {
+    filterPanel.classList.add("hidden");
+    filterBackdrop.classList.add("hidden");
+    filterSearch.setAttribute("aria-expanded", "false");
+    openField = null;
+  }
+  function openFilterPanel() {
+    filterPanel.classList.remove("hidden");
+    filterBackdrop.classList.remove("hidden");
+    filterSearch.setAttribute("aria-expanded", "true");
+    openField = null;
+    renderFilterPanel();
+  }
+  filterSearch.addEventListener("click", event => {
+    event.stopPropagation();
+    if (filterPanel.classList.contains("hidden")) openFilterPanel(); else closeFilterPanel();
+  });
+  filterBox.addEventListener("keydown", event => {
+    if (event.key === "Escape") { closeFilterPanel(); filterSearch.blur(); }
+  });
+  if (typeof document !== "undefined") {
+    const closeOnOutsideClick = event => {
+      if (!filterBox.isConnected) { document.removeEventListener("click", closeOnOutsideClick); return; }
+      if (!filterBox.contains(event.target)) closeFilterPanel();
+    };
+    document.addEventListener("click", closeOnOutsideClick);
+  }
+  renderFilterChips();
+  if (initialOpen) {
+    filterPanel.classList.remove("hidden");
+    filterBackdrop.classList.remove("hidden");
+    filterSearch.setAttribute("aria-expanded", "true");
+    openField = null;
+    renderFilterPanel();
+  }
+  return { filterBar, hasFilters: () => TASK_FILTER_FIELDS.some(field => fieldCount(field) > 0), closeFilterPanel };
+}
+
 function environmentStatsTable(stats) {
   const rows = (stats || []).map(item => {
     const versions = item.backend_versions || {};
@@ -906,20 +1042,6 @@ PAGES.runs = async (root, params) => {
       const envs = Array.isArray(detail.run.environments) ? detail.run.environments : [];
       const envStats = detail.run.environment_stats || [];
       const envIssue = runEnvironmentIssue(detail.run, clients);
-      const FILTER_FIELDS = [
-        { key: "q", label: "用例", type: "text", placeholder: "输入用例编号、文件名或路径", maxlength: 256 },
-        { key: "outcome", label: "执行结果", type: "enum", options: [
-          { value: ["pass"], label: "成功" }, { value: ["fail"], label: "失败" },
-          { value: ["claimed"], label: "执行中" }, { value: ["pending"], label: "待执行" },
-          { value: ["cancelled"], label: "已取消" },
-        ] },
-        { key: "failure_type", label: "失败类型", type: "enum", options: [
-          { value: ["function"], label: "功能失败" }, { value: ["performance"], label: "性能失败" },
-          { value: ["accuracy"], label: "精度失败" }, { value: ["case_issue"], label: "用例问题" },
-        ] },
-        { key: "reason", label: "失败原因 / Agent 根因", type: "text", placeholder: "输入失败原因或 Agent 根因关键字", maxlength: 256 },
-        { key: "issue", label: "关联问题", type: "text", placeholder: "输入问题编号或标题", maxlength: 256 },
-      ];
       const syncRunFilterUrl = () => {
         const raw = location.hash.replace(/^#/, "");
         const query = new URLSearchParams(raw.includes("?") ? raw.slice(raw.indexOf("?") + 1) : "");
@@ -937,125 +1059,11 @@ PAGES.runs = async (root, params) => {
         state.runFilterOpen = keepPanelOpen;
         draw();
       };
-      const filterSearch = el("input", { type: "search", readonly: true, placeholder: "点击选择筛选条件（可多选）", "aria-label": "筛选逐用例执行记录", autocomplete: "off", "aria-expanded": "false" });
-      const filterPanel = el("div", { class: "issue-filter-panel hidden", role: "listbox" });
-      const filterChips = el("div", { class: "issue-filter-chips" });
-      const filterBackdrop = el("div", { class: "issue-filter-backdrop hidden", onclick: closeFilterPanel });
-      const filterBox = el("div", { class: "issue-filter-box" }, filterSearch, filterBackdrop, filterPanel);
-      const filterBar = el("div", { class: "toolbar td-filter" }, filterBox, filterChips);
-      let openField = null;
-      function fieldCount(field) {
-        if (field.type === "text") return state.runFilters[field.key] ? 1 : 0;
-        return field.options.filter(option => option.value.every(v => state.runFilters[field.key].includes(v))).length;
-      }
-      function renderFilterChips() {
-        const chips = [];
-        const chip = (text, remove) => el("span", { class: "issue-filter-chip" }, text,
-          el("button", { type: "button", class: "issue-filter-chip-x", "aria-label": "移除 " + text,
-            onclick: event => { event.stopPropagation(); remove(); } }, "×"));
-        if (state.runFilters.q) chips.push(chip("用例：" + state.runFilters.q, () => { state.runFilters.q = ""; applyRunFilters(); }));
-        for (const field of FILTER_FIELDS) {
-          if (field.type !== "enum") continue;
-          for (const option of field.options) {
-            if (option.value.every(v => state.runFilters[field.key].includes(v))) {
-              chips.push(chip(field.label + "：" + option.label, () => {
-                state.runFilters[field.key] = state.runFilters[field.key].filter(v => !option.value.includes(v));
-                applyRunFilters();
-              }));
-            }
-          }
-        }
-        for (const key of ["reason", "issue"]) {
-          if (!state.runFilters[key]) continue;
-          const field = FILTER_FIELDS.find(item => item.key === key);
-          chips.push(chip(field.label + "：" + state.runFilters[key], () => { state.runFilters[key] = ""; applyRunFilters(); }));
-        }
-        filterChips.replaceChildren(...chips);
-      }
-      function renderFilterPanel() {
-        filterPanel.replaceChildren();
-        if (openField === null) {
-          filterPanel.append(el("div", { class: "issue-filter-title" }, "选择筛选条件", el("span", { class: "issue-filter-title-spacer" }),
-            el("button", { type: "button", class: "issue-filter-close", "aria-label": "关闭筛选",
-              onclick: event => { event.stopPropagation(); closeFilterPanel(); } }, "×")));
-          for (const field of FILTER_FIELDS) {
-            const count = fieldCount(field);
-            filterPanel.append(el("button", { type: "button", class: "issue-filter-option", role: "option",
-              onclick: event => { event.stopPropagation(); openField = field.key; renderFilterPanel(); } },
-              el("span", {}, field.label), count ? el("span", { class: "muted small" }, "已选 " + count) : null));
-          }
-          return;
-        }
-        const field = FILTER_FIELDS.find(f => f.key === openField);
-        filterPanel.append(el("div", { class: "issue-filter-title" },
-          el("button", { type: "button", class: "issue-filter-back", "aria-label": "返回筛选条件",
-            onclick: event => { event.stopPropagation(); openField = null; renderFilterPanel(); } }, "‹"),
-          el("span", {}, field.label), el("span", { class: "issue-filter-title-spacer" }),
-          el("button", { type: "button", class: "issue-filter-close", "aria-label": "关闭筛选",
-            onclick: event => { event.stopPropagation(); closeFilterPanel(); } }, "×")));
-        if (field.type === "text") {
-          const input = el("input", { type: "text", value: state.runFilters[field.key] || "", placeholder: field.placeholder, maxlength: field.maxlength, "aria-label": field.label });
-          const apply = () => {
-            state.runFilters[field.key] = input.value.trim();
-            openField = null;
-            applyRunFilters(true);
-          };
-          input.addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); apply(); } });
-          filterPanel.append(el("div", { class: "issue-filter-input-row" }, input,
-            el("button", { type: "button", class: "primary", onclick: event => { event.stopPropagation(); apply(); } }, "确定")));
-          setTimeout(() => input.focus(), 0);
-          return;
-        }
-        for (const option of field.options) {
-          const selected = option.value.every(v => state.runFilters[field.key].includes(v));
-          filterPanel.append(el("button", { type: "button", class: "issue-filter-option" + (selected ? " selected" : ""),
-            role: "option", "aria-selected": String(selected),
-            onclick: event => {
-              event.stopPropagation();
-              if (selected) state.runFilters[field.key] = state.runFilters[field.key].filter(v => !option.value.includes(v));
-              else state.runFilters[field.key] = [...new Set([...state.runFilters[field.key], ...option.value])];
-              openField = null;
-              applyRunFilters(true);
-            } }, option.label, selected ? el("span", { class: "issue-filter-check" }, "✓") : null));
-        }
-      }
-      function closeFilterPanel() {
-        filterPanel.classList.add("hidden");
-        filterBackdrop.classList.add("hidden");
-        filterSearch.setAttribute("aria-expanded", "false");
-        openField = null;
-      }
-      function openFilterPanel() {
-        filterPanel.classList.remove("hidden");
-        filterBackdrop.classList.remove("hidden");
-        filterSearch.setAttribute("aria-expanded", "true");
-        openField = null;
-        renderFilterPanel();
-      }
-      filterSearch.addEventListener("click", event => {
-        event.stopPropagation();
-        if (filterPanel.classList.contains("hidden")) openFilterPanel(); else closeFilterPanel();
+      const filterOpen = state.runFilterOpen;
+      state.runFilterOpen = false;
+      const { filterBar, hasFilters: hasRunFilters } = createRunFilterBar({
+        filters: state.runFilters, onChange: applyRunFilters, initialOpen: filterOpen,
       });
-      filterBox.addEventListener("keydown", event => {
-        if (event.key === "Escape") { closeFilterPanel(); filterSearch.blur(); }
-      });
-      if (typeof document !== "undefined") {
-        const closeOnOutsideClick = event => {
-          if (!filterBox.isConnected) { document.removeEventListener("click", closeOnOutsideClick); return; }
-          if (!filterBox.contains(event.target)) closeFilterPanel();
-        };
-        document.addEventListener("click", closeOnOutsideClick);
-      }
-      renderFilterChips();
-      if (state.runFilterOpen) {
-        state.runFilterOpen = false;
-        filterPanel.classList.remove("hidden");
-        filterBackdrop.classList.remove("hidden");
-        filterSearch.setAttribute("aria-expanded", "true");
-        openField = null;
-        renderFilterPanel();
-      }
-      const hasRunFilters = () => FILTER_FIELDS.some(field => fieldCount(field) > 0);
       view.replaceChildren(el("div", { class: "panel" },
         envIssue ? el("div", { class: "error-box", role: "alert" }, `环境异常：${envIssue.detail}`) : null,
         el("div", { class: "bar" }, el("button", { type: "button", onclick: () => {
@@ -1137,13 +1145,18 @@ PAGES.runs = async (root, params) => {
       el("div", { class: "bar" }, el("button", { type: "button", onclick: () => openRetestRecords(sourceRunId) }, "← 返回复跑记录")),
       el("h2", {}, "复跑详情"),
       content);
-    let page = 1, limit = 20, query = "";
+    let page = 1, limit = 20, filterOpen = false;
+    const filters = { q: "", outcome: [], failure_type: [], reason: "", issue: "" };
     const selectedCases = new Set();
     const load = async (nextPage = page) => {
       content.replaceChildren(el("div", { class: "muted" }, "加载中…"));
       try {
         const taskQuery = new URLSearchParams({ page: String(nextPage), limit: String(limit) });
-        if (query) taskQuery.set("q", query);
+        if (filters.q) taskQuery.set("q", filters.q);
+        if (filters.outcome.length) taskQuery.set("outcome", filters.outcome.join(","));
+        if (filters.failure_type.length) taskQuery.set("failure_type", filters.failure_type.join(","));
+        if (filters.reason) taskQuery.set("reason", filters.reason);
+        if (filters.issue) taskQuery.set("issue", filters.issue);
         if (state.runSort) taskQuery.set("sort", state.runSort);
         const [detail, clients, agent] = await Promise.all([
           api(`/api/testdev/runs/${runId}?${taskQuery}`),
@@ -1207,19 +1220,16 @@ PAGES.runs = async (root, params) => {
         });
         updateSelection(); syncSelectAll();
         const envStats = detail.run.environment_stats || [];
-        const searchInput = el("input", { type: "search", value: query, placeholder: "搜索用例编号、文件名、路径、失败原因或 Agent 根因", maxlength: 256, "aria-label": "搜索复测用例", style: { minWidth: "320px" } });
-        const applySearch = () => {
-          query = searchInput.value.trim();
+        const applyRetestFilters = (keepPanelOpen = false) => {
           page = 1;
+          filterOpen = keepPanelOpen;
           load(1);
         };
-        searchInput.addEventListener("keydown", event => {
-          if (event.key === "Enter") { event.preventDefault(); applySearch(); }
+        const opened = filterOpen;
+        filterOpen = false;
+        const { filterBar, hasFilters } = createRunFilterBar({
+          filters, onChange: applyRetestFilters, initialOpen: opened,
         });
-        const searchBar = el("div", { class: "toolbar td-filter" },
-          searchInput,
-          el("button", { class: "mini-btn", type: "button", onclick: applySearch }, "搜索"),
-          query ? el("button", { class: "mini-btn", type: "button", onclick: () => { query = ""; page = 1; load(1); } }, "清空") : null);
         content.replaceChildren(
           el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}　状态：`, runStatusChip(detail.run, clients)),
           el("div", { class: "toolbar" }, agentAnalysisChip(detail.run.agent_analysis),
@@ -1231,12 +1241,12 @@ PAGES.runs = async (root, params) => {
           envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"), environmentStatsTable(envStats)) : null,
           el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
             el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
-          searchBar,
+          filterBar,
           el("div", { class: "table-wrap" }, el("table", { class: "grid" },
             el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器"].map(t => el("th", {}, t)),
             el("th", {}, el("button", { type: "button", title: "点击按执行时间排序", style: { background: "none", border: "none", padding: 0, font: "inherit", color: "inherit", cursor: "pointer" }, onclick: () => { state.runSort = state.runSort === "time_desc" ? "time_asc" : "time_desc"; load(1); } }, `执行时间${state.runSort === "time_asc" ? " ↑" : state.runSort === "time_desc" ? " ↓" : ""}`)),
             el("th", {}, "操作")])),
-            el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "10", class: "empty" }, query ? "暂无匹配任务" : "暂无任务"))]))),
+            el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "10", class: "empty" }, hasFilters() ? "暂无匹配任务" : "暂无任务"))]))),
           pagerBar({ page, limit, total: detail.task_total,
             onPage: next => load(next),
             onLimit: next => { limit = next; page = 1; load(1); } }));
