@@ -148,12 +148,12 @@ def _cgroup_memory():
             "available_gb": available / 1024 ** 3}
 
 
-def _memory_limited_slots(available_slots, settings, cgroup):
+def _memory_limited_slots(available_slots, settings, cgroup, inflight=0):
     if not cgroup or available_slots <= 0:
         return available_slots
     reserve = float(settings.get("cgroup_reserve_gb", 16))
     estimate = max(0.1, float(settings.get("task_memory_estimate_gb", 10)))
-    budget = max(0.0, cgroup["available_gb"] - reserve)
+    budget = max(0.0, cgroup["available_gb"] - reserve - inflight * estimate)
     return max(0, min(available_slots, int(budget // estimate)))
 
 
@@ -656,7 +656,7 @@ def run(home):
                         except OSError:
                             pass
                 slots = workers - len(inflight)
-                slots = _memory_limited_slots(slots, settings, _cgroup_memory())
+                slots = _memory_limited_slots(slots, settings, _cgroup_memory(), len(inflight))
                 tasks = []
                 if slots > 0:
                     kinds = _claim_run_kinds(store)
