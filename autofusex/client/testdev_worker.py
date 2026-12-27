@@ -386,6 +386,11 @@ def _framework_env(python, base_env):
 def _execute(api, home, task, settings, client_config, device):
     task_id = task["task_id"]
     framework = task["framework"]
+    path_hint = str(task.get("case_path") or "").lower()
+    if framework == "TF" and (
+            "fuzzinductor" in path_hint or "/inductor/" in path_hint
+            or Path(path_hint).name.startswith("torch_")):
+        framework = "PyTorch"
     python, plugin = _python_for(framework, settings)
     log = ""
     if not python:
@@ -397,6 +402,7 @@ def _execute(api, home, task, settings, client_config, device):
     _materialize(bundle, work)
     cwd = work / "smoke-testing" / "cann-ge"
     env = _framework_env(python, os.environ)
+    env["PYTHONPATH"] = str(cwd) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     compile_debug_dir = _compile_debug_dir(cwd, task)
     if compile_debug_dir:
         env["TORCH_COMPILE_DEBUG_DIR"] = compile_debug_dir

@@ -71,9 +71,11 @@ def _head(store):
 def classify_source(source, path=""):
     text = str(path or "")
     if CASE_PATH.match(text):
+        lower = text.lower()
         name = Path(text).name.lower()
-        if "_torch" in name or "_inductor" in name:
-            return "PyTorch", {"rule": "filename", "reason": "filename contains _torch/_inductor"}
+        if ("_torch" in name or "_inductor" in name or "inductor" in lower
+                or name.startswith("torch_")):
+            return "PyTorch", {"rule": "filename", "reason": "filename/path indicates PyTorch/Inductor"}
         return "TF", {"rule": "filename", "reason": "filename does not contain _torch/_inductor"}
     try:
         tree = ast.parse(source)
