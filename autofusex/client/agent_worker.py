@@ -255,11 +255,16 @@ class AgentWorker:
             monitor.join(timeout=1)
 
     def _cleanup_analysis_workspace(self, task: dict, workspace_path) -> None:
-        if not workspace_path or os.environ.get("AFX_TESTDEV_KEEP_WORK") == "1":
+        if os.environ.get("AFX_TESTDEV_KEEP_WORK") == "1":
             return
         runs_root = (self.home / "testdev" / "runs").resolve()
         task_id = task.get("testdev_task_id")
-        target = runs_root / str(task_id) if task_id is not None else Path(workspace_path).resolve().parent.parent
+        if task_id is not None:
+            target = runs_root / str(task_id)
+        elif workspace_path:
+            target = Path(workspace_path).resolve().parent.parent
+        else:
+            return
         try:
             target = target.resolve()
             if runs_root in target.parents and target.is_dir():
