@@ -74,3 +74,10 @@ def test_fuzz_inductor_case_is_classified_pytorch():
     from autofusex.server.testdev import classify_source
     framework, evidence = classify_source("", "smoke-testing/cann-ge/feature/AutoFuse/AutoFuseGE/fuzz/FuzzInductor/aten_op_add/torch_add_case_22_scalar.py")
     assert framework == "PyTorch"
+
+
+def test_memory_limited_slots_uses_cgroup_budget():
+    cgroup = {"limit_gb": 70.0, "used_gb": 30.0, "available_gb": 40.0}
+    assert testdev_worker._memory_limited_slots(8, {"cgroup_reserve_gb": 16, "task_memory_estimate_gb": 10}, cgroup) == 2
+    assert testdev_worker._memory_limited_slots(8, {"cgroup_reserve_gb": 16, "task_memory_estimate_gb": 4}, cgroup) == 6
+    assert testdev_worker._memory_limited_slots(8, {}, None) == 8
