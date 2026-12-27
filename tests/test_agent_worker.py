@@ -268,3 +268,11 @@ print(json.dumps({'type':'text','part':{'text':json.dumps({'ok': True})}}))
     argv = json.loads((tmp_path / "run" / "argv.json").read_text())
     assert len(argv[-1]) < 200
     assert (tmp_path / "run" / "prompt.txt").read_text() == prompt
+
+
+def test_analysis_cleanup_removes_workspace_without_workspace_path(tmp_path):
+    workspace = tmp_path / "testdev" / "runs" / "9" / "smoke-testing" / "cann-ge"
+    workspace.mkdir(parents=True)
+    worker = AgentWorker(tmp_path, _FakeApi({}), "npu-1", cli=_FakeCli())
+    worker._cleanup_analysis_workspace({"testdev_task_id": 9}, None)
+    assert not (tmp_path / "testdev" / "runs" / "9").exists()

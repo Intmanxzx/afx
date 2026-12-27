@@ -562,7 +562,7 @@ def run(home):
                         completed = True
                     except Exception as error:
                         _log(f"complete failed: {type(error).__name__}: {error}")
-                    if completed and outcome in {"pass", "cancelled"}:
+                    if outcome in {"pass", "cancelled"} or not completed:
                         _cleanup_workspace(home, task["task_id"])
                     _log(f"task {task['task_id']} {outcome}")
                     if outcome != "pass":
