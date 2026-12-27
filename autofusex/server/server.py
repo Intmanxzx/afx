@@ -796,9 +796,10 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
 
     @route('/api/testdev/task-records')
     def testdev_task_records(scope: str = "mine", page: int = Query(default=1, ge=1),
-                             limit: int = Query(default=20, ge=1, le=500), principal=Depends(identity)):
+                             limit: int = Query(default=20, ge=1, le=500),
+                             sort: str = Query(default="", max_length=32), principal=Depends(identity)):
         from autofusex.server import testdev
-        return _success(testdev.list_task_records(store, principal, scope=scope, page=page, limit=limit))
+        return _success(testdev.list_task_records(store, principal, scope=scope, page=page, limit=limit, sort=sort))
 
     @route('/api/testdev/tasks/{task_id}/retry', 'POST')
     def testdev_retry_task(task_id: int, body: m.RequestKey, principal=Depends(writer)):

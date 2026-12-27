@@ -325,6 +325,7 @@ PAGES.runs = async (root, params) => {
     scope: "mine",
     detailRun: params.get("run") ? Number(params.get("run")) : null,
     runSort: "",
+    caseSort: "",
     runFilters: {
       q: params.get("q") || "",
       outcome: (params.get("outcome") || "").split(",").filter(Boolean),
@@ -1261,7 +1262,7 @@ PAGES.runs = async (root, params) => {
   async function loadCaseExecutionList() {
     view.replaceChildren(el("div", { class: "panel" }, el("div", { class: "muted" }, "加载中…")));
     try {
-      const data = await api(`/api/testdev/task-records?scope=${state.scope}&page=${state.casePage}&limit=${state.caseLimit}`);
+      const data = await api(`/api/testdev/task-records?scope=${state.scope}&page=${state.casePage}&limit=${state.caseLimit}${state.caseSort ? "&sort=" + encodeURIComponent(state.caseSort) : ""}`);
       const rows = data.cases.map(task => el("tr", {},
         el("td", { title: task.case_path }, el("strong", { class: "mono small" }, caseFileLabel(task.case_path))),
         el("td", {},
@@ -1271,13 +1272,16 @@ PAGES.runs = async (root, params) => {
         el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
         el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
         el("td", {}, task.issue_id ? issueLink(task.issue_id) : "—"),
+        executionTimeCell(task),
         el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${task.run_id}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"),
         el("td", { class: "small" }, time(task.run_created_at)),
       ));
       view.replaceChildren(el("div", { class: "panel" },
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, ["用例 / 快照", "批跑执行名称 / 编号", "框架", "执行结果", "失败类型", "关联问题", "操作", "批跑时间"].map(t => el("th", {}, t)))),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "8", class: "empty" }, "暂无用例执行记录"))]))),
+          el("thead", {}, el("tr", {}, [...["用例 / 快照", "批跑执行名称 / 编号", "框架", "执行结果", "失败类型", "关联问题"].map(t => el("th", {}, t)),
+            el("th", {}, el("button", { type: "button", title: "点击按执行时间排序", style: { background: "none", border: "none", padding: 0, font: "inherit", color: "inherit", cursor: "pointer" }, onclick: () => { state.caseSort = state.caseSort === "time_desc" ? "time_asc" : "time_desc"; state.casePage = 1; draw(); } }, `执行时间${state.caseSort === "time_asc" ? " ↑" : state.caseSort === "time_desc" ? " ↓" : ""}`)),
+            ...["操作", "批跑时间"].map(t => el("th", {}, t))])),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无用例执行记录"))]))),
         pagerBar({ page: data.page, limit: state.caseLimit, total: data.total,
           onPage: next => { state.casePage = next; draw(); },
           onLimit: next => { state.caseLimit = next; state.casePage = 1; draw(); } }),

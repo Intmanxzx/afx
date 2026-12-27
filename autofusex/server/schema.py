@@ -1633,6 +1633,12 @@ CREATE INDEX agent_cluster_tasks_run_status ON agent_cluster_tasks(run_id,status
 CREATE INDEX agent_analysis_tasks_run_cancelled ON agent_analysis_tasks(run_id,cancelled_at);
 """))
 
+CORE.append((91, """
+CREATE INDEX testdev_runs_created_by ON testdev_runs(created_by,created_at);
+CREATE INDEX testdev_tasks_claim_lease ON testdev_tasks(status,lease_expires_at);
+CREATE INDEX testdev_tasks_claim_machine ON testdev_tasks(status,claimed_by,lease_expires_at);
+"""))
+
 
 def _migrate_86(conn: sqlite3.Connection) -> None:
     """Allow case_issue in issues and agent_clusters without dropping child rows."""
