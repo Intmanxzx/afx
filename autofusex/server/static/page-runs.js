@@ -33,7 +33,8 @@ function formatDuration(ms) {
 }
 
 function executionTimeCell(task) {
-  const start = task.started_at ?? task.finished_at;
+  const legacyFinished = task.started_at == null && task.status === "done" && task.finished_at != null;
+  const start = task.started_at ?? (legacyFinished ? task.finished_at : null);
   if (start == null) return el("td", { class: "small" }, "—");
   const ms = taskDurationMs(task);
   const title = task.started_at
