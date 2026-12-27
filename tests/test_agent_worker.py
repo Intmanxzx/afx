@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from autofusex.client.agent_cli import AgentCliError, CliAgent
-from autofusex.client.agent_worker import AgentWorker
+from autofusex.client.agent_worker import AgentWorker, _memory_limited_slots, _settings
 from autofusex.client import agent_runner
 from autofusex.client.store import Store as ClientStore
 
@@ -16,6 +16,19 @@ def _fake_cli_script(path: Path, body: str) -> Path:
     path.write_text("#!/usr/bin/env python3\n" + body, encoding="utf-8")
     path.chmod(0o700)
     return path
+
+
+def test_agent_settings_and_memory_limited_slots(tmp_path):
+    (tmp_path / "agent.json").write_text(json.dumps({"max_inflight": 4}), encoding="utf-8")
+    settings = _settings(tmp_path)
+    assert settings["max_inflight"] == 4
+    assert settings["agent_memory_reserve_gb"] == 8
+    assert settings["agent_memory_estimate_gb"] == 2
+    assert _memory_limited_slots(4, settings, {"limit_gb": 70, "used_gb": 10, "available_gb": 60}, 0) == 4
+    assert _memory_limited_slots(4, settings, {"limit_gb": 70, "used_gb": 59, "available_gb": 11}, 0) == 1
+    assert _memory_limited_slots(4, settings, {"limit_gb": 70, "used_gb": 61, "available_gb": 9}, 0) == 0
+    assert _memory_limited_slots(4, settings, {"limit_gb": 70, "used_gb": 60, "available_gb": 10}, 1) == 0
+    assert _memory_limited_slots(4, settings, None, 0) == 4
 
 
 def test_cli_agent_stops_process_group_and_collects_json(tmp_path):

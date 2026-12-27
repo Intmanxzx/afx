@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import fcntl
 import json
 import os
@@ -86,6 +87,55 @@ def _workspace_manifest(workspace: Path, task: dict) -> dict:
             "counts": {kind: len(values) for kind, values in categories.items()}}
 
 
+def _cgroup_memory():
+    """Return cgroup memory limit/used/available in GiB when constrained."""
+    limit_path = usage_path = stat_path = None
+    root = Path("/sys/fs/cgroup")
+    if (root / "memory.max").is_file():
+        limit_path, usage_path, stat_path = root / "memory.max", root / "memory.current", root / "memory.stat"
+    elif (root / "memory" / "memory.limit_in_bytes").is_file():
+        limit_path = root / "memory" / "memory.limit_in_bytes"
+        usage_path = root / "memory" / "memory.usage_in_bytes"
+        stat_path = root / "memory" / "memory.stat"
+    if not limit_path:
+        return None
+    try:
+        raw_limit = limit_path.read_text().strip()
+        if raw_limit == "max":
+            return None
+        limit = int(raw_limit)
+        usage = int(usage_path.read_text().strip())
+    except (OSError, ValueError):
+        return None
+    if limit <= 0 or limit > (1 << 52):
+        return None
+    reclaimable = 0
+    try:
+        stat = {}
+        for line in stat_path.read_text().splitlines():
+            parts = line.split()
+            if len(parts) == 2:
+                stat[parts[0]] = int(parts[1])
+        reclaimable = stat.get("inactive_file", stat.get("total_inactive_file", 0))
+    except (OSError, ValueError):
+        reclaimable = 0
+    used = max(0, usage - reclaimable)
+    available = max(0, limit - used)
+    return {"limit_gb": limit / 1024 ** 3, "used_gb": used / 1024 ** 3,
+            "available_gb": available / 1024 ** 3}
+
+
+def _memory_limited_slots(available_slots, settings, cgroup, inflight=0):
+    if not cgroup or available_slots <= 0:
+        return available_slots
+    reserve = float(settings.get("agent_memory_reserve_gb", 8))
+    estimate = max(0.1, float(settings.get("agent_memory_estimate_gb", 2)))
+    budget = cgroup["available_gb"] - reserve - inflight * estimate
+    if budget < estimate:
+        return 0
+    return max(0, min(available_slots, int(budget // estimate)))
+
+
 def _settings(home: Path) -> dict:
     path = home / "agent.json"
     try:
@@ -108,11 +158,31 @@ def _settings(home: Path) -> dict:
     probe_timeout = _seconds(
         value.get("probe_timeout_seconds") or os.environ.get("AUTOFUSEX_AGENT_PROBE_TIMEOUT") or 60,
         "probe_timeout_seconds", 60, 1, 600)
+    raw_inflight = value.get("max_inflight")
+    if raw_inflight is None:
+        raw_inflight = os.environ.get("AUTOFUSEX_AGENT_CONCURRENCY", 4)
+    if isinstance(raw_inflight, bool):
+        raise AgentCliError("max_inflight must be an integer in 1..16")
+    try:
+        max_inflight = int(raw_inflight)
+    except (TypeError, ValueError) as exc:
+        raise AgentCliError("max_inflight must be an integer in 1..16") from exc
+    if not 1 <= max_inflight <= 16:
+        raise AgentCliError("max_inflight must be an integer in 1..16")
+    memory_reserve = _seconds(
+        value.get("agent_memory_reserve_gb") or os.environ.get("AUTOFUSEX_AGENT_MEMORY_RESERVE_GB") or 8,
+        "agent_memory_reserve_gb", 8, 0, 1024)
+    memory_estimate = _seconds(
+        value.get("agent_memory_estimate_gb") or os.environ.get("AUTOFUSEX_AGENT_MEMORY_ESTIMATE_GB") or 2,
+        "agent_memory_estimate_gb", 2, 0.1, 1024)
     return {"provider": provider, "command": command, "model": model, "timeout": timeout,
             "probe_model": value.get("probe_model", True) is not False,
             "probe_interval_seconds": probe_interval,
             "probe_retry_seconds": probe_retry,
-            "probe_timeout_seconds": probe_timeout}
+            "probe_timeout_seconds": probe_timeout,
+            "max_inflight": max_inflight,
+            "agent_memory_reserve_gb": memory_reserve,
+            "agent_memory_estimate_gb": memory_estimate}
 
 
 def bundled_capabilities() -> list[dict]:
@@ -162,7 +232,7 @@ class AgentWorker:
             "model": {"name": self.cli.model, "available": available,
                       "checked_at": checked_at, "reason": reason,
                       "probe_interval_seconds": int(self.settings["probe_interval_seconds"])},
-            "skills": bundled_capabilities(), "max_inflight": 1,
+            "skills": bundled_capabilities(), "max_inflight": self.settings["max_inflight"],
         }
 
     def capability_snapshot(self) -> dict:
@@ -344,22 +414,31 @@ class AgentWorker:
         except Exception as exc:
             self._failure("cluster", task, exc)
 
-    def run_once(self) -> bool:
+    def claim_analysis_tasks(self, limit: int = 1) -> list[dict]:
         self.report()
         if not self.ready():
-            return False
+            return []
         capability = self.capability_snapshot()
         claimed = self.api.call("POST", "/api/client/agent-analysis/tasks/claim", {
-            "machine_id": self.machine_id, "capability": capability, "limit": 1,
+            "machine_id": self.machine_id, "capability": capability, "limit": max(1, int(limit)),
         })
-        tasks = claimed.get("tasks") or []
+        return claimed.get("tasks") or []
+
+    def claim_cluster_tasks(self) -> list[dict]:
+        self.report()
+        if not self.ready():
+            return []
+        clustered = self.api.call("POST", "/api/client/agent-cluster/tasks/claim", {
+            "machine_id": self.machine_id, "capability": self.capability_snapshot(),
+        })
+        return clustered.get("tasks") or []
+
+    def run_once(self) -> bool:
+        tasks = self.claim_analysis_tasks(1)
         if tasks:
             self._run_analysis(tasks[0])
             return True
-        clustered = self.api.call("POST", "/api/client/agent-cluster/tasks/claim", {
-            "machine_id": self.machine_id, "capability": capability,
-        })
-        tasks = clustered.get("tasks") or []
+        tasks = self.claim_cluster_tasks()
         if tasks:
             self._run_cluster(tasks[0])
             return True
@@ -395,15 +474,60 @@ def run(home: Path, *, once: bool = False, poll_interval: float = 2.0) -> int:
         signal.signal(signal.SIGINT, stop_handler)
         if not once:
             worker.start_probe_loop()
+        concurrency = worker.settings["max_inflight"]
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=concurrency,
+                                                         thread_name_prefix="agent-task")
+
+        def execute(kind: str, task: dict) -> None:
+            try:
+                if kind == "analysis":
+                    worker._run_analysis(task)
+                else:
+                    worker._run_cluster(task)
+            except Exception as exc:
+                print(f"[agent-worker] {kind} task {task.get('task_id')} "
+                      f"{type(exc).__name__}: {str(exc)[:500]}", flush=True)
+
+        inflight = {}
+        memory_blocked = False
         try:
             while not stopping:
-                try:
-                    processed = worker.run_once()
-                except Exception as exc:
-                    print(f"[agent-worker] {type(exc).__name__}: {str(exc)[:500]}", flush=True)
-                    processed = False
-                if once:
-                    break
+                for future in list(inflight):
+                    if not future.done():
+                        continue
+                    kind, task = inflight.pop(future)
+                    try:
+                        future.result()
+                    except Exception as exc:
+                        print(f"[agent-worker] {kind} task {task.get('task_id')} "
+                              f"{type(exc).__name__}: {str(exc)[:500]}", flush=True)
+                processed = False
+                free = concurrency - len(inflight)
+                if free > 0 and worker.ready():
+                    cgroup = _cgroup_memory()
+                    slots = _memory_limited_slots(free, worker.settings, cgroup, len(inflight))
+                    if slots <= 0:
+                        if cgroup and not memory_blocked:
+                            print(f"[agent-worker] waiting for memory limit={cgroup['limit_gb']:.1f}GB "
+                                  f"available={cgroup['available_gb']:.1f}GB "
+                                  f"reserve={worker.settings['agent_memory_reserve_gb']:.1f}GB", flush=True)
+                        memory_blocked = bool(cgroup)
+                    else:
+                        memory_blocked = False
+                        try:
+                            tasks = worker.claim_analysis_tasks(slots)
+                            for task in tasks:
+                                future = executor.submit(execute, "analysis", task)
+                                inflight[future] = ("analysis", task)
+                            processed = bool(tasks)
+                            if not tasks and not any(kind == "cluster" for kind, _ in inflight.values()):
+                                clusters = worker.claim_cluster_tasks()
+                                for task in clusters:
+                                    future = executor.submit(execute, "cluster", task)
+                                    inflight[future] = ("cluster", task)
+                                processed = processed or bool(clusters)
+                        except Exception as exc:
+                            print(f"[agent-worker] {type(exc).__name__}: {str(exc)[:500]}", flush=True)
                 wake = home / "agent-runs" / "wake"
                 if wake.exists():
                     try:
@@ -412,8 +536,14 @@ def run(home: Path, *, once: bool = False, poll_interval: float = 2.0) -> int:
                         pass
                     time.sleep(0.1)
                     continue
-                time.sleep(0.5 if processed else max(0.5, poll_interval))
+                if once:
+                    break
+                if inflight:
+                    time.sleep(0.2 if processed else 0.5)
+                else:
+                    time.sleep(max(0.5, poll_interval))
         finally:
+            executor.shutdown(wait=False, cancel_futures=True)
             worker.stop_probe_loop()
     return 0
 
