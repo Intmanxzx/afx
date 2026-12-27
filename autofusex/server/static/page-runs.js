@@ -308,6 +308,12 @@ const TASK_FILTER_FIELDS = [
     { value: ["function"], label: "功能失败" }, { value: ["performance"], label: "性能失败" },
     { value: ["accuracy"], label: "精度失败" }, { value: ["case_issue"], label: "用例问题" },
   ] },
+  { key: "analysis_status", label: "Agent 分析状态", type: "enum", options: [
+    { value: ["pending"], label: "排队中" }, { value: ["claimed"], label: "分析中" },
+    { value: ["succeeded"], label: "分析完成" }, { value: ["insufficient_evidence"], label: "证据不足" },
+    { value: ["failed"], label: "分析失败" }, { value: ["cancelled"], label: "已取消分析" },
+    { value: ["none"], label: "未生成分析" },
+  ] },
   { key: "reason", label: "失败原因 / Agent 根因", type: "text", placeholder: "输入失败原因或 Agent 根因关键字", maxlength: 256 },
   { key: "issue", label: "关联问题", type: "text", placeholder: "输入问题编号或标题", maxlength: 256 },
 ];
@@ -472,6 +478,7 @@ PAGES.runs = async (root, params) => {
       q: params.get("q") || "",
       outcome: (params.get("outcome") || "").split(",").filter(Boolean),
       failure_type: (params.get("failure_type") || "").split(",").filter(Boolean),
+      analysis_status: (params.get("analysis_status") || "").split(",").filter(Boolean),
       reason: params.get("reason") || "",
       issue: params.get("issue") || "",
     },
@@ -973,6 +980,7 @@ PAGES.runs = async (root, params) => {
       if (state.runFilters.q) taskQuery.set("q", state.runFilters.q);
       if (state.runFilters.outcome.length) taskQuery.set("outcome", state.runFilters.outcome.join(","));
       if (state.runFilters.failure_type.length) taskQuery.set("failure_type", state.runFilters.failure_type.join(","));
+      if (state.runFilters.analysis_status.length) taskQuery.set("analysis_status", state.runFilters.analysis_status.join(","));
       if (state.runFilters.reason) taskQuery.set("reason", state.runFilters.reason);
       if (state.runFilters.issue) taskQuery.set("issue", state.runFilters.issue);
       if (state.runSort) taskQuery.set("sort", state.runSort);
@@ -1049,6 +1057,7 @@ PAGES.runs = async (root, params) => {
         if (state.runFilters.q) query.set("q", state.runFilters.q); else query.delete("q");
         if (state.runFilters.outcome.length) query.set("outcome", state.runFilters.outcome.join(",")); else query.delete("outcome");
         if (state.runFilters.failure_type.length) query.set("failure_type", state.runFilters.failure_type.join(",")); else query.delete("failure_type");
+        if (state.runFilters.analysis_status.length) query.set("analysis_status", state.runFilters.analysis_status.join(",")); else query.delete("analysis_status");
         if (state.runFilters.reason) query.set("reason", state.runFilters.reason); else query.delete("reason");
         if (state.runFilters.issue) query.set("issue", state.runFilters.issue); else query.delete("issue");
         const text = query.toString();
@@ -1069,7 +1078,7 @@ PAGES.runs = async (root, params) => {
         envIssue ? el("div", { class: "error-box", role: "alert" }, `环境异常：${envIssue.detail}`) : null,
         el("div", { class: "bar" }, el("button", { type: "button", onclick: () => {
           state.detailRun = null; state.runPage = 1; state.runFilterOpen = false;
-          state.runFilters = { q: "", outcome: [], failure_type: [], reason: "", issue: "" };
+          state.runFilters = { q: "", outcome: [], failure_type: [], analysis_status: [], reason: "", issue: "" };
           if (location.hash === "#runs") draw(); else go("runs");
         } }, "← 返回批跑记录"),
           activeRun ? el("button", { class: "mini-btn danger", type: "button", onclick: () => stopRun(runId) }, "取消批跑") : null,
@@ -1147,7 +1156,7 @@ PAGES.runs = async (root, params) => {
       el("h2", {}, "复跑详情"),
       content);
     let page = 1, limit = 20, filterOpen = false;
-    const filters = { q: "", outcome: [], failure_type: [], reason: "", issue: "" };
+    const filters = { q: "", outcome: [], failure_type: [], analysis_status: [], reason: "", issue: "" };
     const selectedCases = new Set();
     const load = async (nextPage = page) => {
       content.replaceChildren(el("div", { class: "muted" }, "加载中…"));
@@ -1156,6 +1165,7 @@ PAGES.runs = async (root, params) => {
         if (filters.q) taskQuery.set("q", filters.q);
         if (filters.outcome.length) taskQuery.set("outcome", filters.outcome.join(","));
         if (filters.failure_type.length) taskQuery.set("failure_type", filters.failure_type.join(","));
+        if (filters.analysis_status.length) taskQuery.set("analysis_status", filters.analysis_status.join(","));
         if (filters.reason) taskQuery.set("reason", filters.reason);
         if (filters.issue) taskQuery.set("issue", filters.issue);
         if (state.runSort) taskQuery.set("sort", state.runSort);
