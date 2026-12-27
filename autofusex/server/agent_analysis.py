@@ -164,11 +164,12 @@ def enqueue_failure(conn, testdev_task_id: int) -> int | None:
         return None
     skill = skill_descriptor(ANALYSIS_SKILL)
     now = now_ms()
+    dimension = row["failure_type"] if row["failure_type"] in _DIMENSIONS else "function"
     cursor = conn.execute(
         "INSERT OR IGNORE INTO agent_analysis_tasks(run_id,testdev_task_id,case_id,exec_uuid,dimension,status,"
         "attempt,skill_name,skill_version,skill_sha256,created_at,updated_at) VALUES(?,?,?,?,?,'pending',0,?,?,?,?,?)",
         (row["run_id"], testdev_task_id, row["case_id"], f"testdev-{testdev_task_id}",
-         row["failure_type"] or "function", skill["name"], skill["version"], skill["sha256"], now, now))
+         dimension, skill["name"], skill["version"], skill["sha256"], now, now))
     if cursor.rowcount:
         task_id = cursor.lastrowid
         _event(conn, "analysis", task_id, "pending", "失败用例已自动进入 Agent 分析队列")

@@ -1639,6 +1639,13 @@ CREATE INDEX testdev_tasks_claim_lease ON testdev_tasks(status,lease_expires_at)
 CREATE INDEX testdev_tasks_claim_machine ON testdev_tasks(status,claimed_by,lease_expires_at);
 """))
 
+CORE.append((92, """
+ALTER TABLE testdev_tasks ADD COLUMN exclusive_run INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE testdev_tasks ADD COLUMN exclusive_machine TEXT;
+ALTER TABLE testdev_tasks ADD COLUMN oom_retry_count INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX testdev_tasks_exclusive_pending ON testdev_tasks(status, exclusive_run, task_id);
+"""))
+
 
 def _migrate_86(conn: sqlite3.Connection) -> None:
     """Allow case_issue in issues and agent_clusters without dropping child rows."""

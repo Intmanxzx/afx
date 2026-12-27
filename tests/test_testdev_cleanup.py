@@ -85,3 +85,12 @@ def test_memory_limited_slots_uses_cgroup_budget():
     idle = {"limit_gb": 70.0, "used_gb": 2.0, "available_gb": 68.0}
     assert testdev_worker._memory_limited_slots(8, {"cgroup_reserve_gb": 16, "task_memory_estimate_gb": 10}, idle, inflight=5, baseline_gb=2) == 0
     assert testdev_worker._memory_limited_slots(8, {}, None) == 8
+
+
+def test_oom_detection_uses_cgroup_events_and_returncode():
+    assert testdev_worker._oom_detected(-9, {}, {}, 60, {"limit_gb": 70}) is True
+    assert testdev_worker._oom_detected(137, {}, {}, 60, {"limit_gb": 70}) is True
+    assert testdev_worker._oom_detected(1, {"oom_kill": 1}, {"oom_kill": 2}, 10, {"limit_gb": 70}) is True
+    assert testdev_worker._oom_detected(1, {"oom_kill": 1}, {"oom_kill": 1}, 10, {"limit_gb": 70}) is False
+    assert testdev_worker._oom_detected(1, {}, {}, 10, {"limit_gb": 70}, "MemoryError: unable to allocate") is True
+    assert testdev_worker._oom_detected(0, {"oom_kill": 1}, {"oom_kill": 2}, 10, {"limit_gb": 70}) is False

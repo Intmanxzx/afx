@@ -891,7 +891,8 @@ def _environment_stats(conn, run_id, environments):
         "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='function' THEN 1 ELSE 0 END),0) AS function_fail_count, "
         "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='performance' THEN 1 ELSE 0 END),0) AS performance_fail_count, "
         "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='accuracy' THEN 1 ELSE 0 END),0) AS accuracy_fail_count, "
-        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='case_issue' THEN 1 ELSE 0 END),0) AS case_issue_fail_count "
+        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='case_issue' THEN 1 ELSE 0 END),0) AS case_issue_fail_count, "
+        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='oom' THEN 1 ELSE 0 END),0) AS oom_fail_count "
         "FROM testdev_tasks WHERE run_id=? AND claimed_by IS NOT NULL AND claimed_by<>'' GROUP BY claimed_by",
         (run_id,),
     ).fetchall()
@@ -934,6 +935,7 @@ def _environment_stats(conn, run_id, environments):
             "accuracy_fail_count": stats.get("accuracy_fail_count", 0),
             "performance_fail_count": stats.get("performance_fail_count", 0),
             "case_issue_fail_count": stats.get("case_issue_fail_count", 0),
+            "oom_fail_count": stats.get("oom_fail_count", 0),
         })
     return result
 
@@ -956,7 +958,8 @@ def retry_task(store, principal, task_id):
         conn.execute(
             "UPDATE testdev_tasks SET status='pending', result=NULL, log=NULL, failure_type=NULL, "
             "failure_reason=NULL, started_at=NULL, finished_at=NULL, claimed_by=NULL, lease_expires_at=NULL, "
-            "env_versions=NULL, env_afx_version=NULL, env_npu_arch=NULL WHERE task_id=?", (task_id,))
+            "env_versions=NULL, env_afx_version=NULL, env_npu_arch=NULL, exclusive_run=0, exclusive_machine=NULL, "
+            "oom_retry_count=0 WHERE task_id=?", (task_id,))
         if run["status"] in ("done", "cancelled"):
             conn.execute("UPDATE testdev_runs SET status='pending', finished_at=NULL WHERE run_id=?", (run["run_id"],))
         updated = dict(conn.execute("SELECT * FROM testdev_tasks WHERE task_id=?", (task_id,)).fetchone())
@@ -1006,7 +1009,8 @@ def resume_run(store, principal, run_id, environments=None):
                 raise IssueError("invalid", "不能同时选择不同芯片版本的环境", 400)
         count = conn.execute(
             "UPDATE testdev_tasks SET status='pending', result=NULL, log=NULL, failure_type=NULL, failure_reason=NULL, claimed_by=NULL, "
-            "lease_expires_at=NULL, started_at=NULL, finished_at=NULL, env_versions=NULL, env_afx_version=NULL, env_npu_arch=NULL "
+            "lease_expires_at=NULL, started_at=NULL, finished_at=NULL, env_versions=NULL, env_afx_version=NULL, env_npu_arch=NULL, "
+            "exclusive_run=0, exclusive_machine=NULL, oom_retry_count=0 "
             "WHERE run_id=? AND status='cancelled'", (run_id,)).rowcount
         if count == 0:
             raise IssueError("invalid", "没有可继续的用例", 400)
@@ -1072,6 +1076,8 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None, q="", outcome="
             terms.append("t.failure_type='performance'")
         elif "精度" in q or "accuracy" in normalized:
             terms.append("t.failure_type='accuracy'")
+        elif "oom" in normalized or "内存不足" in q or "OOM" in q:
+            terms.append("t.failure_type='oom'")
         if "成功" in q:
             terms.append("(t.status='done' AND t.result='pass')")
         if "失败" in q:
@@ -1098,7 +1104,7 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None, q="", outcome="
         where += " AND (" + " OR ".join(parts) + ")"
         args.extend(values)
     failure_types = [value for value in str(failure_type or "").split(",")
-                     if value in {"function", "performance", "accuracy", "case_issue"}]
+                     if value in {"function", "performance", "accuracy", "case_issue", "oom"}]
     if failure_types:
         where += " AND t.failure_type IN (" + ",".join("?" for _ in failure_types) + ")"
         args.extend(failure_types)
@@ -1139,6 +1145,7 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None, q="", outcome="
         "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='performance' THEN 1 ELSE 0 END), 0) AS performance_failed, "
         "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='accuracy' THEN 1 ELSE 0 END), 0) AS accuracy_failed, "
         "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='case_issue' THEN 1 ELSE 0 END), 0) AS case_issue_failed, "
+        "COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='oom' THEN 1 ELSE 0 END), 0) AS oom_failed, "
         "COALESCE(SUM(CASE WHEN status='cancelled' THEN 1 ELSE 0 END), 0) AS cancelled, "
         "COALESCE(SUM(CASE WHEN status IN ('pending','claimed') THEN 1 ELSE 0 END), 0) AS pending "
         "FROM testdev_tasks WHERE run_id=?", (run_id,)
@@ -1173,7 +1180,8 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None, q="", outcome="
     run_counts = {"task_total": run_total, "passed": passed, "failed": failed, "pending": pending,
                   "cancelled": counts["cancelled"], "function_failed": counts["function_failed"],
                   "performance_failed": counts["performance_failed"], "accuracy_failed": counts["accuracy_failed"],
-                  "case_issue_failed": counts["case_issue_failed"], "completed": passed + failed}
+                  "case_issue_failed": counts["case_issue_failed"], "oom_failed": counts["oom_failed"],
+                  "completed": passed + failed}
     run_data.update(run_counts)
     response = {"run": run_data, "tasks": [dict(t) for t in tasks], **run_counts,
                 "page": page, "limit": limit}
@@ -1204,6 +1212,7 @@ def list_runs(store, principal, limit=20, page=1, scope="mine", run_kind="batch"
         "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='performance' THEN 1 ELSE 0 END), 0) AS performance_failed, "
         "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='accuracy' THEN 1 ELSE 0 END), 0) AS accuracy_failed, "
         "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='case_issue' THEN 1 ELSE 0 END), 0) AS case_issue_failed, "
+        "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='oom' THEN 1 ELSE 0 END), 0) AS oom_failed, "
         "COALESCE(SUM(CASE WHEN t.status<>'done' THEN 1 ELSE 0 END), 0) AS pending "
         "FROM testdev_runs r LEFT JOIN testdev_tasks t ON t.run_id=r.run_id" + where +
         " GROUP BY r.run_id ORDER BY r.run_id DESC LIMIT ? OFFSET ?", (*args, limit, offset)
@@ -1332,13 +1341,38 @@ def claim_tasks(store, principal, *, machine_id, limit=10, versions=None, run_ki
         if run_kinds is not None:
             kind_sql = " AND r.run_kind IN (" + ",".join("?" for _ in run_kinds) + ")"
             kind_args = run_kinds
-        rows = conn.execute(
+        active_exclusive = conn.execute(
+            "SELECT 1 FROM testdev_tasks WHERE status='claimed' AND claimed_by=? AND exclusive_run=1 LIMIT 1",
+            (machine_id,),
+        ).fetchone()
+        if active_exclusive:
+            return {"tasks": []}
+        env_sql = (" AND (r.environments IS NULL OR r.environments='' OR "
+                   "EXISTS (SELECT 1 FROM json_each(r.environments) WHERE value=?))")
+        exclusive_row = conn.execute(
             "SELECT t.*, c.suite, c.iter_name, c.feature_name, c.case_name FROM testdev_tasks t "
             "JOIN testdev_cases c ON c.case_id=t.case_id JOIN testdev_runs r ON r.run_id=t.run_id "
-            "WHERE t.status='pending'" + kind_sql + " AND (r.environments IS NULL OR r.environments='' OR "
-            "EXISTS (SELECT 1 FROM json_each(r.environments) WHERE value=?)) ORDER BY t.task_id LIMIT ?",
-            (*kind_args, machine_id, limit),
-        ).fetchall()
+            "WHERE t.status='pending' AND t.exclusive_run=1" + kind_sql + env_sql +
+            " AND (t.exclusive_machine IS NULL OR t.exclusive_machine=? OR NOT EXISTS ("
+            "SELECT 1 FROM clients c WHERE c.machine_id=t.exclusive_machine AND c.deleted_at IS NULL "
+            "AND c.last_heartbeat_at>=?)) ORDER BY t.task_id LIMIT 1",
+            (*kind_args, machine_id, machine_id, stamp - 120_000),
+        ).fetchone()
+        if exclusive_row is not None:
+            active_any = conn.execute(
+                "SELECT COUNT(*) FROM testdev_tasks WHERE status='claimed' AND claimed_by=?", (machine_id,)
+            ).fetchone()[0]
+            if active_any:
+                return {"tasks": []}
+            rows = [exclusive_row]
+        else:
+            rows = conn.execute(
+                "SELECT t.*, c.suite, c.iter_name, c.feature_name, c.case_name FROM testdev_tasks t "
+                "JOIN testdev_cases c ON c.case_id=t.case_id JOIN testdev_runs r ON r.run_id=t.run_id "
+                "WHERE t.status='pending' AND t.exclusive_run=0" + kind_sql + env_sql +
+                " ORDER BY t.task_id LIMIT ?",
+                (*kind_args, machine_id, limit),
+            ).fetchall()
         client = conn.execute(
             "SELECT npu_arch, afx_version, backend_versions FROM clients WHERE machine_id=? ORDER BY client_id DESC LIMIT 1",
             (machine_id,),
@@ -1355,12 +1389,13 @@ def claim_tasks(store, principal, *, machine_id, limit=10, versions=None, run_ki
         for row in rows:
             conn.execute(
                 "UPDATE testdev_tasks SET status='claimed', claimed_by=?, lease_expires_at=?, "
-                "env_versions=?, env_afx_version=?, env_npu_arch=?, started_at=? WHERE task_id=?",
+                "env_versions=?, env_afx_version=?, env_npu_arch=?, started_at=?, "
+                "exclusive_machine=CASE WHEN exclusive_run=1 THEN ? ELSE exclusive_machine END WHERE task_id=?",
                 (machine_id, stamp + TASK_LEASE_MS,
                  json.dumps(merged_versions) if merged_versions else None,
                  client["afx_version"] if client else None,
                  client["npu_arch"] if client else None,
-                 stamp, row["task_id"]),
+                 stamp, machine_id, row["task_id"]),
             )
             conn.execute("UPDATE testdev_runs SET status='running' WHERE run_id=? AND status='pending'", (row["run_id"],))
             task = dict(row)
@@ -1402,6 +1437,12 @@ def _task_failure_reason(failure_type, err_percent, err_msg, log):
     code = (err_percent or "").strip()
     message = (err_msg or "").strip()
     lower_code = code.lower()
+    if failure_type == "oom":
+        for raw in reversed((log or "").splitlines()):
+            line = _clean_log_line(raw)
+            if "宿主内存不足" in line or "OOM" in line:
+                return ("宿主内存不足（OOM），独占重试后仍失败：" + line)[:500]
+        return "宿主内存不足（OOM），独占重试后仍失败"
     if failure_type == "accuracy":
         for raw in reversed((log or "").splitlines()):
             line = _clean_log_line(raw)
@@ -1457,10 +1498,17 @@ def _task_failure_reason(failure_type, err_percent, err_msg, log):
     return label[:500]
 
 
+def _is_oom_log(log):
+    text = log or ""
+    return bool(re.search(r"宿主内存不足\(OOM\)|MemoryError\b|std::bad_alloc|Cannot allocate memory", text))
+
+
 def classify_task_failure(result, log):
     if result == "pass":
         return None, None
     log = log or ""
+    if result == "oom" or _is_oom_log(log):
+        return "oom", _task_failure_reason("oom", "", "", log)
     final_percent, final_message = "", ""
     for line in reversed(log.splitlines()):
         match = re.search(r"write result\s*:.*?result=\[([^\]]*)\],\s*err_percent=\[([^\]]*)\],\s*max_threshold=\[[^\]]*\],\s*err_msg=\[(.*)\]", line)
@@ -1554,6 +1602,7 @@ def complete_task(store, principal, task_id, *, result="pass", log=""):
     if not isinstance(log, str) or len(log) > 100000:
         raise IssueError("invalid", "log is too large", 400)
     stamp = now_ms()
+    requeued_oom = False
     with store.write() as conn:
         row = conn.execute("SELECT * FROM testdev_tasks WHERE task_id=?", (task_id,)).fetchone()
         if row is None:
@@ -1561,22 +1610,38 @@ def complete_task(store, principal, task_id, *, result="pass", log=""):
         if row["status"] == "cancelled":
             conn.execute("UPDATE testdev_tasks SET log=? WHERE task_id=?", (log, task_id))
             return get_run(store, row["run_id"], page=1, limit=1, principal=principal)
-        failure_type, failure_reason = classify_task_failure(result, log)
-        conn.execute(
-            "UPDATE testdev_tasks SET status='done', result=?, log=?, failure_type=?, failure_reason=?, finished_at=? WHERE task_id=?",
-            (result, log, failure_type, failure_reason, stamp, task_id),
-        )
-        from autofusex.server import agent_analysis
-        agent_analysis.enqueue_failure(conn, task_id)
-        remaining = conn.execute(
-            "SELECT COUNT(*) FROM testdev_tasks WHERE run_id=? AND status<>'done'", (row["run_id"],)
-        ).fetchone()[0]
-        if remaining == 0:
+        oom = result == "oom" or (result != "pass" and _is_oom_log(log))
+        if oom and int(row["oom_retry_count"] or 0) == 0:
             conn.execute(
-                "UPDATE testdev_runs SET status='done', finished_at=? WHERE run_id=?",
-                (stamp, row["run_id"]),
+                "UPDATE testdev_tasks SET status='pending', result=NULL, log=?, failure_type='oom', "
+                "failure_reason=?, claimed_by=NULL, lease_expires_at=NULL, started_at=NULL, finished_at=NULL, "
+                "exclusive_run=1, exclusive_machine=?, oom_retry_count=1 WHERE task_id=?",
+                (log, "宿主内存不足（OOM），已自动排队独占重试", row["claimed_by"], task_id),
             )
-            agent_analysis.maybe_create_cluster(conn, row["run_id"])
+            requeued_oom = True
+        else:
+            if oom:
+                result = "fail"
+                failure_type, failure_reason = "oom", _task_failure_reason("oom", "", "", log)
+            else:
+                failure_type, failure_reason = classify_task_failure(result, log)
+            conn.execute(
+                "UPDATE testdev_tasks SET status='done', result=?, log=?, failure_type=?, failure_reason=?, finished_at=? WHERE task_id=?",
+                (result, log, failure_type, failure_reason, stamp, task_id),
+            )
+            from autofusex.server import agent_analysis
+            agent_analysis.enqueue_failure(conn, task_id)
+            remaining = conn.execute(
+                "SELECT COUNT(*) FROM testdev_tasks WHERE run_id=? AND status<>'done'", (row["run_id"],)
+            ).fetchone()[0]
+            if remaining == 0:
+                conn.execute(
+                    "UPDATE testdev_runs SET status='done', finished_at=? WHERE run_id=?",
+                    (stamp, row["run_id"]),
+                )
+                agent_analysis.maybe_create_cluster(conn, row["run_id"])
+    if requeued_oom:
+        return get_run(store, row["run_id"])
     try:
         _record_execution(store, principal, task_id)
     except Exception:

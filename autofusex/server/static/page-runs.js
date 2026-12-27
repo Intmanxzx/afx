@@ -45,8 +45,8 @@ function executionTimeCell(task) {
     ms != null ? el("div", { class: "muted small" }, formatDuration(ms)) : null);
 }
 
-const FAILURE_TYPE_LABEL = { function: "功能失败", performance: "性能失败", accuracy: "精度失败", case_issue: "用例问题" };
-const FAILURE_TYPE_CHIP = { function: "bad", performance: "warn", accuracy: "info", case_issue: "gray" };
+const FAILURE_TYPE_LABEL = { function: "功能失败", performance: "性能失败", accuracy: "精度失败", case_issue: "用例问题", oom: "OOM失败" };
+const FAILURE_TYPE_CHIP = { function: "bad", performance: "warn", accuracy: "info", case_issue: "gray", oom: "bad" };
 
 function failureTypeChip(type) {
   if (!type) return "—";
@@ -162,6 +162,7 @@ function failureBreakdown(run) {
   const parts = [
     ["function", run.function_failed || 0], ["performance", run.performance_failed || 0],
     ["accuracy", run.accuracy_failed || 0], ["case_issue", run.case_issue_failed || 0],
+    ["oom", run.oom_failed || 0],
   ].filter(([, count]) => count > 0);
   if (!parts.length) return "—";
   return el("div", { class: "failure-types" }, parts.map(([type, count]) =>
@@ -307,6 +308,7 @@ const TASK_FILTER_FIELDS = [
   { key: "failure_type", label: "失败类型", type: "enum", options: [
     { value: ["function"], label: "功能失败" }, { value: ["performance"], label: "性能失败" },
     { value: ["accuracy"], label: "精度失败" }, { value: ["case_issue"], label: "用例问题" },
+    { value: ["oom"], label: "OOM失败" },
   ] },
   { key: "analysis_status", label: "Agent 分析状态", type: "enum", options: [
     { value: ["pending"], label: "排队中" }, { value: ["claimed"], label: "分析中" },
@@ -459,11 +461,12 @@ function environmentStatsTable(stats) {
       el("td", {}, fmt(item.function_fail_count || 0)),
       el("td", {}, fmt(item.performance_fail_count || 0)),
       el("td", {}, fmt(item.accuracy_fail_count || 0)),
-      el("td", {}, fmt(item.case_issue_fail_count || 0)));
+      el("td", {}, fmt(item.case_issue_fail_count || 0)),
+      el("td", {}, fmt(item.oom_fail_count || 0)));
   });
   return el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-    el("thead", {}, el("tr", {}, ["执行环境", "架构", "AF版本", "TF版本", "Torch_npu版本", "执行用例数", "执行数量", "成功", "功能失败", "性能失败", "精度失败", "用例问题"].map(t => el("th", {}, t)))),
-    el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "12", class: "empty" }, "暂无环境执行记录"))])));
+    el("thead", {}, el("tr", {}, ["执行环境", "架构", "AF版本", "TF版本", "Torch_npu版本", "执行用例数", "执行数量", "成功", "功能失败", "性能失败", "精度失败", "用例问题", "OOM失败"].map(t => el("th", {}, t)))),
+    el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "13", class: "empty" }, "暂无环境执行记录"))])));
 }
 
 PAGES.runs = async (root, params) => {
