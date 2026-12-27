@@ -320,6 +320,17 @@ const TASK_FILTER_FIELDS = [
   { key: "issue", label: "关联问题", type: "text", placeholder: "输入问题编号或标题", maxlength: 256 },
 ];
 
+function runFilterPayload(filters) {
+  const payload = {};
+  if (filters.q) payload.q = filters.q;
+  if (filters.outcome.length) payload.outcome = filters.outcome.join(",");
+  if (filters.failure_type.length) payload.failure_type = filters.failure_type.join(",");
+  if (filters.analysis_status.length) payload.analysis_status = filters.analysis_status.join(",");
+  if (filters.reason) payload.reason = filters.reason;
+  if (filters.issue) payload.issue = filters.issue;
+  return payload;
+}
+
 function createRunFilterBar({ filters, onChange, initialOpen = false }) {
   const filterSearch = el("input", { type: "search", readonly: true, placeholder: "点击选择筛选条件（可多选）", "aria-label": "筛选逐用例执行记录", autocomplete: "off", "aria-expanded": "false" });
   const filterPanel = el("div", { class: "issue-filter-panel hidden", role: "listbox" });
@@ -534,18 +545,18 @@ PAGES.runs = async (root, params) => {
     return `芯片不一致：原批跑 ${original || "—"}，当前 ${current || "—"}，请使用与原批跑相同的芯片`;
   }
 
-  function openCaseRetest(runId, caseIds, arches, after, allCases = false) {
+  function openCaseRetest(runId, caseIds, arches, after, allCases = false, filterPayload = null, filteredCount = null) {
     if (!requireLogin("请先登录后再操作")) return;
-    if (!allCases && !caseIds.length) { alert("请先勾选要复跑的用例"); return; }
+    if (!allCases && !filterPayload && !caseIds.length) { alert("请先勾选要复跑的用例"); return; }
     const requiredArch = Array.isArray(arches) && arches.length === 1 ? arches[0] : "";
     const dlg = el("dialog", { class: "testdev-dialog" });
     const body = el("div", {}, el("p", { class: "muted" }, "加载执行环境…"));
     const error = el("p", { class: "dialog-error", role: "alert", hidden: "" });
     const cancel = el("button", { type: "button", onclick: () => dlg.close() }, "取消");
     const confirm = el("button", { class: "primary", type: "button", disabled: "" }, "提交复跑");
-    const label = el("input", { value: batchLabel(allCases ? "复跑全部" : "复测", allCases ? null : caseIds.length), maxlength: "80", placeholder: "留空自动生成" });
+    const label = el("input", { value: batchLabel(filterPayload ? "复跑筛选" : allCases ? "复跑全部" : "复测", filterPayload ? filteredCount : allCases ? null : caseIds.length), maxlength: "80", placeholder: "留空自动生成" });
     const footer = el("div", { class: "toolbar" }, confirm, cancel);
-    dlg.append(el("h2", {}, allCases ? "复跑全部用例" : "复跑选中用例"), body, error, footer);
+    dlg.append(el("h2", {}, filterPayload ? "复跑筛选结果" : allCases ? "复跑全部用例" : "复跑选中用例"), body, error, footer);
     dlg.addEventListener("close", () => dlg.remove());
     document.body.append(dlg);
     dlg.showModal();
@@ -579,8 +590,11 @@ PAGES.runs = async (root, params) => {
             el("td", {}, statusChip));
         }))));
       updateAvailability();
+      const targetText = filterPayload
+        ? `当前筛选命中的 ${fmt(filteredCount ?? 0)} 个用例`
+        : allCases ? "本次批跑关联的全部用例" : `${fmt(caseIds.length)} 个用例`;
       body.replaceChildren(
-        el("p", {}, `${allCases ? "将复跑本次批跑关联的全部用例" : `将复跑 ${fmt(caseIds.length)} 个用例`}；${requiredArch ? `复跑环境芯片系列需与原始批跑一致（A2/A3 系列内可混用）（${archLabel(requiredArch)}）。` : "不能同时选择不同芯片版本的环境。"}`),
+        el("p", {}, `将复跑${targetText}；${requiredArch ? `复跑环境芯片系列需与原始批跑一致（A2/A3 系列内可混用）（${archLabel(requiredArch)}）。` : "不能同时选择不同芯片版本的环境。"}`),
         envBox,
         el("label", {}, "复跑名称", label));
       confirm.disabled = false;
@@ -603,7 +617,8 @@ PAGES.runs = async (root, params) => {
           request_key: rkey(), run_ids: [runId],
           environments: selected.map(x => x.client.machine_id), label: label.value.trim(),
         };
-        if (!allCases) payload.case_ids = [...caseIds];
+        if (filterPayload) Object.assign(payload, filterPayload);
+        else if (!allCases) payload.case_ids = [...caseIds];
         const result = await api("/api/testdev/runs/retest", { method: "POST", body: payload });
         dlg.close();
         after?.(result);
@@ -1077,6 +1092,9 @@ PAGES.runs = async (root, params) => {
       const { filterBar, hasFilters: hasRunFilters } = createRunFilterBar({
         filters: state.runFilters, onChange: applyRunFilters, initialOpen: filterOpen,
       });
+      const retestFiltered = el("button", { class: "primary", type: "button", disabled: hasRunFilters() && detail.task_total > 0 ? null : "", onclick: () => openCaseRetest(runId, [], detail.run.npu_arches || [], result => {
+        if (result?.run?.run_id) openRunDetail(result.run.run_id);
+      }, false, runFilterPayload(state.runFilters), detail.task_total) }, hasRunFilters() ? `复跑筛选结果（${fmt(detail.task_total)}）` : "复跑筛选结果");
       view.replaceChildren(el("div", { class: "panel" },
         envIssue ? el("div", { class: "error-box", role: "alert" }, `环境异常：${envIssue.detail}`) : null,
         el("div", { class: "bar" }, el("button", { type: "button", onclick: () => {
@@ -1096,7 +1114,7 @@ PAGES.runs = async (root, params) => {
         envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
           environmentStatsTable(envStats)) : null,
         el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
-          el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
+          el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected, retestFiltered)),
         filterBar,
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器"].map(t => el("th", {}, t)),
@@ -1244,6 +1262,10 @@ PAGES.runs = async (root, params) => {
         const { filterBar, hasFilters } = createRunFilterBar({
           filters, onChange: applyRetestFilters, initialOpen: opened,
         });
+        const retestFiltered = el("button", { class: "primary", type: "button", disabled: hasFilters() && detail.task_total > 0 ? null : "", onclick: () => openCaseRetest(runId, [], detail.run.npu_arches || [], result => {
+          selectedCases.clear();
+          if (result?.run?.run_id) openRunDetail(result.run.run_id);
+        }, false, runFilterPayload(filters), detail.task_total) }, hasFilters() ? `复跑筛选结果（${fmt(detail.task_total)}）` : "复跑筛选结果");
         content.replaceChildren(
           el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}　状态：`, runStatusChip(detail.run, clients)),
           el("div", { class: "toolbar" }, agentAnalysisChip(detail.run.agent_analysis),
@@ -1254,7 +1276,7 @@ PAGES.runs = async (root, params) => {
             (detail.run.agent_analysis?.analysis_pending || 0) > 0 ? el("button", { class: "mini-btn danger", type: "button", onclick: () => cancelRunAnalysis(runId, () => load(page)) }, `取消剩余分析（${fmt(detail.run.agent_analysis.analysis_pending)}）`) : null),
           envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"), environmentStatsTable(envStats)) : null,
           el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
-            el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
+            el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected, retestFiltered)),
           filterBar,
           el("div", { class: "table-wrap" }, el("table", { class: "grid" },
             el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器"].map(t => el("th", {}, t)),

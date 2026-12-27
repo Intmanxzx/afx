@@ -188,6 +188,12 @@ class TestdevRunRetest(RequestKey):
     case_ids: Optional[list[int]] = Field(default=None, min_length=1, max_length=500)
     environments: list[str] = Field(min_length=1, max_length=50)
     label: Optional[str] = Field(default=None, max_length=80)
+    q: Optional[str] = Field(default=None, max_length=256)
+    outcome: Optional[str] = Field(default=None, max_length=256)
+    failure_type: Optional[str] = Field(default=None, max_length=256)
+    analysis_status: Optional[str] = Field(default=None, max_length=256)
+    reason: Optional[str] = Field(default=None, max_length=256)
+    issue: Optional[str] = Field(default=None, max_length=256)
 
 
 class ClientControl(RequestKey):
