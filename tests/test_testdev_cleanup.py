@@ -68,3 +68,9 @@ def test_compile_debug_dir_redirects_legacy_case_path(tmp_path):
                     "cache_path = current_path + '/torch_compile_debug/'\n", encoding="utf-8")
     got = testdev_worker._compile_debug_dir(cwd, {"case_path": "smoke-testing/cann-ge/feature/AutoFuse/AutoFuseGE/fuzz/FuzzCase/Feature/tc_case.py"})
     assert got == str(cwd / "feature/AutoFuse")
+
+
+def test_fuzz_inductor_case_is_classified_pytorch():
+    from autofusex.server.testdev import classify_source
+    framework, evidence = classify_source("", "smoke-testing/cann-ge/feature/AutoFuse/AutoFuseGE/fuzz/FuzzInductor/aten_op_add/torch_add_case_22_scalar.py")
+    assert framework == "PyTorch"
