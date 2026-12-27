@@ -296,6 +296,59 @@ def test_completed_testdev_failure_waits_for_agent_clustering(tmp_path):
         assert issues == []
 
 
+def test_oom_requeues_exclusive_once_then_analyzes(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store, "npu-1")
+    register_runnable(store, "npu-2")
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        case_ids = [c["case_id"] for c in cases if c["framework"] in ("TF", "PyTorch")]
+        run = client.post("/api/testdev/runs", json={"case_ids": case_ids, "environments": ["npu-1", "npu-2"]}, headers=headers).json()["data"]
+        run_id = run["run"]["run_id"]
+        claimed = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1", "limit": 10}, headers=headers).json()["data"]["tasks"]
+        assert len(claimed) == len(case_ids)
+        first = claimed[0]
+        others = claimed[1:]
+        # First OOM: requeue exclusive on the same machine, no Agent analysis yet.
+        client.post(f"/api/testdev/tasks/{first['task_id']}/complete",
+                    json={"result": "oom", "log": "[testdev] 宿主内存不足(OOM): returncode=-9, peak=69.0GB"}, headers=headers)
+        detail = client.get(f"/api/testdev/runs/{run_id}", headers=headers).json()["data"]
+        requeued = next(t for t in detail["tasks"] if t["task_id"] == first["task_id"])
+        assert requeued["status"] == "pending"
+        assert requeued["exclusive_run"] == 1
+        assert requeued["exclusive_machine"] == "npu-1"
+        assert requeued["oom_retry_count"] == 1
+        assert requeued["failure_type"] == "oom"
+        assert detail["run"]["agent_analysis"]["analysis_pending"] == 0
+        # While another task is still claimed on the machine, it must drain first.
+        assert client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1", "limit": 10}, headers=headers).json()["data"]["tasks"] == []
+        # Another machine must not steal the exclusive task.
+        assert client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-2", "limit": 10}, headers=headers).json()["data"]["tasks"] == []
+        for task in others:
+            client.post(f"/api/testdev/tasks/{task['task_id']}/complete", json={"result": "pass", "log": "ok"}, headers=headers)
+        exclusive = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1", "limit": 10}, headers=headers).json()["data"]["tasks"]
+        assert len(exclusive) == 1 and exclusive[0]["task_id"] == first["task_id"]
+        assert exclusive[0]["exclusive_run"] == 1 and exclusive[0]["oom_retry_count"] == 1
+        # Second OOM: final failure with Agent analysis enqueued.
+        client.post(f"/api/testdev/tasks/{exclusive[0]['task_id']}/complete",
+                    json={"result": "oom", "log": "[testdev] 宿主内存不足(OOM): returncode=-9, peak=70.0GB"}, headers=headers)
+        detail = client.get(f"/api/testdev/runs/{run_id}", headers=headers).json()["data"]
+        failed = next(t for t in detail["tasks"] if t["task_id"] == first["task_id"])
+        assert failed["status"] == "done" and failed["result"] == "fail"
+        assert failed["failure_type"] == "oom"
+        assert "独占重试后仍失败" in (failed["failure_reason"] or "")
+        assert detail["oom_failed"] == 1
+        assert detail["run"]["agent_analysis"]["analysis_pending"] == 1
+        by_type = client.get(f"/api/testdev/runs/{run_id}?failure_type=oom", headers=headers).json()["data"]
+        assert by_type["task_total"] == 1
+        assert by_type["tasks"][0]["task_id"] == first["task_id"]
+
+
 def test_stop_run_cancels_pending_and_claimed_tasks(tmp_path):
     repo = make_repo(tmp_path)
     store = Store(tmp_path / "data")

@@ -145,7 +145,49 @@ def _cgroup_memory():
     used = max(0, usage - reclaimable)
     available = max(0, limit - used)
     return {"limit_gb": limit / 1024 ** 3, "used_gb": used / 1024 ** 3,
-            "available_gb": available / 1024 ** 3}
+            "available_gb": available / 1024 ** 3, "raw_used_gb": usage / 1024 ** 3}
+
+
+def _cgroup_oom_snapshot():
+    counts = {}
+    for path in (Path("/sys/fs/cgroup/memory.events"), Path("/sys/fs/cgroup/memory/memory.events")):
+        if not path.is_file():
+            continue
+        try:
+            for line in path.read_text().splitlines():
+                parts = line.split()
+                if len(parts) == 2 and parts[0].startswith("oom") and not parts[0].endswith("disable"):
+                    try:
+                        counts[parts[0]] = int(parts[1])
+                    except ValueError:
+                        pass
+        except OSError:
+            pass
+        break
+    try:
+        counts["failcnt"] = int(Path("/sys/fs/cgroup/memory/memory.failcnt").read_text().strip())
+    except (OSError, ValueError):
+        pass
+    return counts
+
+
+def _oom_count(snapshot):
+    return sum(value for key, value in (snapshot or {}).items()
+               if key.startswith("oom") and not key.endswith("disable"))
+
+
+def _oom_detected(returncode, before, after, peak_used_gb=None, cgroup=None, log=""):
+    if returncode == 0:
+        return False
+    if _oom_count(after) > _oom_count(before):
+        return True
+    fail_before = int((before or {}).get("failcnt", 0))
+    fail_after = int((after or {}).get("failcnt", 0))
+    if fail_after > fail_before and returncode in (-9, 137):
+        return True
+    if returncode in (-9, 137):
+        return True
+    return bool(re.search(r"MemoryError\b|std::bad_alloc|Cannot allocate memory", log or ""))
 
 
 def _memory_limited_slots(available_slots, settings, cgroup, inflight=0, baseline_gb=None):
@@ -521,6 +563,9 @@ def _execute(api, home, task, settings, client_config, device):
             except Exception:
                 pass
 
+    oom_before = _cgroup_oom_snapshot()
+    cgroup_before = _cgroup_memory()
+    peak_used_gb = cgroup_before.get("raw_used_gb") if cgroup_before else None
     try:
         with log_path.open("wb") as output:
             process = subprocess.Popen(argv, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
@@ -542,6 +587,9 @@ def _execute(api, home, task, settings, client_config, device):
                             break
                     except Exception:
                         pass
+                cgroup_now = _cgroup_memory()
+                if cgroup_now and cgroup_now.get("raw_used_gb") is not None:
+                    peak_used_gb = max(peak_used_gb or 0.0, cgroup_now["raw_used_gb"])
                 time.sleep(0.5)
             try:
                 process.wait(timeout=10)
@@ -552,6 +600,19 @@ def _execute(api, home, task, settings, client_config, device):
             return "cancelled", log + "\n[testdev] task cancelled"
         if timed_out:
             return "fail", log + "\n[testdev] timeout after 1800s"
+        oom_after = _cgroup_oom_snapshot()
+        cgroup_after = _cgroup_memory()
+        if cgroup_after and cgroup_after.get("raw_used_gb") is not None:
+            peak_used_gb = max(peak_used_gb or 0.0, cgroup_after["raw_used_gb"])
+        bounds = cgroup_after or cgroup_before or {}
+        if _oom_detected(process.returncode, oom_before, oom_after, peak_used_gb, bounds, log):
+            limit_gb = bounds.get("limit_gb")
+            peak_text = f"{peak_used_gb:.1f}GB" if peak_used_gb is not None else "未知"
+            limit_text = f"{limit_gb:.1f}GB" if limit_gb is not None else "未知"
+            delta = _oom_count(oom_after) - _oom_count(oom_before)
+            note = (f"宿主内存不足(OOM): returncode={process.returncode}, peak={peak_text}, "
+                    f"limit={limit_text}, oom_kill_delta={delta}")
+            return "oom", log + "\n[testdev] " + note
         passed = process.returncode == 0
         result_txt = cwd / "result.txt"
         if result_txt.is_file():
@@ -641,6 +702,7 @@ def run(home):
                         continue
                     task = inflight.pop(future)
                     outcome, log = future.result()
+                    first_oom_requeue = outcome == "oom" and int(task.get("oom_retry_count") or 0) == 0
                     _cleanup_large_outputs(home, task["task_id"])
                     completed = False
                     try:
@@ -648,10 +710,10 @@ def run(home):
                         completed = True
                     except Exception as error:
                         _log(f"complete failed: {type(error).__name__}: {error}")
-                    if outcome in {"pass", "cancelled"} or not completed:
+                    if outcome in {"pass", "cancelled"} or not completed or first_oom_requeue:
                         _cleanup_workspace(home, task["task_id"])
                     _log(f"task {task['task_id']} {outcome}")
-                    if outcome != "pass":
+                    if outcome != "pass" and not first_oom_requeue:
                         try:
                             wake = home / "agent-runs" / "wake"
                             wake.parent.mkdir(parents=True, exist_ok=True)
