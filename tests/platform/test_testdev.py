@@ -296,6 +296,41 @@ def test_completed_testdev_failure_waits_for_agent_clustering(tmp_path):
         assert issues == []
 
 
+def test_retest_accepts_filter_criteria(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        case_ids = [c["case_id"] for c in cases if c["framework"] in ("TF", "PyTorch")]
+        run = client.post("/api/testdev/runs", json={"case_ids": case_ids, "environments": ["npu-1"]}, headers=headers).json()["data"]
+        run_id = run["run"]["run_id"]
+        claimed = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1", "limit": 10}, headers=headers).json()["data"]["tasks"]
+        assert len(claimed) == len(case_ids)
+        for index, task in enumerate(claimed):
+            if index == 0:
+                client.post(f"/api/testdev/tasks/{task['task_id']}/complete", json={"result": "fill", "log": "RuntimeError: boom"}, headers=headers)
+            elif index == 1:
+                client.post(f"/api/testdev/tasks/{task['task_id']}/complete", json={"result": "fail", "log": "write result : case_name=[x], result=[Failed], err_percent=[FileNotExist], max_threshold=[0.0], err_msg=[missing]"}, headers=headers)
+            else:
+                client.post(f"/api/testdev/tasks/{task['task_id']}/complete", json={"result": "pass", "log": "ok"}, headers=headers)
+        failed = client.post("/api/testdev/runs/retest", json={"request_key": "retest-filtered", "run_ids": [run_id], "environments": ["npu-1"], "outcome": "fail"}, headers=headers)
+        assert failed.status_code == 200, failed.text
+        data = failed.json()["data"]
+        assert data["run"]["task_total"] == 2
+        # failure_type filter selects only the performance failure.
+        perf = client.post("/api/testdev/runs/retest", json={"request_key": "retest-perf", "run_ids": [run_id], "environments": ["npu-1"], "failure_type": "performance"}, headers=headers)
+        assert perf.status_code == 200, perf.text
+        assert perf.json()["data"]["run"]["task_total"] == 1
+        # No matching tasks yields a clear error instead of an empty run.
+        none = client.post("/api/testdev/runs/retest", json={"request_key": "retest-none", "run_ids": [run_id], "environments": ["npu-1"], "outcome": "pending"}, headers=headers)
+        assert none.status_code == 400
+
+
 def test_oom_requeues_exclusive_once_then_analyzes(tmp_path):
     repo = make_repo(tmp_path)
     store = Store(tmp_path / "data")

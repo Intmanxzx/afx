@@ -787,7 +787,8 @@ def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
     return result
 
 
-def retest_runs(store, principal, *, run_ids=None, case_ids=None, environments=None, label=None, request_key=None):
+def retest_runs(store, principal, *, run_ids=None, case_ids=None, environments=None, label=None, request_key=None,
+                q=None, outcome=None, failure_type=None, analysis_status=None, reason=None, issue=None):
     principal.require_write()
     if not isinstance(run_ids, list) or not 1 <= len(run_ids) <= 200 \
             or not all(isinstance(i, int) and not isinstance(i, bool) for i in run_ids):
@@ -831,15 +832,101 @@ def retest_runs(store, principal, *, run_ids=None, case_ids=None, environments=N
         raise IssueError("invalid", "不能同时选择不同芯片系列的环境", 400)
     if required_families and env_families and env_families != required_families:
         raise IssueError("invalid", "复跑环境芯片系列必须与原始批跑一致（A2/A3 系列可混用）", 400)
-    case_clause, case_args = "", []
+    task_where = [f"t.run_id IN ({marks})"]
+    task_args = list(run_ids)
     if case_ids is not None:
-        case_clause = f" AND case_id IN ({','.join('?' for _ in case_ids)})"
-        case_args = case_ids
+        task_where.append(f"t.case_id IN ({','.join('?' for _ in case_ids)})")
+        task_args.extend(case_ids)
+    q_text = str(q or "").strip()
+    if q_text:
+        like = f"%{q_text}%"
+        normalized = q_text.lower()
+        terms = [
+            "t.case_path LIKE ?", "c.case_name LIKE ?", "c.feature_name LIKE ?",
+            "t.framework LIKE ?", "t.status LIKE ?", "t.result LIKE ?",
+            "t.failure_type LIKE ?", "t.failure_reason LIKE ?", "t.claimed_by LIKE ?",
+            "f.finding_json LIKE ?", "cl.issue_id LIKE ?", "i.title LIKE ?", "cl.title LIKE ?",
+        ]
+        values = [like] * len(terms)
+        if "用例问题" in q_text or "case_issue" in normalized:
+            terms.append("t.failure_type='case_issue'")
+        elif "功能" in q_text or "function" in normalized:
+            terms.append("t.failure_type='function'")
+        elif "性能" in q_text or "performance" in normalized:
+            terms.append("t.failure_type='performance'")
+        elif "精度" in q_text or "accuracy" in normalized:
+            terms.append("t.failure_type='accuracy'")
+        elif "oom" in normalized or "内存不足" in q_text or "OOM" in q_text:
+            terms.append("t.failure_type='oom'")
+        if "成功" in q_text:
+            terms.append("(t.status='done' AND t.result='pass')")
+        if "失败" in q_text:
+            terms.append("(t.status='done' AND t.result<>'pass')")
+        if "待执行" in q_text or normalized == "pending":
+            terms.append("t.status='pending'")
+        if "执行中" in q_text or normalized == "claimed":
+            terms.append("t.status='claimed'")
+        if "已取消" in q_text or normalized == "cancelled":
+            terms.append("t.status='cancelled'")
+        task_where.append("(" + " OR ".join(terms) + ")")
+        task_args.extend(values)
+    outcomes = [value for value in str(outcome or "").split(",") if value in {"pass", "fail", "claimed", "pending", "cancelled"}]
+    if outcomes:
+        parts, values = [], []
+        for value in outcomes:
+            if value == "pass":
+                parts.append("(t.status='done' AND t.result='pass')")
+            elif value == "fail":
+                parts.append("(t.status='done' AND t.result<>'pass')")
+            else:
+                parts.append("t.status=?")
+                values.append(value)
+        task_where.append("(" + " OR ".join(parts) + ")")
+        task_args.extend(values)
+    failure_types = [value for value in str(failure_type or "").split(",")
+                     if value in {"function", "performance", "accuracy", "case_issue", "oom"}]
+    if failure_types:
+        task_where.append("t.failure_type IN (" + ",".join("?" for _ in failure_types) + ")")
+        task_args.extend(failure_types)
+    analysis_statuses = [value for value in str(analysis_status or "").split(",")
+                         if value in {"pending", "claimed", "succeeded", "insufficient_evidence",
+                                      "failed", "cancelled", "none"}]
+    if analysis_statuses:
+        parts, values = [], []
+        for value in analysis_statuses:
+            if value == "none":
+                parts.append("a.task_id IS NULL")
+            elif value == "failed":
+                parts.append("(a.status IN ('failed','timeout') OR a.cancelled_at IS NOT NULL)")
+            elif value == "cancelled":
+                parts.append("(a.cancelled_at IS NOT NULL OR a.status='cancelled')")
+            else:
+                parts.append("a.status=?")
+                values.append(value)
+        task_where.append("(" + " OR ".join(parts) + ")")
+        task_args.extend(values)
+    reason_text = str(reason or "").strip()
+    if reason_text:
+        like = f"%{reason_text}%"
+        task_where.append("(t.failure_reason LIKE ? OR f.finding_json LIKE ?)")
+        task_args.extend([like, like])
+    issue_text = str(issue or "").strip()
+    if issue_text:
+        like = f"%{issue_text}%"
+        task_where.append("(cl.issue_id LIKE ? OR i.title LIKE ? OR cl.title LIKE ?)")
+        task_args.extend([like, like, like])
+    task_from = (
+        " FROM testdev_tasks t JOIN testdev_cases c ON c.case_id=t.case_id"
+        " LEFT JOIN agent_analysis_tasks a ON a.testdev_task_id=t.task_id"
+        " LEFT JOIN agent_findings f ON f.task_id=a.task_id"
+        " LEFT JOIN agent_cluster_cases cc ON cc.analysis_task_id=a.task_id"
+        " LEFT JOIN agent_clusters cl ON cl.cluster_id=cc.cluster_id"
+        " LEFT JOIN issues i ON i.issue_id=cl.issue_id"
+    )
     tasks = conn.execute(
-        "SELECT DISTINCT t.case_id, t.framework, c.case_name, c.source_type "
-        "FROM testdev_tasks t JOIN testdev_cases c ON c.case_id=t.case_id "
-        f"WHERE t.run_id IN ({marks}){case_clause.replace('case_id', 't.case_id')} ORDER BY t.case_id",
-        (*run_ids, *case_args),
+        "SELECT DISTINCT t.case_id, t.framework, c.case_name, c.source_type" + task_from +
+        " WHERE " + " AND ".join(task_where) + " ORDER BY t.case_id",
+        tuple(task_args),
     ).fetchall()
     case_ids = []
     frameworks = {}
