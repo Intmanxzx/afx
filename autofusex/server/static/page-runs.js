@@ -13,6 +13,33 @@ function shortTime(ms) {
   return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+function taskDurationMs(task) {
+  if (task.started_at == null) return null;
+  const end = task.finished_at ?? (task.status === "claimed" ? Date.now() : null);
+  if (end == null) return null;
+  return Math.max(0, Number(end) - Number(task.started_at));
+}
+
+function formatDuration(ms) {
+  if (ms == null) return "—";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)}s`;
+  const total = Math.floor(ms / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  if (hours > 0) return `${hours}h${minutes}m${seconds}s`;
+  return `${minutes}m${seconds}s`;
+}
+
+function executionTimeCell(task) {
+  const ms = taskDurationMs(task);
+  const title = task.started_at
+    ? `${time(task.started_at)} ~ ${task.finished_at ? time(task.finished_at) : "执行中"}`
+    : "历史任务未记录开始时间";
+  return el("td", { title }, formatDuration(ms));
+}
+
 const FAILURE_TYPE_LABEL = { function: "功能失败", performance: "性能失败", accuracy: "精度失败", case_issue: "用例问题" };
 const FAILURE_TYPE_CHIP = { function: "bad", performance: "warn", accuracy: "info", case_issue: "gray" };
 
@@ -297,6 +324,7 @@ PAGES.runs = async (root, params) => {
     sub: params.get("sub") === "cases" ? "cases" : "batch",
     scope: "mine",
     detailRun: params.get("run") ? Number(params.get("run")) : null,
+    runSort: "",
     runFilters: {
       q: params.get("q") || "",
       outcome: (params.get("outcome") || "").split(",").filter(Boolean),
@@ -804,6 +832,7 @@ PAGES.runs = async (root, params) => {
       if (state.runFilters.failure_type.length) taskQuery.set("failure_type", state.runFilters.failure_type.join(","));
       if (state.runFilters.reason) taskQuery.set("reason", state.runFilters.reason);
       if (state.runFilters.issue) taskQuery.set("issue", state.runFilters.issue);
+      if (state.runSort) taskQuery.set("sort", state.runSort);
       const [detail, clients, agent] = await Promise.all([
         api(`/api/testdev/runs/${runId}?${taskQuery}`),
         api("/api/clients").catch(() => []),
@@ -858,6 +887,7 @@ PAGES.runs = async (root, params) => {
           el("td", {}, agentRootCauseCell(task, findingsByCase.get(`M:testdev:${task.case_id}`), analysesByCase.get(`M:testdev:${task.case_id}`))),
           el("td", {}, issueByCase.has(`M:testdev:${task.case_id}`) ? issueLink(issueByCase.get(`M:testdev:${task.case_id}`)) : "—"),
           el("td", {}, task.claimed_by ? envLabel(task.claimed_by, clients) : "—"),
+          executionTimeCell(task),
           el("td", {}, el("div", { class: "toolbar", style: { margin: 0 } },
             task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : null,
             task.status === "done" || task.status === "cancelled" ? el("button", { class: "mini-btn", type: "button", onclick: () => retryTask(task.task_id, () => draw()) }, "重试") : null)));
@@ -1038,8 +1068,10 @@ PAGES.runs = async (root, params) => {
           el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
         filterBar,
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器", "操作"].map(t => el("th", {}, t))])),
-          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, hasRunFilters() ? "暂无匹配任务" : "暂无任务"))]))),
+          el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器"].map(t => el("th", {}, t)),
+            el("th", {}, el("button", { type: "button", title: "点击按执行时间排序", style: { background: "none", border: "none", padding: 0, font: "inherit", color: "inherit", cursor: "pointer" }, onclick: () => { state.runSort = state.runSort === "time_desc" ? "time_asc" : "time_desc"; state.runPage = 1; draw(); } }, `执行时间${state.runSort === "time_asc" ? " ↑" : state.runSort === "time_desc" ? " ↓" : ""}`)),
+            el("th", {}, "操作")])),
+          el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "10", class: "empty" }, hasRunFilters() ? "暂无匹配任务" : "暂无任务"))]))),
         pagerBar({ page: detail.page, limit: state.detailLimit, total: totalTasks,
           onPage: next => { state.runPage = next; draw(); },
           onLimit: next => { state.detailLimit = next; state.runPage = 1; draw(); } }),
@@ -1101,7 +1133,7 @@ PAGES.runs = async (root, params) => {
       content.replaceChildren(el("div", { class: "muted" }, "加载中…"));
       try {
         const [detail, clients, agent] = await Promise.all([
-          api(`/api/testdev/runs/${runId}?page=${nextPage}&limit=${limit}`),
+          api(`/api/testdev/runs/${runId}?page=${nextPage}&limit=${limit}${state.runSort ? "&sort=" + encodeURIComponent(state.runSort) : ""}`),
           api("/api/clients").catch(() => []),
           api(`/api/agent-analysis/runs/${runId}`).catch(() => null),
         ]);
@@ -1148,6 +1180,7 @@ PAGES.runs = async (root, params) => {
             el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
             el("td", {}, issueByCase.has(`M:testdev:${task.case_id}`) ? issueLink(issueByCase.get(`M:testdev:${task.case_id}`)) : "—"),
             el("td", {}, task.claimed_by ? envLabel(task.claimed_by, clients) : "—"),
+            executionTimeCell(task),
             el("td", {}, el("div", { class: "toolbar", style: { margin: 0 } },
               task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : null,
               task.status === "done" || task.status === "cancelled" ? el("button", { class: "mini-btn", type: "button", onclick: () => retryTask(task.task_id, () => load(page)) }, "重试") : null)));
@@ -1160,8 +1193,10 @@ PAGES.runs = async (root, params) => {
           el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
             el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
           el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-            el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "关联问题", "执行机器", "操作"].map(t => el("th", {}, t))])),
-            el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "8", class: "empty" }, "暂无任务"))]))),
+            el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "关联问题", "执行机器"].map(t => el("th", {}, t)),
+            el("th", {}, el("button", { type: "button", title: "点击按执行时间排序", style: { background: "none", border: "none", padding: 0, font: "inherit", color: "inherit", cursor: "pointer" }, onclick: () => { state.runSort = state.runSort === "time_desc" ? "time_asc" : "time_desc"; load(1); } }, `执行时间${state.runSort === "time_asc" ? " ↑" : state.runSort === "time_desc" ? " ↓" : ""}`)),
+            el("th", {}, "操作")])),
+            el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "暂无任务"))]))),
           pagerBar({ page, limit, total: detail.task_total,
             onPage: next => load(next),
             onLimit: next => { limit = next; page = 1; load(1); } }));

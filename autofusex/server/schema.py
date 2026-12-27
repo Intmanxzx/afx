@@ -1624,6 +1624,15 @@ CORE.append((89, """
 ALTER TABLE agent_analysis_tasks ADD COLUMN cancelled_at INTEGER;
 """))
 
+CORE.append((90, """
+ALTER TABLE testdev_tasks ADD COLUMN started_at INTEGER;
+CREATE INDEX testdev_tasks_run_status ON testdev_tasks(run_id,status,task_id);
+CREATE INDEX testdev_tasks_run_finished ON testdev_tasks(run_id,finished_at);
+CREATE INDEX testdev_tasks_run_started ON testdev_tasks(run_id,started_at);
+CREATE INDEX agent_cluster_tasks_run_status ON agent_cluster_tasks(run_id,status);
+CREATE INDEX agent_analysis_tasks_run_cancelled ON agent_analysis_tasks(run_id,cancelled_at);
+"""))
+
 
 def _migrate_86(conn: sqlite3.Connection) -> None:
     """Allow case_issue in issues and agent_clusters without dropping child rows."""
