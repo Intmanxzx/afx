@@ -163,7 +163,10 @@ export async function softRefresh(manual = false) {
     const a = document.activeElement;
     if (a && a.closest("#main") && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) return false;
   }
-  const { ticket, content, params } = view;
+  const { ticket, content } = view;
+  const currentRoute = route();
+  if (currentRoute.page !== view.page) return false;
+  const params = currentRoute.params;
   refreshing = true; setQuietRefresh(true);
   const staging = el("div");
   // Laid out at the live width (so canvases/SVGs measure correctly) but invisible and off-screen.
@@ -193,6 +196,7 @@ export async function softRefresh(manual = false) {
     });
     // The redraw closure is bound to its own hero node, so adopt it only if that hero moved over.
     if (heroSwapped) { overviewRedraw = staging.redraw || null; content.redraw = overviewRedraw; }
+    if (view && view.ticket === ticket) view.params = params;
     lastRefresh = Date.now();
     return true;
   } catch { return false; /* keep what is on screen; try again next tick */ }
