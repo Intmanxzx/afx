@@ -386,11 +386,6 @@ def _framework_env(python, base_env):
 def _execute(api, home, task, settings, client_config, device):
     task_id = task["task_id"]
     framework = task["framework"]
-    path_hint = str(task.get("case_path") or "").lower()
-    if framework == "TF" and (
-            "fuzzinductor" in path_hint or "/inductor/" in path_hint
-            or Path(path_hint).name.startswith("torch_")):
-        framework = "PyTorch"
     python, plugin = _python_for(framework, settings)
     log = ""
     if not python:
