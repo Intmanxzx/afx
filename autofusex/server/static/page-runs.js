@@ -1137,13 +1137,16 @@ PAGES.runs = async (root, params) => {
       el("div", { class: "bar" }, el("button", { type: "button", onclick: () => openRetestRecords(sourceRunId) }, "← 返回复跑记录")),
       el("h2", {}, "复跑详情"),
       content);
-    let page = 1, limit = 20;
+    let page = 1, limit = 20, query = "";
     const selectedCases = new Set();
     const load = async (nextPage = page) => {
       content.replaceChildren(el("div", { class: "muted" }, "加载中…"));
       try {
+        const taskQuery = new URLSearchParams({ page: String(nextPage), limit: String(limit) });
+        if (query) taskQuery.set("q", query);
+        if (state.runSort) taskQuery.set("sort", state.runSort);
         const [detail, clients, agent] = await Promise.all([
-          api(`/api/testdev/runs/${runId}?page=${nextPage}&limit=${limit}${state.runSort ? "&sort=" + encodeURIComponent(state.runSort) : ""}`),
+          api(`/api/testdev/runs/${runId}?${taskQuery}`),
           api("/api/clients").catch(() => []),
           api(`/api/agent-analysis/runs/${runId}`).catch(() => null),
         ]);
@@ -1204,6 +1207,19 @@ PAGES.runs = async (root, params) => {
         });
         updateSelection(); syncSelectAll();
         const envStats = detail.run.environment_stats || [];
+        const searchInput = el("input", { type: "search", value: query, placeholder: "搜索用例编号、文件名、路径、失败原因或 Agent 根因", maxlength: 256, "aria-label": "搜索复测用例", style: { minWidth: "320px" } });
+        const applySearch = () => {
+          query = searchInput.value.trim();
+          page = 1;
+          load(1);
+        };
+        searchInput.addEventListener("keydown", event => {
+          if (event.key === "Enter") { event.preventDefault(); applySearch(); }
+        });
+        const searchBar = el("div", { class: "toolbar td-filter" },
+          searchInput,
+          el("button", { class: "mini-btn", type: "button", onclick: applySearch }, "搜索"),
+          query ? el("button", { class: "mini-btn", type: "button", onclick: () => { query = ""; page = 1; load(1); } }, "清空") : null);
         content.replaceChildren(
           el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}　状态：`, runStatusChip(detail.run, clients)),
           el("div", { class: "toolbar" }, agentAnalysisChip(detail.run.agent_analysis),
@@ -1215,11 +1231,12 @@ PAGES.runs = async (root, params) => {
           envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"), environmentStatsTable(envStats)) : null,
           el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
             el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected)),
+          searchBar,
           el("div", { class: "table-wrap" }, el("table", { class: "grid" },
             el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器"].map(t => el("th", {}, t)),
             el("th", {}, el("button", { type: "button", title: "点击按执行时间排序", style: { background: "none", border: "none", padding: 0, font: "inherit", color: "inherit", cursor: "pointer" }, onclick: () => { state.runSort = state.runSort === "time_desc" ? "time_asc" : "time_desc"; load(1); } }, `执行时间${state.runSort === "time_asc" ? " ↑" : state.runSort === "time_desc" ? " ↓" : ""}`)),
             el("th", {}, "操作")])),
-            el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "10", class: "empty" }, "暂无任务"))]))),
+            el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "10", class: "empty" }, query ? "暂无匹配任务" : "暂无任务"))]))),
           pagerBar({ page, limit, total: detail.task_total,
             onPage: next => load(next),
             onLimit: next => { limit = next; page = 1; load(1); } }));
