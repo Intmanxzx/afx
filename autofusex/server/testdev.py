@@ -1216,7 +1216,7 @@ def list_runs(store, principal, limit=20, page=1, scope="mine", run_kind="batch"
     return {"runs": runs, "total": total, "page": page, "limit": limit}
 
 
-def list_task_records(store, principal, *, scope="mine", page=1, limit=20):
+def list_task_records(store, principal, *, scope="mine", page=1, limit=20, sort=""):
     page = max(1, int(page))
     limit = max(1, min(int(limit), 500))
     clauses, args = [], []
@@ -1229,6 +1229,18 @@ def list_task_records(store, principal, *, scope="mine", page=1, limit=20):
         "SELECT COUNT(*) FROM testdev_tasks t JOIN testdev_runs r ON r.run_id=t.run_id" + where, args
     ).fetchone()[0]
     offset = (page - 1) * limit
+    duration_expr = (
+        "(CASE WHEN t.started_at IS NOT NULL THEN "
+        "COALESCE(t.finished_at, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) - t.started_at "
+        "WHEN t.finished_at IS NOT NULL THEN t.finished_at - t.created_at ELSE NULL END)"
+    )
+    sort = str(sort or "").strip()
+    if sort == "time_asc":
+        order = f"({duration_expr} IS NULL), {duration_expr} ASC, t.task_id ASC"
+    elif sort == "time_desc":
+        order = f"({duration_expr} IS NULL), {duration_expr} DESC, t.task_id DESC"
+    else:
+        order = "t.task_id DESC"
     rows = conn.execute(
         "SELECT t.*, r.label AS run_label, r.created_at AS run_created_at, r.created_by, r.status AS run_status, "
         "(SELECT c.issue_id FROM agent_clusters c JOIN agent_cluster_cases cc ON cc.cluster_id=c.cluster_id "
@@ -1236,7 +1248,7 @@ def list_task_records(store, principal, *, scope="mine", page=1, limit=20):
         "WHERE a.run_id=t.run_id AND a.case_id=t.case_id AND c.issue_id IS NOT NULL "
         "ORDER BY c.updated_at DESC, c.cluster_id DESC LIMIT 1) AS issue_id "
         "FROM testdev_tasks t JOIN testdev_runs r ON r.run_id=t.run_id" + where +
-        " ORDER BY t.task_id DESC LIMIT ? OFFSET ?", (*args, limit, offset)
+        " ORDER BY " + order + " LIMIT ? OFFSET ?", (*args, limit, offset)
     ).fetchall()
     return {"total": total, "page": page, "limit": limit, "cases": [dict(r) for r in rows]}
 

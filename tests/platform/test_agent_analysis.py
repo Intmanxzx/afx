@@ -499,3 +499,19 @@ def test_run_tasks_sort_by_execution_time(tmp_path):
         desc = client.get(f"/api/testdev/runs/{run['run']['run_id']}?sort=time_desc", headers=headers).json()["data"]["tasks"]
         assert [row["task_id"] for row in asc] == [first, second]
         assert [row["task_id"] for row in desc] == [second, first]
+
+
+def test_task_records_sort_by_execution_time(tmp_path):
+    store, headers = _world(tmp_path, cases=2)
+    with TestClient(create_app(store)) as client:
+        case_ids = [row[0] for row in store.reader().execute("SELECT case_id FROM testdev_cases ORDER BY case_id")]
+        client.post("/api/testdev/runs", json={"case_ids": case_ids, "environments": ["npu-1"]}, headers=headers)
+        claimed = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1", "limit": 10}, headers=headers).json()["data"]["tasks"]
+        first, second = sorted(item["task_id"] for item in claimed)
+        with store.write() as conn:
+            conn.execute("UPDATE testdev_tasks SET started_at=1000, finished_at=3000, status='done', result='pass' WHERE task_id=?", (first,))
+            conn.execute("UPDATE testdev_tasks SET started_at=1000, finished_at=7000, status='done', result='pass' WHERE task_id=?", (second,))
+        asc = client.get("/api/testdev/task-records?scope=all&sort=time_asc", headers=headers).json()["data"]["cases"]
+        desc = client.get("/api/testdev/task-records?scope=all&sort=time_desc", headers=headers).json()["data"]["cases"]
+        assert [row["task_id"] for row in asc] == [first, second]
+        assert [row["task_id"] for row in desc] == [second, first]
