@@ -33,7 +33,8 @@ function formatDuration(ms) {
 }
 
 function executionTimeCell(task) {
-  const start = task.started_at ?? task.finished_at ?? task.created_at;
+  const start = task.started_at ?? task.finished_at;
+  if (start == null) return el("td", { class: "small" }, "—");
   const ms = taskDurationMs(task);
   const title = task.started_at
     ? `${time(task.started_at)} ~ ${task.finished_at ? time(task.finished_at) : "执行中"}`
@@ -323,6 +324,7 @@ function environmentStatsTable(stats) {
 }
 
 PAGES.runs = async (root, params) => {
+  root.autoRefreshMs = 10000;
   const state = {
     sub: params.get("sub") === "cases" ? "cases" : "batch",
     scope: "mine",
@@ -863,6 +865,7 @@ PAGES.runs = async (root, params) => {
         retestSelected.textContent = selectedCases.size ? `复跑选中（${selectedCases.size}）` : "复跑选中";
       };
       const pageCaseIds = tasks.map(task => task.case_id);
+      const rowBoxes = new Map();
       const selectAllBox = el("input", { type: "checkbox", "aria-label": "全选当前页用例" });
       const syncSelectAll = () => {
         const selected = pageCaseIds.filter(id => selectedCases.has(id)).length;
@@ -872,12 +875,15 @@ PAGES.runs = async (root, params) => {
       selectAllBox.addEventListener("change", () => {
         for (const id of pageCaseIds) {
           if (selectAllBox.checked) selectedCases.add(id); else selectedCases.delete(id);
+          const box = rowBoxes.get(id);
+          if (box) box.checked = selectAllBox.checked;
         }
-        draw();
+        updateSelection(); syncSelectAll();
       });
       const rows = tasks.map(task => {
         const box = el("input", { type: "checkbox", "aria-label": "选择用例 " + task.case_path.split("/").pop() });
         box.checked = selectedCases.has(task.case_id);
+        rowBoxes.set(task.case_id, box);
         box.addEventListener("change", () => {
           if (box.checked) selectedCases.add(task.case_id); else selectedCases.delete(task.case_id);
           updateSelection(); syncSelectAll();
@@ -1157,6 +1163,7 @@ PAGES.runs = async (root, params) => {
           retestSelected.textContent = selectedCases.size ? `复跑选中（${selectedCases.size}）` : "复跑选中";
         };
         const pageCaseIds = detail.tasks.map(task => task.case_id);
+        const rowBoxes = new Map();
         const selectAllBox = el("input", { type: "checkbox", "aria-label": "全选当前页用例" });
         const syncSelectAll = () => {
           const selected = pageCaseIds.filter(id => selectedCases.has(id)).length;
@@ -1166,12 +1173,15 @@ PAGES.runs = async (root, params) => {
         selectAllBox.addEventListener("change", () => {
           for (const id of pageCaseIds) {
             if (selectAllBox.checked) selectedCases.add(id); else selectedCases.delete(id);
+            const box = rowBoxes.get(id);
+            if (box) box.checked = selectAllBox.checked;
           }
-          load(page);
+          updateSelection(); syncSelectAll();
         });
         const rows = detail.tasks.map(task => {
           const box = el("input", { type: "checkbox", "aria-label": "选择用例 " + task.case_path.split("/").pop() });
           box.checked = selectedCases.has(task.case_id);
+          rowBoxes.set(task.case_id, box);
           box.addEventListener("change", () => {
             if (box.checked) selectedCases.add(task.case_id); else selectedCases.delete(task.case_id);
             updateSelection(); syncSelectAll();

@@ -1125,7 +1125,7 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None, q="", outcome="
         "FROM testdev_tasks WHERE run_id=?", (run_id,)
     ).fetchone()
     offset = (page - 1) * limit
-    time_expr = "COALESCE(t.started_at, t.finished_at, t.created_at)"
+    time_expr = "COALESCE(t.started_at, t.finished_at)"
     sort = str(sort or "").strip()
     if sort == "time_asc":
         order = f"({time_expr} IS NULL), {time_expr} ASC, t.task_id ASC"
@@ -1223,7 +1223,7 @@ def list_task_records(store, principal, *, scope="mine", page=1, limit=20, sort=
         "SELECT COUNT(*) FROM testdev_tasks t JOIN testdev_runs r ON r.run_id=t.run_id" + where, args
     ).fetchone()[0]
     offset = (page - 1) * limit
-    time_expr = "COALESCE(t.started_at, t.finished_at, t.created_at)"
+    time_expr = "COALESCE(t.started_at, t.finished_at)"
     sort = str(sort or "").strip()
     if sort == "time_asc":
         order = f"({time_expr} IS NULL), {time_expr} ASC, t.task_id ASC"
