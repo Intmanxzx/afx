@@ -80,4 +80,6 @@ def test_memory_limited_slots_uses_cgroup_budget():
     cgroup = {"limit_gb": 70.0, "used_gb": 30.0, "available_gb": 40.0}
     assert testdev_worker._memory_limited_slots(8, {"cgroup_reserve_gb": 16, "task_memory_estimate_gb": 10}, cgroup) == 2
     assert testdev_worker._memory_limited_slots(8, {"cgroup_reserve_gb": 16, "task_memory_estimate_gb": 4}, cgroup) == 6
+    assert testdev_worker._memory_limited_slots(8, {"cgroup_reserve_gb": 16, "task_memory_estimate_gb": 10}, cgroup, inflight=1) == 1
+    assert testdev_worker._memory_limited_slots(8, {"cgroup_reserve_gb": 16, "task_memory_estimate_gb": 10}, cgroup, inflight=2) == 0
     assert testdev_worker._memory_limited_slots(8, {}, None) == 8
