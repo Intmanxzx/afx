@@ -504,6 +504,16 @@ class TestdevResume(RequestKey):
     environments: Optional[list[str]] = Field(default=None, max_length=50)
 
 
+class TestdevRetryTasks(RequestKey):
+    task_ids: Optional[list[int]] = Field(default=None, min_length=1, max_length=5000)
+    q: Optional[str] = Field(default=None, max_length=256)
+    outcome: Optional[str] = Field(default=None, max_length=256)
+    failure_type: Optional[str] = Field(default=None, max_length=256)
+    analysis_status: Optional[str] = Field(default=None, max_length=256)
+    reason: Optional[str] = Field(default=None, max_length=256)
+    issue: Optional[str] = Field(default=None, max_length=256)
+
+
 class TestdevClaim(Payload):
     machine_id: str = Field(min_length=1, max_length=128)
     limit: int = Field(default=10, ge=1, le=50)

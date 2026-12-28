@@ -1053,6 +1053,133 @@ def retry_task(store, principal, task_id):
     return {"task_id": task_id, "run_id": task["run_id"], "status": "pending"}
 
 
+def retry_tasks(store, principal, run_id, *, task_ids=None, q=None, outcome=None, failure_type=None,
+                analysis_status=None, reason=None, issue=None, request_key=None):
+    """Requeue completed/cancelled tasks in place, optionally matching filters."""
+    principal.require_write()
+    if task_ids is not None:
+        if not isinstance(task_ids, list) or not 1 <= len(task_ids) <= 5000 \
+                or not all(isinstance(i, int) and not isinstance(i, bool) for i in task_ids):
+            raise IssueError("invalid", "task_ids must list 1..5000 task ids", 400)
+        task_ids = list(dict.fromkeys(task_ids))
+    q_text = str(q or "").strip()
+    outcome_text = str(outcome or "").strip()
+    failure_text = str(failure_type or "").strip()
+    analysis_text = str(analysis_status or "").strip()
+    reason_text = str(reason or "").strip()
+    issue_text = str(issue or "").strip()
+    if task_ids is None and not any((q_text, outcome_text, failure_text, analysis_text, reason_text, issue_text)):
+        raise IssueError("invalid", "task_ids or filters are required", 400)
+    with store.write() as conn:
+        run = conn.execute("SELECT * FROM testdev_runs WHERE run_id=?", (run_id,)).fetchone()
+        if run is None:
+            raise IssueError("not_found", "test-dev run not found", 404)
+        if principal.role != "admin" and run["created_by"] != principal.user_id:
+            raise IssueError("forbidden", "cannot retry another user's run", 403)
+        where = ["t.run_id=?", "t.status IN ('done','cancelled')"]
+        args = [run_id]
+        if task_ids is not None:
+            where.append(f"t.task_id IN ({','.join('?' for _ in task_ids)})")
+            args.extend(task_ids)
+        if q_text:
+            like = f"%{q_text}%"
+            normalized = q_text.lower()
+            terms = [
+                "t.case_path LIKE ?", "c.case_name LIKE ?", "c.feature_name LIKE ?",
+                "t.framework LIKE ?", "t.status LIKE ?", "t.result LIKE ?",
+                "t.failure_type LIKE ?", "t.failure_reason LIKE ?", "t.claimed_by LIKE ?",
+                "f.finding_json LIKE ?", "cl.issue_id LIKE ?", "i.title LIKE ?", "cl.title LIKE ?",
+            ]
+            values = [like] * len(terms)
+            if "用例问题" in q_text or "case_issue" in normalized:
+                terms.append("t.failure_type='case_issue'")
+            elif "功能" in q_text or "function" in normalized:
+                terms.append("t.failure_type='function'")
+            elif "性能" in q_text or "performance" in normalized:
+                terms.append("t.failure_type='performance'")
+            elif "精度" in q_text or "accuracy" in normalized:
+                terms.append("t.failure_type='accuracy'")
+            elif "oom" in normalized or "内存不足" in q_text or "OOM" in q_text:
+                terms.append("t.failure_type='oom'")
+            if "成功" in q_text:
+                terms.append("(t.status='done' AND t.result='pass')")
+            if "失败" in q_text:
+                terms.append("(t.status='done' AND t.result<>'pass')")
+            where.append("(" + " OR ".join(terms) + ")")
+            args.extend(values)
+        outcomes = [value for value in outcome_text.split(",") if value in {"pass", "fail", "claimed", "pending", "cancelled"}]
+        if outcomes:
+            parts, values = [], []
+            for value in outcomes:
+                if value == "pass":
+                    parts.append("(t.status='done' AND t.result='pass')")
+                elif value == "fail":
+                    parts.append("(t.status='done' AND t.result<>'pass')")
+                else:
+                    parts.append("t.status=?")
+                    values.append(value)
+            where.append("(" + " OR ".join(parts) + ")")
+            args.extend(values)
+        failure_types = [value for value in failure_text.split(",")
+                         if value in {"function", "performance", "accuracy", "case_issue", "oom"}]
+        if failure_types:
+            where.append("t.failure_type IN (" + ",".join("?" for _ in failure_types) + ")")
+            args.extend(failure_types)
+        analysis_statuses = [value for value in analysis_text.split(",")
+                             if value in {"pending", "claimed", "succeeded", "insufficient_evidence",
+                                          "failed", "cancelled", "none"}]
+        if analysis_statuses:
+            parts, values = [], []
+            for value in analysis_statuses:
+                if value == "none":
+                    parts.append("a.task_id IS NULL")
+                elif value == "failed":
+                    parts.append("(a.status IN ('failed','timeout') OR a.cancelled_at IS NOT NULL)")
+                elif value == "cancelled":
+                    parts.append("(a.cancelled_at IS NOT NULL OR a.status='cancelled')")
+                else:
+                    parts.append("a.status=?")
+                    values.append(value)
+            where.append("(" + " OR ".join(parts) + ")")
+            args.extend(values)
+        if reason_text:
+            like = f"%{reason_text}%"
+            where.append("(t.failure_reason LIKE ? OR f.finding_json LIKE ?)")
+            args.extend([like, like])
+        if issue_text:
+            like = f"%{issue_text}%"
+            where.append("(cl.issue_id LIKE ? OR i.title LIKE ? OR cl.title LIKE ?)")
+            args.extend([like, like, like])
+        task_from = (
+            " FROM testdev_tasks t JOIN testdev_cases c ON c.case_id=t.case_id"
+            " LEFT JOIN agent_analysis_tasks a ON a.testdev_task_id=t.task_id"
+            " LEFT JOIN agent_findings f ON f.task_id=a.task_id"
+            " LEFT JOIN agent_cluster_cases cc ON cc.analysis_task_id=a.task_id"
+            " LEFT JOIN agent_clusters cl ON cl.cluster_id=cc.cluster_id"
+            " LEFT JOIN issues i ON i.issue_id=cl.issue_id"
+        )
+        rows = conn.execute(
+            "SELECT DISTINCT t.task_id" + task_from + " WHERE " + " AND ".join(where) + " ORDER BY t.task_id",
+            tuple(args),
+        ).fetchall()
+        ids = [row[0] for row in rows]
+        if not ids:
+            raise IssueError("invalid", "没有可重试的用例", 400)
+        skipped = max(0, len(task_ids) - len(ids)) if task_ids is not None else 0
+        for start in range(0, len(ids), 500):
+            chunk = ids[start:start + 500]
+            marks = ",".join("?" for _ in chunk)
+            conn.execute(f"DELETE FROM agent_analysis_tasks WHERE testdev_task_id IN ({marks})", tuple(chunk))
+            conn.execute(
+                "UPDATE testdev_tasks SET status='pending', result=NULL, log=NULL, failure_type=NULL, "
+                "failure_reason=NULL, started_at=NULL, finished_at=NULL, claimed_by=NULL, lease_expires_at=NULL, "
+                "env_versions=NULL, env_afx_version=NULL, env_npu_arch=NULL, exclusive_run=0, exclusive_machine=NULL, "
+                f"oom_retry_count=0 WHERE task_id IN ({marks})", tuple(chunk))
+        if run["status"] in ("done", "cancelled"):
+            conn.execute("UPDATE testdev_runs SET status='pending', finished_at=NULL WHERE run_id=?", (run_id,))
+    return {"run_id": run_id, "retried": len(ids), "skipped": skipped, "task_ids": ids}
+
+
 def stop_run(store, principal, run_id):
     principal.require_write()
     with store.write() as conn:
