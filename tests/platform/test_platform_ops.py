@@ -923,3 +923,47 @@ def test_manual_newer_client_version_clears_stale_update_failure(world):
     with store.connect(readonly=True) as conn:
         status = json.loads(conn.execute('SELECT update_status FROM clients WHERE client_id=?', (cid,)).fetchone()[0])
     assert status == {'state': 'idle'}
+
+
+def test_summary_hourly_counts_testdev_completion_time_not_stale_execution(world):
+    store, _, admin = world
+    now = now_ms()
+    hour = now // 3_600_000
+    with store.write() as conn:
+        run_id = conn.execute(
+            "INSERT INTO testdev_runs(status,created_by,created_at) VALUES('done','dev',?)", (now,)
+        ).lastrowid
+        case_ids = []
+        for index in range(2):
+            case_ids.append(conn.execute(
+                "INSERT INTO testdev_cases(path,suite,iter_name,feature_name,case_name,source_commit,"
+                "content_sha256,framework,evidence,classified_by,updated_at) "
+                "VALUES(?,'AutoFuse','i','f','tc','c','h','TF','{}','auto',?)",
+                (f"smoke-testing/cann-ge/feature/AutoFuse/i/f/tc_{index}.py", now)
+            ).lastrowid)
+        conn.execute(
+            "INSERT INTO testdev_tasks(run_id,case_id,case_path,source_commit,framework,status,result,"
+            "created_at,finished_at) VALUES(?,?,'p','c','TF','done','pass',?,?)",
+            (run_id, case_ids[0], now, now),
+        )
+        conn.execute(
+            "INSERT INTO testdev_tasks(run_id,case_id,case_path,source_commit,framework,status,result,"
+            "created_at,finished_at) VALUES(?,?,'p','c','TF','done','pass',?,?)",
+            (run_id, case_ids[0], now, now),
+        )
+        conn.execute(
+            "INSERT INTO testdev_tasks(run_id,case_id,case_path,source_commit,framework,status,result,"
+            "created_at,finished_at) VALUES(?,?,'p','c','TF','done','pass',?,?)",
+            (run_id, case_ids[1], now, now - 7_200_000),
+        )
+        # A stale execution copy of the first task must be excluded from hourly counts.
+        conn.execute(
+            "INSERT INTO executions(exec_uuid,content_hash,case_id,case_revision,backend,npu_arch,user_id,"
+            "client_id,run_id,run_kind,env_id,function_status,e2e_ns,created_at,received_at) "
+            "SELECT 'testdev-stale',content_hash,case_id,case_revision,backend,npu_arch,user_id,client_id,"
+            "run_id,'import',env_id,'pass',0,?,? FROM executions LIMIT 1",
+            (now - 30 * 3_600_000, now - 30 * 3_600_000),
+        )
+    hourly = {bucket["hour"]: bucket for bucket in ops.summary(store, admin, "all")["hourly"]}
+    assert hourly[hour]["cases"] == 1 and hourly[hour]["executions"] == 2
+    assert hourly[hour - 2]["cases"] == 1 and hourly[hour - 2]["executions"] == 1
