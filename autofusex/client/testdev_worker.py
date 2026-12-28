@@ -410,6 +410,34 @@ def _cleanup_workspace(home, task_id):
         pass
 
 
+def _cleanup_task_caches(home, task_id):
+    if os.environ.get("AFX_TESTDEV_KEEP_WORK") == "1" or os.environ.get("AFX_TESTDEV_KEEP_CACHE") == "1":
+        return
+    root = Path(home) / "testdev" / "runs" / str(task_id)
+    for name in ("tmp", "cache"):
+        try:
+            shutil.rmtree(root / name, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def _cleanup_existing_task_caches(home):
+    if os.environ.get("AFX_TESTDEV_KEEP_WORK") == "1" or os.environ.get("AFX_TESTDEV_KEEP_CACHE") == "1":
+        return
+    root = Path(home) / "testdev" / "runs"
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if entry.is_dir() and entry.name.isdigit():
+            for name in ("tmp", "cache"):
+                try:
+                    shutil.rmtree(entry / name, ignore_errors=True)
+                except OSError:
+                    pass
+
+
 def _prune_old_workspaces(home, settings):
     if os.environ.get("AFX_TESTDEV_KEEP_WORK") == "1":
         return
@@ -591,6 +619,19 @@ def _framework_env(python, base_env):
     return env
 
 
+def _apply_task_paths(env, home, work):
+    task_tmp = Path(work) / "tmp"
+    task_cache = Path(work) / "cache"
+    lock_dir = Path(home) / "testdev" / "profile-locks"
+    for path in (task_tmp, task_cache / "torchinductor", task_cache / "triton", lock_dir):
+        path.mkdir(parents=True, exist_ok=True)
+    env["TMPDIR"] = str(task_tmp)
+    env["TORCHINDUCTOR_CACHE_DIR"] = str(task_cache / "torchinductor")
+    env["TRITON_CACHE_DIR"] = str(task_cache / "triton")
+    env["AFX_PROFILE_LOCK_DIR"] = str(lock_dir)
+    return env
+
+
 def _execute(api, home, task, settings, client_config, device):
     task_id = task["task_id"]
     framework = task["framework"]
@@ -605,6 +646,7 @@ def _execute(api, home, task, settings, client_config, device):
     _materialize(bundle, work)
     cwd = work / "smoke-testing" / "cann-ge"
     env = _framework_env(python, os.environ)
+    _apply_task_paths(env, home, work)
     env["PYTHONPATH"] = str(cwd) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     compile_debug_dir = _compile_debug_dir(cwd, task)
     if compile_debug_dir:
@@ -786,6 +828,7 @@ def run(home):
         _log(f"concurrency workers={workers} devices={devices} per_device={per_device}")
         _prune_old_workspaces(home, settings)
         _cleanup_existing_large_outputs(home)
+        _cleanup_existing_task_caches(home)
         device_semaphores = {device: threading.Semaphore(per_device) for device in devices}
         device_lock = threading.Lock()
         device_cursor = {"next": 0}
@@ -822,6 +865,7 @@ def run(home):
                     outcome, log = future.result()
                     first_oom_requeue = outcome == "oom" and int(task.get("oom_retry_count") or 0) == 0
                     _cleanup_large_outputs(home, task["task_id"])
+                    _cleanup_task_caches(home, task["task_id"])
                     completed = False
                     try:
                         api.call("POST", f"/api/testdev/tasks/{task['task_id']}/complete", {"result": outcome, "log": log[:100000]})

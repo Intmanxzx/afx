@@ -106,3 +106,41 @@ def test_oom_detection_handles_inner_child_oom_with_outer_zero_exit():
     assert testdev_worker._oom_detected(
         0, {"oom_kill": 1}, {"oom_kill": 2}, 20, {"limit_gb": 70},
         "write result : result=[Pass]") is False
+
+
+def test_apply_task_paths_isolates_tmp_cache_and_locks(tmp_path):
+    work = tmp_path / "testdev" / "runs" / "8"
+    work.mkdir(parents=True)
+    env = testdev_worker._apply_task_paths({"PATH": "/usr/bin"}, tmp_path, work)
+    assert env["TMPDIR"] == str(work / "tmp")
+    assert env["TORCHINDUCTOR_CACHE_DIR"] == str(work / "cache" / "torchinductor")
+    assert env["TRITON_CACHE_DIR"] == str(work / "cache" / "triton")
+    assert env["AFX_PROFILE_LOCK_DIR"] == str(tmp_path / "testdev" / "profile-locks")
+    from pathlib import Path
+    for key in ("TMPDIR", "TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR", "AFX_PROFILE_LOCK_DIR"):
+        assert Path(env[key]).is_dir()
+
+
+def test_cleanup_task_caches_keeps_logs_and_plog(tmp_path):
+    work = tmp_path / "testdev" / "runs" / "9"
+    (work / "tmp").mkdir(parents=True)
+    (work / "cache" / "torchinductor").mkdir(parents=True)
+    (work / "cache" / "torchinductor" / "a.py").write_text("x")
+    log = work / "smoke-testing" / "cann-ge" / "feature" / "x" / "log" / "plog-1.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("plog")
+    testdev_worker._cleanup_task_caches(tmp_path, 9)
+    assert not (work / "tmp").exists()
+    assert not (work / "cache").exists()
+    assert log.exists()
+
+
+def test_cleanup_existing_task_caches_prunes_old_but_keeps_logs(tmp_path):
+    first = tmp_path / "testdev" / "runs" / "10"
+    (first / "tmp").mkdir(parents=True)
+    (first / "cache").mkdir(parents=True)
+    (first / "run.log").write_text("log")
+    testdev_worker._cleanup_existing_task_caches(tmp_path)
+    assert not (first / "tmp").exists()
+    assert not (first / "cache").exists()
+    assert (first / "run.log").exists()
