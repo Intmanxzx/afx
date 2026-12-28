@@ -1,6 +1,6 @@
 ---
 name: afx-failure-clustering
-version: 1.1.0
+version: 1.2.0
 description: 根据单用例 finding 和已有聚类卡片直接生成失败用例聚类操作，支持运行中的增量批次。
 ---
 
@@ -19,6 +19,7 @@ description: 根据单用例 finding 和已有聚类卡片直接生成失败用�
 - 每个决定必须有 reason；evidence_refs 只能引用选中 finding 已提供的引用。
 - 本批 `findings` 中每个有效 finding 必须且只能归入一个当前聚类；不能遗漏或重复；不要重新分配不在本批 findings 中的历史 finding。
 - 证据不足或结论冲突时使用 needs_review，不编造根因。
+- 输入 `findings` 和 `existing_clusters` 已提供完整聚类所需信息，不要用 grep 在 prompt.txt 中反复检索；找不到匹配的已有聚类时直接 `create_new`，直接输出 operations JSON。
 
 ## 操作
 

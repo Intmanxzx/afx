@@ -404,6 +404,8 @@ class AgentWorker:
             f"使用 {CLUSTER_SKILL} Skill 对本批有效 finding 直接完成聚类。"
             "本批每个 finding 必须且只能归入一个当前聚类。"
             "允许输出多个 create_new 聚类结果；每个操作只能包含同一 problem dimension 的 finding。"
+            "输入 JSON 已包含全部所需内容，不要用 grep 在 prompt.txt 中反复搜索；"
+            "找不到匹配的已有聚类时直接输出 create_new，不要循环检索。"
             "仅输出聚类操作 JSON，不直接创建 Issue。\n"
             + json.dumps(prompt_task, ensure_ascii=False)
         )
@@ -415,11 +417,19 @@ class AgentWorker:
             self._failure("cluster", task, exc)
             return
         operations = result.get("operations") if isinstance(result, dict) else None
+        valid_ops = {"create_new", "assign_existing", "merge", "split", "needs_review"}
+        if (not isinstance(operations, list) or not 1 <= len(operations) <= 1000
+                or any(not isinstance(op, dict) or op.get("operation") not in valid_ops for op in operations)):
+            self._failure("cluster", task, AgentCliError("cluster result has invalid operations", retryable=True))
+            return
         try:
             self._complete("cluster", task, "success", operations=operations,
                            base_cluster_revision=task["base_cluster_revision"])
         except Exception as exc:
-            self._failure("cluster", task, exc)
+            if getattr(exc, "status", None) == 400:
+                self._failure("cluster", task, AgentCliError(f"invalid cluster result: {exc}", retryable=True))
+            else:
+                self._failure("cluster", task, exc)
 
     def claim_analysis_tasks(self, limit: int = 1) -> list[dict]:
         self.report()
