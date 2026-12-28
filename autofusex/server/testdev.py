@@ -1180,6 +1180,124 @@ def retry_tasks(store, principal, run_id, *, task_ids=None, q=None, outcome=None
     return {"run_id": run_id, "retried": len(ids), "skipped": skipped, "task_ids": ids}
 
 
+def _plog_file_path(store, request_id: int):
+    return store.dir / "testdev" / "plogs" / f"{request_id}.tar.gz"
+
+
+def _prune_plog_requests(store, conn):
+    cutoff = now_ms() - 24 * 3600 * 1000
+    rows = conn.execute(
+        "SELECT request_id FROM testdev_plog_requests WHERE status IN ('ready','failed') AND updated_at<?",
+        (cutoff,),
+    ).fetchall()
+    for row in rows:
+        try:
+            _plog_file_path(store, row["request_id"]).unlink(missing_ok=True)
+        except OSError:
+            pass
+        conn.execute("DELETE FROM testdev_plog_requests WHERE request_id=?", (row["request_id"],))
+
+
+def request_plog(store, principal, task_id):
+    principal.require_write()
+    with store.write() as conn:
+        task = conn.execute(
+            "SELECT t.task_id,t.run_id,r.created_by FROM testdev_tasks t "
+            "JOIN testdev_runs r ON r.run_id=t.run_id WHERE t.task_id=?", (task_id,)).fetchone()
+        if task is None:
+            raise IssueError("not_found", "test-dev task not found", 404)
+        if principal.role != "admin" and task["created_by"] != principal.user_id:
+            raise IssueError("forbidden", "cannot access another user's task", 403)
+        _prune_plog_requests(store, conn)
+        stamp = now_ms()
+        cursor = conn.execute(
+            "INSERT INTO testdev_plog_requests(task_id,run_id,requested_by,status,created_at,updated_at) "
+            "VALUES(?,?,?,'pending',?,?)",
+            (task_id, task["run_id"], principal.user_id, stamp, stamp))
+        request_id = cursor.lastrowid
+    return {"request_id": request_id, "task_id": task_id, "status": "pending"}
+
+
+def claim_plog_request(store, principal, machine_id):
+    principal.require_write()
+    if not isinstance(machine_id, str) or not machine_id:
+        raise IssueError("invalid", "machine_id is required", 400)
+    with store.write() as conn:
+        now = now_ms()
+        conn.execute(
+            "UPDATE testdev_plog_requests SET status='pending',claimed_by=NULL,lease_expires_at=NULL,updated_at=? "
+            "WHERE status='claimed' AND lease_expires_at<?", (now, now))
+        row = conn.execute(
+            "SELECT p.request_id,p.task_id,p.run_id FROM testdev_plog_requests p "
+            "JOIN testdev_tasks t ON t.task_id=p.task_id "
+            "WHERE p.status='pending' AND t.claimed_by=? ORDER BY p.request_id LIMIT 1",
+            (machine_id,)).fetchone()
+        if row is None:
+            return {"request": None}
+        conn.execute(
+            "UPDATE testdev_plog_requests SET status='claimed',claimed_by=?,lease_expires_at=?,updated_at=? "
+            "WHERE request_id=? AND status='pending'",
+            (machine_id, now + 10 * 60_000, now, row["request_id"]))
+    return {"request": {"request_id": row["request_id"], "task_id": row["task_id"], "run_id": row["run_id"]}}
+
+
+def upload_plog_request(store, principal, request_id, *, machine_id, data, error=None):
+    principal.require_write()
+    with store.write() as conn:
+        row = conn.execute("SELECT * FROM testdev_plog_requests WHERE request_id=?", (request_id,)).fetchone()
+        if row is None:
+            raise IssueError("not_found", "plog request not found", 404)
+        if row["claimed_by"] and row["claimed_by"] != machine_id:
+            raise IssueError("forbidden", "plog request claimed by another client", 403)
+        now = now_ms()
+        if error or not data:
+            try:
+                _plog_file_path(store, request_id).unlink(missing_ok=True)
+            except OSError:
+                pass
+            conn.execute(
+                "UPDATE testdev_plog_requests SET status='failed',error=?,size=NULL,updated_at=? WHERE request_id=?",
+                (str(error or "没有可下载的 plog 文件")[:1000], now, request_id))
+            return {"request_id": request_id, "status": "failed"}
+        path = _plog_file_path(store, request_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        tmp.replace(path)
+        conn.execute(
+            "UPDATE testdev_plog_requests SET status='ready',error=NULL,size=?,updated_at=? WHERE request_id=?",
+            (len(data), now, request_id))
+    return {"request_id": request_id, "status": "ready", "size": len(data)}
+
+
+def _plog_request_row(conn, principal, request_id):
+    row = conn.execute("SELECT * FROM testdev_plog_requests WHERE request_id=?", (request_id,)).fetchone()
+    if row is None:
+        raise IssueError("not_found", "plog request not found", 404)
+    if principal.role != "admin" and row["requested_by"] != principal.user_id:
+        raise IssueError("forbidden", "cannot access another user's plog request", 403)
+    return row
+
+
+def plog_request_status(store, principal, request_id):
+    conn = store.reader()
+    row = _plog_request_row(conn, principal, request_id)
+    return {"request_id": row["request_id"], "task_id": row["task_id"], "status": row["status"],
+            "error": row["error"], "size": row["size"],
+            "filename": f"testdev-{row['task_id']}-plog.tar.gz"}
+
+
+def plog_request_file(store, principal, request_id):
+    conn = store.reader()
+    row = _plog_request_row(conn, principal, request_id)
+    if row["status"] != "ready":
+        raise IssueError("invalid", row["error"] or "plog 文件尚未准备好", 409)
+    path = _plog_file_path(store, request_id)
+    if not path.is_file():
+        raise IssueError("not_found", "plog 文件不存在或已过期", 404)
+    return path, f"testdev-{row['task_id']}-plog.tar.gz"
+
+
 def stop_run(store, principal, run_id):
     principal.require_write()
     with store.write() as conn:

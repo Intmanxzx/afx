@@ -504,6 +504,10 @@ class TestdevResume(RequestKey):
     environments: Optional[list[str]] = Field(default=None, max_length=50)
 
 
+class PlogClaim(Payload):
+    machine_id: str = Field(min_length=1, max_length=128)
+
+
 class TestdevRetryTasks(RequestKey):
     task_ids: Optional[list[int]] = Field(default=None, min_length=1, max_length=5000)
     q: Optional[str] = Field(default=None, max_length=256)
