@@ -540,6 +540,7 @@ PAGES.runs = async (root, params) => {
 
   let detailSelectionRun = null;
   let detailSelection = new Set();
+  let detailTaskSelection = new Set();
 
   function archMismatchMessage(original, current) {
     return `芯片不一致：原批跑 ${original || "—"}，当前 ${current || "—"}，请使用与原批跑相同的芯片`;
@@ -770,6 +771,20 @@ PAGES.runs = async (root, params) => {
     if (!confirm("确定重试该用例吗？会清除原结果并重新加入待执行队列，失败后会自动重新分析。")) return;
     try {
       await api(`/api/testdev/tasks/${taskId}/retry`, { method: "POST", body: { request_key: rkey() } });
+      reload();
+    } catch (err) { alert(err.message); }
+  }
+
+  async function retryTasks(runId, taskIds, filters, count, reload) {
+    if (!requireLogin("请先登录后再操作")) return;
+    const target = filters ? `当前筛选命中的 ${fmt(count ?? 0)} 个用例` : `${fmt(taskIds.length)} 个用例`;
+    if (!confirm(`确定批量重试${target}吗？会覆盖原结果并重新加入待执行队列，失败后会自动重新分析。`)) return;
+    const body = { request_key: rkey() };
+    if (filters) Object.assign(body, filters);
+    else body.task_ids = [...taskIds];
+    try {
+      const result = await api(`/api/testdev/runs/${runId}/retry`, { method: "POST", body });
+      if (result?.skipped) alert(`已重试 ${fmt(result.retried)} 个，跳过 ${fmt(result.skipped)} 个（仅完成/已取消任务可重试）`);
       reload();
     } catch (err) { alert(err.message); }
   }
@@ -1010,8 +1025,13 @@ PAGES.runs = async (root, params) => {
       const findingsByCase = new Map((agent?.findings || []).map(finding => [finding.case_key, finding]));
       const analysesByCase = new Map((agent?.analyses || []).map(item => [item.case_key, item]));
       const issueByCase = issuesByCaseMap(agent);
-      if (detailSelectionRun !== runId) { detailSelectionRun = runId; detailSelection = new Set(); }
+      if (detailSelectionRun !== runId) {
+        detailSelectionRun = runId;
+        detailSelection = new Set();
+        detailTaskSelection = new Set();
+      }
       const selectedCases = detailSelection;
+      const selectedTasks = detailTaskSelection;
       const tasks = detail.tasks;
       const totalTasks = detail.task_total;
       const totalPages = Math.max(1, Math.ceil(totalTasks / state.detailLimit));
@@ -1021,11 +1041,17 @@ PAGES.runs = async (root, params) => {
         if (result?.run?.run_id) openRunDetail(result.run.run_id);
       }, true) }, "复跑全部用例");
       const retestSelected = el("button", { class: "primary", type: "button", disabled: "", onclick: () => openCaseRetest(runId, [...selectedCases], detail.run.npu_arches || [], result => {
+        selectedCases.clear(); selectedTasks.clear();
         if (result?.run?.run_id) openRunDetail(result.run.run_id);
       }) }, "复跑选中");
+      const retrySelected = el("button", { class: "primary", type: "button", disabled: "", onclick: () => retryTasks(runId, [...selectedTasks], null, null, () => {
+        selectedCases.clear(); selectedTasks.clear(); draw();
+      }) }, "重试选中");
       const updateSelection = () => {
         retestSelected.disabled = selectedCases.size === 0;
         retestSelected.textContent = selectedCases.size ? `复跑选中（${selectedCases.size}）` : "复跑选中";
+        retrySelected.disabled = selectedTasks.size === 0;
+        retrySelected.textContent = selectedTasks.size ? `重试选中（${selectedTasks.size}）` : "重试选中";
       };
       const pageCaseIds = tasks.map(task => task.case_id);
       const rowBoxes = new Map();
@@ -1036,9 +1062,10 @@ PAGES.runs = async (root, params) => {
         selectAllBox.indeterminate = selected > 0 && selected < pageCaseIds.length;
       };
       selectAllBox.addEventListener("change", () => {
-        for (const id of pageCaseIds) {
-          if (selectAllBox.checked) selectedCases.add(id); else selectedCases.delete(id);
-          const box = rowBoxes.get(id);
+        for (const task of tasks) {
+          if (selectAllBox.checked) { selectedCases.add(task.case_id); selectedTasks.add(task.task_id); }
+          else { selectedCases.delete(task.case_id); selectedTasks.delete(task.task_id); }
+          const box = rowBoxes.get(task.case_id);
           if (box) box.checked = selectAllBox.checked;
         }
         updateSelection(); syncSelectAll();
@@ -1048,7 +1075,8 @@ PAGES.runs = async (root, params) => {
         box.checked = selectedCases.has(task.case_id);
         rowBoxes.set(task.case_id, box);
         box.addEventListener("change", () => {
-          if (box.checked) selectedCases.add(task.case_id); else selectedCases.delete(task.case_id);
+          if (box.checked) { selectedCases.add(task.case_id); selectedTasks.add(task.task_id); }
+          else { selectedCases.delete(task.case_id); selectedTasks.delete(task.task_id); }
           updateSelection(); syncSelectAll();
         });
         return el("tr", {},
@@ -1095,6 +1123,9 @@ PAGES.runs = async (root, params) => {
       const retestFiltered = el("button", { class: "primary", type: "button", disabled: hasRunFilters() && detail.task_total > 0 ? null : "", onclick: () => openCaseRetest(runId, [], detail.run.npu_arches || [], result => {
         if (result?.run?.run_id) openRunDetail(result.run.run_id);
       }, false, runFilterPayload(state.runFilters), detail.task_total) }, hasRunFilters() ? `复跑筛选结果（${fmt(detail.task_total)}）` : "复跑筛选结果");
+      const retryFiltered = el("button", { class: "primary", type: "button", disabled: hasRunFilters() && detail.task_total > 0 ? null : "", onclick: () => retryTasks(runId, null, runFilterPayload(state.runFilters), detail.task_total, () => {
+        selectedCases.clear(); selectedTasks.clear(); draw();
+      }) }, hasRunFilters() ? `重试筛选结果（${fmt(detail.task_total)}）` : "重试筛选结果");
       view.replaceChildren(el("div", { class: "panel" },
         envIssue ? el("div", { class: "error-box", role: "alert" }, `环境异常：${envIssue.detail}`) : null,
         el("div", { class: "bar" }, el("button", { type: "button", onclick: () => {
@@ -1114,7 +1145,7 @@ PAGES.runs = async (root, params) => {
         envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
           environmentStatsTable(envStats)) : null,
         el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
-          el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected, retestFiltered)),
+          el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected, retestFiltered, retrySelected, retryFiltered)),
         filterBar,
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器"].map(t => el("th", {}, t)),
@@ -1179,6 +1210,7 @@ PAGES.runs = async (root, params) => {
     let page = 1, limit = 20, filterOpen = false;
     const filters = { q: "", outcome: [], failure_type: [], analysis_status: [], reason: "", issue: "" };
     const selectedCases = new Set();
+    const selectedTasks = new Set();
     const load = async (nextPage = page) => {
       content.replaceChildren(el("div", { class: "muted" }, "加载中…"));
       try {
@@ -1201,16 +1233,21 @@ PAGES.runs = async (root, params) => {
         page = detail.page || nextPage;
         const totalPages = Math.max(1, Math.ceil(detail.task_total / limit));
         const retestAll = el("button", { class: "primary", type: "button", onclick: () => openCaseRetest(sourceRunId || runId, [], detail.run.npu_arches || [], result => {
-          selectedCases.clear();
+          selectedCases.clear(); selectedTasks.clear();
           if (result?.run?.run_id) openRunDetail(result.run.run_id);
         }, true) }, "复跑全部用例");
         const retestSelected = el("button", { class: "primary", type: "button", disabled: "", onclick: () => openCaseRetest(runId, [...selectedCases], detail.run.npu_arches || [], result => {
-          selectedCases.clear();
+          selectedCases.clear(); selectedTasks.clear();
           if (result?.run?.run_id) openRunDetail(result.run.run_id);
         }) }, "复跑选中");
+        const retrySelected = el("button", { class: "primary", type: "button", disabled: "", onclick: () => retryTasks(runId, [...selectedTasks], null, null, () => {
+          selectedCases.clear(); selectedTasks.clear(); load(page);
+        }) }, "重试选中");
         const updateSelection = () => {
           retestSelected.disabled = selectedCases.size === 0;
           retestSelected.textContent = selectedCases.size ? `复跑选中（${selectedCases.size}）` : "复跑选中";
+          retrySelected.disabled = selectedTasks.size === 0;
+          retrySelected.textContent = selectedTasks.size ? `重试选中（${selectedTasks.size}）` : "重试选中";
         };
         const pageCaseIds = detail.tasks.map(task => task.case_id);
         const rowBoxes = new Map();
@@ -1221,9 +1258,10 @@ PAGES.runs = async (root, params) => {
           selectAllBox.indeterminate = selected > 0 && selected < pageCaseIds.length;
         };
         selectAllBox.addEventListener("change", () => {
-          for (const id of pageCaseIds) {
-            if (selectAllBox.checked) selectedCases.add(id); else selectedCases.delete(id);
-            const box = rowBoxes.get(id);
+          for (const task of detail.tasks) {
+            if (selectAllBox.checked) { selectedCases.add(task.case_id); selectedTasks.add(task.task_id); }
+            else { selectedCases.delete(task.case_id); selectedTasks.delete(task.task_id); }
+            const box = rowBoxes.get(task.case_id);
             if (box) box.checked = selectAllBox.checked;
           }
           updateSelection(); syncSelectAll();
@@ -1233,7 +1271,8 @@ PAGES.runs = async (root, params) => {
           box.checked = selectedCases.has(task.case_id);
           rowBoxes.set(task.case_id, box);
           box.addEventListener("change", () => {
-            if (box.checked) selectedCases.add(task.case_id); else selectedCases.delete(task.case_id);
+            if (box.checked) { selectedCases.add(task.case_id); selectedTasks.add(task.task_id); }
+            else { selectedCases.delete(task.case_id); selectedTasks.delete(task.task_id); }
             updateSelection(); syncSelectAll();
           });
           return el("tr", {},
@@ -1263,9 +1302,12 @@ PAGES.runs = async (root, params) => {
           filters, onChange: applyRetestFilters, initialOpen: opened,
         });
         const retestFiltered = el("button", { class: "primary", type: "button", disabled: hasFilters() && detail.task_total > 0 ? null : "", onclick: () => openCaseRetest(runId, [], detail.run.npu_arches || [], result => {
-          selectedCases.clear();
+          selectedCases.clear(); selectedTasks.clear();
           if (result?.run?.run_id) openRunDetail(result.run.run_id);
         }, false, runFilterPayload(filters), detail.task_total) }, hasFilters() ? `复跑筛选结果（${fmt(detail.task_total)}）` : "复跑筛选结果");
+        const retryFiltered = el("button", { class: "primary", type: "button", disabled: hasFilters() && detail.task_total > 0 ? null : "", onclick: () => retryTasks(runId, null, runFilterPayload(filters), detail.task_total, () => {
+          selectedCases.clear(); selectedTasks.clear(); load(page);
+        }) }, hasFilters() ? `重试筛选结果（${fmt(detail.task_total)}）` : "重试筛选结果");
         content.replaceChildren(
           el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}　状态：`, runStatusChip(detail.run, clients)),
           el("div", { class: "toolbar" }, agentAnalysisChip(detail.run.agent_analysis),
@@ -1276,7 +1318,7 @@ PAGES.runs = async (root, params) => {
             (detail.run.agent_analysis?.analysis_pending || 0) > 0 ? el("button", { class: "mini-btn danger", type: "button", onclick: () => cancelRunAnalysis(runId, () => load(page)) }, `取消剩余分析（${fmt(detail.run.agent_analysis.analysis_pending)}）`) : null),
           envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"), environmentStatsTable(envStats)) : null,
           el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
-            el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected, retestFiltered)),
+            el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected, retestFiltered, retrySelected, retryFiltered)),
           filterBar,
           el("div", { class: "table-wrap" }, el("table", { class: "grid" },
             el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器"].map(t => el("th", {}, t)),

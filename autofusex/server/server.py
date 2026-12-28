@@ -806,6 +806,11 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         from autofusex.server import testdev
         return _success(testdev.retry_task(store, principal, task_id))
 
+    @route('/api/testdev/runs/{run_id}/retry', 'POST')
+    def testdev_retry_tasks(run_id: int, body: m.TestdevRetryTasks, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.retry_tasks(store, principal, run_id, **data(body)))
+
     @route('/api/testdev/runs/{run_id}/stop', 'POST')
     def testdev_stop_run(run_id: int, body: m.RequestKey, principal=Depends(writer)):
         from autofusex.server import testdev

@@ -331,6 +331,56 @@ def test_retest_accepts_filter_criteria(tmp_path):
         assert none.status_code == 400
 
 
+def test_batch_retry_selected_and_filtered_overwrites_results(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        case_ids = [c["case_id"] for c in cases if c["framework"] in ("TF", "PyTorch")]
+        run = client.post("/api/testdev/runs", json={"case_ids": case_ids, "environments": ["npu-1"]}, headers=headers).json()["data"]
+        run_id = run["run"]["run_id"]
+        claimed = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1", "limit": 10}, headers=headers).json()["data"]["tasks"]
+        assert len(claimed) == len(case_ids)
+        for index, task in enumerate(claimed):
+            if index == 0:
+                body = {"result": "pass", "log": "ok"}
+            elif index == 1:
+                body = {"result": "fail", "log": "RuntimeError: boom"}
+            else:
+                body = {"result": "fail", "log": "write result : case_name=[x], result=[Failed], err_percent=[FileNotExist], max_threshold=[0.0], err_msg=[missing]"}
+            client.post(f"/api/testdev/tasks/{task['task_id']}/complete", json=body, headers=headers)
+        assert store.reader().execute("SELECT status FROM testdev_runs WHERE run_id=?", (run_id,)).fetchone()[0] == "done"
+        assert store.reader().execute("SELECT COUNT(*) FROM agent_analysis_tasks WHERE run_id=?", (run_id,)).fetchone()[0] == 2
+        selected = client.post(f"/api/testdev/runs/{run_id}/retry",
+                               json={"request_key": "retry-selected", "task_ids": [claimed[1]["task_id"]]}, headers=headers)
+        assert selected.status_code == 200, selected.text
+        assert selected.json()["data"]["retried"] == 1
+        detail = client.get(f"/api/testdev/runs/{run_id}", headers=headers).json()["data"]
+        first = next(t for t in detail["tasks"] if t["task_id"] == claimed[1]["task_id"])
+        assert first["status"] == "pending" and first["result"] is None and first["failure_type"] is None
+        assert detail["run"]["status"] == "pending"
+        assert store.reader().execute("SELECT COUNT(*) FROM agent_analysis_tasks WHERE testdev_task_id=?",
+                                      (claimed[1]["task_id"],)).fetchone()[0] == 0
+        # Filtered retry selects only matching completed tasks (performance failure).
+        filtered = client.post(f"/api/testdev/runs/{run_id}/retry",
+                               json={"request_key": "retry-filtered", "outcome": "fail", "failure_type": "performance"}, headers=headers)
+        assert filtered.status_code == 200, filtered.text
+        assert filtered.json()["data"]["retried"] == 1
+        detail = client.get(f"/api/testdev/runs/{run_id}", headers=headers).json()["data"]
+        perf = next(t for t in detail["tasks"] if t["task_id"] == claimed[2]["task_id"])
+        assert perf["status"] == "pending" and perf["result"] is None
+        assert next(t for t in detail["tasks"] if t["task_id"] == claimed[0]["task_id"])["status"] == "done"
+        # Retrying a pending task is skipped/rejected.
+        none = client.post(f"/api/testdev/runs/{run_id}/retry",
+                           json={"request_key": "retry-pending", "task_ids": [claimed[2]["task_id"]]}, headers=headers)
+        assert none.status_code == 400
+
+
 def test_oom_requeues_exclusive_once_then_analyzes(tmp_path):
     repo = make_repo(tmp_path)
     store = Store(tmp_path / "data")
