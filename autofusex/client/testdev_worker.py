@@ -176,18 +176,57 @@ def _oom_count(snapshot):
                if key.startswith("oom") and not key.endswith("disable"))
 
 
-def _oom_detected(returncode, before, after, peak_used_gb=None, cgroup=None, log=""):
-    if returncode == 0:
-        return False
-    if _oom_count(after) > _oom_count(before):
-        return True
+def _current_cgroup_marker():
+    try:
+        for line in Path("/proc/self/cgroup").read_text().splitlines():
+            path = line.split(":", 2)[-1].strip()
+            if path and path != "/":
+                marker = path.rsplit("/", 1)[-1]
+                if marker and marker != "memory":
+                    return marker
+    except OSError:
+        pass
+    return ""
+
+
+def _dmesg_oom_snapshot():
+    try:
+        completed = subprocess.run(["dmesg"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    marker = _current_cgroup_marker()
+    lines = []
+    for line in completed.stdout.splitlines():
+        if "Memory cgroup out of memory: Killed process" not in line:
+            continue
+        if marker and marker not in line:
+            continue
+        lines.append(line.strip()[:500])
+    return lines[-50:]
+
+
+def _oom_detected(returncode, before, after, peak_used_gb=None, cgroup=None, log="",
+                  task_failed=None, dmesg_delta=0):
+    if task_failed is None:
+        task_failed = returncode != 0 or bool(re.search(
+            r"result=\[Failed\]|_queue\.Empty|MemoryError|Traceback", log or ""))
+    oom_events = _oom_count(after) > _oom_count(before)
     fail_before = int((before or {}).get("failcnt", 0))
     fail_after = int((after or {}).get("failcnt", 0))
-    if fail_after > fail_before and returncode in (-9, 137):
-        return True
+    failcnt_hit = fail_after > fail_before
+    mem_error = bool(re.search(r"MemoryError\b|std::bad_alloc|Cannot allocate memory", log or ""))
     if returncode in (-9, 137):
         return True
-    return bool(re.search(r"MemoryError\b|std::bad_alloc|Cannot allocate memory", log or ""))
+    if mem_error:
+        return True
+    if dmesg_delta > 0 and task_failed:
+        return True
+    if oom_events and task_failed:
+        return True
+    if failcnt_hit and returncode in (-9, 137):
+        return True
+    return False
 
 
 def _memory_limited_slots(available_slots, settings, cgroup, inflight=0, baseline_gb=None):
@@ -564,6 +603,7 @@ def _execute(api, home, task, settings, client_config, device):
                 pass
 
     oom_before = _cgroup_oom_snapshot()
+    dmesg_before = set(_dmesg_oom_snapshot())
     cgroup_before = _cgroup_memory()
     peak_used_gb = cgroup_before.get("raw_used_gb") if cgroup_before else None
     try:
@@ -604,14 +644,19 @@ def _execute(api, home, task, settings, client_config, device):
         cgroup_after = _cgroup_memory()
         if cgroup_after and cgroup_after.get("raw_used_gb") is not None:
             peak_used_gb = max(peak_used_gb or 0.0, cgroup_after["raw_used_gb"])
+        dmesg_new = [line for line in _dmesg_oom_snapshot() if line not in dmesg_before]
         bounds = cgroup_after or cgroup_before or {}
-        if _oom_detected(process.returncode, oom_before, oom_after, peak_used_gb, bounds, log):
+        task_failed = process.returncode != 0 or "result=[Failed]" in log or "_queue.Empty" in log
+        if _oom_detected(process.returncode, oom_before, oom_after, peak_used_gb, bounds, log,
+                         task_failed=task_failed, dmesg_delta=len(dmesg_new)):
             limit_gb = bounds.get("limit_gb")
             peak_text = f"{peak_used_gb:.1f}GB" if peak_used_gb is not None else "未知"
             limit_text = f"{limit_gb:.1f}GB" if limit_gb is not None else "未知"
             delta = _oom_count(oom_after) - _oom_count(oom_before)
             note = (f"宿主内存不足(OOM): returncode={process.returncode}, peak={peak_text}, "
                     f"limit={limit_text}, oom_kill_delta={delta}")
+            if dmesg_new:
+                note += f", dmesg={dmesg_new[-1][:180]}"
             return "oom", log + "\n[testdev] " + note
         passed = process.returncode == 0
         result_txt = cwd / "result.txt"

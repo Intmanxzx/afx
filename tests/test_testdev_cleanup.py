@@ -94,3 +94,15 @@ def test_oom_detection_uses_cgroup_events_and_returncode():
     assert testdev_worker._oom_detected(1, {"oom_kill": 1}, {"oom_kill": 1}, 10, {"limit_gb": 70}) is False
     assert testdev_worker._oom_detected(1, {}, {}, 10, {"limit_gb": 70}, "MemoryError: unable to allocate") is True
     assert testdev_worker._oom_detected(0, {"oom_kill": 1}, {"oom_kill": 2}, 10, {"limit_gb": 70}) is False
+
+
+def test_oom_detection_handles_inner_child_oom_with_outer_zero_exit():
+    assert testdev_worker._oom_detected(
+        0, {"oom_kill": 1}, {"oom_kill": 2}, 20, {"limit_gb": 70},
+        "write result : result=[Failed], err_percent=[Exception] _queue.Empty") is True
+    assert testdev_worker._oom_detected(
+        0, {}, {}, 20, {"limit_gb": 70},
+        "write result : result=[Failed] _queue.Empty", dmesg_delta=1) is True
+    assert testdev_worker._oom_detected(
+        0, {"oom_kill": 1}, {"oom_kill": 2}, 20, {"limit_gb": 70},
+        "write result : result=[Pass]") is False
