@@ -1184,8 +1184,12 @@ def _plog_file_path(store, request_id: int):
     return store.dir / "testdev" / "plogs" / f"{request_id}.tar.gz"
 
 
+PLOG_TTL_MS = 60 * 60 * 1000
+PLOG_MAX_TOTAL_BYTES = 2 * 1024 ** 3
+
+
 def _prune_plog_requests(store, conn):
-    cutoff = now_ms() - 24 * 3600 * 1000
+    cutoff = now_ms() - PLOG_TTL_MS
     rows = conn.execute(
         "SELECT request_id FROM testdev_plog_requests WHERE status IN ('ready','failed') AND updated_at<?",
         (cutoff,),
@@ -1196,6 +1200,20 @@ def _prune_plog_requests(store, conn):
         except OSError:
             pass
         conn.execute("DELETE FROM testdev_plog_requests WHERE request_id=?", (row["request_id"],))
+    ready = conn.execute(
+        "SELECT request_id,size FROM testdev_plog_requests WHERE status='ready' ORDER BY updated_at ASC"
+    ).fetchall()
+    total = sum(int(row["size"] or 0) for row in ready)
+    for row in ready:
+        if total <= PLOG_MAX_TOTAL_BYTES:
+            break
+        size = int(row["size"] or 0)
+        try:
+            _plog_file_path(store, row["request_id"]).unlink(missing_ok=True)
+        except OSError:
+            pass
+        conn.execute("DELETE FROM testdev_plog_requests WHERE request_id=?", (row["request_id"],))
+        total -= size
 
 
 def request_plog(store, principal, task_id):
@@ -1267,6 +1285,7 @@ def upload_plog_request(store, principal, request_id, *, machine_id, data, error
         conn.execute(
             "UPDATE testdev_plog_requests SET status='ready',error=NULL,size=?,updated_at=? WHERE request_id=?",
             (len(data), now, request_id))
+        _prune_plog_requests(store, conn)
     return {"request_id": request_id, "status": "ready", "size": len(data)}
 
 
