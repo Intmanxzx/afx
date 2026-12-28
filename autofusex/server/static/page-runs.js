@@ -595,7 +595,7 @@ PAGES.runs = async (root, params) => {
         ? `当前筛选命中的 ${fmt(filteredCount ?? 0)} 个用例`
         : allCases ? "本次批跑关联的全部用例" : `${fmt(caseIds.length)} 个用例`;
       body.replaceChildren(
-        el("p", {}, `将复跑${targetText}；${requiredArch ? `复跑环境芯片系列需与原始批跑一致（A2/A3 系列内可混用）（${archLabel(requiredArch)}）。` : "不能同时选择不同芯片版本的环境。"}`),
+        el("p", {}, `将复跑${targetText}（新建复测批次，不修改原结果）；${requiredArch ? `复跑环境芯片系列需与原始批跑一致（A2/A3 系列内可混用）（${archLabel(requiredArch)}）。` : "不能同时选择不同芯片版本的环境。"}`),
         envBox,
         el("label", {}, "复跑名称", label));
       confirm.disabled = false;
@@ -1146,6 +1146,7 @@ PAGES.runs = async (root, params) => {
           environmentStatsTable(envStats)) : null,
         el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
           el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected, retestFiltered, retrySelected, retryFiltered)),
+        el("div", { class: "small muted", style: { marginBottom: "6px" } }, "说明：复跑会新建复测批次，不修改当前批次原结果；重试会在当前批次原地重跑并覆盖原结果。"),
         filterBar,
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器"].map(t => el("th", {}, t)),
@@ -1319,6 +1320,7 @@ PAGES.runs = async (root, params) => {
           envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"), environmentStatsTable(envStats)) : null,
           el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
             el("div", { class: "toolbar", style: { margin: 0 } }, retestAll, retestSelected, retestFiltered, retrySelected, retryFiltered)),
+          el("div", { class: "small muted", style: { marginBottom: "6px" } }, "说明：复跑会新建复测批次，不修改当前批次原结果；重试会在当前批次原地重跑并覆盖原结果。"),
           filterBar,
           el("div", { class: "table-wrap" }, el("table", { class: "grid" },
             el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器"].map(t => el("th", {}, t)),
