@@ -576,7 +576,9 @@ PAGES.runs = async (root, params) => {
   const resumeSelectedBtn = el("button", { class: "primary hidden", type: "button", onclick: () => resumeSelectedRuns() }, "继续执行批跑");
   const cancelSelectedBtn = el("button", { class: "primary hidden", type: "button", onclick: () => stopSelectedRuns() }, "批量取消批跑");
   const tabsRow = el("div", { class: "td-tabs-row" }, tabs, resumeSelectedBtn, cancelSelectedBtn);
-  root.append(tabsRow, view);
+  root.append(
+    el("div", { class: "section-head td-head td-testdev-head" }, el("div", {}, el("h2", {}, "Baize 用例"))),
+    tabsRow, view);
 
   function updateRetestBtn() {}
 
