@@ -13,7 +13,7 @@ from typing import Optional
 from typing_extensions import Annotated
 
 import uvicorn
-from fastapi import FastAPI, Request, Depends, Query, Path as PathParam
+from fastapi import FastAPI, Request, Depends, Query, Path as PathParam, BackgroundTasks
 from fastapi.exceptions import RequestValidationError
 from fastapi.security import HTTPBearer
 from fastapi.responses import Response, JSONResponse, FileResponse
@@ -815,9 +815,10 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         return _success(testdev.plog_request_status(store, principal, request_id))
 
     @route('/api/testdev/plog-requests/{request_id}/download')
-    def testdev_plog_download(request_id: int, principal=Depends(identity)):
+    def testdev_plog_download(request_id: int, background_tasks: BackgroundTasks, principal=Depends(identity)):
         from autofusex.server import testdev
         path, filename = testdev.plog_request_file(store, principal, request_id)
+        background_tasks.add_task(testdev.consume_plog_request, store, request_id)
         return FileResponse(path, filename=filename, media_type="application/gzip")
 
     @route('/api/client/testdev/plog-requests/claim', 'POST')

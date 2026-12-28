@@ -1306,6 +1306,15 @@ def plog_request_status(store, principal, request_id):
             "filename": f"testdev-{row['task_id']}-plog.tar.gz"}
 
 
+def consume_plog_request(store, request_id):
+    with store.write() as conn:
+        try:
+            _plog_file_path(store, request_id).unlink(missing_ok=True)
+        except OSError:
+            pass
+        conn.execute("DELETE FROM testdev_plog_requests WHERE request_id=?", (request_id,))
+
+
 def plog_request_file(store, principal, request_id):
     conn = store.reader()
     row = _plog_request_row(conn, principal, request_id)
