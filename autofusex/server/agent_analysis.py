@@ -20,7 +20,7 @@ from autofusex.server.store import now_ms, get_content
 
 ANALYSIS_SKILL = "afx-failure-analysis"
 CLUSTER_SKILL = "afx-failure-clustering"
-SKILL_VERSIONS = {ANALYSIS_SKILL: "1.2.0", CLUSTER_SKILL: "1.1.0"}
+SKILL_VERSIONS = {ANALYSIS_SKILL: "1.2.0", CLUSTER_SKILL: "1.2.0"}
 MAX_ATTEMPTS = 3
 LEASE_MS = 30 * 60_000
 CLUSTER_BATCH_SIZE = 8
@@ -482,9 +482,8 @@ def progress_cluster(store, principal, task_id: int, body: dict) -> dict[str, An
 
 
 _CLUSTER_FINDING_FIELDS = (
-    "analysis_task_id", "finding_id", "case_key", "exec_uuid", "dimension", "failure_stage",
-    "cause_code", "primary_op", "summary", "root_cause_chain", "evidence_refs",
-    "confidence", "suggested_fix", "provider", "model", "skill",
+    "analysis_task_id", "finding_id", "case_key", "dimension", "failure_stage",
+    "cause_code", "primary_op", "summary", "root_cause_chain", "evidence_refs", "confidence",
 )
 
 
@@ -508,7 +507,7 @@ def _finding_payloads(conn, run_id: int, task_ids=None, *, compact: bool = False
                        skill={"name": row["skill_name"], "version": row["skill_version"], "sha256": row["skill_sha256"]})
         if compact:
             compact_finding = {key: finding[key] for key in _CLUSTER_FINDING_FIELDS if key in finding}
-            for key, limit in (("summary", 2000), ("root_cause_chain", 1500), ("suggested_fix", 800)):
+            for key, limit in (("summary", 1000), ("root_cause_chain", 800)):
                 value = compact_finding.get(key)
                 if isinstance(value, str) and len(value) > limit:
                     compact_finding[key] = value[:limit] + "…"
@@ -519,6 +518,49 @@ def _finding_payloads(conn, run_id: int, task_ids=None, *, compact: bool = False
 
 def _cluster_revision(conn) -> int:
     return read_db.scalar(conn, "agent_analysis.cluster_revision", "SELECT revision FROM agent_cluster_state WHERE id=1") or 0
+
+
+def _cluster_cards_for_batch(conn, dimensions, findings, limit=20, summary_limit=240):
+    """Select and compress only the most relevant existing clusters for this batch."""
+    if not dimensions:
+        return []
+    marks = ",".join("?" for _ in dimensions)
+    clusters = read_db.fetch_all(conn, "agent_analysis.cluster_cards",
+        "SELECT c.cluster_id,c.dimension,c.title,c.summary,c.issue_id,c.updated_at,"
+        "(SELECT COUNT(*) FROM agent_cluster_cases cc WHERE cc.cluster_id=c.cluster_id) AS case_count "
+        f"FROM agent_clusters c WHERE c.status='active' AND c.dimension IN ({marks}) "
+        "ORDER BY c.updated_at DESC LIMIT 500", tuple(dimensions))
+    terms = set()
+    for finding in findings:
+        for key in ("cause_code", "primary_op", "failure_stage"):
+            value = str(finding.get(key) or "").lower()
+            terms.update(re.findall(r"[a-z0-9_]{3,}", value))
+        summary = str(finding.get("summary") or "").lower()
+        terms.update(re.findall(r"[a-z0-9_]{4,}", summary)[:40])
+    ranked = []
+    for row in clusters:
+        title = str(row["title"] or "")
+        summary = str(row["summary"] or "")
+        haystack = (title + " " + summary).lower()
+        score = sum(1 for term in terms if term in haystack)
+        ranked.append((score, int(row["updated_at"] or 0), row))
+    ranked.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    cards = []
+    budget = 16000
+    used = 0
+    for _score, _updated, row in ranked[:limit]:
+        card = {
+            "cluster_id": row["cluster_id"], "dimension": row["dimension"],
+            "title": str(row["title"] or "")[:120],
+            "summary": str(row["summary"] or "")[:summary_limit],
+            "issue_id": row["issue_id"], "case_count": row["case_count"],
+        }
+        size = len(json.dumps(card, ensure_ascii=False).encode("utf-8")) + 2
+        if cards and used + size > budget:
+            break
+        cards.append(card)
+        used += size
+    return cards
 
 
 def claim_cluster(store, principal, body: dict) -> dict[str, Any]:
@@ -553,15 +595,7 @@ def claim_cluster(store, principal, body: dict) -> dict[str, Any]:
                 batch_ids = []
         findings = _finding_payloads(conn, claimed["run_id"], batch_ids, compact=True)
         dimensions = sorted({item.get("dimension") for item in findings if item.get("dimension")})
-        cards = []
-        if dimensions:
-            marks = ",".join("?" for _ in dimensions)
-            clusters = read_db.fetch_all(conn, "agent_analysis.cluster_cards",
-                "SELECT c.cluster_id,c.dimension,c.title,c.summary,c.status,c.confidence,c.issue_id,c.created_at,c.updated_at,"
-                "(SELECT COUNT(*) FROM agent_cluster_cases cc WHERE cc.cluster_id=c.cluster_id) AS case_count "
-                f"FROM agent_clusters c WHERE c.status='active' AND c.dimension IN ({marks}) "
-                "ORDER BY c.updated_at DESC LIMIT 100", tuple(dimensions))
-            cards = [dict(item) for item in clusters]
+        cards = _cluster_cards_for_batch(conn, dimensions, findings)
         task = {"task_id": row["task_id"], "run_id": row["run_id"], "analysis_revision": row["analysis_revision"],
                 "lease_id": lease_id, "attempt": attempt, "lease_expires_at": now + LEASE_MS,
                 "skill": {"name": row["skill_name"], "version": row["skill_version"], "sha256": row["skill_sha256"]},
