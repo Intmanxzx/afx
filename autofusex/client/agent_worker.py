@@ -369,6 +369,8 @@ class AgentWorker:
             "不能只依据 log_excerpt/source_excerpt；文件清单见 workspace_manifest。"
             "读取文件时不要人为限制行数，相关文件按需完整检查。\n"
             "输出必须包含 root_cause_chain 与 evidence 文件级证据链，并引用具体文件路径/行号/片段。\n"
+            "summary 必须给出具体根因结论，不能只写现象或泛化描述；root_cause_chain 必须解释具体内核/IR/调度逻辑如何导致错误结果。\n"
+            "必须检查 workspace_manifest 中存在的 fused_kernel、ir、result_csv、log、source 文件，并在 evidence 中给出多个文件级证据；无法确认时在 missing_evidence 说明并降低 confidence。\n"
             "不要修改工作区文件、不要执行有副作用的命令、不要创建 Issue。\n"
             + json.dumps(prompt_task, ensure_ascii=False)
         )

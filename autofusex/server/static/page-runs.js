@@ -297,6 +297,33 @@ async function cancelRunAnalysis(runId, reload = () => draw()) {
   } catch (err) { alert(err.message); }
 }
 
+function findingDetailText(value) {
+  if (value == null || value === "") return "";
+  if (Array.isArray(value)) return value.map((item, index) => `${index + 1}. ${typeof item === "string" ? item : JSON.stringify(item)}`).join("\n");
+  if (typeof value === "object") return JSON.stringify(value, null, 2);
+  return String(value);
+}
+
+function findingDetails(finding) {
+  const section = (title, text) => text ? el("div", { style: { marginTop: "6px" } },
+    el("strong", { class: "small" }, title),
+    el("div", { class: "small", style: { whiteSpace: "pre-wrap", marginTop: "2px" } }, text)) : null;
+  const evidence = (finding.evidence || []).map((item, index) => {
+    if (typeof item === "string") return `${index + 1}. ${item}`;
+    const location = item.file ? `${item.file}${item.line != null ? ":" + item.line : ""}` : "—";
+    return `${index + 1}. [${item.kind || "证据"}] ${location}${item.excerpt ? "\n   " + item.excerpt : ""}${item.role ? "\n   " + item.role : ""}`;
+  }).join("\n");
+  return el("details", {},
+    el("summary", { class: "small" }, "展开详情"),
+    section("主要算子/模块", finding.primary_op),
+    section("根因链", findingDetailText(finding.root_cause_chain)),
+    section("证据", evidence),
+    section("已排除", findingDetailText(finding.ruled_out)),
+    section("缺失证据", findingDetailText(finding.missing_evidence)),
+    section("修复建议", findingDetailText(finding.suggested_fix)),
+    section("验证步骤", findingDetailText(finding.verification_steps)));
+}
+
 function openAgentAnalysis(runId) {
   const content = el("div", { class: "muted" }, "加载中…");
   openDrawer(el("h2", {}, "Agent 分析与聚类"), el("p", { class: "muted small" }, "逐用例分析结果、聚类成员和自动生成的 Issue"), content);
@@ -310,7 +337,7 @@ function openAgentAnalysis(runId) {
     const findings = (data.findings || []).map(finding => el("tr", {},
       el("td", {}, finding.case_key), el("td", {}, finding.cause_code || "—"),
       el("td", {}, finding.failure_stage || "—"), el("td", {}, Number(finding.confidence || 0).toFixed(2)),
-      el("td", {}, finding.summary || "—")));
+      el("td", {}, finding.summary || "—"), el("td", {}, findingDetails(finding))));
     const pendingAnalysis = data.summary?.analysis_pending || 0;
     content.replaceChildren(
       el("div", { class: "toolbar" }, agentAnalysisChip(data.summary),
@@ -319,7 +346,7 @@ function openAgentAnalysis(runId) {
       el("h3", {}, "聚类结果"), ...(clusters.length ? clusters : [el("p", { class: "muted" }, "暂无聚类结果")]),
       el("h3", {}, "逐用例分析结果"),
       findings.length ? el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-        el("thead", {}, el("tr", {}, ["用例", "根因编码", "失败阶段", "置信度", "分析说明"].map(text => el("th", {}, text)))),
+        el("thead", {}, el("tr", {}, ["用例", "根因编码", "失败阶段", "置信度", "分析说明", "详情"].map(text => el("th", {}, text)))),
         el("tbody", {}, findings))) : el("p", { class: "muted" }, "暂无分析结果"));
   }).catch(err => content.replaceChildren(errorBox(err)));
 }

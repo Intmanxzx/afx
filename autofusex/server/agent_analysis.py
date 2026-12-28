@@ -20,7 +20,7 @@ from autofusex.server.store import now_ms, get_content
 
 ANALYSIS_SKILL = "afx-failure-analysis"
 CLUSTER_SKILL = "afx-failure-clustering"
-SKILL_VERSION = "1.1.0"
+SKILL_VERSIONS = {ANALYSIS_SKILL: "1.2.0", CLUSTER_SKILL: "1.1.0"}
 MAX_ATTEMPTS = 3
 LEASE_MS = 30 * 60_000
 CLUSTER_BATCH_SIZE = 8
@@ -38,7 +38,7 @@ def skill_descriptor(name: str) -> dict[str, str]:
         raise ValueError("unknown Agent skill")
     resource = files("autofusex").joinpath("client/skills").joinpath(name).joinpath("SKILL.md")
     raw = resource.read_bytes()
-    return {"name": name, "version": SKILL_VERSION, "sha256": hashlib.sha256(raw).hexdigest()}
+    return {"name": name, "version": SKILL_VERSIONS[name], "sha256": hashlib.sha256(raw).hexdigest()}
 
 
 def clean_capability(raw: Any) -> dict[str, Any]:
