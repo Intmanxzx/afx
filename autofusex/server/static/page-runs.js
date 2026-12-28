@@ -86,7 +86,7 @@ function scheduleHideAgentRootCausePopover() {
   agentRootCauseHideTimer = setTimeout(hideAgentRootCausePopover, 120);
 }
 
-function showAgentRootCausePopover(trigger, causeCode, rootCause) {
+function showAgentRootCausePopover(trigger, causeCode, rootCause, finding = null) {
   clearTimeout(agentRootCauseHideTimer);
   agentRootCauseHideTimer = null;
   if (!agentRootCausePopover) {
@@ -111,10 +111,17 @@ function showAgentRootCausePopover(trigger, causeCode, rootCause) {
       copy.textContent = ok ? "已复制" : "复制失败";
       setTimeout(() => { copy.textContent = "复制"; }, 1200);
     } }, "复制");
+  const detailsButton = finding ? el("button", { class: "mini-btn agent-root-cause-copy", type: "button",
+    "aria-label": "查看 Agent 分析详情",
+    onclick: event => {
+      event?.stopPropagation?.();
+      hideAgentRootCausePopover();
+      openFindingDetails(finding);
+    } }, "详情") : null;
   agentRootCausePopover.replaceChildren(
     causeCode ? el("div", { class: "small muted mono" }, causeCode) : null,
     el("div", { class: "agent-root-cause-popover-text" }, rootCause),
-    el("div", { class: "agent-root-cause-popover-actions" }, copy));
+    el("div", { class: "agent-root-cause-popover-actions" }, detailsButton, copy));
   agentRootCausePopover.hidden = false;
   agentRootCauseTrigger = trigger;
   trigger.setAttribute("aria-describedby", "agent-root-cause-tooltip");
@@ -151,9 +158,9 @@ function agentRootCauseCell(task, finding, analysis) {
   const trigger = el("div", { class: "agent-root-cause", tabindex: "0", "aria-label": `Agent 分析根因：${rootCause}` },
     causeCode ? el("div", { class: "small muted mono" }, causeCode) : null,
     el("div", { class: "failure-reason agent-root-cause-preview" }, rootCause));
-  trigger.addEventListener("pointerenter", () => showAgentRootCausePopover(trigger, causeCode, rootCause));
+  trigger.addEventListener("pointerenter", () => showAgentRootCausePopover(trigger, causeCode, rootCause, finding));
   trigger.addEventListener("pointerleave", scheduleHideAgentRootCausePopover);
-  trigger.addEventListener("focus", () => showAgentRootCausePopover(trigger, causeCode, rootCause));
+  trigger.addEventListener("focus", () => showAgentRootCausePopover(trigger, causeCode, rootCause, finding));
   trigger.addEventListener("blur", scheduleHideAgentRootCausePopover);
   return trigger;
 }
@@ -304,7 +311,13 @@ function findingDetailText(value) {
   return String(value);
 }
 
-function findingDetails(finding) {
+function openFindingDetails(finding) {
+  const content = el("div", {}, findingDetails(finding, true));
+  openDrawer(el("h2", {}, "Agent 分析详情"),
+    el("p", { class: "muted small" }, finding.case_key || ""), content);
+}
+
+function findingDetails(finding, open = false) {
   const section = (title, text) => text ? el("div", { style: { marginTop: "6px" } },
     el("strong", { class: "small" }, title),
     el("div", { class: "small", style: { whiteSpace: "pre-wrap", marginTop: "2px" } }, text)) : null;
@@ -313,7 +326,7 @@ function findingDetails(finding) {
     const location = item.file ? `${item.file}${item.line != null ? ":" + item.line : ""}` : "—";
     return `${index + 1}. [${item.kind || "证据"}] ${location}${item.excerpt ? "\n   " + item.excerpt : ""}${item.role ? "\n   " + item.role : ""}`;
   }).join("\n");
-  return el("details", {},
+  return el("details", { open: open ? true : null },
     el("summary", { class: "small" }, "展开详情"),
     section("主要算子/模块", finding.primary_op),
     section("根因链", findingDetailText(finding.root_cause_chain)),
@@ -335,9 +348,9 @@ function openAgentAnalysis(runId) {
         `　置信度：${Number(cluster.confidence || 0).toFixed(2)}`),
       el("ul", {}, (cluster.members || []).map(member => el("li", {}, `${member.case_key} / analysis task ${member.analysis_task_id}`)))));
     const findings = (data.findings || []).map(finding => el("tr", {},
-      el("td", {}, finding.case_key), el("td", {}, finding.cause_code || "—"),
-      el("td", {}, finding.failure_stage || "—"), el("td", {}, Number(finding.confidence || 0).toFixed(2)),
-      el("td", {}, finding.summary || "—"), el("td", {}, findingDetails(finding))));
+      el("td", {}, finding.case_key), el("td", {}, findingDetails(finding)),
+      el("td", {}, finding.cause_code || "—"), el("td", {}, finding.failure_stage || "—"),
+      el("td", {}, Number(finding.confidence || 0).toFixed(2)), el("td", {}, finding.summary || "—")));
     const pendingAnalysis = data.summary?.analysis_pending || 0;
     content.replaceChildren(
       el("div", { class: "toolbar" }, agentAnalysisChip(data.summary),
@@ -346,7 +359,7 @@ function openAgentAnalysis(runId) {
       el("h3", {}, "聚类结果"), ...(clusters.length ? clusters : [el("p", { class: "muted" }, "暂无聚类结果")]),
       el("h3", {}, "逐用例分析结果"),
       findings.length ? el("div", { class: "table-wrap" }, el("table", { class: "grid" },
-        el("thead", {}, el("tr", {}, ["用例", "根因编码", "失败阶段", "置信度", "分析说明", "详情"].map(text => el("th", {}, text)))),
+        el("thead", {}, el("tr", {}, ["用例", "详情", "根因编码", "失败阶段", "置信度", "分析说明"].map(text => el("th", {}, text)))),
         el("tbody", {}, findings))) : el("p", { class: "muted" }, "暂无分析结果"));
   }).catch(err => content.replaceChildren(errorBox(err)));
 }
@@ -539,7 +552,7 @@ PAGES.runs = async (root, params) => {
     sub: params.get("sub") === "cases" ? "cases" : "batch",
     scope: "mine",
     detailRun: params.get("run") ? Number(params.get("run")) : null,
-    runSort: "time_desc",
+    runSort: params.get("sort") === "time_asc" ? "time_asc" : "time_desc",
     caseSort: "time_desc",
     runFilters: {
       q: params.get("q") || "",
@@ -551,8 +564,8 @@ PAGES.runs = async (root, params) => {
     },
     batchPage: 1,
     batchLimit: 20,
-    runPage: 1,
-    detailLimit: 20,
+    runPage: Math.max(1, Number(params.get("page") || 1) || 1),
+    detailLimit: Math.max(1, Math.min(500, Number(params.get("limit") || 20) || 20)),
     casePage: Number(params.get("page") || 1),
     caseLimit: 20,
     selectedRuns: new Set(),
@@ -1160,6 +1173,9 @@ PAGES.runs = async (root, params) => {
         if (state.runFilters.analysis_status.length) query.set("analysis_status", state.runFilters.analysis_status.join(",")); else query.delete("analysis_status");
         if (state.runFilters.reason) query.set("reason", state.runFilters.reason); else query.delete("reason");
         if (state.runFilters.issue) query.set("issue", state.runFilters.issue); else query.delete("issue");
+        if (state.runPage > 1) query.set("page", String(state.runPage)); else query.delete("page");
+        if (state.runSort && state.runSort !== "time_desc") query.set("sort", state.runSort); else query.delete("sort");
+        if (state.detailLimit && state.detailLimit !== 20) query.set("limit", String(state.detailLimit)); else query.delete("limit");
         const text = query.toString();
         history.replaceState(null, "", "#runs" + (text ? "?" + text : ""));
       };
@@ -1204,12 +1220,12 @@ PAGES.runs = async (root, params) => {
         filterBar,
         el("div", { class: "table-wrap" }, el("table", { class: "grid" },
           el("thead", {}, el("tr", {}, [el("th", {}, selectAllBox), ...["用例 / 快照", "框架", "执行结果", "失败类型", "Agent 分析根因", "关联问题", "执行机器"].map(t => el("th", {}, t)),
-            el("th", {}, el("button", { type: "button", title: "点击按执行时间排序", style: { background: "none", border: "none", padding: 0, font: "inherit", color: "inherit", cursor: "pointer" }, onclick: () => { state.runSort = state.runSort === "time_desc" ? "time_asc" : "time_desc"; state.runPage = 1; draw(); } }, `执行时间${state.runSort === "time_asc" ? " ↑" : state.runSort === "time_desc" ? " ↓" : ""}`)),
+            el("th", {}, el("button", { type: "button", title: "点击按执行时间排序", style: { background: "none", border: "none", padding: 0, font: "inherit", color: "inherit", cursor: "pointer" }, onclick: () => { state.runSort = state.runSort === "time_desc" ? "time_asc" : "time_desc"; state.runPage = 1; syncRunFilterUrl(); draw(); } }, `执行时间${state.runSort === "time_asc" ? " ↑" : state.runSort === "time_desc" ? " ↓" : ""}`)),
             el("th", {}, "操作")])),
           el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "10", class: "empty" }, hasRunFilters() ? "暂无匹配任务" : "暂无任务"))]))),
         pagerBar({ page: detail.page, limit: state.detailLimit, total: totalTasks,
-          onPage: next => { state.runPage = next; draw(); },
-          onLimit: next => { state.detailLimit = next; state.runPage = 1; draw(); } }),
+          onPage: next => { state.runPage = next; syncRunFilterUrl(); draw(); },
+          onLimit: next => { state.detailLimit = next; state.runPage = 1; syncRunFilterUrl(); draw(); } }),
       ));
     } catch (err) { view.replaceChildren(el("div", { class: "panel" }, errorBox(err))); }
   }
