@@ -381,6 +381,41 @@ def test_batch_retry_selected_and_filtered_overwrites_results(tmp_path):
         assert none.status_code == 400
 
 
+def test_plog_request_claim_upload_and_download(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        cases = client.get("/api/testdev/cases", headers=headers).json()["data"]["cases"]
+        case_id = next(c["case_id"] for c in cases if c["framework"] == "TF")
+        run = client.post("/api/testdev/runs", json={"case_ids": [case_id], "environments": ["npu-1"]}, headers=headers).json()["data"]
+        task = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"][0]
+        client.post(f"/api/testdev/tasks/{task['task_id']}/complete",
+                    json={"result": "fail", "log": "RuntimeError: boom"}, headers=headers)
+        req = client.post(f"/api/testdev/tasks/{task['task_id']}/plog-request",
+                          json={"request_key": "plog-1"}, headers=headers)
+        assert req.status_code == 200, req.text
+        request_id = req.json()["data"]["request_id"]
+        claimed = client.post("/api/client/testdev/plog-requests/claim",
+                              json={"machine_id": "npu-1"}, headers=headers)
+        assert claimed.status_code == 200, claimed.text
+        claimed_request = claimed.json()["data"]["request"]
+        assert claimed_request["request_id"] == request_id and claimed_request["task_id"] == task["task_id"]
+        uploaded = client.post(
+            f"/api/client/testdev/plog-requests/{request_id}/upload?machine_id=npu-1",
+            content=b"fake-plog-archive", headers={**headers, "Content-Type": "application/octet-stream"})
+        assert uploaded.status_code == 200, uploaded.text
+        status = client.get(f"/api/testdev/plog-requests/{request_id}", headers=headers).json()["data"]
+        assert status["status"] == "ready" and status["size"] == len(b"fake-plog-archive")
+        downloaded = client.get(f"/api/testdev/plog-requests/{request_id}/download", headers=headers)
+        assert downloaded.status_code == 200 and downloaded.content == b"fake-plog-archive"
+        assert "attachment" in downloaded.headers.get("content-disposition", "")
+
+
 def test_oom_requeues_exclusive_once_then_analyzes(tmp_path):
     repo = make_repo(tmp_path)
     store = Store(tmp_path / "data")

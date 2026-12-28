@@ -16,7 +16,7 @@ import uvicorn
 from fastapi import FastAPI, Request, Depends, Query, Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.security import HTTPBearer
-from fastapi.responses import Response, JSONResponse
+from fastapi.responses import Response, JSONResponse, FileResponse
 from starlette.exceptions import HTTPException
 from starlette.concurrency import run_in_threadpool
 
@@ -209,7 +209,9 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
             if length is not None and not length.isdigit():
                 raise HTTPError(400, 'invalid', 'invalid Content-Length')
             path = request.url.path
-            limit = (16 * 1024 * 1024 if path in {'/api/retest-plans', '/api/retests', '/api/regression/pins'} else MAX_UPLOAD_BODY if path in {'/api/client/batch','/api/client/executions','/api/source-cases','/api/baize/imports'} or path.startswith('/api/source-jobs/') else
+            plog_upload = path.startswith('/api/client/testdev/plog-requests/') and path.endswith('/upload')
+            limit = (300 * 1024 * 1024 if plog_upload else
+                     16 * 1024 * 1024 if path in {'/api/retest-plans', '/api/retests', '/api/regression/pins'} else MAX_UPLOAD_BODY if path in {'/api/client/batch','/api/client/executions','/api/source-cases','/api/baize/imports'} or path.startswith('/api/source-jobs/') else
                      MAX_HEARTBEAT_BODY if path == '/api/client/heartbeat' else
                      256 * 1024 if path.startswith('/api/testdev/tasks/') and path.endswith('/complete') else MAX_BODY)
             if length is not None and int(length) > limit:
@@ -239,7 +241,8 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
                 if needs_body:
                     if length is None:
                         raise HTTPError(411, 'length_required', 'Content-Length is required')
-                    if request.headers.get('Content-Type', '').split(';')[0].strip() != 'application/json':
+                    content_type = request.headers.get('Content-Type', '').split(';')[0].strip()
+                    if not plog_upload and content_type != 'application/json':
                         raise HTTPError(415, 'unsupported_media_type', 'Content-Type must be application/json')
             from autofusex.server.client_access import allowed, protected, read as access_policy
             if protected(path, request.method):
@@ -800,6 +803,38 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
                              sort: str = Query(default="", max_length=32), principal=Depends(identity)):
         from autofusex.server import testdev
         return _success(testdev.list_task_records(store, principal, scope=scope, page=page, limit=limit, sort=sort))
+
+    @route('/api/testdev/tasks/{task_id}/plog-request', 'POST')
+    def testdev_plog_request(task_id: int, body: m.RequestKey, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.request_plog(store, principal, task_id))
+
+    @route('/api/testdev/plog-requests/{request_id}')
+    def testdev_plog_status(request_id: int, principal=Depends(identity)):
+        from autofusex.server import testdev
+        return _success(testdev.plog_request_status(store, principal, request_id))
+
+    @route('/api/testdev/plog-requests/{request_id}/download')
+    def testdev_plog_download(request_id: int, principal=Depends(identity)):
+        from autofusex.server import testdev
+        path, filename = testdev.plog_request_file(store, principal, request_id)
+        return FileResponse(path, filename=filename, media_type="application/gzip")
+
+    @route('/api/client/testdev/plog-requests/claim', 'POST')
+    def testdev_plog_claim(body: m.PlogClaim, principal=Depends(writer)):
+        from autofusex.server import testdev
+        return _success(testdev.claim_plog_request(store, principal, body.machine_id))
+
+    @route('/api/client/testdev/plog-requests/{request_id}/upload', 'POST')
+    async def testdev_plog_upload(request_id: int, request: Request,
+                                  machine_id: str = Query(..., min_length=1, max_length=128),
+                                  error: Optional[str] = Query(default=None, max_length=1000),
+                                  principal=Depends(writer)):
+        from autofusex.server import testdev
+        raw = getattr(request.state, "raw", b"")
+        return _success(await run_in_threadpool(
+            testdev.upload_plog_request, store, principal, request_id,
+            machine_id=machine_id, data=raw, error=error))
 
     @route('/api/testdev/tasks/{task_id}/retry', 'POST')
     def testdev_retry_task(task_id: int, body: m.RequestKey, principal=Depends(writer)):

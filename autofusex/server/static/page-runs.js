@@ -188,6 +188,32 @@ function downloadText(name, text) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+async function downloadPlog(taskId, baseName) {
+  if (!requireLogin("请先登录后再操作")) return;
+  try {
+    const created = await api(`/api/testdev/tasks/${taskId}/plog-request`, {
+      method: "POST", body: { request_key: rkey() },
+    });
+    const requestId = created.request_id;
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      const info = await api(`/api/testdev/plog-requests/${requestId}`);
+      if (info.status === "failed") throw new Error(info.error || "获取 plog 失败");
+      if (info.status === "ready") {
+        const blob = await api(`/api/testdev/plog-requests/${requestId}/download`, { raw: true });
+        const url = URL.createObjectURL(blob);
+        const a = el("a", { href: url, download: info.filename || `${baseName}.tar.gz` });
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return;
+      }
+    }
+    throw new Error("等待 plog 超时");
+  } catch (err) {
+    alert(err.message || String(err));
+  }
+}
+
 function runEnvironmentIssue(run, clients) {
   const envs = Array.isArray(run?.environments) ? run.environments : [];
   if (!envs.length || !["pending", "running"].includes(run.status)) return null;
@@ -1091,6 +1117,7 @@ PAGES.runs = async (root, params) => {
           executionTimeCell(task),
           el("td", {}, el("div", { class: "toolbar", style: { margin: 0 } },
             task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : null,
+            task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadPlog(task.task_id, `${runId}-${task.task_id}`) }, "下载Plog") : null,
             task.status === "done" || task.status === "cancelled" ? el("button", { class: "mini-btn", type: "button", onclick: () => retryTask(task.task_id, () => draw()) }, "重试") : null)));
       });
       updateSelection(); syncSelectAll();
@@ -1288,6 +1315,7 @@ PAGES.runs = async (root, params) => {
             executionTimeCell(task),
             el("td", {}, el("div", { class: "toolbar", style: { margin: 0 } },
               task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${runId}-${task.task_id}.log`, task.log || "") }, "下载日志") : null,
+              task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadPlog(task.task_id, `${runId}-${task.task_id}`) }, "下载Plog") : null,
               task.status === "done" || task.status === "cancelled" ? el("button", { class: "mini-btn", type: "button", onclick: () => retryTask(task.task_id, () => load(page)) }, "重试") : null)));
         });
         updateSelection(); syncSelectAll();
@@ -1402,7 +1430,8 @@ PAGES.runs = async (root, params) => {
         el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
         el("td", {}, task.issue_id ? issueLink(task.issue_id) : "—"),
         executionTimeCell(task),
-        el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${task.run_id}-${task.task_id}.log`, task.log || "") }, "下载日志") : "—"),
+        el("td", {}, task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadText(`${task.run_id}-${task.task_id}.log`, task.log || "") }, "下载日志") : null,
+          task.status === "done" ? el("button", { class: "mini-btn", type: "button", onclick: () => downloadPlog(task.task_id, `${task.run_id}-${task.task_id}`) }, "下载Plog") : null),
         el("td", { class: "small" }, time(task.run_created_at)),
       ));
       view.replaceChildren(el("div", { class: "panel" },

@@ -12,10 +12,12 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
 import threading
 import time
+import urllib.request
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from autofusex.client.platform_transport import API, APIError
 from autofusex.client.store import Store
@@ -23,6 +25,76 @@ from autofusex.client.store import Store
 
 def _log(message):
     print(f"[testdev] {message}", flush=True)
+
+
+def _package_plog(home, task_id):
+    root = home / "testdev" / "runs" / str(task_id)
+    if not root.is_dir():
+        return None, "工作区已清理，无法获取 plog"
+    files = [path for path in root.rglob("plog-*.log") if path.is_file()]
+    if not files:
+        return None, "工作区中没有 plog 文件"
+    out_dir = home / "testdev" / "plog-uploads"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    archive = out_dir / f"{task_id}-{time.time_ns()}.tar.gz"
+    total = 0
+    try:
+        with tarfile.open(archive, "w:gz") as tar:
+            for path in files:
+                total += path.stat().st_size
+                if total > 2 * 1024 ** 3:
+                    raise ValueError("plog 文件超过 2GB")
+                tar.add(path, arcname=str(path.relative_to(root)))
+        if archive.stat().st_size > 300 * 1024 * 1024:
+            raise ValueError("plog 压缩包超过 300MB")
+        return archive, None
+    except Exception as error:
+        archive.unlink(missing_ok=True)
+        return None, str(error)
+
+
+def _upload_plog(client_config, request_id, machine_id, archive=None, error=None):
+    endpoint = client_config["endpoint"].rstrip("/")
+    params = {"machine_id": machine_id}
+    if error:
+        params["error"] = str(error)[:1000]
+    query = urlencode(params)
+    data = archive.read_bytes() if archive is not None else b""
+    request = urllib.request.Request(
+        f"{endpoint}/api/client/testdev/plog-requests/{request_id}/upload?{query}",
+        data=data, method="POST", headers={
+            "Authorization": "Bearer " + client_config["token"],
+            "Content-Type": "application/octet-stream",
+            "User-Agent": "afx-platform-client",
+        })
+    with urllib.request.urlopen(request, timeout=300) as response:
+        json.loads(response.read())
+
+
+def _serve_plog_request(home, client_config, machine_id, request):
+    request_id = request["request_id"]
+    task_id = request["task_id"]
+    archive = None
+    try:
+        archive, error = _package_plog(home, task_id)
+        if error:
+            _upload_plog(client_config, request_id, machine_id, error=error)
+            _log(f"plog request {request_id} task {task_id} failed: {error}")
+        else:
+            _upload_plog(client_config, request_id, machine_id, archive=archive)
+            _log(f"plog request {request_id} task {task_id} ready size={archive.stat().st_size}")
+    except Exception as error:
+        _log(f"plog request {request_id} failed: {type(error).__name__}: {error}")
+        try:
+            _upload_plog(client_config, request_id, machine_id, error=f"{type(error).__name__}: {error}")
+        except Exception:
+            pass
+    finally:
+        if archive is not None:
+            try:
+                archive.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _claim_run_kinds(store):
@@ -737,6 +809,7 @@ def run(home):
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=workers, thread_name_prefix="testdev-exec")
         inflight = {}
         next_prune = time.time() + 300
+        next_plog_poll = 0.0
         try:
             while True:
                 if time.time() >= next_prune:
@@ -765,6 +838,18 @@ def run(home):
                             wake.write_text(str(time.time()), encoding="utf-8")
                         except OSError:
                             pass
+                if time.time() >= next_plog_poll:
+                    next_plog_poll = time.time() + 2
+                    try:
+                        claimed_plog = api.call("POST", "/api/client/testdev/plog-requests/claim",
+                                                {"machine_id": machine_id})
+                        request = (claimed_plog or {}).get("request")
+                        if request:
+                            threading.Thread(target=_serve_plog_request,
+                                             args=(home, client_config, machine_id, request),
+                                             daemon=True).start()
+                    except Exception:
+                        pass
                 slots = workers - len(inflight)
                 slots = _memory_limited_slots(slots, settings, _cgroup_memory(), len(inflight), memory_baseline_gb)
                 tasks = []

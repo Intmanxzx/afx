@@ -1646,6 +1646,23 @@ ALTER TABLE testdev_tasks ADD COLUMN oom_retry_count INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX testdev_tasks_exclusive_pending ON testdev_tasks(status, exclusive_run, task_id);
 """))
 
+CORE.append((93, """
+CREATE TABLE testdev_plog_requests(
+  request_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL,
+  run_id INTEGER,
+  requested_by TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  claimed_by TEXT,
+  lease_expires_at INTEGER,
+  error TEXT,
+  size INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX testdev_plog_requests_pending ON testdev_plog_requests(status, request_id);
+"""))
+
 
 def _migrate_86(conn: sqlite3.Connection) -> None:
     """Allow case_issue in issues and agent_clusters without dropping child rows."""
