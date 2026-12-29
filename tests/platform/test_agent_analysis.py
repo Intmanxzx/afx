@@ -6,7 +6,7 @@ import json
 from fastapi.testclient import TestClient
 
 from autofusex.server import auth, ops, testdev
-from autofusex.server.agent_analysis import ANALYSIS_SKILL, CLUSTER_SKILL, skill_descriptor
+from autofusex.server.agent_analysis import ANALYSIS_SKILL, PERFORMANCE_SKILL, CLUSTER_SKILL, skill_descriptor
 from autofusex.server.server import create_app
 from autofusex.server.store import Store, put_content
 
@@ -14,11 +14,13 @@ from autofusex.server.store import Store, put_content
 def _capability():
     analysis = skill_descriptor(ANALYSIS_SKILL)
     analysis["dimensions"] = ["function", "accuracy", "performance", "case_issue"]
+    performance = skill_descriptor(PERFORMANCE_SKILL)
+    performance["dimensions"] = ["performance"]
     cluster = skill_descriptor(CLUSTER_SKILL)
     cluster["dimensions"] = []
     return {"agent": {"provider": "cannbot", "installed": True, "ready": True, "version": "test"},
             "model": {"name": "test-model", "available": True, "checked_at": 1},
-            "skills": [analysis, cluster], "max_inflight": 1}
+            "skills": [analysis, performance, cluster], "max_inflight": 1}
 
 
 def _world(tmp_path, cases=2):
