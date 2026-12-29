@@ -344,12 +344,12 @@ function issuesByCaseMap(agent) {
   return result;
 }
 
-async function cancelRunAnalysis(runId, reload = () => draw()) {
+async function cancelRunAnalysis(runId, reload) {
   if (!requireLogin("请先登录后再操作")) return;
   if (!confirm("确定取消该批跑剩余待分析的失败用例吗？已完成的分析结果和 Issue 会保留。")) return;
   try {
     await api(`/api/agent-analysis/runs/${runId}/cancel`, { method: "POST", body: { request_key: rkey() } });
-    reload();
+    if (reload) reload();
   } catch (err) { alert(err.message); }
 }
 
@@ -1262,7 +1262,7 @@ PAGES.runs = async (root, params) => {
           (detail.run.agent_analysis?.issue_ids || []).length ? el("span", { class: "small" }, "Issue：",
             ...detail.run.agent_analysis.issue_ids.flatMap((id, index) => [index ? ", " : null, issueLink(id)])) : null,
           el("button", { class: "mini-btn", type: "button", onclick: () => openAgentAnalysis(runId) }, "查看 Agent 分析"),
-          (detail.run.agent_analysis?.analysis_pending || 0) > 0 ? el("button", { class: "mini-btn danger", type: "button", onclick: () => cancelRunAnalysis(runId) }, `取消剩余分析（${fmt(detail.run.agent_analysis.analysis_pending)}）`) : null),
+          (detail.run.agent_analysis?.analysis_pending || 0) > 0 ? el("button", { class: "mini-btn danger", type: "button", onclick: () => cancelRunAnalysis(runId, () => draw()) }, `取消剩余分析（${fmt(detail.run.agent_analysis.analysis_pending)}）`) : null),
         envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
           environmentStatsTable(envStats)) : null,
         el("div", { class: "section-row" }, el("h3", { class: "section-label" }, "逐用例执行记录"),
