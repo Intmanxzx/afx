@@ -281,7 +281,12 @@ function agentAnalysisChip(summary) {
 }
 
 function issueLink(issueId) {
-  return el("a", { href: "#repair?issue=" + encodeURIComponent(issueId), class: "mono", "aria-label": `查看问题 ${issueId}` }, issueId);
+  return el("button", { type: "button", class: "run-link mono", "aria-label": `查看问题 ${issueId} 详情`,
+    onclick: async event => {
+      event.preventDefault();
+      const { issueDrawer } = await import("./page-repair.js");
+      await issueDrawer(issueId);
+    } }, issueId);
 }
 
 function issuesByCaseMap(agent) {
