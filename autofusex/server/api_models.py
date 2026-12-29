@@ -475,6 +475,7 @@ class TestdevFramework(Payload):
 
 class TestdevRun(Payload):
     case_ids: Optional[list[int]] = Field(default=None, max_length=500)
+    case_names: Optional[list[str]] = Field(default=None, max_length=500)
     frameworks: Optional[dict[str, str]] = None
     label: Optional[str] = Field(default=None, max_length=80)
     all_cases: bool = False

@@ -221,6 +221,7 @@ PAGES.testdev = async (root, params) => {
     const importBtn = el("button", { class: "mini-btn", type: "button", onclick: openImport }, "导入用例");
     const resetAllBtn = !isAdmin() ? null : el("button", { class: "primary", type: "button", onclick: () => resetCases([], true) }, "重置全部用例");
     const runBtn = el("button", { class: "primary", type: "button", onclick: openRunDialog }, "批跑选中");
+    const nameRunBtn = el("button", { class: "primary", type: "button", onclick: openNameRunDialog }, "按用例名批跑");
     const runAllBtn = el("button", { class: "primary", type: "button", onclick: openRunAllDialog }, "全量批跑");
 
     const tableBox = el("div");
@@ -471,6 +472,32 @@ PAGES.testdev = async (root, params) => {
       }, "提交批次");
     }
 
+    function openNameRunDialog() {
+      if (!requireLogin("请先登录后再操作")) return;
+      const namesBox = el("textarea", { class: "mono", rows: "10", spellcheck: "false", autocomplete: "off",
+        placeholder: "一行一个用例执行名称，不带 .py\n例如:\ntc_af_tf_0001\ntc_af_torch_0001" });
+      const label = el("input", { value: batchLabel("批跑"), maxlength: "80", placeholder: "留空自动生成" });
+      let dlg;
+      dlg = dialog("按用例名称批跑", el("div", {},
+        el("p", {}, "输入用例执行名称（不带 .py），一行一个；提交时冻结用例版本与框架。"),
+        environmentField(),
+        el("label", {}, "用例执行名称", namesBox),
+        el("label", {}, "批跑名称", label),
+        el("p", { class: "muted small" }, "不存在或框架未知的名称会报错，不会创建批次；执行任务按框架下发。"),
+      ), async () => {
+        const caseNames = [...new Set(namesBox.value.split(/\r?\n/).map(value => value.trim())
+          .filter(Boolean).map(value => value.replace(/\.py$/i, "")))];
+        if (!caseNames.length) throw new Error("请输入至少一个用例执行名称");
+        if (caseNames.length > 500) throw new Error("一次最多提交 500 个用例名称");
+        const environments = selectedEnvironments(dlg);
+        const result = await api("/api/testdev/runs", { method: "POST", body: {
+          case_names: caseNames, label: label.value.trim(), environments,
+        } });
+        showNotice(`已创建批次 #${result.run.run_id}，共 ${fmt(result.task_count ?? result.tasks.length)} 个任务`);
+        go("runs", { run: result.run.run_id });
+      }, "提交批次");
+    }
+
     function openRunAllDialog() {
       if (!requireLogin("请先登录后再操作")) return;
       const scope = [
@@ -502,7 +529,7 @@ PAGES.testdev = async (root, params) => {
     view.append(
       el("div", { class: "section-head td-head td-testdev-head" },
         el("div", {}, el("h2", {}, "Baize 用例")),
-        el("div", { class: "td-head-actions" }, ...[syncBtn, resetAllBtn, runAllBtn, runBtn].filter(Boolean))),
+        el("div", { class: "td-head-actions" }, ...[syncBtn, resetAllBtn, runAllBtn, nameRunBtn, runBtn].filter(Boolean))),
       el("div", { class: "panel td-toolbar-panel" },
         el("div", { class: "td-filter-row" }, filterBar, importBtn),
         listBox, toast),
