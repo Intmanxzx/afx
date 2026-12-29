@@ -144,3 +144,17 @@ def test_cleanup_existing_task_caches_prunes_old_but_keeps_logs(tmp_path):
     assert not (first / "tmp").exists()
     assert not (first / "cache").exists()
     assert (first / "run.log").exists()
+
+
+
+def test_dmesg_oom_snapshot_accepts_constraint_line_with_cgroup_marker(monkeypatch):
+    class Result:
+        stdout = "\n".join([
+            "[1.0] oom-kill:constraint=CONSTRAINT_MEMCG,cpuset=pod-marker,task=python,pid=42",
+            "[1.1] Memory cgroup out of memory: Killed process 42 (python)",
+            "[1.2] oom-kill:constraint=CONSTRAINT_MEMCG,cpuset=other-pod,task=python,pid=43",
+        ])
+    monkeypatch.setattr(testdev_worker, "_current_cgroup_marker", lambda: "pod-marker")
+    monkeypatch.setattr(testdev_worker.subprocess, "run", lambda *args, **kwargs: Result())
+    lines = testdev_worker._dmesg_oom_snapshot()
+    assert len(lines) == 1 and "oom-kill:constraint=CONSTRAINT_MEMCG" in lines[0]
