@@ -1663,6 +1663,11 @@ CREATE TABLE testdev_plog_requests(
 CREATE INDEX testdev_plog_requests_pending ON testdev_plog_requests(status, request_id);
 """))
 
+CORE.append((94, """
+ALTER TABLE agent_clusters ADD COLUMN root_cause_family TEXT;
+CREATE INDEX agent_clusters_family ON agent_clusters(status, dimension, root_cause_family);
+"""))
+
 
 def _migrate_86(conn: sqlite3.Connection) -> None:
     """Allow case_issue in issues and agent_clusters without dropping child rows."""

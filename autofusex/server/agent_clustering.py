@@ -26,7 +26,8 @@ def _cluster(conn, cluster_id: Any, *, allow_inactive: bool = False):
     return row
 
 
-def _new_cluster(conn, operation: dict, dimension: str, status: str = "active") -> str:
+def _new_cluster(conn, operation: dict, dimension: str, status: str = "active",
+                 root_cause_family: str = "") -> str:
     title, summary = operation.get("title"), operation.get("summary") or operation.get("reason")
     if not isinstance(title, str) or not 1 <= len(title.strip()) <= 300:
         raise IssueError("invalid", "cluster title is required", 400)
@@ -37,10 +38,25 @@ def _new_cluster(conn, operation: dict, dimension: str, status: str = "active") 
         raise IssueError("invalid", "cluster confidence must be in [0,1]", 400)
     cluster_id = "AC" + secrets.token_hex(10)
     now = now_ms()
-    conn.execute("INSERT INTO agent_clusters(cluster_id,dimension,title,summary,status,confidence,created_at,updated_at) "
-                 "VALUES(?,?,?,?,?,?,?,?)",
-                 (cluster_id, dimension, title.strip(), summary.strip(), status, float(confidence), now, now))
+    conn.execute("INSERT INTO agent_clusters(cluster_id,dimension,root_cause_family,title,summary,status,confidence,"
+                 "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                 (cluster_id, dimension, root_cause_family or None, title.strip(), summary.strip(),
+                  status, float(confidence), now, now))
     return cluster_id
+
+
+def _case_family(cases: list[dict[str, Any]]) -> str:
+    families = {case.get("root_cause_family") or "" for case in cases}
+    return families.pop() if len(families) == 1 else ""
+
+
+def _family_cluster(conn, dimension: str, family: str) -> str | None:
+    if not family:
+        return None
+    rows = read_db.fetch_all(conn, "agent_clustering.family_cluster",
+        "SELECT cluster_id FROM agent_clusters WHERE status='active' AND dimension=? AND root_cause_family=? "
+        "ORDER BY created_at,cluster_id LIMIT 2", (dimension, family))
+    return rows[0]["cluster_id"] if len(rows) == 1 else None
 
 
 def _available_cases(conn, run_id: int, task_ids=None) -> dict[int, dict[str, Any]]:
@@ -64,6 +80,7 @@ def _available_cases(conn, run_id: int, task_ids=None) -> dict[int, dict[str, An
         dimension = finding.get("dimension") or row["dimension"]
         result[row["task_id"]] = {"analysis_task_id": row["task_id"], "case_key": finding["case_key"],
                                   "exec_uuid": finding["exec_uuid"], "dimension": dimension,
+                                  "root_cause_family": finding.get("root_cause_family") or "",
                                   "run_id": row["run_id"], "current": True,
                                   "evidence_refs": finding.get("evidence_refs") or []}
     return result
@@ -162,6 +179,11 @@ def _merge(conn, operation: dict) -> list[str]:
                      "SELECT ?,analysis_task_id,case_key,reason,confidence,? FROM agent_cluster_cases WHERE cluster_id=?",
                      (target["cluster_id"], now_ms(), source_id))
         conn.execute("DELETE FROM agent_cluster_cases WHERE cluster_id=?", (source_id,))
+        if not target["root_cause_family"] and source["root_cause_family"]:
+            conn.execute("UPDATE agent_clusters SET root_cause_family=? WHERE cluster_id=?",
+                         (source["root_cause_family"], target["cluster_id"]))
+            target = dict(target)
+            target["root_cause_family"] = source["root_cause_family"]
         conn.execute("UPDATE agent_clusters SET status='merged',merged_into=?,updated_at=? WHERE cluster_id=?",
                      (target["cluster_id"], now_ms(), source_id))
         touched.append(source_id)
@@ -220,7 +242,15 @@ def _issue_for_cluster(conn, cluster_id: str) -> str | None:
         conn.execute("UPDATE agent_clusters SET issue_id=?,updated_at=? WHERE cluster_id=?", (issue_id, now, cluster_id))
         issue_event(conn, issue_id, "agent", "created", None, "open", f"Agent 聚类 {cluster_id}")
         created = True
+    stale_issues: set[str] = set()
     for row in rows:
+        old = read_db.fetch_all(conn, "agent_clustering.other_issue_cases",
+            "SELECT DISTINCT issue_id FROM issue_cases WHERE case_id=? AND issue_id<>? AND role='affected'",
+            (row["case_id"], issue_id))
+        for item in old:
+            stale_issues.add(item["issue_id"])
+            conn.execute("DELETE FROM issue_cases WHERE issue_id=? AND case_id=? AND role='affected'",
+                         (item["issue_id"], row["case_id"]))
         conn.execute("INSERT OR IGNORE INTO issue_cases(issue_id,case_id,role,npu_arch,case_revision,first_exec_id,"
                      "last_exec_id,added_at,backend,result) VALUES(?,?,'affected',?,?,?,?,?,?,'fail')",
                      (issue_id, row["case_id"], row["npu_arch"], row["case_revision"], row["exec_id"],
@@ -228,6 +258,11 @@ def _issue_for_cluster(conn, cluster_id: str) -> str | None:
         conn.execute("INSERT INTO issue_current(case_id,backend,npu_arch,issue_id,exec_id) VALUES(?,?,?,?,?) "
                      "ON CONFLICT(case_id,npu_arch) DO UPDATE SET backend=excluded.backend,issue_id=excluded.issue_id,exec_id=excluded.exec_id",
                      (row["case_id"], row["backend"], row["npu_arch"], issue_id, row["exec_id"]))
+    for old_issue in stale_issues:
+        old_count = read_db.scalar(conn, "agent_clustering.issue_count",
+                                   "SELECT COUNT(DISTINCT case_id) FROM issue_cases WHERE issue_id=? AND role='affected'",
+                                   (old_issue,)) or 0
+        conn.execute("UPDATE issues SET case_count=?, updated_at=? WHERE issue_id=?", (old_count, now, old_issue))
     count = read_db.scalar(conn, "agent_clustering.issue_count",
                            "SELECT COUNT(DISTINCT case_id) FROM issue_cases WHERE issue_id=? AND role='affected'", (issue_id,)) or 0
     conn.execute("UPDATE issues SET title=?,log_summary=?,case_count=?,last_seen_at=?,updated_at=? WHERE issue_id=?",
@@ -273,7 +308,13 @@ def apply(conn, cluster_task, operations: Any) -> dict[str, Any]:
             # keeps a single dimension while the task still yields multiple
             # clustering results.
             for dimension, group in _group_by_dimension(cases):
-                cluster_id = _new_cluster(conn, operation, dimension)
+                family = _case_family(group)
+                existing_id = _family_cluster(conn, dimension, family)
+                if existing_id:
+                    _add_cases(conn, existing_id, group, operation)
+                    touched.append(existing_id)
+                    continue
+                cluster_id = _new_cluster(conn, operation, dimension, root_cause_family=family)
                 _add_cases(conn, cluster_id, group, operation)
                 touched.append(cluster_id)
             continue
@@ -282,6 +323,10 @@ def apply(conn, cluster_task, operations: Any) -> dict[str, Any]:
             cluster = _cluster(conn, operation.get("cluster_id"))
             if cluster["dimension"] != dimension:
                 raise IssueError("invalid", "finding dimension does not match target cluster", 400)
+            family = _case_family(cases)
+            if not cluster["root_cause_family"] and family:
+                conn.execute("UPDATE agent_clusters SET root_cause_family=? WHERE cluster_id=?",
+                             (family, cluster["cluster_id"]))
             _add_cases(conn, cluster["cluster_id"], cases, operation)
             touched.append(cluster["cluster_id"])
             continue
@@ -297,7 +342,8 @@ def apply(conn, cluster_task, operations: Any) -> dict[str, Any]:
             touched.append(cluster["cluster_id"])
         else:
             for dimension, group in _group_by_dimension(cases):
-                cluster_id = _new_cluster(conn, operation, dimension, status="needs_review")
+                cluster_id = _new_cluster(conn, operation, dimension, status="needs_review",
+                                          root_cause_family=_case_family(group))
                 _add_cases(conn, cluster_id, group, operation)
                 touched.append(cluster_id)
     # A successful batch must account for every valid finding exactly once. The

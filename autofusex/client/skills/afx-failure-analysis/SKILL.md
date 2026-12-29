@@ -1,6 +1,6 @@
 ---
 name: afx-failure-analysis
-version: 1.2.0
+version: 1.3.0
 description: 分析单个 test-dev 失败用例并输出包含证据链的结构化 finding，不执行修复或聚类。
 ---
 
@@ -19,6 +19,8 @@ description: 分析单个 test-dev 失败用例并输出包含证据链的结构
    不要只复述 `log_excerpt/source_excerpt`；读取相关文件时不要人为限制行数，按需完整检查文件。
 2. **按真实证据解释根因**：结合错误日志、失败阶段、源码逻辑、融合 kernel 实现、IR 和结果字段解释错误机制，不根据用例名称猜测根因。
 3. **判断维度**：功能问题为 `function`，精度问题为 `accuracy`，性能问题为 `performance`；若证据明确指向用例自身（例如用例代码错误、输入或期望值配置错误、断言或校验条件错误、用例依赖缺失），则判定为 `case_issue`。任务给定的是初始自动分类维度，证据明确时应修正；证据不足时沿用任务给定值。
+   同时必须给出 `root_cause_family`，从以下固定家族中选择（同类根因必须使用同一家族，不要自由造词）：
+   `profiling_conflict`、`missing_profiling_files`、`cpu_baseline_oom`、`host_compare_oom`、`unsupported_dtype`、`case_slog_check_bug`、`case_fx_graph_selection`、`case_cpu_reference_bug`、`case_timeout_or_lock`、`axis_mapping_assert`、`tiling_failure`、`ub_overflow`、`compile_codegen_error`、`precision_approx`、`reduce_reassociation`、`fusion_scope_mismatch`、`test_framework_error`、`other`。
 4. **证据引用**：`evidence_refs` 至少包含 `execution`、`log`、`source`、`workspace` 中的一项，并尽量加入 `fused_kernel`、`ir`、`result_csv`；`evidence` 数组必须给出具体文件路径、行号或结果字段和片段。
 5. **证据不足**：只有工作区确实缺少相关文件或内容无法判定时才标记 `insufficient_evidence` 并在 `missing_evidence` 说明缺失内容，不编造 IR、dump、指标或源码行为。
 6. 不修改文件，不执行有副作用的命令，不创建 Issue，不实施修复。
@@ -46,6 +48,7 @@ description: 分析单个 test-dev 失败用例并输出包含证据链的结构
   "case_key": "任务给定值",
   "exec_uuid": "任务给定值",
   "dimension": "function | accuracy | performance | case_issue",
+  "root_cause_family": "profiling_conflict | missing_profiling_files | cpu_baseline_oom | host_compare_oom | unsupported_dtype | case_slog_check_bug | case_fx_graph_selection | case_cpu_reference_bug | case_timeout_or_lock | axis_mapping_assert | tiling_failure | ub_overflow | compile_codegen_error | precision_approx | reduce_reassociation | fusion_scope_mismatch | test_framework_error | other",
   "failure_stage": "compile | runtime | comparison | 其他真实阶段",
   "cause_code": "snake_case 根因编码",
   "primary_op": "主要算子或模块，可为空",
