@@ -246,6 +246,50 @@ function caseFileLabel(path) {
   return String(path || "").split("/").pop().replace(/\.py$/i, "");
 }
 
+async function openCaseSourceDrawer(caseId, task, afterSave) {
+  if (!requireLogin("请先登录后再操作")) return;
+  let data;
+  try { data = await api(`/api/testdev/cases/${caseId}`); }
+  catch (err) { openDrawer(el("h2", {}, "用例代码"), errorBox(err)); return; }
+  let source = data.source || "";
+  const caseName = data.case_name || caseFileLabel(task.case_path);
+  const textarea = el("textarea", { id: "td-case-source", spellcheck: "false", autocomplete: "off", autocapitalize: "off", autocorrect: "off", wrap: "off" });
+  textarea.value = source;
+  let editor = null;
+  const error = el("p", { class: "dialog-error", role: "alert", hidden: "" });
+  const status = el("span", { class: "small muted", role: "status" });
+  const save = el("button", { class: "primary", type: "button", onclick: async () => {
+    save.disabled = true; error.hidden = true; error.textContent = ""; status.textContent = "";
+    try {
+      if (editor) editor.save();
+      const value = textarea.value;
+      if (value === source) throw new Error("用例内容未变化。");
+      await api(`/api/testdev/cases/${caseId}/edit`, { method: "POST", body: { source: value } });
+      source = value;
+      status.textContent = "已保存，生成新版本";
+      afterSave?.();
+    } catch (err) { error.textContent = err.message || String(err); error.hidden = false; }
+    finally { save.disabled = false; }
+  } }, "保存版本");
+  const cancel = el("button", { type: "button", onclick: () => closeDrawer() }, "关闭");
+  openDrawer(
+    el("h2", {}, "用例代码", el("span", { class: "mono" }, caseName)),
+    el("p", { class: "muted small" }, `${task.case_path || ""} · 仅支持修改 Python 源码`),
+    el("label", { class: "td-edit-field" }, "Python 源码", textarea),
+    error,
+    el("div", { class: "toolbar td-edit-actions" }, status, save, cancel));
+  if (typeof CodeMirror !== "undefined") {
+    editor = CodeMirror.fromTextArea(textarea, { mode: "python", lineNumbers: true, indentUnit: 4, tabSize: 4, lineWrapping: false });
+    editor.setSize(null, 520);
+  }
+}
+
+function caseSourceButton(task, afterSave) {
+  const label = caseFileLabel(task.case_path);
+  return el("button", { type: "button", class: "run-link mono small", title: `查看/编辑用例代码：${task.case_path || ""}`,
+    onclick: () => openCaseSourceDrawer(task.case_id, task, afterSave) }, label);
+}
+
 function pagerBar({ page, limit, total, onPage, onLimit }) {
   const totalPages = Math.max(1, Math.ceil((total || 0) / limit));
   const current = Math.min(Math.max(1, page || 1), totalPages);
@@ -1154,7 +1198,7 @@ PAGES.runs = async (root, params) => {
         });
         return el("tr", {},
           el("td", {}, box),
-          el("td", { title: task.case_path }, el("strong", { class: "mono small" }, caseFileLabel(task.case_path)), el("div", { class: "muted small" }, task.source_commit.slice(0, 12))),
+          el("td", { title: task.case_path }, caseSourceButton(task, () => draw()), el("div", { class: "muted small" }, task.source_commit.slice(0, 12))),
           el("td", {}, frameworkChip(task.framework)),
           el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
           el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
@@ -1355,7 +1399,7 @@ PAGES.runs = async (root, params) => {
           });
           return el("tr", {},
             el("td", {}, box),
-            el("td", { title: task.case_path }, el("strong", { class: "mono small" }, caseFileLabel(task.case_path)), el("div", { class: "muted small" }, task.source_commit.slice(0, 12))),
+            el("td", { title: task.case_path }, caseSourceButton(task, () => load(page)), el("div", { class: "muted small" }, task.source_commit.slice(0, 12))),
             el("td", {}, frameworkChip(task.framework)),
             el("td", {}, el("span", { class: "chip " + testdevTaskStatus(task)[1] }, testdevTaskStatus(task)[0])),
             el("td", {}, task.result === "pass" ? "—" : failureTypeChip(task.failure_type)),
@@ -1471,7 +1515,7 @@ PAGES.runs = async (root, params) => {
     try {
       const data = await api(`/api/testdev/task-records?scope=${state.scope}&page=${state.casePage}&limit=${state.caseLimit}${state.caseSort ? "&sort=" + encodeURIComponent(state.caseSort) : ""}`);
       const rows = data.cases.map(task => el("tr", {},
-        el("td", { title: task.case_path }, el("strong", { class: "mono small" }, caseFileLabel(task.case_path))),
+        el("td", { title: task.case_path }, caseSourceButton(task, () => draw())),
         el("td", {},
           el("button", { class: "run-link", type: "button", onclick: () => openRunDetail(task.run_id) }, task.run_label || `批次 ${task.run_id}`),
           ),
