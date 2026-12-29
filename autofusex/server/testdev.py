@@ -687,12 +687,29 @@ def _default_run_label(kind: str, stamp: int, task_count: int, source_run_ids=No
     return value[:80]
 
 
-def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
+def create_run(store, principal, *, case_ids=None, case_names=None, frameworks=None, label=None,
                all_cases=False, framework=None, q=None, directory=None, repo_consistent=None, environments=None,
                run_kind="batch", source_run_ids=None):
     principal.require_write()
-    if not all_cases and not case_ids:
-        raise IssueError("invalid", "case_ids is required unless all_cases is true", 400)
+    selectors = int(bool(all_cases)) + int(bool(case_ids)) + int(case_names is not None)
+    if selectors == 0:
+        raise IssueError("invalid", "case_ids, case_names or all_cases is required", 400)
+    if selectors > 1:
+        raise IssueError("invalid", "choose one of case_ids, case_names or all_cases", 400)
+    if case_names is not None:
+        if (not isinstance(case_names, list) or not 1 <= len(case_names) <= 500
+                or any(not isinstance(name, str) or not name.strip() or len(name) > 256 for name in case_names)):
+            raise IssueError("invalid", "case_names must list 1..500 non-empty strings", 400)
+        cleaned = []
+        for name in case_names:
+            value = name.strip()
+            if value.lower().endswith(".py"):
+                value = value[:-3]
+            if value:
+                cleaned.append(value)
+        case_names = list(dict.fromkeys(cleaned))
+        if not case_names:
+            raise IssueError("invalid", "case_names must list 1..500 non-empty strings", 400)
     if not isinstance(environments, list) or not environments or not all(isinstance(x, str) and x for x in environments):
         raise IssueError("environment_required", "请选择执行环境（至少选择一个客户端）", 400)
     environments = list(dict.fromkeys(environments))[:50]
@@ -740,6 +757,35 @@ def create_run(store, principal, *, case_ids=None, frameworks=None, label=None,
                     skipped_unknown += 1
                     continue
                 rows.append((row, row["framework"]))
+        elif case_names is not None:
+            marks = ",".join("?" for _ in case_names)
+            found = conn.execute(
+                f"SELECT * FROM testdev_cases WHERE case_name IN ({marks}) ORDER BY case_id", tuple(case_names)
+            ).fetchall()
+            by_name = {}
+            for row in found:
+                by_name.setdefault(row["case_name"], []).append(row)
+            missing = [name for name in case_names if name not in by_name]
+            if missing:
+                preview = ", ".join(missing[:20]) + (" ..." if len(missing) > 20 else "")
+                raise IssueError("not_found", f"用例执行名称不存在: {preview}", 404)
+            ambiguous = [name for name in case_names if len(by_name[name]) > 1]
+            if ambiguous:
+                preview = ", ".join(ambiguous[:20]) + (" ..." if len(ambiguous) > 20 else "")
+                raise IssueError("invalid", f"用例执行名称不唯一: {preview}", 400)
+            unknown_names = []
+            for name in case_names:
+                row = by_name[name][0]
+                chosen = _normalize(overrides.get(str(row["case_id"])))
+                if not chosen:
+                    chosen = row["framework"] if row["framework"] in ("TF", "PyTorch") else None
+                if not chosen:
+                    unknown_names.append(name)
+                    continue
+                rows.append((row, chosen))
+            if unknown_names:
+                preview = ", ".join(unknown_names[:20]) + (" ..." if len(unknown_names) > 20 else "")
+                raise IssueError("framework_required", f"以下用例框架未知，请先设置框架: {preview}", 409)
         else:
             for case_id in case_ids:
                 row = conn.execute("SELECT * FROM testdev_cases WHERE case_id=?", (case_id,)).fetchone()

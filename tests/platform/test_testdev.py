@@ -721,3 +721,29 @@ def test_create_run_generates_distinct_default_labels(tmp_path):
         assert re.fullmatch(r"批跑-\d{8}-\d{6}-1例", first["run"]["label"])
         assert re.fullmatch(r"全量批跑-\d{8}-\d{6}-\d+例", second["run"]["label"])
         assert first["run"]["label"] != second["run"]["label"]
+
+
+def test_create_run_by_case_names(tmp_path):
+    repo = make_repo(tmp_path)
+    store = Store(tmp_path / "data")
+    auth.add_user(store, "alice", "admin")
+    headers = {"Authorization": "Bearer " + auth.issue_token(store, "alice")}
+    register_runnable(store)
+    with TestClient(create_app(store)) as client:
+        client.post("/api/testdev/sync", json={"repo": str(repo), "ref": "main", "suite": "AutoFuse", "limit": 0}, headers=headers)
+        wait_classified(client, headers)
+        response = client.post("/api/testdev/runs", json={
+            "case_names": ["tc_af_tf_0001", "tc_af_torch_0001.py", "tc_af_tf_0001"],
+            "environments": ["npu-1"],
+        }, headers=headers)
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert data["task_count"] == 2
+        assert {task["case_path"].rsplit("/", 1)[-1] for task in data["tasks"]} == {
+            "tc_af_tf_0001.py", "tc_af_torch_0001.py"}
+        missing = client.post("/api/testdev/runs", json={"case_names": ["missing_case"], "environments": ["npu-1"]}, headers=headers)
+        assert missing.status_code == 404 and missing.json()["error"]["code"] == "not_found"
+        with store.write() as db:
+            db.execute("UPDATE testdev_cases SET framework='UNKNOWN' WHERE case_name='tc_af_unknown_0001'")
+        unknown = client.post("/api/testdev/runs", json={"case_names": ["tc_af_unknown_0001"], "environments": ["npu-1"]}, headers=headers)
+        assert unknown.status_code == 409 and unknown.json()["error"]["code"] == "framework_required"
