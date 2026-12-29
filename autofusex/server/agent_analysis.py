@@ -20,7 +20,7 @@ from autofusex.server.store import now_ms, get_content
 
 ANALYSIS_SKILL = "afx-failure-analysis"
 CLUSTER_SKILL = "afx-failure-clustering"
-SKILL_VERSIONS = {ANALYSIS_SKILL: "1.2.0", CLUSTER_SKILL: "1.2.0"}
+SKILL_VERSIONS = {ANALYSIS_SKILL: "1.3.0", CLUSTER_SKILL: "1.3.0"}
 MAX_ATTEMPTS = 3
 LEASE_MS = 30 * 60_000
 CLUSTER_BATCH_SIZE = 8
@@ -369,6 +369,9 @@ def _finding(conn, task, raw: Any) -> tuple[dict[str, Any], str]:
             or any(not isinstance(ref, str) or not ref.strip() or len(ref) > 128 for ref in refs)):
         raise IssueError("invalid", "finding.evidence_refs must be a nonempty list of evidence references", 400)
     finding["confidence"] = float(confidence)
+    family = str(finding.get("root_cause_family") or "").strip().lower()
+    family = re.sub(r"[^a-z0-9_]+", "_", family).strip("_")[:64]
+    finding["root_cause_family"] = family
     finding["primary_op"] = str(finding.get("primary_op") or "")[:256]
     finding["suggested_fix"] = str(finding.get("suggested_fix") or "")[:4000]
     finding_id = "FND" + secrets.token_hex(10)
@@ -482,8 +485,8 @@ def progress_cluster(store, principal, task_id: int, body: dict) -> dict[str, An
 
 
 _CLUSTER_FINDING_FIELDS = (
-    "analysis_task_id", "finding_id", "case_key", "dimension", "failure_stage",
-    "cause_code", "primary_op", "summary", "root_cause_chain", "evidence_refs", "confidence",
+    "analysis_task_id", "finding_id", "case_key", "dimension", "root_cause_family",
+    "failure_stage", "cause_code", "primary_op", "summary", "root_cause_chain", "evidence_refs", "confidence",
 )
 
 
@@ -526,7 +529,7 @@ def _cluster_cards_for_batch(conn, dimensions, findings, limit=20, summary_limit
         return []
     marks = ",".join("?" for _ in dimensions)
     clusters = read_db.fetch_all(conn, "agent_analysis.cluster_cards",
-        "SELECT c.cluster_id,c.dimension,c.title,c.summary,c.issue_id,c.updated_at,"
+        "SELECT c.cluster_id,c.dimension,c.root_cause_family,c.title,c.summary,c.issue_id,c.updated_at,"
         "(SELECT COUNT(*) FROM agent_cluster_cases cc WHERE cc.cluster_id=c.cluster_id) AS case_count "
         f"FROM agent_clusters c WHERE c.status='active' AND c.dimension IN ({marks}) "
         "ORDER BY c.updated_at DESC LIMIT 500", tuple(dimensions))
@@ -551,6 +554,7 @@ def _cluster_cards_for_batch(conn, dimensions, findings, limit=20, summary_limit
     for _score, _updated, row in ranked[:limit]:
         card = {
             "cluster_id": row["cluster_id"], "dimension": row["dimension"],
+            "root_cause_family": row["root_cause_family"] or "",
             "title": str(row["title"] or "")[:120],
             "summary": str(row["summary"] or "")[:summary_limit],
             "issue_id": row["issue_id"], "case_count": row["case_count"],

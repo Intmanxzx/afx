@@ -48,12 +48,13 @@ def _claim_analysis(client, headers):
     return tasks[0]
 
 
-def _succeed_analysis(client, headers, task, cause="same_root", dimension=None):
+def _succeed_analysis(client, headers, task, cause="same_root", dimension=None, family=""):
     body = {"machine_id": "npu-1", "lease_id": task["lease_id"], "attempt": task["attempt"],
             "request_key": f"analysis-{task['task_id']}-{task['attempt']}", "status": "success",
             "agent": {"provider": "cannbot", "model": "test-model"},
             "finding": {"case_key": task["case"]["case_key"], "exec_uuid": task["exec_uuid"],
-                        "dimension": dimension or task["dimension"], "failure_stage": "runtime", "cause_code": cause,
+                        "dimension": dimension or task["dimension"], "root_cause_family": family,
+                        "failure_stage": "runtime", "cause_code": cause,
                         "summary": "相同模块的相同错误机制", "confidence": 0.9,
                         "evidence_refs": ["execution", "log"]}}
     response = client.post(f"/api/client/agent-analysis/tasks/{task['task_id']}/complete", json=body, headers=headers)
@@ -515,3 +516,57 @@ def test_task_records_sort_by_execution_time(tmp_path):
         desc = client.get("/api/testdev/task-records?scope=all&sort=time_desc", headers=headers).json()["data"]["cases"]
         assert [row["task_id"] for row in asc] == [first, second]
         assert [row["task_id"] for row in desc] == [second, first]
+
+
+def test_cluster_create_new_reuses_existing_root_cause_family(tmp_path):
+    store, headers = _world(tmp_path, cases=3)
+    with TestClient(create_app(store)) as client:
+        case_ids = [row[0] for row in store.reader().execute("SELECT case_id FROM testdev_cases ORDER BY case_id")]
+        first_run = client.post("/api/testdev/runs", json={"case_ids": case_ids[:2], "environments": ["npu-1"]}, headers=headers).json()["data"]
+        execution_tasks = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"]
+        for task in execution_tasks:
+            client.post(f"/api/testdev/tasks/{task['task_id']}/complete",
+                        json={"result": "fail", "log": "profiling channel conflict"}, headers=headers)
+        tasks = [_claim_analysis(client, headers), _claim_analysis(client, headers)]
+        for task in tasks:
+            _succeed_analysis(client, headers, task, cause="profiling_channel_conflict",
+                              family="profiling_conflict")
+        cluster_task = client.post("/api/client/agent-cluster/tasks/claim",
+                                   json={"machine_id": "npu-1", "capability": _capability()}, headers=headers).json()["data"]["tasks"][0]
+        assert cluster_task["findings"][0]["root_cause_family"] == "profiling_conflict"
+        completed = client.post(f"/api/client/agent-cluster/tasks/{cluster_task['task_id']}/complete", headers=headers, json={
+            "machine_id": "npu-1", "lease_id": cluster_task["lease_id"], "attempt": cluster_task["attempt"],
+            "request_key": "cluster-family-1", "status": "success",
+            "base_cluster_revision": cluster_task["base_cluster_revision"],
+            "operations": [{"operation": "create_new", "title": "Profiling 冲突", "summary": "同一 profiling 冲突根因",
+                            "analysis_task_ids": cluster_task["batch_finding_ids"],
+                            "reason": "同一根因家族", "confidence": 0.9, "evidence_refs": ["log"]}]})
+        assert completed.status_code == 200, completed.text
+        first_result = completed.json()["data"]
+        first_cluster = first_result["cluster_ids"][0]
+
+        second_run = client.post("/api/testdev/runs", json={"case_ids": case_ids[2:], "environments": ["npu-1"]}, headers=headers).json()["data"]
+        execution = client.post("/api/testdev/tasks/claim", json={"machine_id": "npu-1"}, headers=headers).json()["data"]["tasks"][0]
+        client.post(f"/api/testdev/tasks/{execution['task_id']}/complete",
+                    json={"result": "fail", "log": "profiling channel occupied"}, headers=headers)
+        task = _claim_analysis(client, headers)
+        _succeed_analysis(client, headers, task, cause="profiling_channel_occupied",
+                          family="profiling_conflict")
+        second_cluster_task = client.post("/api/client/agent-cluster/tasks/claim",
+                                          json={"machine_id": "npu-1", "capability": _capability()}, headers=headers).json()["data"]["tasks"][0]
+        card = next(item for item in second_cluster_task["existing_clusters"] if item["cluster_id"] == first_cluster)
+        assert card["root_cause_family"] == "profiling_conflict"
+        completed = client.post(f"/api/client/agent-cluster/tasks/{second_cluster_task['task_id']}/complete", headers=headers, json={
+            "machine_id": "npu-1", "lease_id": second_cluster_task["lease_id"], "attempt": second_cluster_task["attempt"],
+            "request_key": "cluster-family-2", "status": "success",
+            "base_cluster_revision": second_cluster_task["base_cluster_revision"],
+            "operations": [{"operation": "create_new", "title": "Profiling 冲突变体", "summary": "同家族不同措辞",
+                            "analysis_task_ids": second_cluster_task["batch_finding_ids"],
+                            "reason": "同家族应复用", "confidence": 0.8, "evidence_refs": ["log"]}]})
+        assert completed.status_code == 200, completed.text
+        result = completed.json()["data"]
+        assert result["cluster_ids"] == [first_cluster]
+        assert result["issue_ids"] == first_result["issue_ids"]
+        assert store.reader().execute("SELECT COUNT(*) FROM agent_clusters WHERE status='active'").fetchone()[0] == 1
+        issue_id = first_result["issue_ids"][0]
+        assert store.reader().execute("SELECT COUNT(*) FROM issue_cases WHERE issue_id=?", (issue_id,)).fetchone()[0] == 3
