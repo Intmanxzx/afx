@@ -19,8 +19,9 @@ from autofusex.server.issues import IssueError
 from autofusex.server.store import now_ms, get_content
 
 ANALYSIS_SKILL = "afx-failure-analysis"
+PERFORMANCE_SKILL = "afx-performance-analysis"
 CLUSTER_SKILL = "afx-failure-clustering"
-SKILL_VERSIONS = {ANALYSIS_SKILL: "1.3.0", CLUSTER_SKILL: "1.3.0"}
+SKILL_VERSIONS = {ANALYSIS_SKILL: "1.3.0", PERFORMANCE_SKILL: "1.0.0", CLUSTER_SKILL: "1.3.0"}
 MAX_ATTEMPTS = 3
 LEASE_MS = 30 * 60_000
 CLUSTER_BATCH_SIZE = 8
@@ -33,8 +34,12 @@ _DIMENSIONS = _STORED_DIMENSIONS | {"case_issue"}
 _ACTIVE = ("pending", "claimed")
 
 
+def analysis_skill_for_dimension(dimension: str) -> str:
+    return PERFORMANCE_SKILL if dimension == "performance" else ANALYSIS_SKILL
+
+
 def skill_descriptor(name: str) -> dict[str, str]:
-    if name not in (ANALYSIS_SKILL, CLUSTER_SKILL):
+    if name not in (ANALYSIS_SKILL, PERFORMANCE_SKILL, CLUSTER_SKILL):
         raise ValueError("unknown Agent skill")
     resource = files("autofusex").joinpath("client/skills").joinpath(name).joinpath("SKILL.md")
     raw = resource.read_bytes()
@@ -163,9 +168,9 @@ def enqueue_failure(conn, testdev_task_id: int) -> int | None:
     if (row is None or row["status"] != "done" or not row["result"]
             or row["result"] in ("pass", "cancelled")):
         return None
-    skill = skill_descriptor(ANALYSIS_SKILL)
     now = now_ms()
     dimension = row["failure_type"] if row["failure_type"] in _DIMENSIONS else "function"
+    skill = skill_descriptor(analysis_skill_for_dimension(dimension))
     cursor = conn.execute(
         "INSERT OR IGNORE INTO agent_analysis_tasks(run_id,testdev_task_id,case_id,exec_uuid,dimension,status,"
         "attempt,skill_name,skill_version,skill_sha256,created_at,updated_at) VALUES(?,?,?,?,?,'pending',0,?,?,?,?,?)",
@@ -323,7 +328,7 @@ def claim_analysis(store, principal, body: dict) -> dict[str, Any]:
             (machine_id, limit * 4))
         tasks = []
         for row in rows:
-            if not _supports(allowed["capability"], ANALYSIS_SKILL, row["dimension"]):
+            if not _supports(allowed["capability"], analysis_skill_for_dimension(row["dimension"]), row["dimension"]):
                 continue
             lease_id = secrets.token_hex(16)
             attempt = row["attempt"] + 1

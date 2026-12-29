@@ -17,7 +17,7 @@ from autofusex.client.agent_cli import CliAgent, AgentCliError
 from autofusex.client.platform_transport import API
 from autofusex.client.store import Store
 from autofusex.server.agent_analysis import (
-    ANALYSIS_SKILL, CLUSTER_SKILL, skill_descriptor,
+    ANALYSIS_SKILL, PERFORMANCE_SKILL, CLUSTER_SKILL, skill_descriptor,
 )
 
 
@@ -191,10 +191,12 @@ def _settings(home: Path) -> dict:
 
 def bundled_capabilities() -> list[dict]:
     analysis = skill_descriptor(ANALYSIS_SKILL)
+    performance = skill_descriptor(PERFORMANCE_SKILL)
     cluster = skill_descriptor(CLUSTER_SKILL)
-    analysis["dimensions"] = ["accuracy", "case_issue", "function", "performance"]
+    analysis["dimensions"] = ["accuracy", "case_issue", "function"]
+    performance["dimensions"] = ["performance"]
     cluster["dimensions"] = []
-    return [analysis, cluster]
+    return [analysis, performance, cluster]
 
 
 class AgentWorker:
@@ -363,8 +365,9 @@ class AgentWorker:
                 workspace_path = candidate
                 prompt_task["workspace_path"] = str(candidate)
                 prompt_task["workspace_manifest"] = _workspace_manifest(candidate, task)
+        skill_name = (task.get("skill") or {}).get("name") or ANALYSIS_SKILL
         prompt = (
-            f"使用 {ANALYSIS_SKILL} Skill 分析以下单个失败用例。严格遵守 Skill 的输出 JSON 协议。\n"
+            f"使用 {skill_name} Skill 分析以下单个失败用例。严格遵守 Skill 的输出 JSON 协议。\n"
             "必须优先读取 workspace_path 下的源码、融合 kernel、IR、result CSV、日志等文件，"
             "不能只依据 log_excerpt/source_excerpt；文件清单见 workspace_manifest。"
             "读取文件时不要人为限制行数，相关文件按需完整检查。\n"
@@ -376,7 +379,7 @@ class AgentWorker:
         )
         try:
             result = self._with_monitor("analysis", task,
-                lambda: self.cli.run(prompt, workdir, skill_name=ANALYSIS_SKILL, artifact_name="finding.json",
+                lambda: self.cli.run(prompt, workdir, skill_name=skill_name, artifact_name="finding.json",
                                      read_dirs=[workspace_path] if workspace_path else []))
         except Exception as exc:
             response = self._failure("analysis", task, exc)
