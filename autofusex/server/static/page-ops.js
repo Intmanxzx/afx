@@ -265,10 +265,10 @@ function clientControls(client, latestVersion, part = null) {
           const unavailable = activity.unavailable?.length ? '；不可用：' + activity.unavailable.join(', ') : '';
           return el('span', {class: 'chip ' + (activity.phase === 'unavailable' ? 'gray' : 'ok'),
             'data-tooltip': (activity.phase === 'unavailable' ? '无可用后端' : '最近一次领取：无匹配任务') + unavailable},
-            activity.phase === 'unavailable' ? `${label}：无可用后端` : `${label}：已开启，空闲`);
+            activity.phase === 'unavailable' ? `${label}：无可用后端` : `${label}：已开启`);
         }
         return el("span", {class: "chip " + (fresh && value === "running" ? "ok" : "gray")},
-          `${label}：${name === "retest" && fresh ? ({running: "执行中", waiting_receipt: "等待回执", idle: "已开启，空闲", unknown: "待确认"}[client.retest_activity] || labels[value] || "未知") : labels[value] || "未知"}`);
+          `${label}：${name === "retest" && fresh ? ({running: "执行中", waiting_receipt: "等待回执", idle: "已开启", unknown: "待确认"}[client.retest_activity] || labels[value] || "未知") : labels[value] || "未知"}`);
       }));
   }
   if (!me || !(isAdmin() || client.mine)) return part === "actions" ? el("span", {}, "—") : status;
