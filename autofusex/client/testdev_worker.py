@@ -270,7 +270,10 @@ def _dmesg_oom_snapshot():
     marker = _current_cgroup_marker()
     lines = []
     for line in completed.stdout.splitlines():
-        if "Memory cgroup out of memory: Killed process" not in line:
+        # Some kernels put the cgroup id only in the preceding oom-kill line,
+        # not in the following "Killed process" line. Accept both forms.
+        if ("Memory cgroup out of memory: Killed process" not in line
+                and "oom-kill:constraint=CONSTRAINT_MEMCG" not in line):
             continue
         if marker and marker not in line:
             continue
