@@ -27,21 +27,21 @@ const base = {last_heartbeat_at: now,
   agent_capability: {agent: {provider: 'cannbot', installed: true, ready: true, version: '1'},
     model: {name: 'model-a', available: true}, skills: [{name: 'skill-a', version: '1.0.1'}]}};
 const ready = agentStatusChip(base);
-assert.equal(ready.children[0], 'Agent：可用 · Skill 1');
+assert.equal(ready.children[0], 'Agent：可用');
 assert(ready.attrs['data-tooltip'].includes('cannbot'));
-assert.equal(agentStatusChip({...base, last_heartbeat_at: 1}).children[0], 'Agent：离线 · Skill 1');
+assert.equal(agentStatusChip({...base, last_heartbeat_at: 1}).children[0], 'Agent：离线 · 禁止执行任务');
 assert.equal(agentStatusChip({last_heartbeat_at: now}).children[0], 'Agent：未上报');
 const missing = agentStatusChip({...base, agent_capability: {...base.agent_capability, agent: {installed: false}}});
-assert.equal(missing.children[0], 'Agent：未安装 · Skill 1');
+assert.equal(missing.children[0], 'Agent：未安装 · 禁止执行任务');
 const unavailable = agentStatusChip({...base, agent_capability: {
   ...base.agent_capability, model: {name: 'model-a', available: false}}});
-assert.equal(unavailable.children[0], '模型：不可用 · Skill 1');
+assert.equal(unavailable.children[0], '模型：不可用 · 禁止执行任务');
 const timed = {...base, agent_capability: {...base.agent_capability,
   model: {name: 'model-a', available: true, checked_at: now - 1000, probe_interval_seconds: 300}}};
-assert.equal(agentStatusChip(timed).children[0], 'Agent：可用 · Skill 1');
+assert.equal(agentStatusChip(timed).children[0], 'Agent：可用');
 const stale = {...timed, agent_capability: {...timed.agent_capability,
   model: {...timed.agent_capability.model, checked_at: 1}}};
-assert.equal(agentStatusChip(stale).children[0], 'Agent：探测过期 · Skill 1');
+assert.equal(agentStatusChip(stale).children[0], 'Agent：探测过期 · 禁止执行任务');
 '''
     result = subprocess.run([node, "-e", script], check=True, capture_output=True, text=True)
     assert result.returncode == 0
