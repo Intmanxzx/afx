@@ -64,23 +64,23 @@ const time = value => String(value);
 const base = {online:true, agent_capability:{agent:{provider:'cannbot',installed:true,ready:true,version:'1'},
   model:{name:'model-a',available:true},skills:[{name:'skill-a',version:'1'},{name:'skill-b',version:'1'}]}};
 const ready = agentCapabilityChip(base);
-assert.equal(ready.children[0], 'Agent：可用 · Skill 2');
+assert.equal(ready.children[0], 'Agent：可用');
 assert(ready.attrs['data-tooltip'].includes('model-a'));
-assert.equal(agentCapabilityChip({...base, online:false}).children[0], 'Agent：离线 · Skill 2');
+assert.equal(agentCapabilityChip({...base, online:false}).children[0], 'Agent：离线 · 禁止执行任务');
 assert.equal(agentCapabilityChip({online:true}).children[0], 'Agent：未上报');
 const missing = agentCapabilityChip({...base, agent_capability:{...base.agent_capability, agent:{installed:false}}});
-assert.equal(missing.children[0], 'Agent：未安装 · Skill 2');
+assert.equal(missing.children[0], 'Agent：未安装 · 禁止执行任务');
 const unavailable = agentCapabilityChip({...base, agent_capability:{...base.agent_capability, model:{available:false}}});
-assert.equal(unavailable.children[0], '模型：不可用 · Skill 2');
+assert.equal(unavailable.children[0], '模型：不可用 · 禁止执行任务');
 const timed = {...base, agent_capability:{...base.agent_capability, model:{...base.agent_capability.model,
   checked_at: Date.now() - 1000, probe_interval_seconds: 300}}};
 const fresh = agentCapabilityChip(timed);
-assert.equal(fresh.children[0], 'Agent：可用 · Skill 2');
+assert.equal(fresh.children[0], 'Agent：可用');
 assert(fresh.attrs['data-tooltip'].includes('上次探测：'));
 assert(fresh.attrs['data-tooltip'].includes('探测周期：300 秒'));
 const stale = agentCapabilityChip({...timed, agent_capability:{...timed.agent_capability,
   model:{...timed.agent_capability.model, checked_at: 1}}});
-assert.equal(stale.children[0], 'Agent：探测过期 · Skill 2');
+assert.equal(stale.children[0], 'Agent：探测过期 · 禁止执行任务');
 '''
     result = subprocess.run([node, '-e', script], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
