@@ -133,7 +133,7 @@ function subway(issue) {
   void lastRound;
   return box;
 }
-const REPAIR_TYPE_LABEL = { function: "功能失败", accuracy: "精度失败", performance: "性能失败", case_issue: "用例问题" };
+const REPAIR_TYPE_LABEL = { function: "功能失败", accuracy: "精度失败", performance: "性能失败", case_issue: "用例问题", framework: "框架问题" };
 
 function openFullRegressionFlow(selectedIssues = []) {
   const body = el("div");
@@ -301,7 +301,7 @@ PAGES.repair = async (root, params) => {
     ] },
     { key: "type", label: "问题类型", type: "enum", options: [
       { value: ["function"], label: "功能失败" }, { value: ["accuracy"], label: "精度失败" }, { value: ["performance"], label: "性能失败" },
-      { value: ["case_issue"], label: "用例问题" },
+      { value: ["case_issue"], label: "用例问题" }, { value: ["framework"], label: "框架问题" },
     ] },
   ];
   const syncUrl = () => {
@@ -594,6 +594,17 @@ PAGES.repair = async (root, params) => {
     return Boolean(f.issue_id || f.case || f.status.length || f.mainline.length || f.type.length);
   }
 
+  function prVerificationLabel(raw) {
+    if (!raw) return "";
+    try {
+      const v = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (!v || typeof v !== "object") return "";
+      if (v.all_passed && Number.isFinite(Number(v.total)) && Number(v.total) > 0) return `验证通过 ${v.passed}/${v.total}`;
+      if (v.total != null) return `验证 ${v.passed ?? 0}/${v.total}`;
+    } catch {}
+    return "";
+  }
+
   function redraw() {
     const rows = pageData.issues.map((issue, index) => {
       const data = caseData[index] || { cases: [], total: 0 };
@@ -654,6 +665,8 @@ PAGES.repair = async (root, params) => {
           }
           return el("td", {}, el("span", { class: "chip warn" }, "未验证"), el("div", { class: "muted small" }, "主线包：—"), el("div", { class: "muted small" }, "验证时间：—"));
         })(),
+        el("td", {}, issue.pr_url ? el("a", { href: issue.pr_url, target: "_blank", rel: "noopener noreferrer", class: "run-link" }, "查看 PR") : el("span", { class: "muted" }, "—")),
+        el("td", {}, prVerificationLabel(issue.pr_verification) ? el("span", { class: "chip ok" }, prVerificationLabel(issue.pr_verification)) : el("span", { class: "muted" }, "—")),
       );
     });
     const totalPages = Math.max(1, Math.ceil(pageData.total / state.limit));
@@ -680,8 +693,10 @@ PAGES.repair = async (root, params) => {
           el("th", {}, "最新复测结果"),
           el("th", { "data-tooltip": "每天会有定时任务拉取最新的主线包，对问题进行回归验证。" },
             "最新主线验证情况", el("span", { class: "th-help", "data-tooltip": "每天会有定时任务拉取最新的主线包，对问题进行回归验证。", "aria-label": "最新主线验证情况说明" }, "?")),
+          el("th", {}, "关联 PR"),
+          el("th", {}, "PR 验证结果"),
         ])),
-        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "11", class: "empty" }, hasFilters() ? "没有匹配的问题" : "暂无问题"))]))),
+        el("tbody", {}, rows.length ? rows : [el("tr", {}, el("td", { colspan: "13", class: "empty" }, hasFilters() ? "没有匹配的问题" : "暂无问题"))]))),
       (() => {
         const jumpInput = el("input", { type: "number", min: "1", max: String(totalPages), value: String(pageData.page), "aria-label": "跳转页码", style: { width: "64px" } });
         const jumpPage = () => { state.page = Math.min(totalPages, Math.max(1, parseInt(jumpInput.value, 10) || 1)); syncUrl(); load(); };
@@ -770,11 +785,13 @@ export async function issueDrawer(issueId, options = {}) {
   const related = el("div", {class:"kv issue-metadata-grid"}, el("div", {}, "关联信息"), el("div", {class:"muted"}, "加载中…"));
   const metadata = el("details", {class:"issue-metadata", open:true}, el("summary", {}, "问题元信息"),
     el("div", {class:"kv issue-metadata-grid"}, [
-      ["类型", issue.issue_type], ["维度", {function:"功能", accuracy:"精度", performance:"性能", case_issue:"用例问题"}[issue.dimension]],
+      ["类型", issue.issue_type], ["维度", {function:"功能", accuracy:"精度", performance:"性能", case_issue:"用例问题", framework:"框架问题"}[issue.dimension]],
       ["领取", issue.owner_user ? [issue.owner_user, issue.agent_id].filter(Boolean).join(" / ") : "未领取"],
       ["候选版本", issue.fix_version || "—"], ["首次后端", label(issue.backend)],
       ["主算子类别", issue.primary_category || "—"], ["处理标签", treatmentChip(issue)],
       ["代码链接", issue.fix_ref ? el("a", {href:issue.fix_ref, target:"_blank", rel:"noopener noreferrer"}, issue.fix_ref) : "—"],
+      ["关联 PR", issue.pr_url ? el("a", {href:issue.pr_url, target:"_blank", rel:"noopener noreferrer"}, issue.pr_url) : "—"],
+      ["PR 验证", prVerificationLabel(issue.pr_verification) || "—"],
       ["范围", issue.comparison_scope === "mlir" ? "AF-AscIR 精度通过的 AF-MLIR 问题" : "其他失败"],
       ["首次出现", time(issue.first_seen_at)],
     ].flat().map(value => el("div", {}, value))), related);

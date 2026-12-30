@@ -165,6 +165,12 @@ def claim(store: Store, principal: Principal, body: dict):
         from autofusex.server.ingest import upsert_client
         _expire(conn)
         client_id = upsert_client(conn, principal.user_id, {"machine_id": machine_id, "npu_arch": arch})
+        from autofusex.server.agent_analysis import task_block_reason
+        cap_row = read_db.fetch_one(conn, 'retests.claim.capability',
+            "SELECT agent_capability FROM clients WHERE client_id=?", (client_id,))
+        blocked = task_block_reason(cap_row['agent_capability'] if cap_row else None)
+        if blocked:
+            return {"tasks": [], "blocked": f"Agent 状态异常：{blocked}，禁止执行任务"}
         # Remember what this client can provide now, so tasks pinned to an older
         # environment can be reported instead of silently staying "pending".
         conn.execute("UPDATE clients SET execution_environment_key=?,legacy_environment_key=?,execution_environment=? "

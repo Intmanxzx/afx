@@ -99,7 +99,7 @@ afx --version                                           # 确认客户端版本<
       <pre>afx init --token &lt;TOKEN&gt; --endpoint https://autofuse.online   # 用 Token 初始化并注册到平台
 afx start                                                        # 启动后台 daemon
 afx status                                                       # 查看客户端运行状态</pre>
-      <p>默认数据目录：<code>~/.local/share/autofusex/</code>。daemon 每隔一段时间向平台发心跳。</p>
+      <p>默认数据目录：<code>~/.local/share/autofusex/</code>。daemon 每隔一段时间向平台发心跳，并在 NPU 上定期更新 <code>/tmp/npu_last_use_time</code> 保活时间戳；可通过 <code>AUTOFUSEX_NPU_KEEPALIVE=0</code> 关闭。</p>
     </div>
     <div class="usage-step">
       <h4>⑤ 平台确认并开始批跑</h4>
@@ -111,5 +111,68 @@ afx status                                                       # 查看客户�
       </ol>
     </div>
     <div class="usage-note">如果任务一直待处理：先确认节点在线、已启动用例执行、testdev.json 配置正确；必要时在 NPU 执行 <code>afx restart</code>。</div>
+  </section>
+
+  <section class="usage-section">
+    <h3>4. CANNBot、Agent 与 GitCode 配置</h3>
+    <p><strong>客户端只有在 CANNBot Agent 可用且已配置 GitCode 令牌时，才会进行分析、领取修复任务和创建 PR。</strong></p>
+    <div class="usage-step">
+      <h4>① 配置 CANNBot 网关和 Agent</h4>
+      <p>在 NPU 上安装 CANNBot，并确保使用独立账号完成 TUI 登录（建议在 NPU 上执行一次 <code>/login</code>，不要依赖本地机器网关或复制 token）。</p>
+      <pre># 检查 NPU 本地网关
+curl -sS -m 3 http://127.0.0.1:9100/
+
+# 检查 Agent 和模型
+/home/developer/bin/cannbot-agent.sh models</pre>
+      <p>客户端 heartbeat 会上报 Agent 和模型状态；只有 Agent ready 且模型可用时，服务端才允许该机器领取执行/修复任务。Agent 未安装、未就绪、模型不可用或探测过期时，页面会显示“禁止执行任务”，重新提交流程也会被拒绝。</p>
+      <p>常用 <code>agent.json</code> 配置：<code>provider=cannbot</code>、<code>model=cannbot/auto</code>、<code>command</code> 指向客户端 Agent 包装脚本；模型探测周期由 <code>probe_interval_seconds</code> 控制。</p>
+    </div>
+    <div class="usage-step">
+      <h4>② 配置 GitCode 令牌</h4>
+      <p>自动修复需要 GitCode 账号令牌，用于读取目标仓库、推送个人仓分支并创建 PR。令牌只放在 NPU 机器的私有环境文件中，不要提交到代码仓库或写进页面。</p>
+    <div class="usage-step">
+      <h4>③ 创建 GitCode 令牌</h4>
+      <p>在 GitCode 生成具有目标仓库读写和创建 PR 权限的访问令牌，对应个人账号需拥有目标仓库的个人 fork。</p>
+      <p class="muted">建议使用最小权限令牌，不要使用全局密码；令牌泄露后立即在 GitCode 撤销。</p>
+    </div>
+    <div class="usage-step">
+      <h4>④ 在 NPU 配置环境变量</h4>
+      <p>在 NPU 机器上创建 <code>~/.config/autofusex/gitcode.env</code>（权限 600）：</p>
+      <pre>mkdir -p ~/.config/autofusex
+cat &gt; ~/.config/autofusex/gitcode.env &lt;&lt;'EOF'
+export GITCODE_USER=&lt;GitCode用户名&gt;
+export GITCODE_API_TOKEN=&lt;GitCode访问令牌&gt;
+export GITCODE_TOKEN=&lt;GitCode访问令牌&gt;
+export GITCODE_TARGET_REPO=cann/graph-autofusion
+export GITCODE_FORK_REPO=&lt;GitCode用户名&gt;/graph-autofusion
+export GITCODE_BASE_BRANCH=develop
+export GIT_USER_NAME=&lt;git提交用户名&gt;
+export GIT_USER_EMAIL=&lt;git提交邮箱&gt;
+EOF
+chmod 600 ~/.config/autofusex/gitcode.env</pre>
+      <p>客户端 <code>cannbot-agent.sh</code> 会自动加载该文件；也可以在启动 daemon 前手动执行 <code>source ~/.config/autofusex/gitcode.env</code>。</p>
+    </div>
+    <div class="usage-step">
+      <h4>⑤ 自动修复与 PR 回写</h4>
+      <p>客户端领取 <code>open</code> 问题后按 <code>dimension</code>/<code>primary_category</code> 使用 <code>kernel问题定位及修复</code> Skill 定位、修改、验证并创建 PR。修复任务只能由已配置 GitCode Token 并上报客户端的账户领取，其他账户调用修复领取接口会返回 <code>403 gitcode_token_required</code>。修复完成后通过平台接口回写 <code>pr_url</code>：</p>
+      <pre>POST /api/issues/repair/claim
+{"request_key": "...", "agent_id": "...", "dimension": "function", "primary_category": "Reduce"}</pre>
+      <pre>POST /api/issues/{issue_id}/pr
+{
+  "request_key": "...",
+  "pr_url": "https://gitcode.com/cann/graph-autofusion/pull/...",
+  "verification": {
+    "commit_sha": "&lt;PR commit SHA&gt;",
+    "all_passed": true,
+    "total": 3,
+    "passed": 3,
+    "failed": 0,
+    "cases": [{"case_key": "...", "passed": true}]
+  }
+}</pre>
+      <p>PR 必须附带验证结果：问题当前关联的所有失败用例都必须逐个出现在 <code>verification.cases</code> 中并通过验证（<code>all_passed=true</code>、<code>failed=0</code>、<code>total</code> 不少于问题当前失败用例数，且绑定 <code>commit_sha</code>），否则接口会拒绝回写。之后如果又有新用例挂入该问题，原 PR 验证结果会自动失效并要求重新验证。</p>
+      <p>问题列表最后一列“关联 PR”会显示链接；自动修复只创建 PR，不自动合入，合入后的候选版本仍按现有验证/回归流程处理。</p>
+    </div>
+    <div class="usage-note orange">不要把 <code>GITCODE_API_TOKEN</code> 发到聊天、日志或 PR 描述里。客户端自动修复 scope 建议先只启用 <code>cann/graph-autofusion</code> 和少量问题类别，验证 PR 闭环后再扩大。</div>
   </section>
 </div>

@@ -652,7 +652,7 @@ def set_framework(store, principal, case_id, framework):
 
 def _environment_unavailable(conn, machine_id):
     row = conn.execute(
-        "SELECT display_name,last_heartbeat_at,target_afx_version,update_status,workload_states "
+        "SELECT display_name,last_heartbeat_at,target_afx_version,update_status,workload_states,agent_capability "
         "FROM clients WHERE machine_id=? AND deleted_at IS NULL ORDER BY client_id DESC LIMIT 1",
         (machine_id,),
     ).fetchone()
@@ -675,6 +675,10 @@ def _environment_unavailable(conn, machine_id):
         states = {}
     if not isinstance(states, dict) or "execution" not in states:
         return f"执行环境不可用：{name}（客户端需要升级后才能执行用例）"
+    from autofusex.server.agent_analysis import task_block_reason
+    blocked = task_block_reason(row["agent_capability"])
+    if blocked:
+        return f"执行环境不可用：{name}（Agent 状态异常：{blocked}，禁止执行任务）"
     if (states.get("execution") or {}).get("state") != "running":
         return f"执行环境不可用：{name}（请先启动用例执行）"
     return None
@@ -902,6 +906,8 @@ def retest_runs(store, principal, *, run_ids=None, case_ids=None, environments=N
             terms.append("t.failure_type='performance'")
         elif "精度" in q_text or "accuracy" in normalized:
             terms.append("t.failure_type='accuracy'")
+        elif "框架" in q_text or "framework" in normalized:
+            terms.append("t.failure_type='framework'")
         elif "oom" in normalized or "内存不足" in q_text or "OOM" in q_text:
             terms.append("t.failure_type='oom'")
         if "成功" in q_text:
@@ -930,7 +936,7 @@ def retest_runs(store, principal, *, run_ids=None, case_ids=None, environments=N
         task_where.append("(" + " OR ".join(parts) + ")")
         task_args.extend(values)
     failure_types = [value for value in str(failure_type or "").split(",")
-                     if value in {"function", "performance", "accuracy", "case_issue", "oom"}]
+                     if value in {"function", "performance", "accuracy", "case_issue", "oom", "framework"}]
     if failure_types:
         task_where.append("t.failure_type IN (" + ",".join("?" for _ in failure_types) + ")")
         task_args.extend(failure_types)
@@ -1145,6 +1151,8 @@ def retry_tasks(store, principal, run_id, *, task_ids=None, q=None, outcome=None
                 terms.append("t.failure_type='performance'")
             elif "精度" in q_text or "accuracy" in normalized:
                 terms.append("t.failure_type='accuracy'")
+            elif "框架" in q_text or "framework" in normalized:
+                terms.append("t.failure_type='framework'")
             elif "oom" in normalized or "内存不足" in q_text or "OOM" in q_text:
                 terms.append("t.failure_type='oom'")
             if "成功" in q_text:
@@ -1167,7 +1175,7 @@ def retry_tasks(store, principal, run_id, *, task_ids=None, q=None, outcome=None
             where.append("(" + " OR ".join(parts) + ")")
             args.extend(values)
         failure_types = [value for value in failure_text.split(",")
-                         if value in {"function", "performance", "accuracy", "case_issue", "oom"}]
+                         if value in {"function", "performance", "accuracy", "case_issue", "oom", "framework"}]
         if failure_types:
             where.append("t.failure_type IN (" + ",".join("?" for _ in failure_types) + ")")
             args.extend(failure_types)
@@ -1482,6 +1490,8 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None, q="", outcome="
             terms.append("t.failure_type='performance'")
         elif "精度" in q or "accuracy" in normalized:
             terms.append("t.failure_type='accuracy'")
+        elif "框架" in q or "framework" in normalized:
+            terms.append("t.failure_type='framework'")
         elif "oom" in normalized or "内存不足" in q or "OOM" in q:
             terms.append("t.failure_type='oom'")
         if "成功" in q:
@@ -1510,7 +1520,7 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None, q="", outcome="
         where += " AND (" + " OR ".join(parts) + ")"
         args.extend(values)
     failure_types = [value for value in str(failure_type or "").split(",")
-                     if value in {"function", "performance", "accuracy", "case_issue", "oom"}]
+                     if value in {"function", "performance", "accuracy", "case_issue", "oom", "framework"}]
     if failure_types:
         where += " AND t.failure_type IN (" + ",".join("?" for _ in failure_types) + ")"
         args.extend(failure_types)
@@ -1611,17 +1621,15 @@ def list_runs(store, principal, limit=20, page=1, scope="mine", run_kind="batch"
     total = conn.execute("SELECT COUNT(*) FROM testdev_runs r" + where, args).fetchone()[0]
     offset = (page - 1) * limit
     rows = conn.execute(
-        "SELECT r.*, COUNT(t.task_id) AS task_total, "
-        "COALESCE(SUM(CASE WHEN t.status='done' AND t.result='pass' THEN 1 ELSE 0 END), 0) AS passed, "
-        "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' THEN 1 ELSE 0 END), 0) AS failed, "
-        "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='function' THEN 1 ELSE 0 END), 0) AS function_failed, "
-        "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='performance' THEN 1 ELSE 0 END), 0) AS performance_failed, "
-        "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='accuracy' THEN 1 ELSE 0 END), 0) AS accuracy_failed, "
-        "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='case_issue' THEN 1 ELSE 0 END), 0) AS case_issue_failed, "
-        "COALESCE(SUM(CASE WHEN t.status='done' AND t.result<>'pass' AND t.failure_type='oom' THEN 1 ELSE 0 END), 0) AS oom_failed, "
-        "COALESCE(SUM(CASE WHEN t.status<>'done' THEN 1 ELSE 0 END), 0) AS pending "
-        "FROM testdev_runs r LEFT JOIN testdev_tasks t ON t.run_id=r.run_id" + where +
-        " GROUP BY r.run_id ORDER BY r.run_id DESC LIMIT ? OFFSET ?", (*args, limit, offset)
+        "SELECT r.*, COALESCE(s.task_total,0) AS task_total, "
+        "COALESCE(s.passed,0) AS passed, COALESCE(s.failed,0) AS failed, "
+        "COALESCE(s.function_failed,0) AS function_failed, "
+        "COALESCE(s.performance_failed,0) AS performance_failed, "
+        "COALESCE(s.accuracy_failed,0) AS accuracy_failed, "
+        "COALESCE(s.case_issue_failed,0) AS case_issue_failed, "
+        "COALESCE(s.oom_failed,0) AS oom_failed, COALESCE(s.pending,0) AS pending "
+        "FROM testdev_runs r LEFT JOIN testdev_run_stats s ON s.run_id=r.run_id" + where +
+        " ORDER BY r.run_id DESC LIMIT ? OFFSET ?", (*args, limit, offset)
     ).fetchall()
     runs = []
     for row in rows:
@@ -1661,18 +1669,32 @@ def list_task_records(store, principal, *, scope="mine", page=1, limit=20, sort=
     sort = str(sort or "").strip()
     if sort == "time_asc":
         order = f"({time_expr} IS NULL), {time_expr} ASC, t.task_id ASC"
+        index_name = "testdev_tasks_time_asc"
     else:
         order = f"({time_expr} IS NULL), {time_expr} DESC, t.task_id DESC"
+        index_name = "testdev_tasks_time_desc"
+    index_hint = f" INDEXED BY {index_name}" if total > 50000 else ""
     rows = conn.execute(
-        "SELECT t.*, r.label AS run_label, r.created_at AS run_created_at, r.created_by, r.status AS run_status, "
-        "(SELECT c.issue_id FROM agent_clusters c JOIN agent_cluster_cases cc ON cc.cluster_id=c.cluster_id "
-        "JOIN agent_analysis_tasks a ON a.task_id=cc.analysis_task_id "
-        "WHERE a.run_id=t.run_id AND a.case_id=t.case_id AND c.issue_id IS NOT NULL "
-        "ORDER BY c.updated_at DESC, c.cluster_id DESC LIMIT 1) AS issue_id "
-        "FROM testdev_tasks t JOIN testdev_runs r ON r.run_id=t.run_id" + where +
+        "SELECT t.*, r.label AS run_label, r.created_at AS run_created_at, r.created_by, r.status AS run_status "
+        "FROM testdev_tasks t" + index_hint + " JOIN testdev_runs r ON r.run_id=t.run_id" + where +
         " ORDER BY " + order + " LIMIT ? OFFSET ?", (*args, limit, offset)
     ).fetchall()
-    return {"total": total, "page": page, "limit": limit, "cases": [dict(r) for r in rows]}
+    cases = [dict(r) for r in rows]
+    issue_map = {}
+    for start in range(0, len(cases), 400):
+        chunk = cases[start:start + 400]
+        pairs = ",".join("(?,?)" for _ in chunk)
+        pair_args = [value for row in chunk for value in (row["run_id"], row["case_id"])]
+        for issue_row in conn.execute(
+                "SELECT a.run_id, a.case_id, c.issue_id FROM agent_clusters c "
+                "JOIN agent_cluster_cases cc ON cc.cluster_id=c.cluster_id "
+                "JOIN agent_analysis_tasks a ON a.task_id=cc.analysis_task_id "
+                "WHERE c.issue_id IS NOT NULL AND (a.run_id,a.case_id) IN (" + pairs + ") "
+                "ORDER BY c.updated_at DESC, c.cluster_id DESC", pair_args):
+            issue_map.setdefault((issue_row["run_id"], issue_row["case_id"]), issue_row["issue_id"])
+    for row in cases:
+        row["issue_id"] = issue_map.get((row["run_id"], row["case_id"]))
+    return {"total": total, "page": page, "limit": limit, "cases": cases}
 
 
 _BUNDLE_CACHE = {}
@@ -1734,6 +1756,13 @@ def claim_tasks(store, principal, *, machine_id, limit=10, versions=None, run_ki
     limit = max(1, min(int(limit), 50))
     stamp = now_ms()
     with store.write() as conn:
+        from autofusex.server.agent_analysis import task_block_reason
+        client_row = conn.execute(
+            "SELECT agent_capability FROM clients WHERE machine_id=? AND deleted_at IS NULL "
+            "ORDER BY client_id DESC LIMIT 1", (machine_id,)).fetchone()
+        blocked = task_block_reason(client_row["agent_capability"] if client_row else None)
+        if blocked:
+            return {"tasks": [], "blocked": f"Agent 状态异常：{blocked}，禁止执行任务"}
         conn.execute(
             "UPDATE testdev_tasks SET status='pending',claimed_by=NULL,lease_expires_at=NULL,started_at=NULL "
             "WHERE status='claimed' AND ("
@@ -1855,6 +1884,8 @@ def _task_failure_reason(failure_type, err_percent, err_msg, log):
             if re.search(r"check precision failed|precision failed|accuracy.*fail|精度.*失败", line, re.I):
                 return line[:500]
         return (message or "精度校验未通过")[:500]
+    if failure_type == "framework":
+        return "框架/并发 profiling 冲突：Triton 内层 profiler 抢占性能数据文件"
     if failure_type == "performance":
         if lower_code == "filenotexist":
             missing = []
@@ -1909,12 +1940,21 @@ def _is_oom_log(log):
     return bool(re.search(r"宿主内存不足\(OOM\)|MemoryError\b|std::bad_alloc|Cannot allocate memory", text))
 
 
+def _is_framework_profile_failure(log):
+    low = (log or "").lower()
+    missing_profile = ("can not find op_summary" in low or "can not find step_trace" in low)
+    nested_profile = ("profile_result/triton_" in low or "nested profiler" in low)
+    return missing_profile and nested_profile
+
+
 def classify_task_failure(result, log):
     if result == "pass":
         return None, None
     log = log or ""
     if result == "oom" or _is_oom_log(log):
         return "oom", _task_failure_reason("oom", "", "", log)
+    if _is_framework_profile_failure(log):
+        return "framework", _task_failure_reason("framework", "", "", log)
     final_percent, final_message = "", ""
     for line in reversed(log.splitlines()):
         match = re.search(r"write result\s*:.*?result=\[([^\]]*)\],\s*err_percent=\[([^\]]*)\],\s*max_threshold=\[[^\]]*\],\s*err_msg=\[(.*)\]", line)

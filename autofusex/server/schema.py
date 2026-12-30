@@ -1668,6 +1668,132 @@ ALTER TABLE agent_clusters ADD COLUMN root_cause_family TEXT;
 CREATE INDEX agent_clusters_family ON agent_clusters(status, dimension, root_cause_family);
 """))
 
+CORE.append((95, """
+CREATE INDEX IF NOT EXISTS testdev_tasks_time_desc ON testdev_tasks(
+  (COALESCE(started_at, finished_at) IS NULL),
+  COALESCE(started_at, finished_at) DESC,
+  task_id DESC
+);
+CREATE INDEX IF NOT EXISTS testdev_tasks_time_asc ON testdev_tasks(
+  (COALESCE(started_at, finished_at) IS NULL),
+  COALESCE(started_at, finished_at) ASC,
+  task_id ASC
+);
+"""))
+
+CORE.append((96, """
+CREATE TABLE testdev_run_stats(
+  run_id INTEGER PRIMARY KEY REFERENCES testdev_runs(run_id) ON DELETE CASCADE,
+  task_total INTEGER NOT NULL DEFAULT 0,
+  passed INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0,
+  function_failed INTEGER NOT NULL DEFAULT 0,
+  performance_failed INTEGER NOT NULL DEFAULT 0,
+  accuracy_failed INTEGER NOT NULL DEFAULT 0,
+  case_issue_failed INTEGER NOT NULL DEFAULT 0,
+  oom_failed INTEGER NOT NULL DEFAULT 0,
+  pending INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO testdev_run_stats
+SELECT run_id, COUNT(*),
+  COALESCE(SUM(CASE WHEN status='done' AND result='pass' THEN 1 ELSE 0 END),0),
+  COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' THEN 1 ELSE 0 END),0),
+  COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='function' THEN 1 ELSE 0 END),0),
+  COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='performance' THEN 1 ELSE 0 END),0),
+  COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='accuracy' THEN 1 ELSE 0 END),0),
+  COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='case_issue' THEN 1 ELSE 0 END),0),
+  COALESCE(SUM(CASE WHEN status='done' AND result<>'pass' AND failure_type='oom' THEN 1 ELSE 0 END),0),
+  COALESCE(SUM(CASE WHEN status<>'done' THEN 1 ELSE 0 END),0)
+FROM testdev_tasks GROUP BY run_id;
+CREATE TRIGGER testdev_task_stats_insert AFTER INSERT ON testdev_tasks BEGIN
+  INSERT INTO testdev_run_stats(run_id,task_total,passed,failed,function_failed,performance_failed,accuracy_failed,case_issue_failed,oom_failed,pending)
+  VALUES(NEW.run_id,1,
+    CASE WHEN NEW.status='done' AND NEW.result='pass' THEN 1 ELSE 0 END,
+    CASE WHEN NEW.status='done' AND NEW.result<>'pass' THEN 1 ELSE 0 END,
+    CASE WHEN NEW.status='done' AND NEW.result<>'pass' AND NEW.failure_type='function' THEN 1 ELSE 0 END,
+    CASE WHEN NEW.status='done' AND NEW.result<>'pass' AND NEW.failure_type='performance' THEN 1 ELSE 0 END,
+    CASE WHEN NEW.status='done' AND NEW.result<>'pass' AND NEW.failure_type='accuracy' THEN 1 ELSE 0 END,
+    CASE WHEN NEW.status='done' AND NEW.result<>'pass' AND NEW.failure_type='case_issue' THEN 1 ELSE 0 END,
+    CASE WHEN NEW.status='done' AND NEW.result<>'pass' AND NEW.failure_type='oom' THEN 1 ELSE 0 END,
+    CASE WHEN NEW.status<>'done' THEN 1 ELSE 0 END)
+  ON CONFLICT(run_id) DO UPDATE SET
+    task_total=task_total+excluded.task_total,
+    passed=passed+excluded.passed,
+    failed=failed+excluded.failed,
+    function_failed=function_failed+excluded.function_failed,
+    performance_failed=performance_failed+excluded.performance_failed,
+    accuracy_failed=accuracy_failed+excluded.accuracy_failed,
+    case_issue_failed=case_issue_failed+excluded.case_issue_failed,
+    oom_failed=oom_failed+excluded.oom_failed,
+    pending=pending+excluded.pending;
+END;
+CREATE TRIGGER testdev_task_stats_delete AFTER DELETE ON testdev_tasks BEGIN
+  UPDATE testdev_run_stats SET
+    task_total=task_total-1,
+    passed=passed-(CASE WHEN OLD.status='done' AND OLD.result='pass' THEN 1 ELSE 0 END),
+    failed=failed-(CASE WHEN OLD.status='done' AND OLD.result<>'pass' THEN 1 ELSE 0 END),
+    function_failed=function_failed-(CASE WHEN OLD.status='done' AND OLD.result<>'pass' AND OLD.failure_type='function' THEN 1 ELSE 0 END),
+    performance_failed=performance_failed-(CASE WHEN OLD.status='done' AND OLD.result<>'pass' AND OLD.failure_type='performance' THEN 1 ELSE 0 END),
+    accuracy_failed=accuracy_failed-(CASE WHEN OLD.status='done' AND OLD.result<>'pass' AND OLD.failure_type='accuracy' THEN 1 ELSE 0 END),
+    case_issue_failed=case_issue_failed-(CASE WHEN OLD.status='done' AND OLD.result<>'pass' AND OLD.failure_type='case_issue' THEN 1 ELSE 0 END),
+    oom_failed=oom_failed-(CASE WHEN OLD.status='done' AND OLD.result<>'pass' AND OLD.failure_type='oom' THEN 1 ELSE 0 END),
+    pending=pending-(CASE WHEN OLD.status<>'done' THEN 1 ELSE 0 END)
+  WHERE run_id=OLD.run_id;
+END;
+CREATE TRIGGER testdev_task_stats_update AFTER UPDATE OF run_id,status,result,failure_type ON testdev_tasks BEGIN
+  UPDATE testdev_run_stats SET
+    task_total=task_total-1,
+    passed=passed-(CASE WHEN OLD.status='done' AND OLD.result='pass' THEN 1 ELSE 0 END),
+    failed=failed-(CASE WHEN OLD.status='done' AND OLD.result<>'pass' THEN 1 ELSE 0 END),
+    function_failed=function_failed-(CASE WHEN OLD.status='done' AND OLD.result<>'pass' AND OLD.failure_type='function' THEN 1 ELSE 0 END),
+    performance_failed=performance_failed-(CASE WHEN OLD.status='done' AND OLD.result<>'pass' AND OLD.failure_type='performance' THEN 1 ELSE 0 END),
+    accuracy_failed=accuracy_failed-(CASE WHEN OLD.status='done' AND OLD.result<>'pass' AND OLD.failure_type='accuracy' THEN 1 ELSE 0 END),
+    case_issue_failed=case_issue_failed-(CASE WHEN OLD.status='done' AND OLD.result<>'pass' AND OLD.failure_type='case_issue' THEN 1 ELSE 0 END),
+    oom_failed=oom_failed-(CASE WHEN OLD.status='done' AND OLD.result<>'pass' AND OLD.failure_type='oom' THEN 1 ELSE 0 END),
+    pending=pending-(CASE WHEN OLD.status<>'done' THEN 1 ELSE 0 END)
+  WHERE run_id=OLD.run_id;
+  INSERT INTO testdev_run_stats(run_id,task_total,passed,failed,function_failed,performance_failed,accuracy_failed,case_issue_failed,oom_failed,pending)
+  VALUES(NEW.run_id,1,
+    CASE WHEN NEW.status='done' AND NEW.result='pass' THEN 1 ELSE 0 END,
+    CASE WHEN NEW.status='done' AND NEW.result<>'pass' THEN 1 ELSE 0 END,
+    CASE WHEN NEW.status='done' AND NEW.result<>'pass' AND NEW.failure_type='function' THEN 1 ELSE 0 END,
+    CASE WHEN NEW.status='done' AND NEW.result<>'pass' AND NEW.failure_type='performance' THEN 1 ELSE 0 END,
+    CASE WHEN NEW.status='done' AND NEW.result<>'pass' AND NEW.failure_type='accuracy' THEN 1 ELSE 0 END,
+    CASE WHEN NEW.status='done' AND NEW.result<>'pass' AND NEW.failure_type='case_issue' THEN 1 ELSE 0 END,
+    CASE WHEN NEW.status='done' AND NEW.result<>'pass' AND NEW.failure_type='oom' THEN 1 ELSE 0 END,
+    CASE WHEN NEW.status<>'done' THEN 1 ELSE 0 END)
+  ON CONFLICT(run_id) DO UPDATE SET
+    task_total=task_total+excluded.task_total,
+    passed=passed+excluded.passed,
+    failed=failed+excluded.failed,
+    function_failed=function_failed+excluded.function_failed,
+    performance_failed=performance_failed+excluded.performance_failed,
+    accuracy_failed=accuracy_failed+excluded.accuracy_failed,
+    case_issue_failed=case_issue_failed+excluded.case_issue_failed,
+    oom_failed=oom_failed+excluded.oom_failed,
+    pending=pending+excluded.pending;
+END;
+CREATE INDEX IF NOT EXISTS testdev_tasks_run_env_stats ON testdev_tasks(run_id,claimed_by,status,result,failure_type,case_id);
+"""))
+
+CORE.append((97, """
+CREATE INDEX IF NOT EXISTS testdev_tasks_run_env_snapshot ON testdev_tasks(run_id,claimed_by,task_id DESC)
+  WHERE (env_versions IS NOT NULL OR env_afx_version IS NOT NULL OR env_npu_arch IS NOT NULL);
+CREATE INDEX IF NOT EXISTS testdev_tasks_run_result ON testdev_tasks(run_id,status,result);
+"""))
+
+CORE.append((98, """
+ALTER TABLE issues ADD COLUMN pr_url TEXT;
+"""))
+
+CORE.append((99, """
+ALTER TABLE clients ADD COLUMN gitcode_configured INTEGER NOT NULL DEFAULT 0;
+"""))
+
+CORE.append((100, """
+ALTER TABLE issues ADD COLUMN pr_verification TEXT;
+"""))
+
 
 def _migrate_86(conn: sqlite3.Connection) -> None:
     """Allow case_issue in issues and agent_clusters without dropping child rows."""

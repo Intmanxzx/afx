@@ -210,7 +210,7 @@ export function agentStatusChip(client) {
     `Skill：${skills.map(skill => `${skill.name}@${skill.version}`).join(", ") || "无"}`,
     agent.reason || model.reason || "", client.agent_capability_at ? `上报时间：${time(client.agent_capability_at)}` : "",
   ].filter(Boolean).join("\n");
-  return el("span", { class: "chip " + (ready ? "ok" : model.available === false || probeStale ? "warn" : "gray"), "data-tooltip": detail }, label + ` · Skill ${skills.length}`);
+  return el("span", { class: "chip " + (ready ? "ok" : model.available === false || probeStale ? "warn" : "gray"), "data-tooltip": detail }, label + (ready ? "" : " · 禁止执行任务") + ` · Skill ${skills.length}`);
 }
 
 export function clientUnavailableReason(client) {

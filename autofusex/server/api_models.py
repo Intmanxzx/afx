@@ -18,9 +18,16 @@ class RequestKey(Payload):
 
 class Claim(RequestKey):
     agent_id: str = Field(min_length=1, max_length=64)
+    repair: bool = False
     issue_id: Optional[str] = None
     dimension: Optional[Literal['function', 'accuracy', 'performance', 'case_issue']] = None
     backend: Optional[str] = None
+    primary_category: Optional[str] = Field(default=None, max_length=128)
+
+
+class IssuePR(RequestKey):
+    pr_url: str = Field(min_length=8, max_length=512)
+    verification: dict[str, Any]
 
 
 class IssueOwnerChange(RequestKey):
@@ -239,6 +246,7 @@ class Heartbeat(Payload):
     busy: bool = False
     daemon_state: Optional[Literal['running', 'stopped']] = None
     agent_capability: Optional[dict[str, Any]] = None
+    gitcode_configured: Optional[bool] = None
 
 
 class Client(Payload):
