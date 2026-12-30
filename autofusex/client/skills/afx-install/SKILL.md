@@ -27,7 +27,8 @@ Inductor、TF、CANN 的安装路径必须严格按 `afxx env init` 的默认设
 
 - `testdev.json` 中确保：`cgroup_reserve_gb = 16`、`task_memory_estimate_gb = 10`；
 - 不要通过调小 `cgroup_reserve_gb` / `task_memory_estimate_gb` 或限制 `workers` 来规避内存问题；
-- 如果环境并发只有 1，先检查 `~/.local/share/autofusex/testdev/worker.log` 中 `concurrency workers=...` 和 `cgroup memory limit=...`，确认是容器内存上限或配置被改动，再按默认参数恢复并重启 daemon/worker。
+- 如果环境并发只有 1，先检查 `~/.local/share/autofusex/testdev/worker.log` 中 `concurrency workers=...` 和 `cgroup memory limit=...`，确认是容器内存上限或配置被改动，再按默认参数恢复并重启 daemon/worker；
+- 写入/修改 `testdev.json` 后必须重启 daemon/worker（`afx restart`），否则 worker 仍使用启动时加载的旧配置。
 
 ## 1. 安装 afxx 并初始化环境
 
@@ -56,6 +57,47 @@ TF 1.15 必须使用独立环境并安装匹配 CANN 的 `npu_bridge`：
 # config: tf_env.enabled=true, tf_env.plugin_whl=<npu_bridge wheel>
 # aarch64 还需 tf_env.tensorflow_whl
 afxx env update --tf
+```
+
+## 写入 testdev.json（必须执行）
+
+安装/更新完 CANN、Inductor、TF 后，执行以下步骤把默认路径和默认并发参数写入 `~/.local/share/autofusex/testdev.json`（保留 devices 等其他业务配置；删除旧的 `workers` / `per_device_workers` 自定义，恢复默认并发）：
+
+```bash
+python3 - <<'PY'
+import json
+from pathlib import Path
+
+root = Path("/mnt/workspace/afxx-workspace")
+home = Path.home() / ".local/share/autofusex"
+home.mkdir(parents=True, exist_ok=True)
+path = home / "testdev.json"
+data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+data.pop("workers", None)
+data.pop("per_device_workers", None)
+data.update({
+    "cann_home": str(root / "Ascend"),
+    "inductor_python": str(root / "venv/bin/python"),
+    "tf_python": str(root / "envs/tf/venv/bin/python"),
+    "tf_plugin": str(root / "envs/tf/tfplugin"),
+    "cgroup_reserve_gb": 16,
+    "task_memory_estimate_gb": 10,
+})
+frameworks = data.get("frameworks") if isinstance(data.get("frameworks"), dict) else {}
+frameworks["PyTorch"] = {"python": data["inductor_python"]}
+frameworks["TF"] = {"python": data["tf_python"], "plugin": data["tf_plugin"]}
+data["frameworks"] = frameworks
+path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+PY
+```
+
+写入后必须重启客户端 daemon/worker 让配置生效：
+
+```bash
+afx restart
+# 确认新的 testdev_worker 已启动且没有旧进程残留
+pgrep -af 'autofusex.client.testdev_worker' || true
+grep -E 'concurrency workers|cgroup memory limit' ~/.local/share/autofusex/testdev/worker.log | tail -2
 ```
 
 ## 2. CANNBot 登录与默认模型
