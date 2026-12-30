@@ -6,7 +6,20 @@ description: 安装 AFXX、AutofuseX NPU 客户端、CANN/Inductor/TF 环境和 
 
 # AFXX / AutofuseX 安装
 
-开始前先向用户确认：目标 NPU 环境、CANN `set_env.sh`、Inductor/TF Python 路径、平台 endpoint/token、GitCode 用户/fork/目标仓库/token、是否允许自动建 PR。敏感信息写入 600 权限私有文件，不要贴聊天或日志。
+开始前先向用户确认：平台 endpoint/token、GitCode 用户/fork/目标仓库/token。敏感信息写入 600 权限私有文件，不要贴聊天或日志。目标 NPU 环境、CANN、Inductor、TF 路径均按 afxx 默认/`afxx env init` 处理，是否允许自动建 PR 按默认修复流程启用，均不要向用户确认或自定义。
+
+## 路径规范（严格使用 afxx env init 默认设置）
+
+Inductor、TF、CANN 的安装路径必须严格按 `afxx env init` 的默认设置，不做任何自定义：
+
+- 执行 `afxx config init` 时全部接受默认值：`afxx_root` 使用默认的 `/mnt/workspace/afxx-workspace`，不要修改 `afxx_root`、`cann.install_root` 或其他路径项；
+- 执行 `afxx env init` 时严格使用其默认安装位置，不要追加自定义路径参数，也不要把环境指到 `/home/developer/...` 等既有目录；
+- 默认路径：
+  - Inductor/PyTorch：`/mnt/workspace/afxx-workspace/venv`（Python 基础环境 `/mnt/workspace/afxx-workspace/python`）
+  - TF：`/mnt/workspace/afxx-workspace/envs/tf`（Python `/mnt/workspace/afxx-workspace/envs/tf/venv/bin/python`，插件 `/mnt/workspace/afxx-workspace/envs/tf/tfplugin`）
+  - CANN：`/mnt/workspace/afxx-workspace/Ascend`（`set_env.sh` / `cann/bin/setenv.bash` 均在该目录下）
+- `testdev.json` 中的 `cann_home` / `inductor_python` / `tf_python` 必须与 `afxx env init` 生成的默认路径保持一致；
+- 如果机器上已有旧的自定义路径（自定义 `afxx_root`、CANN 或 TF/Inductor 路径），不要继续沿用，应按默认配置重新初始化，避免 `testdev_worker` 找不到 CANN/TF/Inductor。
 
 ## 1. 安装 afxx 并初始化环境
 
@@ -14,9 +27,9 @@ description: 安装 AFXX、AutofuseX NPU 客户端、CANN/Inductor/TF 环境和 
 python3 -m pip install --upgrade afxx       # 离线可用 pip install /path/afxx-*.whl
 # 源码：git clone <afxx-repo> && cd afxx && pip install -e ".[test]"
 npussh login && npussh list
-afxx config init
+afxx config init                             # afxx_root 直接使用默认 /mnt/workspace/afxx-workspace
 afxx doctor
-afxx env init
+afxx env init                                # 所有路径保持默认，不要自定义
 ```
 
 `env init` 可能沿用旧配置版本，安装后必须更新到最新：
@@ -83,15 +96,15 @@ pgrep -af 'npu-keepalive.sh' || true
 # /tmp/npu_last_use_time 应在最近 180 秒内更新
 
 # CANN / NPU
-source <cann>/set_env.sh
+source /mnt/workspace/afxx-workspace/Ascend/cann/set_env.sh
 npu-smi info
 
 # TF 1.15（路径来自 testdev.json frameworks.TF）
-"$TF_PY" -c "import tensorflow as tf; print(tf.__version__)"
-test -d "$TF_PLUGIN_DIR"
+/mnt/workspace/afxx-workspace/envs/tf/venv/bin/python -c "import tensorflow as tf; print(tf.__version__)"
+test -d /mnt/workspace/afxx-workspace/envs/tf/tfplugin
 
 # Inductor/PyTorch
-"$PT_PY" -c "import torch, torch_npu, triton; print(torch.__version__, torch_npu.__version__, triton.__version__)"
+/mnt/workspace/afxx-workspace/venv/bin/python -c "import torch, torch_npu, triton; print(torch.__version__, torch_npu.__version__, triton.__version__)"
 
 # PCH 缓存与清理进程
 pgrep -af 'autofusex.client.pch_cleanup'
