@@ -12,6 +12,7 @@ import signal
 import socket
 import threading
 import time
+import uuid
 
 from autofusex.client.agent_cli import CliAgent, AgentCliError
 from autofusex.client.platform_transport import API
@@ -178,7 +179,11 @@ def _settings(home: Path) -> dict:
     memory_estimate = _seconds(
         value.get("agent_memory_estimate_gb") or os.environ.get("AUTOFUSEX_AGENT_MEMORY_ESTIMATE_GB") or 2,
         "agent_memory_estimate_gb", 2, 0.1, 1024)
+    raw_repair = value.get("repair_enabled", os.environ.get("AUTOFUSEX_REPAIR_ENABLED", "0"))
+    repair_enabled = raw_repair is True or str(raw_repair).strip().lower() in ("1", "true", "yes", "on")
     return {"provider": provider, "command": command, "model": model, "timeout": timeout,
+            "repair_enabled": repair_enabled,
+            "repair_timeout": _seconds(value.get("repair_timeout_seconds") or os.environ.get("AUTOFUSEX_REPAIR_TIMEOUT") or 1800, "repair_timeout_seconds", 1800, 300, 3600),
             "cluster_timeout": cluster_timeout,
             "probe_model": value.get("probe_model", True) is not False,
             "probe_interval_seconds": probe_interval,
@@ -455,6 +460,67 @@ class AgentWorker:
         })
         return clustered.get("tasks") or []
 
+    def claim_repair_issue(self) -> dict | None:
+        if not self.settings.get("repair_enabled"):
+            return None
+        self.report()
+        if not self.ready():
+            return None
+        agent_id = ("repair-" + self.machine_id)[:64]
+        value = self.api.call("POST", "/api/issues/repair/claim", {
+            "request_key": "repair-claim-" + uuid.uuid4().hex,
+            "agent_id": agent_id,
+        })
+        return value if isinstance(value, dict) and value.get("lease_id") else None
+
+    def _release_repair(self, issue: dict, reason: str) -> None:
+        try:
+            self.api.call("POST", f"/api/issues/{issue['issue_id']}/release", {
+                "request_key": "repair-release-" + uuid.uuid4().hex,
+                "lease_id": issue["lease_id"],
+            })
+        except Exception as exc:
+            print(f"[agent-worker] repair release {issue.get('issue_id')} {type(exc).__name__}: {str(exc)[:300]}", flush=True)
+
+    def _run_repair(self, issue: dict) -> None:
+        issue_id = issue["issue_id"]
+        workdir = self.home / "repair-runs" / f"{issue_id}-{uuid.uuid4().hex[:8]}"
+        workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            case_page = self.api.call("GET", f"/api/issues/{issue_id}/cases?role=affected&scope=current&limit=200")
+            cases = case_page.get("cases", []) if isinstance(case_page, dict) else []
+            prompt = (
+                f"使用 {KERNEL_FIX_SKILL} Skill 修复问题 {issue_id} 的所有当前失败用例。\n"
+                "必须先读取问题详情、现有证据和当前失败用例，再在独立工作区克隆/修改目标仓库；"
+                "使用环境中的 GITCODE_API_TOKEN 读取目标仓库、推送个人 fork 分支并创建面向目标仓库的 PR。\n"
+                "必须修复并验证该问题当前列出的每一个失败用例，不要把临时 kernel/.so/cache 提交进 PR。\n"
+                "最终只输出一个 JSON 对象，格式："
+                '{"pr_url":"https://...","commit_sha":"<40位提交SHA>",'
+                '"verification":{"commit_sha":"<同上>","all_passed":true,"total":N,'
+                '"passed":N,"failed":0,"cases":[{"case_key":"...","passed":true}]}}\n'
+                + json.dumps({"issue": issue, "cases": cases}, ensure_ascii=False)
+            )
+            result = self.cli.run(
+                prompt, workdir, skill_name=KERNEL_FIX_SKILL, artifact_name="repair.json",
+                timeout=self.settings["repair_timeout"], allow_write=True,
+                read_dirs=[self.home, workdir, Path("/mnt/workspace"), Path("/usr/local/Ascend")]
+            )
+            if not isinstance(result, dict):
+                raise AgentCliError("repair agent did not return a JSON object", retryable=False)
+            pr_url, verification = result.get("pr_url"), result.get("verification")
+            if not isinstance(pr_url, str) or not pr_url.startswith(("http://", "https://")):
+                raise AgentCliError("repair agent did not return pr_url", retryable=False)
+            if not isinstance(verification, dict) or verification.get("all_passed") is not True:
+                raise AgentCliError("repair agent did not prove all cases passed", retryable=False)
+            self.api.call("POST", f"/api/issues/{issue_id}/pr", {
+                "request_key": "repair-pr-" + issue_id + "-" + str(result.get("commit_sha") or uuid.uuid4().hex),
+                "pr_url": pr_url,
+                "verification": verification,
+            })
+        except Exception as exc:
+            print(f"[agent-worker] repair {issue_id} {type(exc).__name__}: {str(exc)[:500]}", flush=True)
+            self._release_repair(issue, str(exc))
+
     def run_once(self) -> bool:
         tasks = self.claim_analysis_tasks(1)
         if tasks:
@@ -504,6 +570,8 @@ def run(home: Path, *, once: bool = False, poll_interval: float = 2.0) -> int:
             try:
                 if kind == "analysis":
                     worker._run_analysis(task)
+                elif kind == "repair":
+                    worker._run_repair(task)
                 else:
                     worker._run_cluster(task)
             except Exception as exc:
@@ -548,6 +616,12 @@ def run(home: Path, *, once: bool = False, poll_interval: float = 2.0) -> int:
                                     future = executor.submit(execute, "cluster", task)
                                     inflight[future] = ("cluster", task)
                                 processed = processed or bool(clusters)
+                            if not inflight and worker.settings.get("repair_enabled"):
+                                repair = worker.claim_repair_issue()
+                                if repair:
+                                    future = executor.submit(execute, "repair", repair)
+                                    inflight[future] = ("repair", repair)
+                                    processed = True
                         except Exception as exc:
                             print(f"[agent-worker] {type(exc).__name__}: {str(exc)[:500]}", flush=True)
                 wake = home / "agent-runs" / "wake"

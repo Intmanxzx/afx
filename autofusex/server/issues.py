@@ -718,7 +718,7 @@ def claim(store: Store, principal: Principal, body: dict):
             if issue["treatment"] == "ignore" or issue["status"] in TERMINAL or issue["lease_id"] is not None:
                 raise IssueError("unavailable", f"issue is {issue['status']} or held by someone else", 409)
         else:
-            where, args = ["status='open'", "lease_id IS NULL", "treatment<>'ignore'", "EXISTS (SELECT 1 FROM issue_current cur WHERE cur.issue_id=issues.issue_id)"], []
+            where, args = ["status='open'", "lease_id IS NULL", "pr_url IS NULL", "treatment<>'ignore'", "EXISTS (SELECT 1 FROM issue_current cur WHERE cur.issue_id=issues.issue_id)"], []
             if dimension:
                 where.append("dimension=?")
                 args.append(dimension)
