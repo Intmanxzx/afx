@@ -45,8 +45,8 @@ function executionTimeCell(task) {
     ms != null ? el("div", { class: "muted small" }, formatDuration(ms)) : null);
 }
 
-const FAILURE_TYPE_LABEL = { function: "功能失败", performance: "性能失败", accuracy: "精度失败", case_issue: "用例问题", oom: "OOM失败" };
-const FAILURE_TYPE_CHIP = { function: "bad", performance: "warn", accuracy: "info", case_issue: "gray", oom: "bad" };
+const FAILURE_TYPE_LABEL = { function: "功能失败", performance: "性能失败", accuracy: "精度失败", case_issue: "用例问题", oom: "OOM失败", framework: "框架问题" };
+const FAILURE_TYPE_CHIP = { function: "bad", performance: "warn", accuracy: "info", case_issue: "gray", oom: "bad", framework: "warn" };
 
 function failureTypeChip(type) {
   if (!type) return "—";
@@ -423,7 +423,7 @@ const TASK_FILTER_FIELDS = [
   { key: "failure_type", label: "失败类型", type: "enum", options: [
     { value: ["function"], label: "功能失败" }, { value: ["performance"], label: "性能失败" },
     { value: ["accuracy"], label: "精度失败" }, { value: ["case_issue"], label: "用例问题" },
-    { value: ["oom"], label: "OOM失败" },
+    { value: ["oom"], label: "OOM失败" }, { value: ["framework"], label: "框架问题" },
   ] },
   { key: "analysis_status", label: "Agent 分析状态", type: "enum", options: [
     { value: ["pending"], label: "排队中" }, { value: ["claimed"], label: "分析中" },

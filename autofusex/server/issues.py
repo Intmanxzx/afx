@@ -488,6 +488,9 @@ def _attach(conn, dimension, backend, sig, category, title, summary, execution, 
         "last_exec_id, added_at, backend, result) VALUES(?,?, 'affected', ?,?,?,?,?,?, 'fail')",
         (issue_id, execution["case_id"], execution["npu_arch"], traits["revision"], execution["exec_id"],
          execution["exec_id"], now, backend)).rowcount
+    if inserted and issue["pr_verification"]:
+        conn.execute("UPDATE issues SET pr_verification=NULL WHERE issue_id=?", (issue_id,))
+        event(conn, issue_id, "system", "pr_verification_invalidated", None, None, "new affected case added")
     if not inserted and issue["status"] not in ACTIVE and not preserve_evidence:
         conn.execute("UPDATE issue_cases SET last_exec_id=?, case_revision=?, stale=0, result='fail', pick_reason=NULL WHERE issue_id=? "
                      "AND role='affected' AND case_id=? AND npu_arch=? AND backend=?",
@@ -692,10 +695,19 @@ def claim(store: Store, principal: Principal, body: dict):
         raise IssueError("invalid", "agent_id must be 1..64 chars of letters, digits, _ . : -")
     wanted = body.get("issue_id")
     dimension, backend = body.get("dimension"), body.get("backend")
+    primary_category = body.get("primary_category")
     if dimension is not None and dimension not in DIMENSION_PREFIX:
         raise IssueError("invalid", "dimension must be function, accuracy, performance or case_issue")
+    if primary_category is not None and (not isinstance(primary_category, str) or not primary_category.strip()):
+        raise IssueError("invalid", "primary_category must be a non-empty string")
 
     def action(conn):
+        if body.get("repair"):
+            configured = read_db.fetch_one(conn, 'issues.repair.gitcode',
+                "SELECT 1 FROM clients WHERE user_id=? AND deleted_at IS NULL AND gitcode_configured=1 "
+                "AND last_heartbeat_at>=?", (principal.user_id, now_ms() - 300_000))
+            if configured is None:
+                raise IssueError("gitcode_token_required", "该账户未配置 GitCode Token，不能领取修复任务", 403)
         held = read_db.fetch_one(conn, 'issues.action.1', "SELECT issue_id FROM issues WHERE owner_user=? AND agent_id=? AND lease_id IS NOT NULL", (principal.user_id, agent_id))
         if held is not None:
             raise IssueError("agent_busy", f"agent already holds {held[0]}; release it first", 409)
@@ -713,6 +725,9 @@ def claim(store: Store, principal: Principal, body: dict):
             if backend:
                 where.append("EXISTS (SELECT 1 FROM issue_cases ic WHERE ic.issue_id=issues.issue_id AND ic.backend=?)")
                 args.append(backend)
+            if primary_category:
+                where.append("primary_category=?")
+                args.append(primary_category.strip())
             issue = read_db.fetch_one(conn, 'issues.action.11', f"SELECT * FROM issues WHERE {' AND '.join(where)} "
                                  "ORDER BY CASE treatment WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, case_count DESC, issue_no LIMIT 1", args)
             if issue is None:
@@ -980,6 +995,58 @@ def affected_backends(conn, issue_id):
 def issue_classifications(conn, issue_id):
     from autofusex.server import issue_queries
     return issue_queries.issue_classifications(conn, issue_id)
+
+
+def set_pr(store, principal, issue_id, body):
+    """Attach a PR URL and its all-cases verification result to a claimed issue."""
+    principal.require_write()
+    pr_url = body.get("pr_url")
+    if not isinstance(pr_url, str) or not pr_url.startswith(("http://", "https://")) or len(pr_url) > 512:
+        raise IssueError("invalid", "pr_url must be an http(s) URL of at most 512 chars")
+    verification = body.get("verification")
+    if not isinstance(verification, dict):
+        raise IssueError("invalid", "verification is required for a PR")
+    total, passed, failed = verification.get("total"), verification.get("passed"), verification.get("failed", 0)
+    all_passed = verification.get("all_passed")
+    commit_sha = verification.get("commit_sha")
+    cases = verification.get("cases")
+    if not isinstance(commit_sha, str) or not re.fullmatch(r"[0-9a-fA-F]{7,64}", commit_sha):
+        raise IssueError("invalid", "verification.commit_sha is required")
+    if (isinstance(total, bool) or not isinstance(total, int) or total < 1
+            or isinstance(passed, bool) or not isinstance(passed, int)
+            or isinstance(failed, bool) or not isinstance(failed, int)
+            or passed != total or failed != 0 or all_passed is not True):
+        raise IssueError("invalid", "PR verification must prove every failed case passed", 409)
+    if not isinstance(cases, list) or not cases:
+        raise IssueError("invalid", "verification.cases must list every verified case", 409)
+    passed_keys = set()
+    for item in cases:
+        if (not isinstance(item, dict) or not isinstance(item.get("case_key"), str)
+                or not item.get("case_key") or not isinstance(item.get("passed"), bool)):
+            raise IssueError("invalid", "each verification case needs case_key and passed", 409)
+        if item["passed"]:
+            passed_keys.add(item["case_key"])
+
+    def action(conn):
+        row = read_db.fetch_one(conn, 'issues.pr.get', "SELECT issue_id, pr_url FROM issues WHERE issue_id=?", (issue_id,))
+        if row is None:
+            raise IssueError("not_found", "issue not found", 404)
+        expected_keys = {row[0] for row in read_db.fetch_all(conn, 'issues.pr.case_keys',
+            "SELECT DISTINCT c.case_key FROM issue_current ic JOIN cases c ON c.case_id=ic.case_id WHERE ic.issue_id=?",
+            (issue_id,))}
+        if expected_keys:
+            missing = sorted(expected_keys - passed_keys)
+            if missing:
+                raise IssueError("invalid", f"PR verification does not cover all current failed cases; missing: {', '.join(missing[:5])}", 409)
+            if total < len(expected_keys):
+                raise IssueError("invalid", f"PR verification covers {total} cases, issue currently has {len(expected_keys)} failed cases", 409)
+        payload = json.dumps(verification, ensure_ascii=False, sort_keys=True)[:8000]
+        conn.execute("UPDATE issues SET pr_url=?, pr_verification=?, updated_at=? WHERE issue_id=?",
+                     (pr_url, payload, now_ms(), issue_id))
+        event(conn, issue_id, principal.user_id, "pr_linked", None, None,
+              json.dumps({"pr_url": pr_url, "verification": verification}, ensure_ascii=False)[:1000])
+        return {"issue_id": issue_id, "pr_url": pr_url, "verification": verification}
+    return idempotent(store, principal, f"pr:{issue_id}", body.pop("request_key", None), body, action)
 
 
 def set_treatment(store, principal, issue_id, body):

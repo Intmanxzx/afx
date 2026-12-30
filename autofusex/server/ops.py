@@ -147,6 +147,9 @@ def heartbeat(store: Store, principal: Principal, body: dict) -> dict:
         if body.get("agent_capability") is not None:
             from autofusex.server.agent_analysis import record_capability
             record_capability(conn, client_id, body["agent_capability"])
+        if body.get("gitcode_configured") is not None:
+            conn.execute("UPDATE clients SET gitcode_configured=? WHERE client_id=?",
+                         (1 if body["gitcode_configured"] else 0, client_id))
         existing_versions_row = read_db.fetch_one(conn, 'ops.heartbeat.versions', 'SELECT backend_versions FROM clients WHERE client_id=?', (client_id,))
         merged_versions = {}
         if existing_versions_row and existing_versions_row['backend_versions']:
@@ -543,7 +546,7 @@ def summary(store: Store, principal: Principal | None = None, scope: str = "all"
     clients = []
     for row in read_db.fetch_all(conn, 'ops.summary.3', "SELECT client_id, user_id, machine_id, client_home, display_name, hostname, npu_arch, afx_version, backend_versions, "
             "workload_controls, workload_states, target_afx_version, update_status, target_daemon_state, daemon_request_id, daemon_state, daemon_state_at, last_heartbeat_at, last_seen_at, busy, pending_uploads, runtime, runtime_at, devices, component_targets, "
-            "execution_environment_key, legacy_environment_key, agent_capability, agent_capability_at "
+            "execution_environment_key, legacy_environment_key, agent_capability, agent_capability_at, gitcode_configured "
             "FROM clients WHERE deleted_at IS NULL "
             # Keep dashboard rows in registration order as heartbeats and status change.
             "ORDER BY client_id ASC"):

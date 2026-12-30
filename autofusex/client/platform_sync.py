@@ -174,8 +174,23 @@ def synchronize(manager, client):
     if selected_devices and not any(run.get('state') == 'running' for run in runtime):
         runtime.append(dict(run_id='managed-config', state='running',
                             devices=[dict(logical=device) for device in selected_devices]))
+    gitcode_configured = bool(os.environ.get("GITCODE_API_TOKEN") or os.environ.get("GITCODE_TOKEN"))
+    if not gitcode_configured:
+        try:
+            env_path = Path(home).expanduser() / ".config" / "autofusex" / "gitcode.env"
+            if not env_path.is_file():
+                env_path = Path.home() / ".config" / "autofusex" / "gitcode.env"
+            if env_path.is_file():
+                for line in env_path.read_text().splitlines():
+                    if line.strip().startswith(("export GITCODE_API_TOKEN=", "GITCODE_API_TOKEN=", "export GITCODE_TOKEN=", "GITCODE_TOKEN=")):
+                        value = line.split("=", 1)[1].strip().strip("\"'")
+                        if value:
+                            gitcode_configured = True
+                            break
+        except OSError:
+            pass
     heartbeat=dict(
-        machine_id=identity[:128], client_home=home[:512],
+        machine_id=identity[:128], client_home=home[:512], gitcode_configured=gitcode_configured,
         hostname=socket.gethostname(), npu_arch=env.get('device_model') or inventory['model'],
         afx_version=version, update_ack=update_ack, update_status=progress(store),
         backend_versions=merge_framework_versions(store.home, backend_versions(env)),

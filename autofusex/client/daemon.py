@@ -4,6 +4,7 @@ from contextlib import closing
 import fcntl
 import json
 import os
+import random
 from pathlib import Path
 import socket
 import sqlite3
@@ -36,6 +37,24 @@ def recover_interrupted_upgrade(store):
     if switch.get('state') in {'draining', 'staging'}:
         switch.update(state='rolled_back', drained=True)
         store.put('client_switch', switch)
+
+
+def _start_npu_keepalive(stop_event):
+    if str(os.environ.get("AUTOFUSEX_NPU_KEEPALIVE", "1")).strip().lower() in {"0", "false", "no", "off"}:
+        return None
+
+    def loop():
+        path = Path("/tmp/npu_last_use_time")
+        while not stop_event.is_set():
+            try:
+                path.write_text(str(int(time.time())))
+            except OSError:
+                pass
+            stop_event.wait(60 + random.randint(0, 60))
+
+    thread = threading.Thread(target=loop, name="npu-keepalive", daemon=True)
+    thread.start()
+    return thread
 
 
 class Manager:
@@ -259,6 +278,7 @@ class Manager:
                     except Exception as exc: result=dict(ok=False,error=type(exc).__name__+': '+str(exc)[:300])
                     self.wfile.write(canonical(result).encode()+b'\n')
             server=socketserver.UnixStreamServer(str(sockpath),Handler);os.chmod(sockpath,0o600);server.timeout=.1
+            keepalive_thread = _start_npu_keepalive(self.stop)
             network=ThreadPoolExecutor(max_workers=1);future=None;next_sync=0
             maintenance=ThreadPoolExecutor(max_workers=1,thread_name_prefix="retention");cleaning=None;next_cleanup=_next_cleanup_noon()
             try:

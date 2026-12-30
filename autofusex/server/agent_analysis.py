@@ -21,13 +21,15 @@ from autofusex.server.store import now_ms, get_content
 ANALYSIS_SKILL = "afx-failure-analysis"
 PERFORMANCE_SKILL = "afx-performance-analysis"
 CLUSTER_SKILL = "afx-failure-clustering"
-SKILL_VERSIONS = {ANALYSIS_SKILL: "1.3.0", PERFORMANCE_SKILL: "1.0.0", CLUSTER_SKILL: "1.3.0"}
+KERNEL_FIX_SKILL = "kernel问题定位及修复"
+SKILL_VERSIONS = {ANALYSIS_SKILL: "1.3.0", PERFORMANCE_SKILL: "1.0.0", CLUSTER_SKILL: "1.3.0", KERNEL_FIX_SKILL: "1.0.0"}
 MAX_ATTEMPTS = 3
 LEASE_MS = 30 * 60_000
 CLUSTER_BATCH_SIZE = 8
 CLUSTER_RETRY_BATCH_SIZE = 4
 CLUSTER_MAX_WAIT_MS = 10 * 60_000
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+_SKILL_NAME = re.compile(r"^[A-Za-z0-9\u4e00-\u9fff][A-Za-z0-9\u4e00-\u9fff_.-]{0,127}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _STORED_DIMENSIONS = {"function", "accuracy", "performance"}
 _DIMENSIONS = _STORED_DIMENSIONS | {"case_issue"}
@@ -39,7 +41,7 @@ def analysis_skill_for_dimension(dimension: str) -> str:
 
 
 def skill_descriptor(name: str) -> dict[str, str]:
-    if name not in (ANALYSIS_SKILL, PERFORMANCE_SKILL, CLUSTER_SKILL):
+    if name not in (ANALYSIS_SKILL, PERFORMANCE_SKILL, CLUSTER_SKILL, KERNEL_FIX_SKILL):
         raise ValueError("unknown Agent skill")
     resource = files("autofusex").joinpath("client/skills").joinpath(name).joinpath("SKILL.md")
     raw = resource.read_bytes()
@@ -73,7 +75,7 @@ def clean_capability(raw: Any) -> dict[str, Any]:
             raise IssueError("invalid", "Skill entries must be objects", 400)
         name, version, digest = skill.get("name"), skill.get("version") or "", skill.get("sha256") or ""
         dimensions = skill.get("dimensions") or []
-        if (not isinstance(name, str) or not _NAME.fullmatch(name)
+        if (not isinstance(name, str) or not _SKILL_NAME.fullmatch(name)
                 or not isinstance(version, str) or len(version) > 128
                 or not isinstance(digest, str) or len(digest) > 128
                 or not isinstance(dimensions, list)
@@ -130,6 +132,31 @@ def _probe_fresh(model: dict[str, Any]) -> bool:
     checked_at = model.get("checked_at")
     return (isinstance(checked_at, int)
             and now_ms() - checked_at <= interval * 2000 + 60_000)
+
+
+def task_block_reason(capability_raw: Any) -> str | None:
+    """Return why a machine may not execute tasks when its Agent is abnormal."""
+    if capability_raw is None or capability_raw == "":
+        return None  # legacy client without capability reporting
+    try:
+        capability = json.loads(capability_raw) if isinstance(capability_raw, str) else capability_raw
+    except (TypeError, ValueError):
+        return "Agent 状态未知"
+    if not isinstance(capability, dict):
+        return "Agent 状态未知"
+    agent = capability.get("agent") or {}
+    model = capability.get("model") or {}
+    if not isinstance(agent, dict) or not isinstance(model, dict):
+        return "Agent 状态未知"
+    if not agent.get("installed"):
+        return "Agent 未安装"
+    if not agent.get("ready"):
+        return str(agent.get("reason") or "Agent 未就绪")[:200]
+    if not model.get("available"):
+        return str(model.get("reason") or "模型不可用")[:200]
+    if not _probe_fresh(model):
+        return "Agent 探测过期"
+    return None
 
 
 def _supports(capability: dict[str, Any], skill_name: str | None = None,

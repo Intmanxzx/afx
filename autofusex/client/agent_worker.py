@@ -17,7 +17,7 @@ from autofusex.client.agent_cli import CliAgent, AgentCliError
 from autofusex.client.platform_transport import API
 from autofusex.client.store import Store
 from autofusex.server.agent_analysis import (
-    ANALYSIS_SKILL, PERFORMANCE_SKILL, CLUSTER_SKILL, skill_descriptor,
+    ANALYSIS_SKILL, PERFORMANCE_SKILL, CLUSTER_SKILL, KERNEL_FIX_SKILL, skill_descriptor,
 )
 
 
@@ -193,10 +193,12 @@ def bundled_capabilities() -> list[dict]:
     analysis = skill_descriptor(ANALYSIS_SKILL)
     performance = skill_descriptor(PERFORMANCE_SKILL)
     cluster = skill_descriptor(CLUSTER_SKILL)
+    kernel_fix = skill_descriptor(KERNEL_FIX_SKILL)
     analysis["dimensions"] = ["accuracy", "case_issue", "function"]
     performance["dimensions"] = ["performance"]
     cluster["dimensions"] = []
-    return [analysis, performance, cluster]
+    kernel_fix["dimensions"] = []
+    return [analysis, performance, cluster, kernel_fix]
 
 
 class AgentWorker:

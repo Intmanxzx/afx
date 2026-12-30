@@ -536,6 +536,12 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def claim(body: m.Claim, principal=Depends(writer)):
         return _success(issues.claim(store, principal, data(body)))
 
+    @route('/api/issues/repair/claim', 'POST')
+    def repair_claim(body: m.Claim, principal=Depends(writer)):
+        payload = dict(data(body))
+        payload["repair"] = True
+        return _success(issues.claim(store, principal, payload))
+
     @route('/api/issues/mainline/latest')
     def issues_mainline_latest(principal=Depends(identity)):
         from autofusex.server import mainline
@@ -656,6 +662,10 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
         or another user's lease returns 409 lease_lost.
         """
         return _success(issues.release(store, principal, issue_id, data(body)))
+
+    @route('/api/issues/{issue_id}/pr', 'POST')
+    def issue_pr(issue_id: str, body: m.IssuePR, principal=Depends(writer)):
+        return _success(issues.set_pr(store, principal, issue_id, data(body)))
 
     @route('/api/issues/{issue_id}/verify', 'POST')
     def verify(issue_id: str, body: m.Verify | m.VerifyRetry, principal=Depends(writer)):
