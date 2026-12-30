@@ -1326,9 +1326,9 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
 
     @app.get('/api/skills')
     def skills_list(principal=Depends(identity)):
-        from autofusex.server.agent_analysis import SKILL_NAMES, skill_descriptor
+        from autofusex.server.agent_analysis import PAGE_SKILL_NAMES, skill_descriptor
         items = []
-        for name in SKILL_NAMES:
+        for name in PAGE_SKILL_NAMES:
             descriptor = skill_descriptor(name)
             try:
                 raw = resources.files('autofusex').joinpath('client/skills').joinpath(name).joinpath('SKILL.md').read_text(encoding='utf-8')
@@ -1342,16 +1342,16 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
 
     @app.get('/api/skills/{name}')
     def skill_detail(name: str, principal=Depends(identity)):
-        from autofusex.server.agent_analysis import SKILL_NAMES, skill_descriptor
-        if name not in SKILL_NAMES:
+        from autofusex.server.agent_analysis import PAGE_SKILL_NAMES, skill_descriptor
+        if name not in PAGE_SKILL_NAMES:
             raise HTTPError(404, 'not_found', 'skill not found')
         raw = resources.files('autofusex').joinpath('client/skills').joinpath(name).joinpath('SKILL.md').read_text(encoding='utf-8')
         return _success({**skill_descriptor(name), 'content': raw})
 
     @app.get('/skills/{name}/SKILL.md')
     def skill_markdown(name: str, download: bool = False):
-        from autofusex.server.agent_analysis import SKILL_NAMES
-        if name not in SKILL_NAMES:
+        from autofusex.server.agent_analysis import PAGE_SKILL_NAMES
+        if name not in PAGE_SKILL_NAMES:
             raise HTTPError(404, 'not_found', 'skill not found')
         raw = resources.files('autofusex').joinpath('client/skills').joinpath(name).joinpath('SKILL.md').read_text(encoding='utf-8')
         headers = {'Content-Disposition': f'{"attachment" if download else "inline"}; filename="SKILL.md"'}
