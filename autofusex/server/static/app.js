@@ -19,6 +19,7 @@ import "./page-testdev.js";
 import "./page-runs.js";
 import "./page-users.js";
 import "./page-feedback.js";
+import "./page-skills.js";
 
 window.addEventListener("hashchange", () => { render(); refreshPendingBell(); });
 $("#pending-bell")?.addEventListener("click", () => go("users", { tab: "requests" }));

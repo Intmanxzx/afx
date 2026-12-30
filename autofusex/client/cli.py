@@ -147,6 +147,9 @@ def _build_parser(*, public_daemon=False) -> argparse.ArgumentParser:
         lambda p: p.add_argument("--wait", action="store_true")])
     action(client, "status", "Show the active client release.")
 
+    cannbot = group("cannbot", "Manage CANNBot local TUI login and gateway.")
+    action(cannbot, "login", "Start CANNBot TUI /login, return the authorization URL, wait for login.")
+
     return root
 
 
@@ -327,6 +330,12 @@ def _run(args):
     if group == "build":
         if action == "submit": return _submit(home, args, "build.submit", _read_file(args.file), wait=args.wait)
         if action == "inspect": return request(home, dict(action="operation", id=args.operation_id))
+
+    if group == "cannbot":
+        if action == "login":
+            from autofusex.client.cannbot_login import login
+            return login(home, timeout=getattr(args, "timeout", 300.0))
+        raise ValueError(f"unsupported command: {group} {action}")
 
     if group == "tool":
         if action == "stage": return _submit(home, args, "tool.stage", _read_file(args.file), wait=args.wait)

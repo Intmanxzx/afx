@@ -114,7 +114,7 @@ def test_worker_claims_and_completes_analysis_with_cli_identity(tmp_path):
     assert body["agent"] == {"provider": "cannbot", "model": "test-model"}
     heartbeat = next(call for call in api.calls if call[1] == "/api/client/heartbeat")
     skills = heartbeat[2]["agent_capability"]["skills"]
-    assert {skill["name"] for skill in skills} == {"afx-failure-analysis", "afx-performance-analysis", "afx-failure-clustering", "kernel问题定位及修复"}
+    assert {skill["name"] for skill in skills} == {"afx-failure-analysis", "afx-performance-analysis", "afx-failure-clustering", "kernel问题定位及修复", "afx-install"}
 
 
 def test_worker_passes_local_workspace_and_manifest_to_agent_prompt(tmp_path):

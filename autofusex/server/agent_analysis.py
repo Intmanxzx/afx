@@ -22,7 +22,9 @@ ANALYSIS_SKILL = "afx-failure-analysis"
 PERFORMANCE_SKILL = "afx-performance-analysis"
 CLUSTER_SKILL = "afx-failure-clustering"
 KERNEL_FIX_SKILL = "kernel问题定位及修复"
-SKILL_VERSIONS = {ANALYSIS_SKILL: "1.3.0", PERFORMANCE_SKILL: "1.0.0", CLUSTER_SKILL: "1.3.0", KERNEL_FIX_SKILL: "1.0.0"}
+INSTALL_SKILL = "afx-install"
+SKILL_VERSIONS = {ANALYSIS_SKILL: "1.3.0", PERFORMANCE_SKILL: "1.0.0", CLUSTER_SKILL: "1.3.0", KERNEL_FIX_SKILL: "1.0.0", INSTALL_SKILL: "1.0.0"}
+SKILL_NAMES = (ANALYSIS_SKILL, PERFORMANCE_SKILL, CLUSTER_SKILL, KERNEL_FIX_SKILL, INSTALL_SKILL)
 MAX_ATTEMPTS = 3
 LEASE_MS = 30 * 60_000
 CLUSTER_BATCH_SIZE = 8
@@ -41,7 +43,7 @@ def analysis_skill_for_dimension(dimension: str) -> str:
 
 
 def skill_descriptor(name: str) -> dict[str, str]:
-    if name not in (ANALYSIS_SKILL, PERFORMANCE_SKILL, CLUSTER_SKILL, KERNEL_FIX_SKILL):
+    if name not in SKILL_NAMES:
         raise ValueError("unknown Agent skill")
     resource = files("autofusex").joinpath("client/skills").joinpath(name).joinpath("SKILL.md")
     raw = resource.read_bytes()

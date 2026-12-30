@@ -568,7 +568,7 @@ def root_help():
         ('results', 'query, compare, snapshot and maintain result databases'),
         ('view', 'open a local read-only viewer'), ('doctor', 'inspect execution capabilities'),
         ('server', 'run and administer the central server'), ('sync', 'synchronize standalone results'),
-        ('retest', 'execute platform retests')):
+        ('retest', 'execute platform retests'), ('cannbot', 'manage CANNBot login and gateway')):
         sub.add_parser(name, help=help_text, add_help=False)
     return parser
 
@@ -670,7 +670,7 @@ def _main(raw_argv: list[str]) -> int:
                 return modern_main(raw_argv)
             raw_argv = ["--data-dir", raw_argv[index + 1], *raw_argv[:index], *raw_argv[index + 2:]]
         return modern_main(raw_argv)
-    if raw_argv and raw_argv[0] in {"daemon", "task", "operation", "build", "release", "update"}:
+    if raw_argv and raw_argv[0] in {"daemon", "task", "operation", "build", "release", "update", "cannbot"}:
         from autofusex.client.cli import main as management_main
         if raw_argv[0] == "daemon":
             return management_main(raw_argv, public_daemon=True)

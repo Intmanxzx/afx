@@ -17,7 +17,7 @@ const SEARCH_STAGES = ["nnsmith", "inductor", "af_fronted", "schedule", "legacy_
   "triton_ascend", "af_common", "aclnn", "aicpu", "fused_kernel", "environment", "unknown", "unknown_retest"];
 export const DIM_LABEL = { all: "全部", op_category: "算子类别", op_display: "算子覆盖", dtype: "数据类型", dim_bucket: "最大维度", size_bucket: "张量规模", dynamic: "静态/动态", source: "用例来源" };
 export const DIM_ORDER = ["op_display", "dtype", "dim_bucket", "size_bucket", "op_category", "dynamic", "source"];
-export const STATUS_LABEL = { open: "待认领", claimed: "处理中", verifying: "验证中", regressing: "回归中", summarizing: "总结中", resolved: "已关闭", closed: "已关闭" };
+export const STATUS_LABEL = { open: "待修复", claimed: "修复中", verifying: "验证中", regressing: "回归中", summarizing: "总结中", resolved: "已关闭", closed: "已关闭" };
 
 // ---------- global search field catalog (mirrors autofusex/server/search.py) ----------
 export const SEARCH_RESULT_LABEL = { invalid: "无效用例", pass: "通过", fail: "失败（功能或精度）", function_fail: "功能失败", accuracy_fail: "精度失败", unsupported: "不支持" };
@@ -221,9 +221,14 @@ export function clientUnavailableReason(client) {
   let update = client?.update_status;
   if (typeof update === "string") { try { update = JSON.parse(update); } catch { update = {}; } }
   if (update && ["queued", "running", "activating"].includes(update.state) && update.state !== "failed") return "客户端正在升级";
-  let states = client?.workload_states;
-  if (typeof states === "string") { try { states = JSON.parse(states); } catch { states = {}; } }
-  if (!states || typeof states !== "object" || !Object.prototype.hasOwnProperty.call(states, "execution")) return "客户端需要升级后才能执行用例";
-  if ((states.execution || {}).state !== "running") return "请先启动用例执行";
+  const capability = client?.agent_capability;
+  if (!capability) return "Agent 未上报";
+  const agent = capability.agent || {}, model = capability.model || {};
+  const probeInterval = Number(model.probe_interval_seconds || 0);
+  const probeStale = probeInterval > 0 && (!model.checked_at || Date.now() - model.checked_at > probeInterval * 2000 + 60000);
+  if (!agent.installed) return "Agent 未安装";
+  if (!agent.ready) return "Agent 未就绪";
+  if (!model.available) return "模型不可用";
+  if (probeStale) return "Agent 探测过期";
   return "";
 }
