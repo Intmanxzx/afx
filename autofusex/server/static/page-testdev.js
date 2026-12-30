@@ -406,18 +406,13 @@ PAGES.testdev = async (root, params) => {
       }, "确认重置");
     }
     function environmentField() {
-      const box = el("fieldset", { class: "td-env-field" }, el("legend", {}, "执行环境（可多选，至少选择一个，且芯片版本需一致）"));
+      const box = el("fieldset", { class: "td-env-field" }, el("legend", {}, "执行环境（可多选，至少选择一个）"));
       if (!clients.length) {
         box.append(el("p", { class: "muted small" }, "暂无可用客户端，无法执行；请先注册客户端。"));
       }
       const inputs = [];
       const updateAvailability = () => {
-        const selected = inputs.filter(item => item.input.checked);
-        const arch = selected[0]?.arch;
-        for (const item of inputs) {
-          const mismatch = !item.input.checked && !!arch && !!item.arch && item.arch !== arch;
-          item.input.disabled = Boolean(item.blocked || mismatch);
-        }
+        for (const item of inputs) item.input.disabled = Boolean(item.blocked);
       };
       for (const c of clients) {
         const reason = clientUnavailableReason(c);
@@ -443,11 +438,6 @@ PAGES.testdev = async (root, params) => {
       if (unavailable.length) throw new Error(clientUnavailableReason(unavailable[0]));
       const values = selected.map(el => el.value);
       if (!values.length) throw new Error("请至少选择一个执行环境");
-      const arches = new Set(selected.map(el => {
-        const client = clients.find(c => c.machine_id === el.value);
-        return client?.npu_arch || "";
-      }).filter(Boolean));
-      if (arches.size > 1) throw new Error("不能同时选择不同芯片版本的环境");
       return values;
     }
     function openRunDialog() {
