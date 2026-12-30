@@ -21,6 +21,14 @@ Inductor、TF、CANN 的安装路径必须严格按 `afxx env init` 的默认设
 - `testdev.json` 中的 `cann_home` / `inductor_python` / `tf_python` 必须与 `afxx env init` 生成的默认路径保持一致；
 - 如果机器上已有旧的自定义路径（自定义 `afxx_root`、CANN 或 TF/Inductor 路径），不要继续沿用，应按默认配置重新初始化，避免 `testdev_worker` 找不到 CANN/TF/Inductor。
 
+## 并发配置规范（必须使用默认）
+
+批跑并发参数也必须保持默认，不要自定义 `workers`、`per_device_workers` 或降低内存预算参数：
+
+- `testdev.json` 中确保：`cgroup_reserve_gb = 16`、`task_memory_estimate_gb = 10`；
+- 不要通过调小 `cgroup_reserve_gb` / `task_memory_estimate_gb` 或限制 `workers` 来规避内存问题；
+- 如果环境并发只有 1，先检查 `~/.local/share/autofusex/testdev/worker.log` 中 `concurrency workers=...` 和 `cgroup memory limit=...`，确认是容器内存上限或配置被改动，再按默认参数恢复并重启 daemon/worker。
+
 ## 1. 安装 afxx 并初始化环境
 
 ```bash
