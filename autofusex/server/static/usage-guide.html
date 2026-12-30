@@ -172,6 +172,7 @@ chmod 600 ~/.config/autofusex/gitcode.env</pre>
 }</pre>
       <p>PR 必须附带验证结果：问题当前关联的所有失败用例都必须逐个出现在 <code>verification.cases</code> 中并通过验证（<code>all_passed=true</code>、<code>failed=0</code>、<code>total</code> 不少于问题当前失败用例数，且绑定 <code>commit_sha</code>），否则接口会拒绝回写。之后如果又有新用例挂入该问题，原 PR 验证结果会自动失效并要求重新验证。</p>
       <p>问题列表最后一列“关联 PR”会显示链接；自动修复只创建 PR，不自动合入，合入后的候选版本仍按现有验证/回归流程处理。</p>
+      <p>客户端自动修复 worker 默认关闭，需要在 NPU 的 <code>~/.local/share/autofusex/agent.json</code> 中设置 <code>"repair_enabled": true</code>（也可用环境变量 <code>AUTOFUSEX_REPAIR_ENABLED=1</code>）。开启后客户端会在 Agent 可用且无分析任务时自动调用 <code>/api/issues/repair/claim</code>，使用 <code>kernel问题定位及修复</code> Skill 修复并回写 PR/验证结果。</p>
     </div>
     <div class="usage-note orange">不要把 <code>GITCODE_API_TOKEN</code> 发到聊天、日志或 PR 描述里。客户端自动修复 scope 建议先只启用 <code>cann/graph-autofusion</code> 和少量问题类别，验证 PR 闭环后再扩大。</div>
   </section>
