@@ -279,6 +279,12 @@ class Manager:
                     self.wfile.write(canonical(result).encode()+b'\n')
             server=socketserver.UnixStreamServer(str(sockpath),Handler);os.chmod(sockpath,0o600);server.timeout=.1
             keepalive_thread = _start_npu_keepalive(self.stop)
+            pch_cleanup = None
+            if str(os.environ.get("AUTOFUSEX_PCH_CLEANUP", "1")).strip().lower() not in {"0", "false", "no", "off"}:
+                pch_cleanup = subprocess.Popen(
+                    [os.sys.executable, "-m", "autofusex.client.pch_cleanup"],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    start_new_session=True)
             network=ThreadPoolExecutor(max_workers=1);future=None;next_sync=0
             maintenance=ThreadPoolExecutor(max_workers=1,thread_name_prefix="retention");cleaning=None;next_cleanup=_next_cleanup_noon()
             try:
@@ -306,6 +312,12 @@ class Manager:
                         interval=quantity(store.get('effective_policy',{}).get('sync',{}).get('interval','10s'))
                         next_sync=time.monotonic()+interval
             finally:
+                if pch_cleanup is not None and pch_cleanup.poll() is None:
+                    pch_cleanup.terminate()
+                    try:
+                        pch_cleanup.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        pch_cleanup.kill()
                 from autofusex.client.platform_retests import stop as stop_retests
                 stop_retests(self)
                 from autofusex.client.agent_runner import stop as stop_agent

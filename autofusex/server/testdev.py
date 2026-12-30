@@ -669,18 +669,10 @@ def _environment_unavailable(conn, machine_id):
         update = {}
     if update.get("state") in {"queued", "running", "activating"} or update.get("phase") in {"stopping", "upgrading"}:
         return f"执行环境不可用：{name}（客户端正在升级）"
-    try:
-        states = json.loads(row["workload_states"] or "{}")
-    except (TypeError, ValueError):
-        states = {}
-    if not isinstance(states, dict) or "execution" not in states:
-        return f"执行环境不可用：{name}（客户端需要升级后才能执行用例）"
     from autofusex.server.agent_analysis import task_block_reason
     blocked = task_block_reason(row["agent_capability"])
     if blocked:
         return f"执行环境不可用：{name}（Agent 状态异常：{blocked}，禁止执行任务）"
-    if (states.get("execution") or {}).get("state") != "running":
-        return f"执行环境不可用：{name}（请先启动用例执行）"
     return None
 
 

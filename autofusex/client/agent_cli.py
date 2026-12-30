@@ -77,8 +77,8 @@ class CliAgent:
         self.command = split_command(command)
         self.model = model.strip() or "default"
         self.timeout = float(timeout)
-        if not 1 <= self.timeout <= 3600:
-            raise AgentCliError("Agent timeout must be in 1..3600 seconds")
+        if not 1 <= self.timeout <= 86400:
+            raise AgentCliError("Agent timeout must be in 1..86400 seconds")
         executable = self.command[0]
         resolved = shutil.which(executable) or (executable if Path(executable).expanduser().is_file() else None)
         self.binary = str(Path(resolved).expanduser().resolve()) if resolved else None
@@ -162,8 +162,8 @@ class CliAgent:
         if not self.binary:
             raise AgentCliError("Agent CLI is not installed")
         effective_timeout = self.timeout if timeout is None else float(timeout)
-        if not 1 <= effective_timeout <= 3600:
-            raise AgentCliError("Agent timeout must be in 1..3600 seconds")
+        if not 1 <= effective_timeout <= 86400:
+            raise AgentCliError("Agent timeout must be in 1..86400 seconds")
         command, stdin_text = self._command(prompt, workdir)
         started = time.perf_counter()
         process = None

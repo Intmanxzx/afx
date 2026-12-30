@@ -1324,6 +1324,39 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
                              else 'no-cache, no-store, must-revalidate',
         })
 
+    @app.get('/api/skills')
+    def skills_list(principal=Depends(identity)):
+        from autofusex.server.agent_analysis import SKILL_NAMES, skill_descriptor
+        items = []
+        for name in SKILL_NAMES:
+            descriptor = skill_descriptor(name)
+            try:
+                raw = resources.files('autofusex').joinpath('client/skills').joinpath(name).joinpath('SKILL.md').read_text(encoding='utf-8')
+            except (FileNotFoundError, OSError):
+                raw = ''
+            match = re.search(r'^description:\s*(.*)$', raw, re.M)
+            description = match.group(1).strip() if match else ''
+            items.append({**descriptor, 'description': description,
+                          'download_url': f'/skills/{name}/SKILL.md?download=1'})
+        return _success({'skills': items})
+
+    @app.get('/api/skills/{name}')
+    def skill_detail(name: str, principal=Depends(identity)):
+        from autofusex.server.agent_analysis import SKILL_NAMES, skill_descriptor
+        if name not in SKILL_NAMES:
+            raise HTTPError(404, 'not_found', 'skill not found')
+        raw = resources.files('autofusex').joinpath('client/skills').joinpath(name).joinpath('SKILL.md').read_text(encoding='utf-8')
+        return _success({**skill_descriptor(name), 'content': raw})
+
+    @app.get('/skills/{name}/SKILL.md')
+    def skill_markdown(name: str, download: bool = False):
+        from autofusex.server.agent_analysis import SKILL_NAMES
+        if name not in SKILL_NAMES:
+            raise HTTPError(404, 'not_found', 'skill not found')
+        raw = resources.files('autofusex').joinpath('client/skills').joinpath(name).joinpath('SKILL.md').read_text(encoding='utf-8')
+        headers = {'Content-Disposition': f'{"attachment" if download else "inline"}; filename="SKILL.md"'}
+        return Response(raw, media_type='text/markdown; charset=utf-8', headers=headers)
+
     generate_openapi = app.openapi
 
     def openapi():

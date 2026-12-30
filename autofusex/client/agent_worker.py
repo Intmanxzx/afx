@@ -18,7 +18,7 @@ from autofusex.client.agent_cli import CliAgent, AgentCliError
 from autofusex.client.platform_transport import API
 from autofusex.client.store import Store
 from autofusex.server.agent_analysis import (
-    ANALYSIS_SKILL, PERFORMANCE_SKILL, CLUSTER_SKILL, KERNEL_FIX_SKILL, skill_descriptor,
+    ANALYSIS_SKILL, PERFORMANCE_SKILL, CLUSTER_SKILL, KERNEL_FIX_SKILL, INSTALL_SKILL, skill_descriptor,
 )
 
 
@@ -181,9 +181,13 @@ def _settings(home: Path) -> dict:
         "agent_memory_estimate_gb", 2, 0.1, 1024)
     raw_repair = value.get("repair_enabled", os.environ.get("AUTOFUSEX_REPAIR_ENABLED", "0"))
     repair_enabled = raw_repair is True or str(raw_repair).strip().lower() in ("1", "true", "yes", "on")
+    repair_issue_id = value.get("repair_issue_id") or os.environ.get("AUTOFUSEX_REPAIR_ISSUE_ID") or None
+    if repair_issue_id is not None:
+        repair_issue_id = str(repair_issue_id).strip() or None
     return {"provider": provider, "command": command, "model": model, "timeout": timeout,
             "repair_enabled": repair_enabled,
-            "repair_timeout": _seconds(value.get("repair_timeout_seconds") or os.environ.get("AUTOFUSEX_REPAIR_TIMEOUT") or 1800, "repair_timeout_seconds", 1800, 300, 3600),
+            "repair_issue_id": repair_issue_id,
+            "repair_timeout": _seconds(value.get("repair_timeout_seconds") or os.environ.get("AUTOFUSEX_REPAIR_TIMEOUT") or 1800, "repair_timeout_seconds", 1800, 300, 86400),
             "cluster_timeout": cluster_timeout,
             "probe_model": value.get("probe_model", True) is not False,
             "probe_interval_seconds": probe_interval,
@@ -199,11 +203,13 @@ def bundled_capabilities() -> list[dict]:
     performance = skill_descriptor(PERFORMANCE_SKILL)
     cluster = skill_descriptor(CLUSTER_SKILL)
     kernel_fix = skill_descriptor(KERNEL_FIX_SKILL)
+    install = skill_descriptor(INSTALL_SKILL)
     analysis["dimensions"] = ["accuracy", "case_issue", "function"]
     performance["dimensions"] = ["performance"]
     cluster["dimensions"] = []
     kernel_fix["dimensions"] = []
-    return [analysis, performance, cluster, kernel_fix]
+    install["dimensions"] = []
+    return [analysis, performance, cluster, kernel_fix, install]
 
 
 class AgentWorker:
@@ -467,10 +473,10 @@ class AgentWorker:
         if not self.ready():
             return None
         agent_id = ("repair-" + self.machine_id)[:64]
-        value = self.api.call("POST", "/api/issues/repair/claim", {
-            "request_key": "repair-claim-" + uuid.uuid4().hex,
-            "agent_id": agent_id,
-        })
+        body = {"request_key": "repair-claim-" + uuid.uuid4().hex, "agent_id": agent_id}
+        if self.settings.get("repair_issue_id"):
+            body["issue_id"] = self.settings["repair_issue_id"]
+        value = self.api.call("POST", "/api/issues/repair/claim", body)
         return value if isinstance(value, dict) and value.get("lease_id") else None
 
     def _release_repair(self, issue: dict, reason: str) -> None:

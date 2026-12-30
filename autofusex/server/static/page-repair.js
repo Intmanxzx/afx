@@ -102,8 +102,16 @@ function issueRootCauseCell(issue) {
   const detail = String(issue.log_summary || "").trim();
   const rootCause = detail || title;
   if (!title && !rootCause) return "—";
+  const rootCauseLink = el("a", {
+    href: "#", class: "run-link issue-root-cause-link",
+    onclick: event => {
+      event.preventDefault();
+      hideIssueRootCausePopover();
+      issueDrawer(issue.issue_id);
+    },
+  }, title || rootCause);
   const trigger = el("div", { class: "issue-root-cause", tabindex: "0", "aria-label": `问题根因：${rootCause || title}` },
-    el("strong", {}, title || rootCause),
+    rootCauseLink,
     issue.primary_category ? el("div", { class: "muted small" }, issue.primary_category) : null);
   if (rootCause) {
     trigger.addEventListener("pointerenter", () => showIssueRootCausePopover(trigger, title, rootCause, issue.primary_category));
@@ -292,7 +300,7 @@ PAGES.repair = async (root, params) => {
     { key: "issue_id", label: "问题编号", type: "text", placeholder: "输入问题编号，如 F24", maxlength: 128 },
     { key: "case", label: "当前失败用例", type: "text", placeholder: "输入用例名或 case key", maxlength: 256 },
     { key: "status", label: "问题状态", type: "enum", options: [
-      { value: ["open"], label: "待认领" }, { value: ["claimed"], label: "处理中" },
+      { value: ["open"], label: "待修复" }, { value: ["claimed"], label: "修复中" },
       { value: ["verifying"], label: "验证中" }, { value: ["regressing"], label: "回归中" },
       { value: ["summarizing"], label: "总结中" }, { value: ["resolved", "closed"], label: "已关闭" },
     ] },
@@ -594,17 +602,6 @@ PAGES.repair = async (root, params) => {
     return Boolean(f.issue_id || f.case || f.status.length || f.mainline.length || f.type.length);
   }
 
-  function prVerificationLabel(raw) {
-    if (!raw) return "";
-    try {
-      const v = typeof raw === "string" ? JSON.parse(raw) : raw;
-      if (!v || typeof v !== "object") return "";
-      if (v.all_passed && Number.isFinite(Number(v.total)) && Number(v.total) > 0) return `验证通过 ${v.passed}/${v.total}`;
-      if (v.total != null) return `验证 ${v.passed ?? 0}/${v.total}`;
-    } catch {}
-    return "";
-  }
-
   function redraw() {
     const rows = pageData.issues.map((issue, index) => {
       const data = caseData[index] || { cases: [], total: 0 };
@@ -630,7 +627,7 @@ PAGES.repair = async (root, params) => {
       });
       const canAssign = isAdmin() && !["closed", "resolved"].includes(issue.status) && !issue.duplicate_of;
       const canClaim = me && !issue.owner_user && issue.status === "open" && issue.treatment !== "ignore";
-      const handlerCell = el("td", { title: issue.owner_user || "" }, issue.owner_user ? userLabel(issue.owner_user) : "待认领");
+      const handlerCell = el("td", { title: issue.owner_user || "" }, issue.owner_user ? userLabel(issue.owner_user) : "待修复");
       const operationButtons = [];
       if (canClaim) operationButtons.push(el("button", { class: "primary claim-btn", type: "button", onclick: event => claimIssue(issue, event.currentTarget) }, "认领"));
       if (canAssign) operationButtons.push(el("button", { class: "mini-btn", type: "button", onclick: () => openOwnerDialog([issue.issue_id], "assign") }, "分配"));
@@ -689,7 +686,7 @@ PAGES.repair = async (root, params) => {
       el("div", { class: "table-wrap" }, el("table", { class: "grid" },
         el("thead", {}, el("tr", {}, [
           el("th", {}, selectAllBox),
-          ...[ "问题编号", "问题类型", "问题根因", ...(state.scope === "mine" ? ["上一处理人"] : []), "失败用例", ...(state.scope === "all" ? ["当前处理人", "操作"] : []), "问题状态", "完成时间", ...(state.scope === "mine" ? ["操作"] : [])].map(t => el("th", { title: t === "失败用例" ? "显示当前关联用例；当前为空时显示历史累计数量" : null }, t)),
+          ...[ "问题编号", "问题类型", "问题根因", ...(state.scope === "mine" ? ["上一处理人"] : []), "失败用例", ...(state.scope === "all" ? ["当前处理人", "操作"] : []), "修复状态", "完成时间", ...(state.scope === "mine" ? ["操作"] : [])].map(t => el("th", { title: t === "失败用例" ? "显示当前关联用例；当前为空时显示历史累计数量" : null }, t)),
           el("th", {}, "最新复测结果"),
           el("th", { "data-tooltip": "每天会有定时任务拉取最新的主线包，对问题进行回归验证。" },
             "最新主线验证情况", el("span", { class: "th-help", "data-tooltip": "每天会有定时任务拉取最新的主线包，对问题进行回归验证。", "aria-label": "最新主线验证情况说明" }, "?")),
@@ -757,6 +754,17 @@ PAGES.repair = async (root, params) => {
   const requestedIssue = params.get("issue");
   if (requestedIssue) await issueDrawer(requestedIssue);
 };
+function prVerificationLabel(raw) {
+    if (!raw) return "";
+    try {
+      const v = typeof raw === "string" ? JSON.parse(raw) : raw;
+      if (!v || typeof v !== "object") return "";
+      if (v.all_passed && Number.isFinite(Number(v.total)) && Number(v.total) > 0) return `验证通过 ${v.passed}/${v.total}`;
+      if (v.total != null) return `验证 ${v.passed ?? 0}/${v.total}`;
+    } catch {}
+    return "";
+  }
+
 export async function issueDrawer(issueId, options = {}) {
   const { push = false, back = false } = options;
   if (!back) {
