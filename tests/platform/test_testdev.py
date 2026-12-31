@@ -747,3 +747,10 @@ def test_create_run_by_case_names(tmp_path):
             db.execute("UPDATE testdev_cases SET framework='UNKNOWN' WHERE case_name='tc_af_unknown_0001'")
         unknown = client.post("/api/testdev/runs", json={"case_names": ["tc_af_unknown_0001"], "environments": ["npu-1"]}, headers=headers)
         assert unknown.status_code == 409 and unknown.json()["error"]["code"] == "framework_required"
+
+
+def test_classify_task_failure_marks_environment_errors():
+    failure_type, reason = testdev.classify_task_failure(
+        "fail", "OSError: libstdc++.so.6: version `GLIBCXX_3.4.32' not found")
+    assert failure_type == "environment"
+    assert "GLIBCXX_3.4.32" in reason
