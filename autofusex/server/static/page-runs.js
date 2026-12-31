@@ -1,6 +1,6 @@
 "use strict";
 // 执行记录：按 baize-workbench.html 重构批跑记录 / 用例执行记录，默认仅看当前用户。
-import { el, api, time, fmt, errorBox, rkey, archLabel, archFamily, clientUnavailableReason, agentStatusChip, batchLabel } from "./core.js";
+import { el, api, time, fmt, errorBox, rkey, archLabel, archFamily, clientUnavailableReason, agentStatusChip, batchLabel, selectableClients } from "./core.js";
 import { PAGES, go, render } from "./router.js";
 import { openDrawer, closeDrawer } from "./ui.js";
 import { requireLogin } from "./auth.js";
@@ -693,6 +693,7 @@ PAGES.runs = async (root, params) => {
       }
     };
     api("/api/clients").then(clients => {
+      clients = selectableClients(clients);
       const envBox = el("div", { class: "table-wrap" }, el("table", { class: "grid" },
         el("thead", {}, el("tr", {}, ["选择", "环境名称", "芯片", "AFX版本", "Agent 状态", "状态"].map(t => el("th", {}, t)))),
         el("tbody", {}, clients.map(c => {
@@ -796,6 +797,7 @@ PAGES.runs = async (root, params) => {
       }
     };
     api("/api/clients").then(clients => {
+      clients = selectableClients(clients);
       const envBox = el("div", { class: "table-wrap" }, el("table", { class: "grid" },
         el("thead", {}, el("tr", {}, ["选择", "环境名称", "芯片", "AFX版本", "Agent 状态", "状态"].map(t => el("th", {}, t)))),
         el("tbody", {}, clients.map(c => {
@@ -949,6 +951,7 @@ PAGES.runs = async (root, params) => {
       return selected.map(c => c.machine_id);
     };
     api("/api/clients").then(clients => {
+      clients = selectableClients(clients);
       const box = el("fieldset", { class: "td-env-field" }, el("legend", {}, "执行环境（可多选，至少选择一个，且芯片版本需一致）"));
       inputs = [];
       const updateAvailability = () => {
@@ -1020,11 +1023,12 @@ PAGES.runs = async (root, params) => {
   async function loadBatchList() {
     view.replaceChildren(el("div", {}, el("div", { class: "muted" }, "加载中…")));
     try {
-      const [data, clients, retestRuns] = await Promise.all([
+      const [data, clientsRaw, retestRuns] = await Promise.all([
         api(`/api/testdev/runs?page=${state.batchPage}&limit=${state.batchLimit}&scope=${state.scope}`),
         api("/api/clients").catch(() => []),
         api(`/api/testdev/runs?limit=200&scope=${state.scope}&run_kind=retest`).catch(() => ({ runs: [] })),
       ]);
+      const clients = selectableClients(clientsRaw);
       state.retestRunsBySource = new Map();
       for (const retestRun of retestRuns.runs || []) {
         let sources = retestRun.source_run_ids || [];
@@ -1134,11 +1138,12 @@ PAGES.runs = async (root, params) => {
       if (state.runFilters.reason) taskQuery.set("reason", state.runFilters.reason);
       if (state.runFilters.issue) taskQuery.set("issue", state.runFilters.issue);
       if (state.runSort) taskQuery.set("sort", state.runSort);
-      const [detail, clients, agent] = await Promise.all([
+      const [detail, clientsRaw, agent] = await Promise.all([
         api(`/api/testdev/runs/${runId}?${taskQuery}`),
         api("/api/clients").catch(() => []),
         api(`/api/agent-analysis/runs/${runId}`).catch(() => null),
       ]);
+      const clients = selectableClients(clientsRaw);
       const findingsByCase = new Map((agent?.findings || []).map(finding => [finding.case_key, finding]));
       const analysesByCase = new Map((agent?.analyses || []).map(item => [item.case_key, item]));
       const issueByCase = issuesByCaseMap(agent);
@@ -1344,11 +1349,12 @@ PAGES.runs = async (root, params) => {
         if (filters.reason) taskQuery.set("reason", filters.reason);
         if (filters.issue) taskQuery.set("issue", filters.issue);
         if (state.runSort) taskQuery.set("sort", state.runSort);
-        const [detail, clients, agent] = await Promise.all([
+        const [detail, clientsRaw, agent] = await Promise.all([
           api(`/api/testdev/runs/${runId}?${taskQuery}`),
           api("/api/clients").catch(() => []),
           api(`/api/agent-analysis/runs/${runId}`).catch(() => null),
         ]);
+        const clients = selectableClients(clientsRaw);
         const findingsByCase = new Map((agent?.findings || []).map(finding => [finding.case_key, finding]));
         const analysesByCase = new Map((agent?.analyses || []).map(item => [item.case_key, item]));
         const issueByCase = issuesByCaseMap(agent);

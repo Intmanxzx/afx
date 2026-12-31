@@ -59,12 +59,24 @@ TF 1.15 必须使用独立环境并安装匹配 CANN 的 `npu_bridge`：
 afxx env update --tf
 ```
 
-aarch64 上使用 TF 2.x 时还需编译安装 `npu_device` 插件（在目标 TF 环境中执行，确保 `pip3` 指向该环境的 Python）：
+aarch64 上 TF 1.15 使用 `Ren_Jie/TF-1.15-arm-download` Release `v1.15.0` 中的编译包：
 
 ```bash
-git clone https://gitcode.com/cann/tensorflow.git
-cd tensorflow/tf_adapter_2.x && bash build.sh -c -j8
-pip3 install build/dist/python/dist/npu_device-2.6.5-py3-none-manylinux2014_aarch64.whl --upgrade --no-deps
+TF_URL=https://gitcode.com/Ren_Jie/TF-1.15-arm-download/releases/download/v1.15.0/tensorflow-1.15.0-cp37-cp37m-linux_aarch64.whl
+BRIDGE_URL=https://gitcode.com/Ren_Jie/TF-1.15-arm-download/releases/download/v1.15.0/npu_bridge-1.15.0-py3-none-manylinux2014_aarch64.whl
+curl -fL -o /path/tensorflow-1.15.0-cp37-cp37m-linux_aarch64.whl "$TF_URL"
+curl -fL -o /path/npu_bridge-1.15.0-py3-none-manylinux2014_aarch64.whl "$BRIDGE_URL"
+```
+
+安装前确认兼容关系：
+
+- 架构必须是 aarch64；TensorFlow wheel 为 `cp37-cp37m`，只能用于 Python 3.7
+- glibc、libstdc++、HDF5 等运行库需满足该编译包要求；不要在 x86_64 或 Python 3.11 环境使用
+- TensorFlow 1.15 对应 `npu_bridge 1.15.0`，`npu_bridge` 还需与 CANN 版本匹配；不要使用 TF 2.x 的 `npu_device-2.6.5`
+- 在 `tf_env.tensorflow_whl` / `tf_env.plugin_whl` 指定上述 wheel 后执行：
+
+```bash
+afxx env update --tf
 ```
 
 ## 写入 testdev.json（必须执行）

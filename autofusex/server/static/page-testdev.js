@@ -1,7 +1,7 @@
 "use strict";
 // 用例执行：参考 baize-workbench.html 的用例执行台，支持 Baize 用例同步、按 import 识别框架、
 // 未知框架人工选择、编辑/重置/导入、操作记录以及按框架创建执行任务。
-import { el, api, time, fmt, errorBox, clientUnavailableReason, agentStatusChip, batchLabel } from "./core.js";
+import { el, api, time, fmt, errorBox, clientUnavailableReason, agentStatusChip, batchLabel, selectableClients } from "./core.js";
 import { PAGES, go } from "./router.js";
 import { isAdmin, requireLogin } from "./auth.js";
 import { openDrawer, closeDrawer } from "./ui.js";
@@ -61,7 +61,7 @@ PAGES.testdev = async (root, params) => {
   // ---------------- 用例执行 ----------------
   async function drawCases() {
     let clients = [];
-    try { clients = await api("/api/clients"); } catch { /* ignore */ }
+    try { clients = selectableClients(await api("/api/clients")); } catch { /* ignore */ }
     const toastBody = el("div", { class: "td-toast-body" });
     const toast = el("div", { class: "td-toast hidden", role: "status", "aria-live": "polite" }, toastBody,
       el("button", { type: "button", class: "td-toast-close", "aria-label": "关闭提示", onclick: () => hideToast() }, "×"));

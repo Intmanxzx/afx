@@ -156,7 +156,9 @@ PAGES.ops = async (root, params) => {
     if (c.online) return 1;
     return 2;
   };
-  const orderedClients = () => data.clients.map((client, index) => ({ client, index }))
+  const orderedClients = () => data.clients
+    .filter(client => client.npu_arch && String(client.npu_arch).toLowerCase() !== "unknown")
+    .map((client, index) => ({ client, index }))
     .sort((a, b) => clientSortRank(a.client) - clientSortRank(b.client) || a.index - b.index)
     .map(item => item.client);
   const makeClientRows = () => orderedClients().map(c => el("tr", {},

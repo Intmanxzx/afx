@@ -232,3 +232,7 @@ export function clientUnavailableReason(client) {
   if (probeStale) return "Agent 探测过期";
   return "";
 }
+
+export function selectableClients(clients) {
+  return (clients || []).filter(client => client?.npu_arch && String(client.npu_arch).toLowerCase() !== "unknown");
+}
