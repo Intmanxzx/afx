@@ -161,7 +161,11 @@ PAGES.ops = async (root, params) => {
     el("td", { class: "small backend-versions", "data-tooltip": "AF = Autofuse（cann + pyautofuse/codegen 复合 sha256 前 3 位 + 较新更新时间）；torch_npu = TorchNPU；Triton = TritonNPU" },
       [["AF", "autofuse"], ["TF", "tensorflow", "tf"], ["cann-toolkit", "cann-toolkit"], ["cann-ops", "cann-ops"], ["torch_npu", "torch-npu"], ["Triton", "triton-ascend", "triton-npu"]].map(([name, ...keys]) => {
         const target = COMPONENT_KEY[name] ? c.component_targets?.[COMPONENT_KEY[name]] : null;
-        return el("div", { class: "backend-version-line" }, name + ": " + (keys.map(k => c.backend_versions?.[k]).find(Boolean) || "未上报"),
+        const pathKey = { AF: "autofuse_path", TF: "tensorflow_path", "cann-toolkit": "cann_root", "cann-ops": "cann_root", torch_npu: "torch_npu_path", Triton: "triton_path" }[name];
+        const installPath = pathKey ? c.backend_versions?.[pathKey] : "";
+        const pluginPath = name === "TF" ? c.backend_versions?.tensorflow_plugin_path : "";
+        const tooltip = `${name} 安装路径：${installPath || "未上报"}${pluginPath ? `\n插件路径：${pluginPath}` : ""}`;
+        return el("div", { class: "backend-version-line", "data-tooltip": tooltip }, name + ": " + (keys.map(k => c.backend_versions?.[k]).find(Boolean) || "未上报"),
           isAdmin() && c.online && COMPONENT_KEY[name] ? el("button", { class: "mini-btn component-update-btn", type: "button", onclick: () => openComponentUpdate(c, name) }, "更新") : null,
           target ? componentTargetChip(target) : null);
       })),

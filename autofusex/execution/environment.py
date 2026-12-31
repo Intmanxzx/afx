@@ -254,12 +254,24 @@ def collect_versions(home=None):
     identity = config.get('identity', {})
     result = {'python': platform.python_version(), 'platform': sys.platform,
               'machine': platform.machine(), 'device_name': identity.get('display_name'),
-              'user_id': identity.get('user_id'), 'installation_id': config.get('source_id')}
+              'user_id': identity.get('user_id'), 'installation_id': config.get('source_id'),
+              'python_executable': sys.executable}
     for package, key in [('torch','torch'),('torch-npu','torch_npu'),
                          ('triton-ascend','triton'),('tensorflow','tensorflow'),
                          ('autofusex','package_version')]:
         try: result[key] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError: result[key] = None
+    try:
+        spec = importlib.util.find_spec('torch_npu')
+        if spec and spec.origin:
+            result['torch_npu_path'] = str(Path(spec.origin).parent)
+    except (ImportError, ValueError, OSError):
+        pass
+    try:
+        distribution = importlib.metadata.distribution('triton-ascend')
+        result['triton_path'] = str(distribution.locate_file('triton'))
+    except (importlib.metadata.PackageNotFoundError, OSError):
+        pass
     # Prefer the graph-autofusion run package's version.info, derived from the
     # actually imported autofuse package. Fall back to the selected toolkit
     # version only when the run-package manifest is unavailable.
@@ -299,6 +311,7 @@ def collect_versions(home=None):
         spec = importlib.util.find_spec('autofuse')
         binary = Path(spec.origin).parent/'pyautofuse.so' if spec and spec.origin else None
         if binary and binary.is_file():
+            result['autofuse_path'] = str(binary)
             result['autofuse_binary'] = _sha256_file(binary)
             # Local modification time of the selected binary: when this client
             # was last updated, shown next to the digest by the fleet page.
@@ -334,6 +347,10 @@ def collect_versions(home=None):
     result['compiler_flags'] = {k: os.environ.get(k, '') for k in
         ('AUTOFUSE_FLAGS', 'AUTOFUSE_DFX_FLAGS', 'TORCHINDUCTOR_ASCENDC_DEBUG', 'TORCHINDUCTOR_NPU_BACKEND')}
     result['cann_toolkit'], result['cann_ops'], result['cann_toolkit_date'], result['cann_ops_date'] = _discover_cann_versions()
+    for root in _cann_roots():
+        if any((root / rel).is_file() for rel in ('compiler/version.info', 'share/info/asc-devkit/version.info', 'opp/version.info')):
+            result['cann_root'] = str(root)
+            break
     return result
 
 
@@ -401,4 +418,8 @@ def backend_versions(environment):
         versions['cann-toolkit'] = with_date(environment.get('cann_toolkit'), environment.get('cann_toolkit_date'))
     if environment.get('cann_ops') is not None:
         versions['cann-ops'] = with_date(environment.get('cann_ops'), environment.get('cann_ops_date'))
+    for key in ('autofuse_path', 'tensorflow_path', 'tensorflow_plugin_path',
+                'cann_root', 'torch_npu_path', 'triton_path'):
+        if environment.get(key):
+            versions[key] = environment[key]
     return versions
