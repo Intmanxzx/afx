@@ -928,7 +928,7 @@ def retest_runs(store, principal, *, run_ids=None, case_ids=None, environments=N
         task_where.append("(" + " OR ".join(parts) + ")")
         task_args.extend(values)
     failure_types = [value for value in str(failure_type or "").split(",")
-                     if value in {"function", "performance", "accuracy", "case_issue", "oom", "framework"}]
+                     if value in {"function", "performance", "accuracy", "case_issue", "oom", "framework", "environment"}]
     if failure_types:
         task_where.append("t.failure_type IN (" + ",".join("?" for _ in failure_types) + ")")
         task_args.extend(failure_types)
@@ -1167,7 +1167,7 @@ def retry_tasks(store, principal, run_id, *, task_ids=None, q=None, outcome=None
             where.append("(" + " OR ".join(parts) + ")")
             args.extend(values)
         failure_types = [value for value in failure_text.split(",")
-                         if value in {"function", "performance", "accuracy", "case_issue", "oom", "framework"}]
+                         if value in {"function", "performance", "accuracy", "case_issue", "oom", "framework", "environment"}]
         if failure_types:
             where.append("t.failure_type IN (" + ",".join("?" for _ in failure_types) + ")")
             args.extend(failure_types)
@@ -1512,7 +1512,7 @@ def get_run(store, run_id, *, page=1, limit=200, principal=None, q="", outcome="
         where += " AND (" + " OR ".join(parts) + ")"
         args.extend(values)
     failure_types = [value for value in str(failure_type or "").split(",")
-                     if value in {"function", "performance", "accuracy", "case_issue", "oom", "framework"}]
+                     if value in {"function", "performance", "accuracy", "case_issue", "oom", "framework", "environment"}]
     if failure_types:
         where += " AND t.failure_type IN (" + ",".join("?" for _ in failure_types) + ")"
         args.extend(failure_types)
@@ -1878,6 +1878,9 @@ def _task_failure_reason(failure_type, err_percent, err_msg, log):
         return (message or "精度校验未通过")[:500]
     if failure_type == "framework":
         return "框架/并发 profiling 冲突：Triton 内层 profiler 抢占性能数据文件"
+    if failure_type == "environment":
+        root = _root_error_line(log)
+        return (root or message or code or "环境问题")[:500]
     if failure_type == "performance":
         if lower_code == "filenotexist":
             missing = []
@@ -1939,6 +1942,16 @@ def _is_framework_profile_failure(log):
     return missing_profile and nested_profile
 
 
+def _is_environment_failure(log):
+    low = (log or "").lower()
+    markers = (
+        "glibcxx_", "libstdc++.so", "no module named", "modulenotfounderror",
+        "no such file or directory", "command not found", "cannot open shared object file",
+        "libge_runner.so", "npu-smi",
+    )
+    return any(marker in low for marker in markers)
+
+
 def classify_task_failure(result, log):
     if result == "pass":
         return None, None
@@ -1947,6 +1960,8 @@ def classify_task_failure(result, log):
         return "oom", _task_failure_reason("oom", "", "", log)
     if _is_framework_profile_failure(log):
         return "framework", _task_failure_reason("framework", "", "", log)
+    if _is_environment_failure(log):
+        return "environment", _task_failure_reason("environment", "", "", log)
     final_percent, final_message = "", ""
     for line in reversed(log.splitlines()):
         match = re.search(r"write result\s*:.*?result=\[([^\]]*)\],\s*err_percent=\[([^\]]*)\],\s*max_threshold=\[[^\]]*\],\s*err_msg=\[(.*)\]", line)
