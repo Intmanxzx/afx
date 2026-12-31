@@ -492,11 +492,12 @@ def request_daemon_state(store: Store, principal: Principal, body: dict):
 def delete_client(store: Store, principal: Principal, client_id: int):
     principal.require_admin()
     with store.write() as conn:
-        row = read_db.fetch_one(conn, 'ops.delete_client.1', "SELECT client_id, display_name, last_heartbeat_at FROM clients WHERE client_id=? AND deleted_at IS NULL", (client_id,))
+        row = read_db.fetch_one(conn, 'ops.delete_client.1', "SELECT client_id, display_name, last_heartbeat_at, npu_arch FROM clients WHERE client_id=? AND deleted_at IS NULL", (client_id,))
         if row is None:
             raise IssueError("not_found", "client not found", 404)
-        if is_online(row[2], now_ms()):
-            raise IssueError("online", "online clients cannot be deleted", 409)
+        unknown_chip = not (row[3] or "").strip() or str(row[3]).strip().lower() == "unknown"
+        if is_online(row[2], now_ms()) and not unknown_chip:
+            raise IssueError("online", "online clients with a known chip cannot be deleted", 409)
         now = now_ms()
         conn.execute("UPDATE clients SET deleted_at=?, runtime=NULL, runtime_at=NULL WHERE client_id=?", (now, client_id))
         conn.execute("INSERT INTO audit_log(at, actor, action, detail) VALUES(?,?,?,?)", (now, principal.user_id, "client.deleted", f"client {client_id} ({row[1]})"))

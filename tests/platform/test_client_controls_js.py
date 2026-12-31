@@ -23,15 +23,19 @@ const controlColumns = root => root.children.filter(x => x.tag === 'div').flatMa
 const texts = root => root.children.flatMap(x => typeof x === 'object' ? texts(x) : [x]);
 ''' + source + r'''
 (async () => {
-const client = {client_id:1, online:true, mine:true, afx_version:'1', workload_states:{execution:{state:'running'}, retest:{state:'running'}}};
+const client = {client_id:1, online:true, mine:true, npu_arch:'Ascend910B3', afx_version:'1', workload_states:{execution:{state:'running'}, retest:{state:'running'}}};
 let bs = buttons(clientControls(client, '2'));
-assert.deepEqual(bs.map(x => x.children[0]), ['停止用例执行','停止问题回归','升级']);
-assert.deepEqual(controlColumns(clientControls(client, '2')).map(c => c.children.map(b => b.children[0])), [['停止用例执行','停止问题回归'],['升级']]);
+assert.deepEqual(bs.map(x => x.children[0]), ['停止用例执行','停止问题回归','升级','删除']);
+assert.deepEqual(controlColumns(clientControls(client, '2')).map(c => c.children.map(b => b.children[0])), [['停止用例执行','停止问题回归'],['升级','删除']]);
+assert.equal(bs.find(x => x.children[0] === '删除').attrs.disabled, true);
+client.npu_arch = 'unknown';
+assert.equal(buttons(clientControls(client, '2')).find(x => x.children[0] === '删除').attrs.disabled, false);
+client.npu_arch = 'Ascend910B3';
 await bs[0].attrs.onclick({currentTarget:{}});
 assert.equal(calls[0].workload, 'execution'); assert.equal(calls[0].state, 'stopped');
 client.workload_controls = {execution:{state:'stopped'}};
 bs = buttons(clientControls(client, '2'));
-assert.deepEqual(bs.map(x => x.children[0]), ['启动用例执行','停止问题回归','升级']);
+assert.deepEqual(bs.map(x => x.children[0]), ['启动用例执行','停止问题回归','升级','删除']);
 client.daemon_state = 'stopped'; client.daemon_state_at = Date.now();
 client.workload_states.execution.state = 'stopped';
 const labels = texts(clientControls(client, '2'));

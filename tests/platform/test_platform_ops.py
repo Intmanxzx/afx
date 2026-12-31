@@ -967,3 +967,12 @@ def test_summary_hourly_counts_testdev_completion_time_not_stale_execution(world
     hourly = {bucket["hour"]: bucket for bucket in ops.summary(store, admin, "all")["hourly"]}
     assert hourly[hour]["cases"] == 1 and hourly[hour]["executions"] == 2
     assert hourly[hour - 2]["cases"] == 1 and hourly[hour - 2]["executions"] == 1
+
+
+def test_admin_can_delete_online_unknown_chip_but_not_known_chip(world):
+    store, client, admin = world
+    known = ops.heartbeat(store, client, {"machine_id": "known-chip", "npu_arch": "Ascend910B3"})["client_id"]
+    unknown = ops.heartbeat(store, client, {"machine_id": "unknown-chip", "npu_arch": "unknown"})["client_id"]
+    with pytest.raises(IssueError, match="known chip"):
+        ops.delete_client(store, admin, known)
+    assert ops.delete_client(store, admin, unknown)["deleted"]

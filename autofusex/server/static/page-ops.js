@@ -146,7 +146,20 @@ PAGES.ops = async (root, params) => {
   root.append(el("div", { class: "tiles" }, [["在线客户端", fmt(data.online_clients)], ["近 24 小时执行", fmt(data.executions_24h), "按执行发生时间统计，不含 CPU 基线；含复测"],
     ["复测队列", `${fmt(data.retest_queue.pending || 0)} 等待 / ${fmt(data.retest_queue.leased || 0)} 执行中`], ["数据库", mb.toFixed(1) + " MB"]].map(([k, v, tip]) =>
     el("div", { class: "tile", "data-tooltip": tip }, el("div", { class: "v" }, v), el("div", { class: "k" }, k)))));
-  const makeClientRows = () => data.clients.map(c => el("tr", {},
+  const clientSortRank = c => {
+    const capability = c.agent_capability || {};
+    const agent = capability.agent || {}, model = capability.model || {};
+    const probeInterval = Number(model.probe_interval_seconds || 0);
+    const probeStale = probeInterval > 0 && (!model.checked_at || Date.now() - model.checked_at > probeInterval * 2000 + 60000);
+    const agentReady = agent.installed && agent.ready && model.available && !probeStale;
+    if (c.online && agentReady) return 0;
+    if (c.online) return 1;
+    return 2;
+  };
+  const orderedClients = () => data.clients.map((client, index) => ({ client, index }))
+    .sort((a, b) => clientSortRank(a.client) - clientSortRank(b.client) || a.index - b.index)
+    .map(item => item.client);
+  const makeClientRows = () => orderedClients().map(c => el("tr", {},
     el("td", {}, el("span", { class: "chip " + (c.online ? "ok" : "gray") }, c.online ? "在线" : "离线")),
     el("td", {}, el("b", {}, c.display_name || "—"),
       c.blocked_tasks ? el("div", { class: "small" }, el("span", { class: "chip warn", "data-tooltip": "该客户端的环境指纹与名下等待中的补跑任务不一致，这些任务无法被领取。请在复测记录中取消或撤销对应任务。" }, "环境已变化，" + fmt(c.blocked_tasks) + " 个任务无法领取")) : null),
@@ -306,8 +319,11 @@ function clientControls(client, latestVersion, part = null) {
     try { await api("/api/admin/clients/update", { method: "POST", body: { request_key: rkey(), client_ids: [client.client_id], version: latestVersion } }); render(); }
     catch (err) { button.disabled = false; alert(err.message); }
   } }, "升级"));
-  if (isAdmin() && !client.online) maintenance.append(el("button", { class: "danger mini-btn fleet-btn", onclick: async event => {
-    if (!confirm(`删除离线客户端 ${client.display_name || client.client_id}？`)) return;
+  const unknownChip = !client.npu_arch || String(client.npu_arch).toLowerCase() === "unknown";
+  const canDelete = !client.online || unknownChip;
+  if (isAdmin()) maintenance.append(el("button", { class: "danger mini-btn fleet-btn", disabled: !canDelete,
+    "data-tooltip": canDelete ? "" : "在线且芯片已知的客户端需先离线后才能删除", onclick: async event => {
+    if (!confirm(`删除客户端 ${client.display_name || client.client_id}？`)) return;
     const button = event.currentTarget;
     button.disabled = true;
     try { await api(`/api/admin/clients/${client.client_id}`, { method: "DELETE" }); render(); }
