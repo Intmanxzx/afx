@@ -464,6 +464,17 @@ def _prune_old_workspaces(home, settings):
             pass
 
 
+def _write_versions_cache(home, versions):
+    path = Path(home) / "backend-versions.json"
+    partial = path.with_suffix(".json.tmp")
+    try:
+        partial.write_text(json.dumps({"versions": versions, "updated_at": time.time()}, ensure_ascii=False), encoding="utf-8")
+        os.chmod(partial, 0o600)
+        os.replace(partial, path)
+    except OSError:
+        pass
+
+
 def _detect_versions(settings):
     versions = {}
     tf_python, plugin = _python_for("TF", settings)
@@ -819,6 +830,7 @@ def run(home):
         machine_id = store.get("machine_id") or socket.gethostname()
         settings = _settings(home)
         versions = _detect_versions(settings)
+        _write_versions_cache(home, versions)
         _log(f"started machine_id={machine_id} endpoint={client_config['endpoint']} versions={versions}")
         if versions:
             try:

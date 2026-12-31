@@ -1,3 +1,4 @@
+import json
 import os
 import time
 
@@ -158,3 +159,11 @@ def test_dmesg_oom_snapshot_accepts_constraint_line_with_cgroup_marker(monkeypat
     monkeypatch.setattr(testdev_worker.subprocess, "run", lambda *args, **kwargs: Result())
     lines = testdev_worker._dmesg_oom_snapshot()
     assert len(lines) == 1 and "oom-kill:constraint=CONSTRAINT_MEMCG" in lines[0]
+
+
+def test_write_versions_cache_preserves_testdev_paths(tmp_path):
+    versions = {"tensorflow": "1.15.0", "tensorflow_path": "/mnt/workspace/tf/venv/bin/python"}
+    testdev_worker._write_versions_cache(tmp_path, versions)
+    data = json.loads((tmp_path / "backend-versions.json").read_text())
+    assert data["versions"] == versions
+    assert isinstance(data["updated_at"], float)
