@@ -133,7 +133,21 @@ import subprocess
 import sys
 
 compat_file = sys.argv[1]
-mapping = {"Ascend910_9362": "A3"}
+mapping = {
+    "Ascend910_9362": "A3",
+    "910B3": "910b",
+    "Ascend910B3": "910b",
+    "910B": "910b",
+    "Ascend910B": "910b",
+    "910B1": "910b",
+    "Ascend910B1": "910b",
+    "910B2": "910b",
+    "Ascend910B2": "910b",
+    "910B4": "910b",
+    "Ascend910B4": "910b",
+    "910B2C": "910b",
+    "Ascend910B2C": "910b",
+}
 if compat_file:
     try:
         with open(compat_file, encoding="utf-8") as handle:

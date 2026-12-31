@@ -195,6 +195,7 @@ export function agentStatusChip(client) {
   const capability = client?.agent_capability;
   if (!capability) return el("span", { class: "chip gray" }, "Agent：未上报");
   const agent = capability.agent || {}, model = capability.model || {};
+  const skills = capability.skills || [];
   const heartbeat = Number(client?.last_heartbeat_at || 0);
   const online = client?.online === true || (heartbeat > 0 && Date.now() - heartbeat <= 5 * 60 * 1000);
   const probeInterval = Number(model.probe_interval_seconds || 0);
@@ -206,9 +207,10 @@ export function agentStatusChip(client) {
     `模型：${model.name || "—"}`,
     `上次探测：${model.checked_at ? time(model.checked_at) : "未探测"}`,
     `探测周期：${probeInterval > 0 ? `${probeInterval} 秒` : "未上报"}`,
+    `Skill：${skills.map(skill => `${skill.name}@${skill.version}`).join(", ") || "无"}`,
     agent.reason || model.reason || "", client.agent_capability_at ? `上报时间：${time(client.agent_capability_at)}` : "",
   ].filter(Boolean).join("\n");
-  return el("span", { class: "chip " + (ready ? "ok" : model.available === false || probeStale ? "warn" : "gray"), "data-tooltip": detail }, label + (ready ? "" : " · 禁止执行任务"));
+  return el("span", { class: "chip " + (ready ? "ok" : model.available === false || probeStale ? "warn" : "gray"), "data-tooltip": detail }, label + (ready ? "" : " · 禁止执行任务") + ` · Skill ${skills.length}`);
 }
 
 export function clientUnavailableReason(client) {
