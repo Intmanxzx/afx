@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -258,6 +259,51 @@ def _content_parts(parts: list[dict[str, Any]]) -> str:
     return "".join(texts)
 
 
+def _repair_json_text(text: str) -> str:
+    """Repair common LLM JSON mistakes: unescaped quotes/control chars and trailing commas."""
+    out: list[str] = []
+    in_string = False
+    escaped = False
+    for index, char in enumerate(text):
+        if in_string:
+            if escaped:
+                out.append(char)
+                escaped = False
+                continue
+            if char == "\\":
+                out.append(char)
+                escaped = True
+                continue
+            if char == '"':
+                lookahead = index + 1
+                while lookahead < len(text) and text[lookahead] in " \t\r\n":
+                    lookahead += 1
+                if lookahead >= len(text) or text[lookahead] in ",}]:":
+                    out.append(char)
+                    in_string = False
+                else:
+                    out.append('\\"')
+                continue
+            if char == "\n":
+                out.append("\\n")
+                continue
+            if char == "\r":
+                out.append("\\r")
+                continue
+            if char == "\t":
+                out.append("\\t")
+                continue
+            if ord(char) < 0x20:
+                out.append("\\u%04x" % ord(char))
+                continue
+            out.append(char)
+            continue
+        out.append(char)
+        if char == '"':
+            in_string = True
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+
 def _parse_json_text(text: str) -> dict[str, Any]:
     cleaned = text.strip()
     if cleaned.startswith("```"):
@@ -267,16 +313,30 @@ def _parse_json_text(text: str) -> dict[str, Any]:
         if lines and lines[-1].strip() == "```":
             lines = lines[:-1]
         cleaned = "\n".join(lines).strip()
-    try:
-        parsed = json.loads(cleaned)
-    except JSONDecodeError:
-        start = cleaned.find("{")
-        if start < 0:
+    candidates = [cleaned]
+    start = cleaned.find("{")
+    if start > 0:
+        candidates.append(cleaned[start:])
+    parsed: Any = None
+    last_error: JSONDecodeError | None = None
+    for candidate in candidates:
+        for value in (candidate, _repair_json_text(candidate)):
+            try:
+                parsed = json.loads(value, strict=False)
+                break
+            except JSONDecodeError as exc:
+                last_error = exc
+            try:
+                parsed, _ = json.JSONDecoder(strict=False).raw_decode(value)
+                break
+            except JSONDecodeError as exc:
+                last_error = exc
+        if parsed is not None:
+            break
+    if parsed is None:
+        if start < 0 and "{" not in cleaned:
             raise AgentError("Agent response does not contain a JSON object") from None
-        try:
-            parsed, _ = json.JSONDecoder().raw_decode(cleaned[start:])
-        except JSONDecodeError as exc:
-            raise AgentError(f"Agent response JSON object is invalid: {exc}") from exc
+        raise AgentError(f"Agent response JSON object is invalid: {last_error}") from last_error
     if not isinstance(parsed, dict):
         raise AgentError("Agent response JSON must be an object")
     return parsed

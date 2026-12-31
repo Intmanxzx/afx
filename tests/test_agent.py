@@ -349,3 +349,9 @@ def test_run_script_saves_agent_recovery_plan_and_preserves_original_error(
 
     assert recovery_calls["phase"] == "framework adapter capture"
     assert (tmp_path / "out" / "agent_recovery.json").is_file()
+
+
+def test_parse_json_text_repairs_unescaped_quotes_newlines_and_trailing_commas():
+    text = 'prefix {"summary":"bad "quote" here","detail":"line1\nline2","items":[1,2,],} suffix'
+    parsed = agent._parse_json_text(text)
+    assert parsed == {"summary": 'bad "quote" here', "detail": "line1\nline2", "items": [1, 2]}

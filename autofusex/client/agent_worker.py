@@ -386,6 +386,7 @@ class AgentWorker:
             "summary 必须给出具体根因结论，不能只写现象或泛化描述；root_cause_chain 必须解释具体内核/IR/调度逻辑如何导致错误结果。\n"
             "必须检查 workspace_manifest 中存在的 fused_kernel、ir、result_csv、log、source 文件，并在 evidence 中给出多个文件级证据；无法确认时在 missing_evidence 说明并降低 confidence。\n"
             "不要修改工作区文件、不要执行有副作用的命令、不要创建 Issue。\n"
+            "最终只输出一个合法 JSON 对象；字符串内换行、双引号、反斜杠必须按 JSON 转义，不要输出解释或代码块。\n"
             + json.dumps(prompt_task, ensure_ascii=False)
         )
         try:
@@ -421,6 +422,7 @@ class AgentWorker:
             "输入 JSON 已包含全部所需内容，不要用 grep 在 prompt.txt 中反复搜索；"
             "找不到匹配的已有聚类时直接输出 create_new，不要循环检索。"
             "仅输出聚类操作 JSON，不直接创建 Issue。\n"
+            "最终只输出一个合法 JSON 对象；字符串内换行、双引号、反斜杠必须按 JSON 转义，不要输出解释或代码块。\n"
             + json.dumps(prompt_task, ensure_ascii=False)
         )
         try:
@@ -502,6 +504,7 @@ class AgentWorker:
                 '{"pr_url":"https://...","commit_sha":"<40位提交SHA>",'
                 '"verification":{"commit_sha":"<同上>","all_passed":true,"total":N,'
                 '"passed":N,"failed":0,"cases":[{"case_key":"...","passed":true}]}}\n'
+                "字符串内换行、双引号、反斜杠必须按 JSON 转义，不要输出解释或代码块。\n"
                 + json.dumps({"issue": issue, "cases": cases}, ensure_ascii=False)
             )
             result = self.cli.run(
