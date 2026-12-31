@@ -280,6 +280,8 @@ print(json.dumps({'type':'text','part':{'text':json.dumps({'ok': True})}}))
     assert result == {"ok": True}
     argv = json.loads((tmp_path / "run" / "argv.json").read_text())
     assert len(argv[-1]) < 200
+    assert "-f" in argv
+    assert argv[argv.index("-f") + 1].endswith("prompt.txt")
     assert (tmp_path / "run" / "prompt.txt").read_text() == prompt
 
 

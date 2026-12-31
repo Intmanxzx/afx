@@ -135,8 +135,9 @@ class CliAgent:
             if len(prompt.encode("utf-8")) > 60_000:
                 prompt_file = workdir / "prompt.txt"
                 prompt_file.write_text(prompt, encoding="utf-8")
-                message = ("请读取当前目录下的 prompt.txt 文件中的完整任务，"
-                           "并严格按其中要求执行。")
+                return [*prefix, "run", "--pure", "--format", "json", "--dir", str(workdir),
+                        "-f", str(prompt_file), "-m", self.model,
+                        "请严格按附件 prompt.txt 中的完整任务要求执行。"], None
             return [*prefix, "run", "--pure", "--format", "json", "--dir", str(workdir),
                     "-m", self.model, message], None
         if self.provider == "codex":
