@@ -466,7 +466,7 @@ def _prune_old_workspaces(home, settings):
 
 def _detect_versions(settings):
     versions = {}
-    tf_python, _ = _python_for("TF", settings)
+    tf_python, plugin = _python_for("TF", settings)
     if tf_python and Path(tf_python).is_file():
         try:
             completed = subprocess.run(
@@ -476,6 +476,9 @@ def _detect_versions(settings):
             matches = re.findall(r"\d+\.\d+\.\d+[^\s]*", completed.stdout or "")
             if matches:
                 versions["tensorflow"] = matches[-1]
+                versions["tensorflow_path"] = str(tf_python)
+                if plugin:
+                    versions["tensorflow_plugin_path"] = str(plugin)
         except Exception:
             pass
     inductor_python, _ = _python_for("PyTorch", settings)

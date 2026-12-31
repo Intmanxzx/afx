@@ -147,14 +147,42 @@ def _execute(api: API, home: Path, machine_id: str, target: dict) -> None:
     env["AFX_COMPONENT_UPDATE_MODE"] = str(target.get("mode", "latest"))
     env["AFX_COMPONENT_UPDATE_DATE"] = str(target.get("date") or "")
     env["AFX_COMPONENT_UPDATE_PR"] = str(target.get("pr") or "")
-    if component in {"torch_npu", "triton"}:
-        try:
-            settings = json.loads((home / "testdev.json").read_text(encoding="utf-8"))
+    env["AFX_CLIENT_PYTHON"] = sys.executable
+    cann_home = None
+    settings = {}
+    try:
+        settings = json.loads((home / "testdev.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, AttributeError):
+        settings = {}
+    if isinstance(settings, dict):
+        cann_home = settings.get("cann_home")
+        if cann_home:
+            env["ASCEND_INSTALL_ROOT"] = str(cann_home)
+        if component in {"torch_npu", "triton"}:
             python = ((settings.get("frameworks") or {}).get("PyTorch") or {}).get("python")
             if python:
                 env["AFX_COMPONENT_UPDATE_PYTHON"] = str(python)
-        except (OSError, ValueError, AttributeError):
-            pass
+                try:
+                    import yaml
+                    config_path = Path(os.environ.get("AFXX_CONFIG") or (home / "afxx-config.yaml"))
+                    if config_path.is_file():
+                        cfg = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+                        if isinstance(cfg, dict):
+                            target_python = Path(python).resolve()
+                            if target_python.parent.name == "bin" and target_python.parent.parent.name == "venv":
+                                cfg["afxx_root"] = str(target_python.parent.parent.parent)
+                            if cann_home:
+                                cann = dict(cfg.get("cann") or {}) if isinstance(cfg.get("cann"), dict) else {}
+                                cann["install_root"] = str(cann_home)
+                                cfg["cann"] = cann
+                            config_dir = home / "afxx-client"
+                            config_dir.mkdir(parents=True, exist_ok=True)
+                            generated = config_dir / "afxx-config-update.yaml"
+                            generated.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+                            generated.chmod(0o600)
+                            env["AFXX_CONFIG"] = str(generated)
+                except (OSError, ValueError, TypeError, AttributeError):
+                    pass
     try:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, bufsize=1, env=env, start_new_session=True)
