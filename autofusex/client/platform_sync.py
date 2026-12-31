@@ -120,7 +120,7 @@ def synchronize(manager, client):
     # Use the same deterministic identity as the standalone platform client.
     # The old daemon path generated a random UUID, so `afx start` and
     # `afx sync run` on the same host appeared as two clients.
-    from autofusex.execution.environment import backend_versions
+    from autofusex.execution.environment import BACKEND_PATH_KEYS, backend_versions
     from autofusex.client.environment_versions import inventory
     snapshot = inventory(store.home)
     env = snapshot.get('environment') or {}
@@ -189,11 +189,14 @@ def synchronize(manager, client):
                             break
         except OSError:
             pass
+    base_versions = backend_versions(env)
+    for key in BACKEND_PATH_KEYS:
+        base_versions.pop(key, None)
     heartbeat=dict(
         machine_id=identity[:128], client_home=home[:512], gitcode_configured=gitcode_configured,
         hostname=socket.gethostname(), npu_arch=env.get('device_model') or inventory['model'],
         afx_version=version, update_ack=update_ack, update_status=progress(store),
-        backend_versions=merge_framework_versions(store.home, backend_versions(env)),
+        backend_versions=merge_framework_versions(store.home, base_versions),
         devices=inventory['devices'], counters={}, daemon_state=current_state if current_state in {'running','stopped'} else None,
         daemon_request_id=session.get('request_id') if session.get('status') == 'succeeded' else None,
         # `busy` is reserved for a client that is actively executing a

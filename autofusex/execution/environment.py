@@ -389,6 +389,10 @@ def collect(home=None):
     return result
 
 
+BACKEND_PATH_KEYS = ('autofuse_path', 'tensorflow_path', 'tensorflow_plugin_path',
+                       'cann_root', 'torch_npu_path', 'triton_path')
+
+
 def backend_versions(environment):
     """Package versions displayed by the fleet, distinct from backend names.
 
@@ -418,8 +422,7 @@ def backend_versions(environment):
         versions['cann-toolkit'] = with_date(environment.get('cann_toolkit'), environment.get('cann_toolkit_date'))
     if environment.get('cann_ops') is not None:
         versions['cann-ops'] = with_date(environment.get('cann_ops'), environment.get('cann_ops_date'))
-    for key in ('autofuse_path', 'tensorflow_path', 'tensorflow_plugin_path',
-                'cann_root', 'torch_npu_path', 'triton_path'):
+    for key in BACKEND_PATH_KEYS:
         if environment.get(key):
             versions[key] = environment[key]
     return versions
