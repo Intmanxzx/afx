@@ -160,6 +160,8 @@ npu-smi info
 # TF 1.15（路径来自 testdev.json frameworks.TF）
 /mnt/workspace/afxx-workspace/envs/tf/venv/bin/python -c "import tensorflow as tf; print(tf.__version__)"
 test -d /mnt/workspace/afxx-workspace/envs/tf/tfplugin
+# CANN 9.3 的 te_ascbackend 需要 GLIBCXX_3.4.32；TF conda 环境自带的 libstdc++ 可能过旧
+grep -aq 'GLIBCXX_3.4.32' /mnt/workspace/afxx-workspace/envs/tf/python/lib/libstdc++.so.6
 
 # Inductor/PyTorch
 /mnt/workspace/afxx-workspace/venv/bin/python -c "import torch, torch_npu, triton; print(torch.__version__, torch_npu.__version__, triton.__version__)"
