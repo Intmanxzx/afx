@@ -16,6 +16,8 @@ def test_usage_guide_is_linked_and_served(tmp_path):
         assert 'class="usage-guide"' in guide.text
         assert "afxx" in guide.text
         assert "afx init" in guide.text
+        assert 'href="/skills/afx-install/SKILL.md"' in guide.text
+        assert 'href="/skills/afx-install/SKILL.md?download=1"' in guide.text
         assert "<style" not in guide.text
         assert guide.headers["Content-Type"].startswith("text/html")
         css = client.get("/static/usage-guide.css")

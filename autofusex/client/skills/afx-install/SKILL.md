@@ -59,6 +59,14 @@ TF 1.15 必须使用独立环境并安装匹配 CANN 的 `npu_bridge`：
 afxx env update --tf
 ```
 
+aarch64 上使用 TF 2.x 时还需编译安装 `npu_device` 插件（在目标 TF 环境中执行，确保 `pip3` 指向该环境的 Python）：
+
+```bash
+git clone https://gitcode.com/cann/tensorflow.git
+cd tensorflow/tf_adapter_2.x && bash build.sh -c -j8
+pip3 install build/dist/python/dist/npu_device-2.6.5-py3-none-manylinux2014_aarch64.whl --upgrade --no-deps
+```
+
 ## 写入 testdev.json（必须执行）
 
 安装/更新完 CANN、Inductor、TF 后，执行以下步骤把默认路径和默认并发参数写入 `~/.local/share/autofusex/testdev.json`（保留 devices 等其他业务配置；删除旧的 `workers` / `per_device_workers` 自定义，恢复默认并发）：
