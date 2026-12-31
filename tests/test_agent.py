@@ -355,3 +355,11 @@ def test_parse_json_text_repairs_unescaped_quotes_newlines_and_trailing_commas()
     text = 'prefix {"summary":"bad "quote" here","detail":"line1\nline2","items":[1,2,],} suffix'
     parsed = agent._parse_json_text(text)
     assert parsed == {"summary": 'bad "quote" here', "detail": "line1\nline2", "items": [1, 2]}
+
+
+def test_cli_json_text_marks_non_json_response_retryable():
+    from autofusex.client.agent_cli import AgentCliError, _json_text
+    with pytest.raises(AgentCliError) as error:
+        _json_text("Agent is busy, please retry")
+    assert error.value.retryable is True
+    assert "no JSON object" in str(error.value)

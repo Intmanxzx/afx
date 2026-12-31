@@ -15,7 +15,7 @@ import subprocess
 import time
 from typing import Any
 
-from autofusex.workloads.model.agent import _parse_json_text
+from autofusex.workloads.model.agent import AgentError, _parse_json_text
 
 _SAFE_ENV = (
     "PATH", "HOME", "USER", "LANG", "LC_ALL", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY",
@@ -64,7 +64,14 @@ def _json_text(stdout: str) -> dict[str, Any]:
             error = event.get("error") or event
     if error is not None:
         raise AgentCliError("Agent CLI returned an error: " + str(error)[:500], retryable=True)
-    return _parse_json_text("".join(chunks).strip() or stdout.strip())
+    text = "".join(chunks).strip() or stdout.strip()
+    if "{" not in text:
+        snippet = " ".join(text.split())[:300]
+        raise AgentCliError("Agent CLI returned no JSON object: " + (snippet or "empty response"), retryable=True)
+    try:
+        return _parse_json_text(text)
+    except AgentError as exc:
+        raise AgentCliError(str(exc), retryable=True) from exc
 
 
 class CliAgent:
