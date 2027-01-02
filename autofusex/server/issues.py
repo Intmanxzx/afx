@@ -708,7 +708,7 @@ def claim(store: Store, principal: Principal, body: dict):
                 "AND last_heartbeat_at>=?", (principal.user_id, now_ms() - 300_000))
             if configured is None:
                 raise IssueError("gitcode_token_required", "该账户未配置 GitCode Token，不能领取修复任务", 403)
-        held = read_db.fetch_one(conn, 'issues.action.1', "SELECT issue_id FROM issues WHERE owner_user=? AND agent_id=? AND lease_id IS NOT NULL", (principal.user_id, agent_id))
+        held = read_db.fetch_one(conn, 'issues.action.1', "SELECT issue_id FROM issues WHERE owner_user=? AND agent_id=? AND lease_id IS NOT NULL AND (pr_url IS NULL OR pr_url='')", (principal.user_id, agent_id))
         if held is not None:
             raise IssueError("agent_busy", f"agent already holds {held[0]}; release it first", 409)
         if wanted is not None:
@@ -728,8 +728,14 @@ def claim(store: Store, principal: Principal, body: dict):
             if primary_category:
                 where.append("primary_category=?")
                 args.append(primary_category.strip())
+            order = ("ORDER BY CASE treatment WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, "
+                     "case_count DESC, issue_no")
+            if body.get("repair"):
+                order = ("ORDER BY CASE dimension WHEN 'accuracy' THEN 0 WHEN 'function' THEN 1 "
+                         "WHEN 'performance' THEN 2 WHEN 'case_issue' THEN 3 ELSE 4 END, "
+                         "CASE treatment WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, case_count DESC, issue_no")
             issue = read_db.fetch_one(conn, 'issues.action.11', f"SELECT * FROM issues WHERE {' AND '.join(where)} "
-                                 "ORDER BY CASE treatment WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, case_count DESC, issue_no LIMIT 1", args)
+                                 f"{order} LIMIT 1", args)
             if issue is None:
                 return None
         lease_id = secrets.token_hex(16)

@@ -53,6 +53,25 @@ function failureTypeChip(type) {
   return el("span", { class: "chip " + (FAILURE_TYPE_CHIP[type] || "gray") }, FAILURE_TYPE_LABEL[type] || type);
 }
 
+const ISSUE_DIMENSION_LABEL = { function: "功能问题", accuracy: "精度问题", performance: "性能问题", case_issue: "用例问题", framework: "框架问题" };
+const ISSUE_PREFIX_DIMENSION = { F: "function", A: "accuracy", P: "performance", C: "case_issue" };
+function groupedIssueSummary(summary) {
+  let groups = Array.isArray(summary?.issue_groups) ? summary.issue_groups : [];
+  if (!groups.length && Array.isArray(summary?.issue_ids) && summary.issue_ids.length) {
+    const map = new Map();
+    for (const id of summary.issue_ids) {
+      const dimension = ISSUE_PREFIX_DIMENSION[String(id).slice(0, 1)] || "case_issue";
+      if (!map.has(dimension)) map.set(dimension, []);
+      map.get(dimension).push(id);
+    }
+    groups = [...map].map(([dimension, issue_ids]) => ({ dimension, issue_ids }));
+  }
+  if (!groups.length) return null;
+  return el("div", { class: "small", style: { display: "flex", gap: "12px", flexWrap: "wrap" } },
+    ...groups.map(group => el("span", {}, `${ISSUE_DIMENSION_LABEL[group.dimension] || group.dimension}：`,
+      ...(group.issue_ids || []).flatMap((id, index) => [index ? "、" : null, issueLink(id)]))));
+}
+
 async function copyText(text) {
   try {
     if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
@@ -597,7 +616,6 @@ function environmentStatsTable(stats) {
 }
 
 PAGES.runs = async (root, params) => {
-  root.autoRefreshMs = 10000;
   const state = {
     sub: params.get("sub") === "cases" ? "cases" : "batch",
     scope: "mine",
@@ -645,11 +663,23 @@ PAGES.runs = async (root, params) => {
     resumeSelectedBtn.classList.toggle("hidden", hidden);
   }
 
+  function selectSub(sub) {
+    state.sub = sub;
+    state.detailRun = null;
+    const raw = location.hash.replace(/^#/, "");
+    const query = new URLSearchParams(raw.includes("?") ? raw.slice(raw.indexOf("?") + 1) : "");
+    if (sub === "cases") query.set("sub", "cases"); else query.delete("sub");
+    const text = query.toString();
+    history.replaceState(null, "", "#runs" + (text ? "?" + text : ""));
+    renderTabs();
+    updateRetestBtn();
+    draw();
+  }
   function renderTabs() {
     tabs.replaceChildren(
-      el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "batch"), onclick: () => { state.sub = "batch"; state.detailRun = null; renderTabs(); updateRetestBtn(); draw(); } }, "批跑记录"),
+      el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "batch"), onclick: () => selectSub("batch") }, "批跑记录"),
       el("span", { class: "th-help", "data-tooltip": "只显示当前用户的执行记录", "aria-label": "批跑记录说明" }, "?"),
-      el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "cases"), onclick: () => { state.sub = "cases"; state.detailRun = null; renderTabs(); updateRetestBtn(); draw(); } }, "用例执行记录"),
+      el("button", { type: "button", role: "tab", "aria-selected": String(state.sub === "cases"), onclick: () => selectSub("cases") }, "用例执行记录"),
     );
   }
   function renderToolbar() {
@@ -1265,8 +1295,7 @@ PAGES.runs = async (root, params) => {
         el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}　状态：`, runStatusChip(detail.run, clients)),
         el("div", { class: "toolbar" }, agentAnalysisChip(detail.run.agent_analysis),
           el("span", { class: "small muted" }, `失败 ${fmt(detail.run.agent_analysis?.failed_cases)} · 已完成分析 ${fmt(detail.run.agent_analysis?.analysis_succeeded)} · 待分析 ${fmt(detail.run.agent_analysis?.analysis_pending)} · 已取消分析 ${fmt(detail.run.agent_analysis?.analysis_cancelled)} · 聚类 ${fmt(detail.run.agent_analysis?.cluster_count)}`),
-          (detail.run.agent_analysis?.issue_ids || []).length ? el("span", { class: "small" }, "Issue：",
-            ...detail.run.agent_analysis.issue_ids.flatMap((id, index) => [index ? ", " : null, issueLink(id)])) : null,
+          groupedIssueSummary(detail.run.agent_analysis),
           el("button", { class: "mini-btn", type: "button", onclick: () => openAgentAnalysis(runId) }, "查看 Agent 分析"),
           (detail.run.agent_analysis?.analysis_pending || 0) > 0 ? el("button", { class: "mini-btn danger", type: "button", onclick: () => cancelRunAnalysis(runId, () => draw()) }, `取消剩余分析（${fmt(detail.run.agent_analysis.analysis_pending)}）`) : null),
         envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"),
@@ -1442,8 +1471,7 @@ PAGES.runs = async (root, params) => {
           el("p", { class: "muted" }, `批次：${detail.run.label || "未命名批次"}　批跑时间：${time(detail.run.created_at)}　完成时间：${time(detail.run.finished_at)}　状态：`, runStatusChip(detail.run, clients)),
           el("div", { class: "toolbar" }, agentAnalysisChip(detail.run.agent_analysis),
             el("span", { class: "small muted" }, `失败 ${fmt(detail.run.agent_analysis?.failed_cases)} · 已完成分析 ${fmt(detail.run.agent_analysis?.analysis_succeeded)} · 待分析 ${fmt(detail.run.agent_analysis?.analysis_pending)} · 已取消分析 ${fmt(detail.run.agent_analysis?.analysis_cancelled)} · 聚类 ${fmt(detail.run.agent_analysis?.cluster_count)}`),
-            (detail.run.agent_analysis?.issue_ids || []).length ? el("span", { class: "small" }, "Issue：",
-              ...detail.run.agent_analysis.issue_ids.flatMap((id, index) => [index ? ", " : null, issueLink(id)])) : null,
+            groupedIssueSummary(detail.run.agent_analysis),
             el("button", { class: "mini-btn", type: "button", onclick: () => openAgentAnalysis(runId) }, "查看 Agent 分析"),
             (detail.run.agent_analysis?.analysis_pending || 0) > 0 ? el("button", { class: "mini-btn danger", type: "button", onclick: () => cancelRunAnalysis(runId, () => load(page)) }, `取消剩余分析（${fmt(detail.run.agent_analysis.analysis_pending)}）`) : null),
           envStats.length ? el("div", {}, el("h3", { class: "section-label" }, "各环境执行情况"), environmentStatsTable(envStats)) : null,

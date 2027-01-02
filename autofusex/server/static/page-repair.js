@@ -765,6 +765,42 @@ function prVerificationLabel(raw) {
     return "";
   }
 
+
+function agentText(value) {
+  if (value == null || value === "") return "";
+  if (Array.isArray(value)) return value.map((item, index) => `${index + 1}. ${typeof item === "string" ? item : JSON.stringify(item)}`).join("\n");
+  if (typeof value === "object") return JSON.stringify(value, null, 2);
+  return String(value);
+}
+function agentEvidenceText(evidence) {
+  return (evidence || []).map((item, index) => {
+    if (typeof item === "string") return `${index + 1}. ${item}`;
+    const location = item.file ? `${item.file}${item.line != null ? ":" + item.line : ""}` : "—";
+    return `${index + 1}. [${item.kind || "证据"}] ${location}${item.excerpt ? "\n   " + item.excerpt : ""}${item.role ? "\n   " + item.role : ""}`;
+  }).join("\n");
+}
+function agentClusterPanel(clusters) {
+  const usable = (clusters || []).filter(cluster => cluster?.representative_finding);
+  if (!usable.length) return null;
+  const section = (title, text) => text ? el("div", { style: { marginTop: "8px" } },
+    el("strong", { class: "small" }, title),
+    el("div", { class: "small", style: { whiteSpace: "pre-wrap", marginTop: "2px" } }, text)) : null;
+  const dimLabel = { function: "功能", accuracy: "精度", performance: "性能", case_issue: "用例问题", framework: "框架问题" };
+  return el("div", {}, ...usable.map(cluster => {
+    const finding = cluster.representative_finding;
+    return el("details", { open: true, class: "agent-cluster-panel", style: { marginTop: "10px" } },
+      el("summary", {}, `Agent 聚类：${cluster.title || cluster.cluster_id || "未命名"}`),
+      el("p", { class: "muted small" }, `维度：${dimLabel[cluster.dimension] || cluster.dimension || "—"} · 根因家族：${cluster.root_cause_family || "—"} · 成员 ${fmt(cluster.member_count || 0)} · 置信度 ${Number(cluster.confidence || 0).toFixed(2)}`),
+      section("主要算子/模块", finding.primary_op),
+      section("根因链", agentText(finding.root_cause_chain)),
+      section("证据", agentEvidenceText(finding.evidence)),
+      section("已排除", agentText(finding.ruled_out)),
+      section("缺失证据", agentText(finding.missing_evidence)),
+      section("修复建议", agentText(finding.suggested_fix)),
+      section("验证步骤", agentText(finding.verification_steps)));
+  }));
+}
+
 export async function issueDrawer(issueId, options = {}) {
   const { push = false, back = false } = options;
   if (!back) {
@@ -836,7 +872,9 @@ export async function issueDrawer(issueId, options = {}) {
     metadata,
     issue.duplicate_of ? el("p", {}, "已合并至 ", el("a", {href:"#", onclick:e => { e.preventDefault(); openRelatedIssue(issue.duplicate_of); }}, issue.duplicate_of)) : null,
     issue.dimension === "accuracy" ? el("p", {class:"small"}, accuracyReason(issue)) : null,
-    issue.log_summary ? el("pre", { class: "log issue-error-summary" }, issue.log_summary) : null,
+    agentClusterPanel(issue.agent_clusters),
+    issue.log_summary && !(issue.agent_clusters || []).some(cluster => cluster?.representative_finding)
+      ? el("pre", { class: "log issue-error-summary" }, issue.log_summary) : null,
     isAdmin() ? el("div", {class:"toolbar"}, "处理标签", select(TREATMENTS, issue.treatment, async treatment => {
       try { await api('/api/admin/issues/' + issueId + '/treatment', {method:"POST",body:{request_key:rkey(),treatment}}); await issueDrawer(issueId); }
       catch(err) { alert(err.message); }

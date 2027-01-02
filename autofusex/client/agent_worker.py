@@ -524,6 +524,7 @@ class AgentWorker:
                 "pr_url": pr_url,
                 "verification": verification,
             })
+            self._release_repair(issue, "PR submitted")
         except Exception as exc:
             print(f"[agent-worker] repair {issue_id} {type(exc).__name__}: {str(exc)[:500]}", flush=True)
             self._release_repair(issue, str(exc))

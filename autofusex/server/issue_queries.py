@@ -234,12 +234,43 @@ def enrich_issues(conn, items):
             by_id[issue_id]['latest_retest'] = value
 
 
+def _agent_clusters(conn, issue_id: str) -> list[dict]:
+    clusters = []
+    rows = db.fetch_all(conn, 'issues.agent_clusters',
+        "SELECT cluster_id, dimension, root_cause_family, title, summary, status, confidence, updated_at "
+        "FROM agent_clusters WHERE issue_id=? AND status<>'merged' ORDER BY updated_at DESC",
+        (issue_id,))
+    for row in rows:
+        cluster = dict(row)
+        cluster["member_count"] = db.fetch_one(conn, 'issues.agent_cluster_members',
+            "SELECT COUNT(*) FROM agent_cluster_cases WHERE cluster_id=?", (row["cluster_id"],))[0]
+        finding = db.fetch_one(conn, 'issues.agent_cluster_finding',
+            "SELECT f.finding_json FROM agent_cluster_cases cc JOIN agent_findings f ON f.task_id=cc.analysis_task_id "
+            "WHERE cc.cluster_id=? ORDER BY f.created_at DESC LIMIT 1", (row["cluster_id"],))
+        if finding:
+            try:
+                import json
+                value = json.loads(finding[0])
+                if isinstance(value, dict):
+                    cluster["representative_finding"] = {
+                        key: value.get(key) for key in (
+                            "primary_op", "summary", "root_cause_chain", "evidence", "ruled_out",
+                            "missing_evidence", "suggested_fix", "verification_steps", "cause_code",
+                            "root_cause_family", "failure_stage", "confidence")
+                    }
+            except (TypeError, ValueError):
+                pass
+        clusters.append(cluster)
+    return clusters
+
+
 def detail(conn, issue_id: str, *, repro: bool = False, view="full") -> dict:
     with db.snapshot(conn):
         row = db.fetch_one(conn, 'issues.detail', f"SELECT {_ISSUE_COLUMNS} FROM issues WHERE issue_id=?", (issue_id,))
         if row is None:
             raise IssueError("not_found", "issue not found", 404)
         out = _display_issue(row)
+        out["agent_clusters"] = _agent_clusters(conn, issue_id)
         if view == "basic":
             return out
         if view not in {"full", "related"}:
