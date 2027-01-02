@@ -8,7 +8,7 @@ def stop(manager):
     if child is not None and child.poll() is None:
         child.terminate()
         try:
-            child.wait(timeout=5)
+            child.wait(timeout=20)
         except subprocess.TimeoutExpired:
             child.kill()
             child.wait()
