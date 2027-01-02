@@ -15,7 +15,7 @@ import time
 import uuid
 
 from autofusex.client.agent_cli import CliAgent, AgentCliError
-from autofusex.client.platform_transport import API
+from autofusex.client.platform_transport import API, APIError
 from autofusex.client.store import Store
 from autofusex.server.agent_analysis import (
     ANALYSIS_SKILL, PERFORMANCE_SKILL, CLUSTER_SKILL, KERNEL_FIX_SKILL, skill_descriptor,
@@ -466,8 +466,59 @@ class AgentWorker:
         })
         return clustered.get("tasks") or []
 
+    def _repair_lease_path(self) -> Path:
+        return self.home / "repair-lease.json"
+
+    def _remember_repair_lease(self, issue: dict) -> None:
+        path = self._repair_lease_path()
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps({
+            "issue_id": issue["issue_id"], "lease_id": issue["lease_id"],
+            "agent_id": issue.get("agent_id"),
+        }, ensure_ascii=False), encoding="utf-8")
+        temp.chmod(0o600)
+        os.replace(temp, path)
+
+    def _forget_repair_lease(self) -> None:
+        try:
+            self._repair_lease_path().unlink()
+        except FileNotFoundError:
+            pass
+
+    def recover_repair_lease(self) -> bool:
+        """Release a lease left by a previous worker before claiming new repair work."""
+        path = self._repair_lease_path()
+        if not path.is_file():
+            return True
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            state = None
+        issue_id = state.get("issue_id") if isinstance(state, dict) else None
+        lease_id = state.get("lease_id") if isinstance(state, dict) else None
+        if not isinstance(issue_id, str) or not issue_id or not isinstance(lease_id, str) or not lease_id:
+            self._forget_repair_lease()
+            return True
+        try:
+            self.api.call("POST", f"/api/issues/{issue_id}/release", {
+                "request_key": "repair-recover-" + issue_id + "-" + uuid.uuid4().hex,
+                "lease_id": lease_id,
+            })
+            print(f"[agent-worker] recovered stale repair lease {issue_id}", flush=True)
+        except APIError as exc:
+            if exc.status != 404 and exc.code != "lease_lost":
+                print(f"[agent-worker] repair lease recovery {issue_id} {type(exc).__name__}: {str(exc)[:300]}", flush=True)
+                return False
+        except Exception as exc:
+            print(f"[agent-worker] repair lease recovery {issue_id} {type(exc).__name__}: {str(exc)[:300]}", flush=True)
+            return False
+        self._forget_repair_lease()
+        return True
+
     def claim_repair_issue(self) -> dict | None:
         if not self.settings.get("repair_enabled"):
+            return None
+        if not self.recover_repair_lease():
             return None
         self.report()
         if not self.ready():
@@ -477,7 +528,11 @@ class AgentWorker:
         if self.settings.get("repair_issue_id"):
             body["issue_id"] = self.settings["repair_issue_id"]
         value = self.api.call("POST", "/api/issues/repair/claim", body)
-        return value if isinstance(value, dict) and value.get("lease_id") else None
+        if isinstance(value, dict) and value.get("lease_id"):
+            issue = {"issue_id": value.get("issue_id"), "lease_id": value["lease_id"], "agent_id": agent_id}
+            self._remember_repair_lease(issue)
+            return value
+        return None
 
     def _release_repair(self, issue: dict, reason: str) -> None:
         try:
@@ -485,7 +540,10 @@ class AgentWorker:
                 "request_key": "repair-release-" + uuid.uuid4().hex,
                 "lease_id": issue["lease_id"],
             })
+            self._forget_repair_lease()
         except Exception as exc:
+            if isinstance(exc, APIError) and (exc.status == 404 or exc.code == "lease_lost"):
+                self._forget_repair_lease()
             print(f"[agent-worker] repair release {issue.get('issue_id')} {type(exc).__name__}: {str(exc)[:300]}", flush=True)
 
     def _run_repair(self, issue: dict) -> None:
@@ -507,7 +565,8 @@ class AgentWorker:
                 "每验证完一个用例，立即向当前工作目录的 repair-progress.jsonl 追加一行 JSON："
                 "{\"case_key\":\"...\",\"status\":\"passed|failed|performance_failed|unresolvable\",\"reason\":\"...\"}；"
                 "无法修复或不属于 AutoFusion 的用例也要逐条写入 status=unresolvable，"
-                "并在 reason 中给出该用例自身的具体原因（例如非 AutoFusion 问题、环境/用例问题、GE 前端精度决策等），"
+                "并在 reason 中给出该用例自身的具体原因：不能只写现象或复现数据，必须说明误差/失败来自哪个组件、"
+                "为什么不在 AutoFusion 可修复范围、应修改哪里（例如 GE 前端精度策略、硬件算子累加顺序、测试阈值或环境问题），"
                 "不要用整个 issue 的汇总原因代替单个用例原因；不要等全部用例结束再写。"
                 "如果最终判定整个 issue 无法修复（resolvable=false），输出前也必须为每个当前用例写入对应的 progress 行。\n"
                 "最终只输出一个 JSON 对象，格式："
@@ -577,6 +636,7 @@ class AgentWorker:
                     "request_key": "repair-unresolvable-" + issue_id + "-" + uuid.uuid4().hex,
                     "lease_id": issue["lease_id"], "reason": reason,
                 })
+                self._forget_repair_lease()
                 return
             pr_url, verification = result.get("pr_url"), result.get("verification")
             if not isinstance(pr_url, str) or not pr_url.startswith(("http://", "https://")):
@@ -711,6 +771,16 @@ def run(home: Path, *, once: bool = False, poll_interval: float = 2.0) -> int:
                 else:
                     time.sleep(max(0.5, poll_interval))
         finally:
+            if stopping:
+                terminate = getattr(worker.cli, "terminate_active", None)
+                if terminate:
+                    terminate()
+                deadline = time.monotonic() + 15
+                for future in list(inflight):
+                    try:
+                        future.result(timeout=max(0.0, deadline - time.monotonic()))
+                    except Exception:
+                        pass
             executor.shutdown(wait=False, cancel_futures=True)
             worker.stop_probe_loop()
     return 0

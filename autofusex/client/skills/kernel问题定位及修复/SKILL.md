@@ -317,7 +317,7 @@ PR 描述不能只罗列提交文件、日志和命令。必须让没有阅读�
 - 如果问题是本次修复引入的性能回退，仍需在同一个 PR 中修复，不能只记录不管。
 - 最终仍要保证 PR 验证按当前 issue 维度全部通过；性能问题由单独的 performance issue 跟踪。
 - 每验证完一个用例，立即向当前工作目录的 `repair-progress.jsonl` 追加一行 JSON：`{"case_key":"...","status":"passed|failed|performance_failed|unresolvable","reason":"..."}`，不要等全部用例结束再写。
-- 无法修复或不属于 AutoFusion 的用例也要逐条写入 `status: "unresolvable"`，并在 `reason` 中说明该用例自身的原因（例如非 AutoFusion 问题、环境/用例问题、GE 前端精度决策等）；不要用整个 issue 的汇总原因代替单个用例原因。
+- 无法修复或不属于 AutoFusion 的用例也要逐条写入 `status: "unresolvable"`，并在 `reason` 中说明该用例自身的原因：不能只写现象或数据，必须说明失败来自哪个组件、为什么不在 AutoFusion 可修复范围、应该修改哪里（例如 GE 前端精度策略、硬件算子累加顺序、测试阈值或环境问题）；不要用整个 issue 的汇总原因代替单个用例原因。
 - 如果最终判定整个 issue 无法修复（`resolvable=false`），输出前也必须为每个当前用例写入对应的 progress 行，不能只输出 issue 汇总说明。
 
 ## 最终输出要求

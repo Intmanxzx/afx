@@ -12,6 +12,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import threading
 import time
 from typing import Any
 
@@ -90,6 +91,8 @@ class CliAgent:
         resolved = shutil.which(executable) or (executable if Path(executable).expanduser().is_file() else None)
         self.binary = str(Path(resolved).expanduser().resolve()) if resolved else None
         self.version = ""
+        self._active = set()
+        self._active_lock = threading.Lock()
 
     @property
     def installed(self) -> bool:
@@ -162,6 +165,26 @@ class CliAgent:
             self.version = ""
         return self.version
 
+    def terminate_active(self, grace: float = 5.0) -> None:
+        """Stop active CLI process groups so worker shutdown leaves no orphans."""
+        with self._active_lock:
+            processes = list(self._active)
+        for process in processes:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+        deadline = time.monotonic() + max(0.0, grace)
+        while any(process.poll() is None for process in processes) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        for process in processes:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
     def run(self, prompt: str, workdir: Path, *, skill_name: str | None = None,
             artifact_name: str = "result.json", timeout: float | None = None,
             read_dirs=(), allow_write: bool = False) -> dict[str, Any]:
@@ -185,6 +208,8 @@ class CliAgent:
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, errors="replace", start_new_session=True,
                 )
+                with self._active_lock:
+                    self._active.add(process)
                 try:
                     output, _ = process.communicate(stdin_text, timeout=effective_timeout)
                 except subprocess.TimeoutExpired:
@@ -211,6 +236,9 @@ class CliAgent:
                 except ProcessLookupError:
                     pass
                 process.wait()
+            if process is not None:
+                with self._active_lock:
+                    self._active.discard(process)
         elapsed = round(time.perf_counter() - started, 3)
         (workdir / "run.json").write_text(json.dumps({
             "provider": self.provider, "model": self.model, "returncode": process.returncode if process else None,

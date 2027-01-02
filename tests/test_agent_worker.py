@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import sys
+import threading
+import time
 
 import pytest
 
@@ -58,6 +60,26 @@ def test_cli_agent_timeout_terminates_process_group(tmp_path):
         cli.run("slow", tmp_path / "slow")
     assert error.value.retryable is True
     assert json.loads((tmp_path / "slow" / "run.json").read_text())["timed_out"] is True
+
+
+def test_cli_agent_terminate_active_stops_running_child(tmp_path):
+    script = _fake_cli_script(tmp_path / "slow_agent.py", "import time\ntime.sleep(30)\n")
+    cli = CliAgent(provider="cannbot", command=(sys.executable, str(script)), model="test", timeout=30)
+    errors = []
+
+    def run():
+        try:
+            cli.run("slow", tmp_path / "active")
+        except Exception as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    time.sleep(0.5)
+    cli.terminate_active(grace=1)
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert errors and isinstance(errors[0], AgentCliError)
 
 
 class _FakeApi:
@@ -158,6 +180,45 @@ def test_worker_passes_local_workspace_and_manifest_to_agent_prompt(tmp_path):
     assert "不要人为限制行数" in prompts[0]
     assert "root_cause_chain" in prompts[0]
     assert not workspace.exists()
+
+
+def test_worker_recovers_stale_repair_lease_before_claim(tmp_path):
+    lease_file = tmp_path / "repair-lease.json"
+    lease_file.write_text(json.dumps({"issue_id": "A999", "lease_id": "lease-old", "agent_id": "repair-x"}))
+    calls = []
+
+    class Api:
+        def call(self, method, path, body=None, **kwargs):
+            calls.append((method, path, body))
+            if path == "/api/issues/A999/release":
+                return {"issue_id": "A999", "status": "open"}
+            raise AssertionError(path)
+
+    worker = AgentWorker(tmp_path, Api(), "npu-1", cli=_FakeCli())
+    assert worker.recover_repair_lease() is True
+    assert not lease_file.exists()
+    assert calls == [("POST", "/api/issues/A999/release",
+                      {"request_key": calls[0][2]["request_key"], "lease_id": "lease-old"})]
+
+
+def test_worker_persists_repair_lease_for_next_startup_recovery(tmp_path):
+    (tmp_path / "agent.json").write_text(json.dumps({"repair_enabled": True}), encoding="utf-8")
+    calls = []
+
+    class Api:
+        def call(self, method, path, body=None, **kwargs):
+            calls.append((method, path, body))
+            if path == "/api/client/heartbeat":
+                return {}
+            if path == "/api/issues/repair/claim":
+                return {"issue_id": "A1000", "lease_id": "lease-new"}
+            raise AssertionError(path)
+
+    worker = AgentWorker(tmp_path, Api(), "npu-1", cli=_FakeCli())
+    issue = worker.claim_repair_issue()
+    assert issue["lease_id"] == "lease-new"
+    assert json.loads((tmp_path / "repair-lease.json").read_text()) == {
+        "issue_id": "A1000", "lease_id": "lease-new", "agent_id": "repair-npu-1"}
 
 
 def test_daemon_runner_starts_only_one_agent_worker(tmp_path, monkeypatch):
