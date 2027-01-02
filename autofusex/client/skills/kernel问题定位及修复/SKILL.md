@@ -309,6 +309,14 @@ PR 描述不能只罗列提交文件、日志和命令。必须让没有阅读�
 
 如果完整测试存在与本次修改无关的环境失败，也要单独说明失败用例、错误信息和为什么与本次改动无关，不能用“测试基本通过”替代具体结果。
 
+## 按 issue 维度验收（重要）
+
+- `accuracy` issue：必须精度通过且功能正常；`function` issue：必须功能通过且精度通过。功能问题不能以精度失败收尾。
+- 非 `performance` issue 出现纯性能失败（如 `SingleOpProfFailed`、性能 ratio 不达标）时，不要阻塞本 issue；把失败用例记入 `verification.performance_failures`，该用例仍按当前 issue 维度记为 `passed:true`，继续验证下一个用例。
+- `performance` issue：必须以性能通过作为验收标准，性能失败不能放过。
+- 如果问题是本次修复引入的性能回退，仍需在同一个 PR 中修复，不能只记录不管。
+- 最终仍要保证 PR 验证按当前 issue 维度全部通过；性能问题由单独的 performance issue 跟踪。
+
 ## 最终输出要求
 
 如果确认问题不是 Autofusion/Graph-autofusion 问题（例如用例、框架、环境或上游非 AF 算子问题），或者无法在 AutoFusion 源码内修复，不要创建 PR，也不要伪造修复验证；只输出：
