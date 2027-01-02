@@ -1011,13 +1011,17 @@ function caseList(cases, mode = "evidence", issueId = issueDrawerCurrent, issueP
     const [text, cls] = labels[status] || [status, "gray"];
     return el("span", { class: "chip " + cls, "data-tooltip": row.repair_reason || "" }, text);
   };
+  const repairReason = row => {
+    if (row.repair_status !== "unresolvable" || !row.repair_reason) return "—";
+    return el("span", {class: "small", "data-tooltip": row.repair_reason}, row.repair_reason);
+  };
   const repairPr = row => {
     if (!issuePrUrl || ["failed", "unresolvable"].includes(row.repair_status)) return "—";
     return el("a", {href: issuePrUrl, target: "_blank", rel: "noopener noreferrer", title: issuePrUrl, "data-tooltip": issuePrUrl}, "PR");
   };
   return caseTable(cases, {openCase: key => openCaseDrawer(key, () => issueDrawer(issueId)), openIssue:openRelatedIssue, result:currentStatus,
     detail: row => detail(row) || pending(row), showResult: !current,
-    extra: current ? [["Agent修复验证", repairChip, "repair-progress"], ["修复PR", repairPr, "repair-pr"]] : []});
+    extra: current ? [["Agent修复验证", repairChip, "repair-progress"], ["不能修复原因", repairReason, "repair-reason"], ["修复PR", repairPr, "repair-pr"]] : []});
 }
 function lazyCaseSection(issueId, scope, title, immediate = false, issuePrUrl = null) {
   const content = el("div");
