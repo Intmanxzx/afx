@@ -506,7 +506,10 @@ class AgentWorker:
                 "performance issue 必须性能通过。\n"
                 "每验证完一个用例，立即向当前工作目录的 repair-progress.jsonl 追加一行 JSON："
                 "{\"case_key\":\"...\",\"status\":\"passed|failed|performance_failed|unresolvable\",\"reason\":\"...\"}；"
-                "不要等全部用例结束再写。\n"
+                "无法修复或不属于 AutoFusion 的用例也要逐条写入 status=unresolvable，"
+                "并在 reason 中给出该用例自身的具体原因（例如非 AutoFusion 问题、环境/用例问题、GE 前端精度决策等），"
+                "不要用整个 issue 的汇总原因代替单个用例原因；不要等全部用例结束再写。"
+                "如果最终判定整个 issue 无法修复（resolvable=false），输出前也必须为每个当前用例写入对应的 progress 行。\n"
                 "最终只输出一个 JSON 对象，格式："
                 '{"pr_url":"https://...","commit_sha":"<40位提交SHA>",'
                 '"verification":{"commit_sha":"<同上>","all_passed":true,"total":N,'
@@ -520,35 +523,38 @@ class AgentWorker:
             progress_path = workdir / "repair-progress.jsonl"
             progress_seen = [0]
             progress_stop = threading.Event()
+            valid = {"pending", "running", "passed", "failed", "performance_failed", "unresolvable", "skipped"}
+
+            def sync_progress():
+                try:
+                    lines = progress_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                    while progress_seen[0] < len(lines):
+                        line = lines[progress_seen[0]]
+                        progress_seen[0] += 1
+                        try:
+                            item = json.loads(line)
+                        except ValueError:
+                            continue
+                        if not isinstance(item, dict):
+                            continue
+                        case_key = item.get("case_key") or item.get("case")
+                        status = item.get("status")
+                        if not isinstance(case_key, str) or not case_key or status not in valid:
+                            continue
+                        reason = item.get("reason")
+                        try:
+                            self.api.call("POST", f"/api/issues/{issue_id}/repair-progress", {
+                                "lease_id": issue["lease_id"], "case_key": case_key, "status": status,
+                                "reason": str(reason)[:2000] if reason is not None else None,
+                            }, attempts=2)
+                        except Exception as exc:
+                            print(f"[agent-worker] repair progress {case_key} {type(exc).__name__}: {str(exc)[:200]}", flush=True)
+                except OSError:
+                    pass
 
             def monitor_progress():
-                valid = {"pending", "running", "passed", "failed", "performance_failed", "unresolvable", "skipped"}
                 while not progress_stop.is_set():
-                    try:
-                        lines = progress_path.read_text(encoding="utf-8", errors="replace").splitlines()
-                        while progress_seen[0] < len(lines):
-                            line = lines[progress_seen[0]]
-                            progress_seen[0] += 1
-                            try:
-                                item = json.loads(line)
-                            except ValueError:
-                                continue
-                            if not isinstance(item, dict):
-                                continue
-                            case_key = item.get("case_key") or item.get("case")
-                            status = item.get("status")
-                            if not isinstance(case_key, str) or not case_key or status not in valid:
-                                continue
-                            reason = item.get("reason")
-                            try:
-                                self.api.call("POST", f"/api/issues/{issue_id}/repair-progress", {
-                                    "lease_id": issue["lease_id"], "case_key": case_key, "status": status,
-                                    "reason": str(reason)[:2000] if reason is not None else None,
-                                }, attempts=2)
-                            except Exception as exc:
-                                print(f"[agent-worker] repair progress {case_key} {type(exc).__name__}: {str(exc)[:200]}", flush=True)
-                    except OSError:
-                        pass
+                    sync_progress()
                     progress_stop.wait(2)
 
             progress_thread = threading.Thread(target=monitor_progress, name="repair-progress", daemon=True)
@@ -562,6 +568,7 @@ class AgentWorker:
             finally:
                 progress_stop.set()
                 progress_thread.join(timeout=5)
+                sync_progress()
             if not isinstance(result, dict):
                 raise AgentCliError("repair agent did not return a JSON object", retryable=False)
             if result.get("resolvable") is False or result.get("status") in {"not_autofusion", "unresolvable"}:
