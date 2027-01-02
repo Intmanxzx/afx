@@ -505,6 +505,9 @@ class AgentWorker:
                 '"verification":{"commit_sha":"<同上>","all_passed":true,"total":N,'
                 '"passed":N,"failed":0,"cases":[{"case_key":"...","passed":true}]}}\n'
                 "字符串内换行、双引号、反斜杠必须按 JSON 转义，不要输出解释或代码块。\n"
+                "如果确认不是 AutoFusion/Graph-autofusion 问题（例如用例、框架、环境或上游非 AF 算子问题），"
+                "或不在 AutoFusion 源码内可修复，不要创建 PR，只输出 "
+                "{\"resolvable\":false,\"reason\":\"具体归属和证据\"}。\n"
                 + json.dumps({"issue": issue, "cases": cases}, ensure_ascii=False)
             )
             result = self.cli.run(
@@ -514,6 +517,13 @@ class AgentWorker:
             )
             if not isinstance(result, dict):
                 raise AgentCliError("repair agent did not return a JSON object", retryable=False)
+            if result.get("resolvable") is False or result.get("status") in {"not_autofusion", "unresolvable"}:
+                reason = str(result.get("reason") or "确认不是 AutoFusion 问题，无法在 AutoFusion 源码内修复")[:2000]
+                self.api.call("POST", f"/api/issues/{issue_id}/unresolvable", {
+                    "request_key": "repair-unresolvable-" + issue_id + "-" + uuid.uuid4().hex,
+                    "lease_id": issue["lease_id"], "reason": reason,
+                })
+                return
             pr_url, verification = result.get("pr_url"), result.get("verification")
             if not isinstance(pr_url, str) or not pr_url.startswith(("http://", "https://")):
                 raise AgentCliError("repair agent did not return pr_url", retryable=False)

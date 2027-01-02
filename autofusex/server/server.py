@@ -667,6 +667,10 @@ def create_app(store: Store, read_pool=None) -> FastAPI:
     def issue_pr(issue_id: str, body: m.IssuePR, principal=Depends(writer)):
         return _success(issues.set_pr(store, principal, issue_id, data(body)))
 
+    @route('/api/issues/{issue_id}/unresolvable', 'POST')
+    def issue_unresolvable(issue_id: str, body: m.IssueUnresolvable, principal=Depends(writer)):
+        return _success(issues.mark_unresolvable(store, principal, issue_id, data(body)))
+
     @route('/api/issues/{issue_id}/verify', 'POST')
     def verify(issue_id: str, body: m.Verify | m.VerifyRetry, principal=Depends(writer)):
         """Submit verification as the lease holder or administrator.

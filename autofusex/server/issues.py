@@ -479,6 +479,15 @@ def _attach(conn, dimension, backend, sig, category, title, summary, execution, 
             conn.execute("INSERT OR REPLACE INTO issue_signature_alias VALUES(?,?,?,?)",
                          (dimension, "", sig, issue_id))
             event(conn, issue_id, "system", "similar_issue", None, None, similar['issue_id'])
+        elif similar is None:
+            related = read_db.fetch_one(conn, 'issues._attach.related',
+                "SELECT i.issue_id FROM issue_cases ic JOIN issues i USING(issue_id) "
+                "WHERE ic.case_id=? AND ic.npu_arch=? AND ic.backend=? AND i.issue_id<>? "
+                "AND i.status NOT IN ('closed','resolved') ORDER BY i.updated_at DESC LIMIT 1",
+                (execution['case_id'], execution['npu_arch'], backend, issue_id))
+            if related is not None:
+                conn.execute("UPDATE issues SET similar_to=? WHERE issue_id=?", (related[0], issue_id))
+                event(conn, issue_id, "system", "related_issue", None, None, related[0])
         event(conn, issue_id, "system", "created", None, "open", title[:300])
         issue = read_db.fetch_one(conn, 'issues._attach.4', "SELECT * FROM issues WHERE issue_id=?", (issue_id,))
     issue_id = issue["issue_id"]
@@ -1053,6 +1062,30 @@ def set_pr(store, principal, issue_id, body):
               json.dumps({"pr_url": pr_url, "verification": verification}, ensure_ascii=False)[:1000])
         return {"issue_id": issue_id, "pr_url": pr_url, "verification": verification}
     return idempotent(store, principal, f"pr:{issue_id}", body.pop("request_key", None), body, action)
+
+
+def mark_unresolvable(store: Store, principal: Principal, issue_id: str, body: dict):
+    """Record that automatic repair cannot fix this issue and release it to the next issue."""
+    principal.require_write()
+    reason = body.get("reason")
+    if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 2000:
+        raise IssueError("invalid", "reason is required (1..2000 chars)")
+
+    def action(conn):
+        issue = _holder(conn, principal, issue_id, body.get("lease_id"))
+        try:
+            attrs = json.loads(issue["attrs"] or "{}")
+        except (TypeError, ValueError):
+            attrs = {}
+        if not isinstance(attrs, dict):
+            attrs = {}
+        attrs.update(auto_repair_note=reason.strip(), auto_repair_at=now_ms(),
+                     auto_repair_agent=issue["agent_id"] or "")
+        _set_status(conn, issue, "open", principal.user_id, "unresolvable", reason.strip(),
+                    owner_user=None, agent_id=None, lease_id=None, lease_expires_at=None,
+                    treatment="ignore", attrs=json.dumps(attrs, ensure_ascii=False))
+        return {"issue_id": issue_id, "status": "open", "resolvable": False, "reason": reason.strip()}
+    return idempotent(store, principal, f"unresolvable:{issue_id}", body.pop("request_key", None), body, action)
 
 
 def set_treatment(store, principal, issue_id, body):

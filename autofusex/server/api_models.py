@@ -43,6 +43,10 @@ class Lease(RequestKey):
     lease_id: str
 
 
+class IssueUnresolvable(Lease):
+    reason: str = Field(min_length=1, max_length=2000)
+
+
 class Verify(RequestKey):
     lease_id: Optional[str] = None
     fix_version: str = Field(min_length=1, max_length=64)
