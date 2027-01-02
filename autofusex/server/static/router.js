@@ -150,7 +150,7 @@ export function syncVisibleNode(current, fresh) {
 // so there is no loading flash and the scroll position is untouched. It backs off whenever the
 // user is busy (tab hidden, drawer open, typing, picking) and keeps the old content on any error.
 const AUTO_REFRESH_MS = 60000;
-const AUTO_REFRESH_PAGES = new Set(["discovery", "repair", "ops", "runs", "testdev", "overview"]);
+const AUTO_REFRESH_PAGES = new Set(["discovery", "repair", "ops", "testdev", "overview"]);
 let view = null, lastRefresh = 0, refreshing = false;
 // manual = the user pressed 刷新: any page, and sections they customised are refreshed too.
 export async function softRefresh(manual = false) {

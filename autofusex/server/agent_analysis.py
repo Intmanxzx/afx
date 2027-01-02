@@ -720,10 +720,19 @@ def run_summary(conn, run_id: int) -> dict[str, Any]:
         state = "clustered"
     else:
         state = "cluster_failed"
-    issue_ids = [row[0] for row in read_db.fetch_all(conn, "agent_analysis.summary_issues",
-        "SELECT DISTINCT c.issue_id FROM agent_clusters c JOIN agent_cluster_cases cc ON cc.cluster_id=c.cluster_id "
+    issue_rows = read_db.fetch_all(conn, "agent_analysis.summary_issues",
+        "SELECT DISTINCT c.issue_id, c.dimension FROM agent_clusters c JOIN agent_cluster_cases cc ON cc.cluster_id=c.cluster_id "
         "JOIN agent_analysis_tasks a ON a.task_id=cc.analysis_task_id WHERE a.run_id=? AND c.issue_id IS NOT NULL ORDER BY c.issue_id",
-        (run_id,))]
+        (run_id,))
+    issue_ids = [row[0] for row in issue_rows]
+    by_dimension = {}
+    for issue_id, dimension in issue_rows:
+        by_dimension.setdefault(dimension or "case_issue", []).append(issue_id)
+    order = ("function", "accuracy", "performance", "case_issue")
+    issue_groups = [{"dimension": dimension, "issue_ids": by_dimension[dimension]}
+                    for dimension in order if dimension in by_dimension]
+    issue_groups.extend({"dimension": dimension, "issue_ids": ids}
+                        for dimension, ids in sorted(by_dimension.items()) if dimension not in order)
     return {"state": state, "failed_cases": failed, "analysis_total": sum(counts.values()),
             "analysis_pending": counts.get("pending", 0) + counts.get("claimed", 0),
             "analysis_succeeded": findings,
@@ -732,7 +741,7 @@ def run_summary(conn, run_id: int) -> dict[str, Any]:
             "analysis_cancelled": cancelled,
             "cluster_task_id": cluster["task_id"] if cluster else None,
             "cluster_status": cluster["status"] if cluster else None,
-            "cluster_count": cluster_count, "issue_ids": issue_ids,
+            "cluster_count": cluster_count, "issue_ids": issue_ids, "issue_groups": issue_groups,
             "unclustered_findings": unclustered,
             "clustered_findings": max(0, findings - unclustered)}
 
