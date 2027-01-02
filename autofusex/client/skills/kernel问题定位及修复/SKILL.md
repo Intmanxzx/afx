@@ -316,6 +316,7 @@ PR 描述不能只罗列提交文件、日志和命令。必须让没有阅读�
 - `performance` issue：必须以性能通过作为验收标准，性能失败不能放过。
 - 如果问题是本次修复引入的性能回退，仍需在同一个 PR 中修复，不能只记录不管。
 - 最终仍要保证 PR 验证按当前 issue 维度全部通过；性能问题由单独的 performance issue 跟踪。
+- 每验证完一个用例，立即向当前工作目录的 `repair-progress.jsonl` 追加一行 JSON：`{"case_key":"...","status":"passed|failed|performance_failed|unresolvable","reason":"..."}`，不要等全部用例结束再写。
 
 ## 最终输出要求
 

@@ -1003,8 +1003,16 @@ function caseList(cases, mode = "evidence", issueId = issueDrawerCurrent) {
         {npu_arch:row.npu_arch, task_id:row.pending_task_id, reassign:true}) : null;
     return el('span', {}, dest, edit ? [' ', edit] : null);
   };
+  const repairChip = row => {
+    const status = row.repair_status;
+    if (!status) return "未验证";
+    const labels = { pending: ["待验证", "gray"], running: ["验证中", "info"], passed: ["通过", "ok"],
+      failed: ["失败", "bad"], performance_failed: ["性能失败", "warn"], unresolvable: ["无法修复", "warn"], skipped: ["跳过", "gray"] };
+    const [text, cls] = labels[status] || [status, "gray"];
+    return el("span", { class: "chip " + cls, "data-tooltip": row.repair_reason || "" }, text);
+  };
   return caseTable(cases, {openCase: key => openCaseDrawer(key, () => issueDrawer(issueId)), openIssue:openRelatedIssue, result:currentStatus,
-    detail: row => detail(row) || pending(row)});
+    detail: row => detail(row) || pending(row), extra: current ? [["修复验证", repairChip, "repair-progress"]] : []});
 }
 function lazyCaseSection(issueId, scope, title, immediate = false) {
   const content = el("div");

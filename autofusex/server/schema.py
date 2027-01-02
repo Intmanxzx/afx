@@ -1794,6 +1794,18 @@ CORE.append((100, """
 ALTER TABLE issues ADD COLUMN pr_verification TEXT;
 """))
 
+CORE.append((101, """
+CREATE TABLE issue_repair_progress(
+  issue_id TEXT NOT NULL,
+  case_id INTEGER NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('pending','running','passed','failed','performance_failed','unresolvable','skipped')),
+  reason TEXT,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY(issue_id, case_id)
+);
+CREATE INDEX issue_repair_progress_status ON issue_repair_progress(issue_id, status);
+"""))
+
 
 def _migrate_86(conn: sqlite3.Connection) -> None:
     """Allow case_issue in issues and agent_clusters without dropping child rows."""
