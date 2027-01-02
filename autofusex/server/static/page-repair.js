@@ -872,6 +872,8 @@ export async function issueDrawer(issueId, options = {}) {
     metadata,
     issue.duplicate_of ? el("p", {}, "已合并至 ", el("a", {href:"#", onclick:e => { e.preventDefault(); openRelatedIssue(issue.duplicate_of); }}, issue.duplicate_of)) : null,
     issue.dimension === "accuracy" ? el("p", {class:"small"}, accuracyReason(issue)) : null,
+    issue.auto_repair_note ? el("div", { class: "small", style: { marginTop: "8px", padding: "8px 10px", border: "1px solid #efd4a8", borderRadius: "8px", background: "#fffaf1" } },
+      el("strong", {}, "无法自动修复："), issue.auto_repair_note) : null,
     agentClusterPanel(issue.agent_clusters),
     issue.log_summary && !(issue.agent_clusters || []).some(cluster => cluster?.representative_finding)
       ? el("pre", { class: "log issue-error-summary" }, issue.log_summary) : null,

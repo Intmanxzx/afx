@@ -15,7 +15,7 @@ _ISSUE_COLUMNS = ("issue_id, dimension, backend, category, title, log_summary, s
                   "owner_user, previous_owner, agent_id, lease_expires_at, fix_version, fix_sha256, fix_ref, pr_url, pr_verification, knowledge_id, caused_by, "
                   "duplicate_of, close_reason, round_no, first_seen_at, last_seen_at, claimed_at, resolved_at, "
                   "updated_at, treatment, primary_category, cluster_generation, similar_to, frozen_at, comparison_scope, pair_no, issue_type, current_report_id, membership_status, "
-                  "mainline_status, mainline_run_id, mainline_at, mainline_passed_cases, mainline_failed_cases, mainline_failure_reason")
+                  "mainline_status, mainline_run_id, mainline_at, mainline_passed_cases, mainline_failed_cases, mainline_failure_reason, attrs")
 
 
 _ISSUE_RANK = "CASE WHEN status IN ('claimed','verifying','regressing','summarizing') THEN 0 WHEN status='open' THEN 1 ELSE 2 END"
@@ -270,6 +270,15 @@ def detail(conn, issue_id: str, *, repro: bool = False, view="full") -> dict:
         if row is None:
             raise IssueError("not_found", "issue not found", 404)
         out = _display_issue(row)
+        if isinstance(out.get("attrs"), str):
+            try:
+                import json
+                attrs = json.loads(out["attrs"])
+                if isinstance(attrs, dict):
+                    out["auto_repair_note"] = attrs.get("auto_repair_note")
+                    out["auto_repair_at"] = attrs.get("auto_repair_at")
+            except (TypeError, ValueError):
+                pass
         out["agent_clusters"] = _agent_clusters(conn, issue_id)
         if view == "basic":
             return out
