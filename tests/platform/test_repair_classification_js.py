@@ -76,24 +76,27 @@ const table = caseList([
   {case_key:'two', backend:'af-mlir', npu_arch:'910b', ...compile}
 ], 'current');
 assert.deepEqual(table.children[0].children[0].children.map(text),
-  ['用例','芯片','后端','Agent修复验证','修复PR']);
+  ['用例','芯片','后端','Agent修复验证','不能修复原因','修复PR']);
 const rows = table.children[1].children;
-assert.equal(rows[0].children.length, 5);
+assert.equal(rows[0].children.length, 6);
 assert.equal(text(rows[0].children[3]), '未验证');
 assert.equal(text(rows[1].children[3]), '未验证');
 assert.equal(text(rows[2].children[3]), '未验证');
 assert.equal(text(rows[0].children[4]), '—');
+assert.equal(text(rows[0].children[5]), '—');
 const currentPass = caseList([{case_key:'fixed', ...compile, head_function_status:'pass', head_accuracy_status:'pass', repair_status:'passed'}], 'current');
 assert.equal(text(currentPass.children[1].children[0].children[3]), '通过');
 const fixed = caseList([{case_key:'fixed', ...compile, repair_status:'passed'}], 'current', 'F1', 'https://example.test/pr/1');
-assert.equal(text(fixed.children[1].children[0].children[4]), 'PR');
-assert.equal(fixed.children[1].children[0].children[4].children[0].tag, 'a');
-assert.equal(fixed.children[1].children[0].children[4].children[0].attrs.href, 'https://example.test/pr/1');
+assert.equal(text(fixed.children[1].children[0].children[5]), 'PR');
+assert.equal(fixed.children[1].children[0].children[5].children[0].tag, 'a');
+assert.equal(fixed.children[1].children[0].children[5].children[0].attrs.href, 'https://example.test/pr/1');
 const unresolvable = caseList([{case_key:'u', backend:'af-mlir', npu_arch:'910b', ...compile,
   repair_status:'unresolvable', repair_reason:'非 AutoFusion 问题：关闭 AF 后同样失败'}], 'current');
 assert.equal(text(unresolvable.children[1].children[0].children[3]), '无法修复');
 assert.equal(unresolvable.children[1].children[0].children[3].children[0].attrs['data-tooltip'], '非 AutoFusion 问题：关闭 AF 后同样失败');
-assert.equal(text(unresolvable.children[1].children[0].children[4]), '—');
+assert.equal(text(unresolvable.children[1].children[0].children[4]), '非 AutoFusion 问题：关闭 AF 后同样失败');
+assert.equal(unresolvable.children[1].children[0].children[4].children[0].attrs['data-tooltip'], '非 AutoFusion 问题：关闭 AF 后同样失败');
+assert.equal(text(unresolvable.children[1].children[0].children[5]), '—');
 const history = caseList([{case_key:'one', backend:'af-mlir', npu_arch:'910b',
   head_function_status:'compile_fail', head_fail_stage:'mlir', function_status:'pass',
   run_kind:'verify', result:'pass', current_issue_id:'F2'}]);
