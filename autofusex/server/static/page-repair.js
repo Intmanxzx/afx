@@ -882,7 +882,7 @@ export async function issueDrawer(issueId, options = {}) {
       catch(err) { alert(err.message); }
     })) : null, isAdmin() ? el("details", {}, el("summary", {}, "修改问题状态"), adminStatusEditor(issue)) : null,
     el("h3", {}, "当前验证与回归"), rounds,
-    lazyCaseSection(issueId, "current", "当前关联用例", true),
+    lazyCaseSection(issueId, "current", "当前关联用例", true, issue.auto_repair_note),
     el("p", {class:"muted small"}, "最新执行结果包含普通执行、复测、验证和回归，按同一构图版本、后端与芯片的执行时间排序。历史记录保留当时的结果。"),
     reportPanel(issueId),
     el("h3", {}, "历史与更多信息"), roundHistory,
@@ -976,7 +976,7 @@ function evidenceVerdict(c) {
   const [cls, text] = verdicts[c.result] || ["gray", "未记录"];
   return el("span", {class:"chip " + cls}, text);
 }
-function caseList(cases, mode = "evidence", issueId = issueDrawerCurrent) {
+function caseList(cases, mode = "evidence", issueId = issueDrawerCurrent, autoRepairNote = null) {
   const current = mode === "current";
   const currentStatus = c => {
     if (c.regression_exclusion) return el('span', {class:'chip gray'}, '跳过');
@@ -1005,16 +1005,21 @@ function caseList(cases, mode = "evidence", issueId = issueDrawerCurrent) {
   };
   const repairChip = row => {
     const status = row.repair_status;
-    if (!status) return "未验证";
+    if (!status) {
+      if (current && autoRepairNote)
+        return el("span", { class: "chip warn", "data-tooltip": autoRepairNote }, "无法修复");
+      return "未验证";
+    }
     const labels = { pending: ["待验证", "gray"], running: ["验证中", "info"], passed: ["通过", "ok"],
       failed: ["失败", "bad"], performance_failed: ["性能失败", "warn"], unresolvable: ["无法修复", "warn"], skipped: ["跳过", "gray"] };
     const [text, cls] = labels[status] || [status, "gray"];
-    return el("span", { class: "chip " + cls, "data-tooltip": row.repair_reason || "" }, text);
+    return el("span", { class: "chip " + cls, "data-tooltip": row.repair_reason || (status === "unresolvable" ? autoRepairNote : "") || "" }, text);
   };
   return caseTable(cases, {openCase: key => openCaseDrawer(key, () => issueDrawer(issueId)), openIssue:openRelatedIssue, result:currentStatus,
-    detail: row => detail(row) || pending(row), extra: current ? [["修复验证", repairChip, "repair-progress"]] : []});
+    detail: row => detail(row) || pending(row), showResult: !current,
+    extra: current ? [["Agent修复验证", repairChip, "repair-progress"]] : []});
 }
-function lazyCaseSection(issueId, scope, title, immediate = false) {
+function lazyCaseSection(issueId, scope, title, immediate = false, autoRepairNote = null) {
   const content = el("div");
   const pager = paginatedList(content, page => load(page), "用例");
   const section = immediate ? el("section", {class:"issue-current-cases"}, el("h3", {}, title), pager.element)
@@ -1030,7 +1035,7 @@ function lazyCaseSection(issueId, scope, title, immediate = false) {
       if (!section.isConnected || request !== requestNo) return;
       currentPage = result.page;
       content.replaceChildren(result.cases.length
-        ? el("div", {class:"table-wrap"}, caseList(result.cases, scope === "current" ? "current" : "evidence", issueId))
+        ? el("div", {class:"table-wrap"}, caseList(result.cases, scope === "current" ? "current" : "evidence", issueId, autoRepairNote))
         : el("div", {class:"muted"}, scope === "current" ? "当前无关联用例（最新执行可能已重新归类，见下方历史关联用例）" : "无"));
       if (result.total) pager.update(result.page, result.total_pages, result.total);
       loaded = true;
