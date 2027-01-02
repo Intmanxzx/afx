@@ -47,6 +47,14 @@ class IssueUnresolvable(Lease):
     reason: str = Field(min_length=1, max_length=2000)
 
 
+class IssueRepairProgress(Payload):
+    lease_id: str
+    case_key: Optional[str] = None
+    case_id: Optional[int] = None
+    status: Literal['pending', 'running', 'passed', 'failed', 'performance_failed', 'unresolvable', 'skipped']
+    reason: Optional[str] = Field(default=None, max_length=2000)
+
+
 class Verify(RequestKey):
     lease_id: Optional[str] = None
     fix_version: str = Field(min_length=1, max_length=64)

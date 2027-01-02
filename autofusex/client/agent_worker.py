@@ -504,6 +504,9 @@ class AgentWorker:
                 "function issue 必须功能通过且精度通过；纯性能失败（如 SingleOpProfFailed、"
                 "性能 ratio 不达标）不要阻塞本 issue，记入 performance_failures 并继续；"
                 "performance issue 必须性能通过。\n"
+                "每验证完一个用例，立即向当前工作目录的 repair-progress.jsonl 追加一行 JSON："
+                "{\"case_key\":\"...\",\"status\":\"passed|failed|performance_failed|unresolvable\",\"reason\":\"...\"}；"
+                "不要等全部用例结束再写。\n"
                 "最终只输出一个 JSON 对象，格式："
                 '{"pr_url":"https://...","commit_sha":"<40位提交SHA>",'
                 '"verification":{"commit_sha":"<同上>","all_passed":true,"total":N,'
@@ -514,11 +517,51 @@ class AgentWorker:
                 "{\"resolvable\":false,\"reason\":\"具体归属和证据\"}。\n"
                 + json.dumps({"issue": issue, "cases": cases}, ensure_ascii=False)
             )
-            result = self.cli.run(
-                prompt, workdir, skill_name=KERNEL_FIX_SKILL, artifact_name="repair.json",
-                timeout=self.settings["repair_timeout"], allow_write=True,
-                read_dirs=[self.home, workdir, Path("/mnt/workspace"), Path("/usr/local/Ascend")]
-            )
+            progress_path = workdir / "repair-progress.jsonl"
+            progress_seen = [0]
+            progress_stop = threading.Event()
+
+            def monitor_progress():
+                valid = {"pending", "running", "passed", "failed", "performance_failed", "unresolvable", "skipped"}
+                while not progress_stop.is_set():
+                    try:
+                        lines = progress_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                        while progress_seen[0] < len(lines):
+                            line = lines[progress_seen[0]]
+                            progress_seen[0] += 1
+                            try:
+                                item = json.loads(line)
+                            except ValueError:
+                                continue
+                            if not isinstance(item, dict):
+                                continue
+                            case_key = item.get("case_key") or item.get("case")
+                            status = item.get("status")
+                            if not isinstance(case_key, str) or not case_key or status not in valid:
+                                continue
+                            reason = item.get("reason")
+                            try:
+                                self.api.call("POST", f"/api/issues/{issue_id}/repair-progress", {
+                                    "lease_id": issue["lease_id"], "case_key": case_key, "status": status,
+                                    "reason": str(reason)[:2000] if reason is not None else None,
+                                }, attempts=2)
+                            except Exception as exc:
+                                print(f"[agent-worker] repair progress {case_key} {type(exc).__name__}: {str(exc)[:200]}", flush=True)
+                    except OSError:
+                        pass
+                    progress_stop.wait(2)
+
+            progress_thread = threading.Thread(target=monitor_progress, name="repair-progress", daemon=True)
+            progress_thread.start()
+            try:
+                result = self.cli.run(
+                    prompt, workdir, skill_name=KERNEL_FIX_SKILL, artifact_name="repair.json",
+                    timeout=self.settings["repair_timeout"], allow_write=True,
+                    read_dirs=[self.home, workdir, Path("/mnt/workspace"), Path("/usr/local/Ascend")]
+                )
+            finally:
+                progress_stop.set()
+                progress_thread.join(timeout=5)
             if not isinstance(result, dict):
                 raise AgentCliError("repair agent did not return a JSON object", retryable=False)
             if result.get("resolvable") is False or result.get("status") in {"not_autofusion", "unresolvable"}:

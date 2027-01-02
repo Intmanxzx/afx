@@ -1064,6 +1064,37 @@ def set_pr(store, principal, issue_id, body):
     return idempotent(store, principal, f"pr:{issue_id}", body.pop("request_key", None), body, action)
 
 
+def report_repair_progress(store: Store, principal: Principal, issue_id: str, body: dict):
+    """Upsert per-case repair verification progress for the current issue lease."""
+    principal.require_write()
+    status = body.get("status")
+    if status not in {"pending", "running", "passed", "failed", "performance_failed", "unresolvable", "skipped"}:
+        raise IssueError("invalid", "invalid repair progress status")
+    reason = body.get("reason")
+    if reason is not None and (not isinstance(reason, str) or len(reason) > 2000):
+        raise IssueError("invalid", "reason must be at most 2000 chars")
+    case_id = body.get("case_id")
+    case_key = body.get("case_key")
+    with store.write() as conn:
+        _holder(conn, principal, issue_id, body.get("lease_id"))
+        if case_id is None:
+            if not isinstance(case_key, str) or not case_key:
+                raise IssueError("invalid", "case_id or case_key is required")
+            row = read_db.fetch_one(conn, 'issues.repair_progress.case_key',
+                "SELECT ic.case_id FROM issue_cases ic JOIN cases c USING(case_id) "
+                "WHERE ic.issue_id=? AND c.case_key=? LIMIT 1", (issue_id, case_key))
+            if row is None:
+                raise IssueError("not_found", "case is not associated with this issue", 404)
+            case_id = row[0]
+        elif not isinstance(case_id, int) or isinstance(case_id, bool) or not read_db.fetch_one(conn, 'issues.repair_progress.member',
+                "SELECT 1 FROM issue_cases WHERE issue_id=? AND case_id=? LIMIT 1", (issue_id, case_id)):
+            raise IssueError("not_found", "case is not associated with this issue", 404)
+        conn.execute("INSERT INTO issue_repair_progress(issue_id,case_id,status,reason,updated_at) VALUES(?,?,?,?,?) "
+                     "ON CONFLICT(issue_id,case_id) DO UPDATE SET status=excluded.status,reason=excluded.reason,updated_at=excluded.updated_at",
+                     (issue_id, case_id, status, reason, now_ms()))
+        return {"issue_id": issue_id, "case_id": case_id, "case_key": case_key, "status": status, "reason": reason}
+
+
 def mark_unresolvable(store: Store, principal: Principal, issue_id: str, body: dict):
     """Record that automatic repair cannot fix this issue and release it to the next issue."""
     principal.require_write()
