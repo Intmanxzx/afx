@@ -500,6 +500,10 @@ class AgentWorker:
                 "必须先读取问题详情、现有证据和当前失败用例，再在独立工作区克隆/修改目标仓库；"
                 "使用环境中的 GITCODE_API_TOKEN 读取目标仓库、推送个人 fork 分支并创建面向目标仓库的 PR。\n"
                 "必须修复并验证该问题当前列出的每一个失败用例，不要把临时 kernel/.so/cache 提交进 PR。\n"
+                "验收按当前 issue 维度执行：accuracy issue 必须精度通过且功能正常，"
+                "function issue 必须功能通过且精度通过；纯性能失败（如 SingleOpProfFailed、"
+                "性能 ratio 不达标）不要阻塞本 issue，记入 performance_failures 并继续；"
+                "performance issue 必须性能通过。\n"
                 "最终只输出一个 JSON 对象，格式："
                 '{"pr_url":"https://...","commit_sha":"<40位提交SHA>",'
                 '"verification":{"commit_sha":"<同上>","all_passed":true,"total":N,'
