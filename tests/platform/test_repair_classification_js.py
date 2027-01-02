@@ -32,7 +32,8 @@ const TREATMENTS = [['ignore','忽略'],['low','低级'],['normal','中等'],['h
 let drawerNodes = [];
 const openDrawer = (...nodes) => { drawerNodes = nodes; };
 const retryableMutation=()=>()=>{}, eventHistory=()=>el('details',{});
-const me = null, reportPanel=()=>el('section',{}), membershipHistory=()=>el('details',{}), operationHistory=()=>el('details',{});
+let issueDrawerCurrent = null;
+const me = null, openRelatedIssue=()=>{}, prVerificationLabel=()=>'', agentClusterPanel=()=>el('div',{}), reportPanel=()=>el('section',{}), membershipHistory=()=>el('details',{}), operationHistory=()=>el('details',{});
 const isAdmin = () => false, STATUS_LABEL = {open:'未领取'}, time = String, fmt = String;
 const qs = value => '?' + new URLSearchParams(value).toString();
 const paginatedList = content => ({element:el('div', {class:'paginated-list'}, content), update(){}});
@@ -75,14 +76,17 @@ const table = caseList([
   {case_key:'two', backend:'af-mlir', npu_arch:'910b', ...compile}
 ], 'current');
 assert.deepEqual(table.children[0].children[0].children.map(text),
-  ['用例','芯片','后端','结果','结果说明']);
+  ['用例','芯片','后端','Agent修复验证']);
 const rows = table.children[1].children;
-assert.equal(rows[0].children.length, 5);
-assert.equal(text(rows[0].children[3]), text(statusChip(compile)));
-assert.equal(text(rows[1].children[3]), text(statusChip(runtime)));
-assert.equal(text(rows[2].children[3]), '暂无结果');
-const currentPass = caseList([{case_key:'fixed', ...compile, head_function_status:'pass', head_accuracy_status:'pass'}], 'current');
+assert.equal(rows[0].children.length, 4);
+assert.equal(text(rows[0].children[3]), '未验证');
+assert.equal(text(rows[1].children[3]), '未验证');
+assert.equal(text(rows[2].children[3]), '未验证');
+const currentPass = caseList([{case_key:'fixed', ...compile, head_function_status:'pass', head_accuracy_status:'pass', repair_status:'passed'}], 'current');
 assert.equal(text(currentPass.children[1].children[0].children[3]), '通过');
+const unresolvable = caseList([{case_key:'u', backend:'af-mlir', npu_arch:'910b', ...compile}], 'current', 'F1', '无法在 AF 中修复');
+assert.equal(text(unresolvable.children[1].children[0].children[3]), '无法修复');
+assert.equal(unresolvable.children[1].children[0].children[3].children[0].attrs['data-tooltip'], '无法在 AF 中修复');
 const history = caseList([{case_key:'one', backend:'af-mlir', npu_arch:'910b',
   head_function_status:'compile_fail', head_fail_stage:'mlir', function_status:'pass',
   run_kind:'verify', result:'pass', current_issue_id:'F2'}]);
